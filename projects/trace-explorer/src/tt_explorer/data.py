@@ -7,8 +7,8 @@ from pathlib import Path
 
 from tt_memory import allocations, tensor_rows
 from tt_trace.artifacts import METAL, load
-from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
 from tt_trace.cycles import read_kernel_cycles
+from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
 from tt_trace.traces import graph_nodes, lowering, read_trace, tracy_messages
 
 DIALECTS = {"stablehlo": "StableHLO", "ttir": "TTIR", "ttnn": "TT-NN"}
@@ -76,6 +76,55 @@ class Stage:
     documents: list[Document]
 
 
+@dataclass
+class Vertex:
+    key: str
+    stage: Stage
+    parents: list[str]
+    markers: list[str]
+
+
+def dependency_graph(run, file):
+    """Use recorded FX inputs or MLIR SSA operands within each function."""
+    vertices = []
+    if file.endswith(".json"):
+        graph = Path(file).stem
+        stage_name = {"fx": "FX", "tt": "TT-XLA"}.get(graph.partition("_")[0], "AOTAutograd")
+        for node in run.nodes.values():
+            if node["id"].partition(":")[0] != graph:
+                continue
+            title = short_op(node["target"])
+            stage = run.node_stage(stage_name, [node])
+            if node["op"] in ("placeholder", "output"):
+                stage.title = "Input" if node["op"] == "placeholder" else "Output"
+                stage.detail = node["name"]
+            else:
+                stage.title = node.get("module") or title
+                stage.detail = title if node.get("module") else node["name"]
+            vertices.append(Vertex(node["id"], stage, node["inputs"], [node["id"]]))
+        return vertices
+    sites = {op["line"]: op for op in run.ir if op["file"] == file}
+    definitions = {}
+    for line, text in enumerate(Document("", file).read(run.path).splitlines(), 1):
+        if "func.func " in text:
+            definitions.clear()
+        if line not in sites or "=" not in text:
+            continue
+        site = sites[line]
+        lhs, rhs = text.split("=", 1)
+        operands = re.findall(r"%[\w.$-]+", rhs.partition("<{")[0])
+        parents = list(dict.fromkeys(definitions[x] for x in operands if x in definitions))
+        key = f"L{line}"
+        for value in re.findall(r"%[\w.$-]+", lhs):
+            definitions[value] = key
+        title = site["operation"]
+        doc = Document(f"{title} · line {line}", file, line)
+        dialect = title.partition(".")[0]
+        stage = Stage(DIALECTS.get(dialect, dialect), title, lhs.strip() + f"   ·   L{line}", [doc])
+        vertices.append(Vertex(key, stage, parents, site["nodes"]))
+    return vertices
+
+
 def kernels(event):
     info = event.get("kernel_info") or {}
     for key, label in (("compute_kernels", "Compute"), ("datamovement_kernels", "Data movement")):
@@ -88,6 +137,34 @@ def kernel_document(label, item):
     return Document(f"{label}  /  {Path(path).name}", path, kernel=True)
 
 
+def runtime_operations(path, records):
+    """Match runtime operation names by complete, ordered Tracy location sequence."""
+    log = path / "logs/runtime.log"
+    if not records or not log.is_file():
+        return {}
+    operations = {}
+    count = 0
+    with log.open(errors="replace") as stream:
+        for line, text in enumerate(stream, 1):
+            _, tag, operation = text.partition("Executing operation: ")
+            if not tag:
+                continue
+            if count >= len(records):
+                return {}
+            location = records[count].get("location")
+            if not location or not operation.rstrip().endswith(" " + location):
+                return {}
+            # Repeated origin strings are common: the sequence index identifies
+            # the specific call that encloses one or more device dispatches.
+            match = re.match(r'(?:(%[\w.]+)(?::\d+)?\s*=\s*)?"?([\w.]+)', operation.strip())
+            if match:
+                result, name = match.groups()
+                doc = Document(f"{name} · runtime:{line}", "logs/runtime.log", line)
+                operations[count] = Stage("TT-NN", name, result or f"@{count}", [doc])
+            count += 1
+    return operations if count == len(records) else {}
+
+
 class Run:
     def __init__(self, path):
         self.path = path.resolve()
@@ -96,12 +173,24 @@ class Run:
             raise ValueError("Unsupported run format")
         self.cpu = self.meta["backend"] == "cpu"
         reports = self.path / "reports"
+        runtime = []
         if (reports / "events.json").exists() and (reports / "associations.json").exists():
             self.events = load(reports / "events.json")
             links = load(reports / "associations.json")
             self.nodes = graph_nodes(self.path)
+            if (reports / "runtime.json").is_file():
+                runtime = load(reports / "runtime.json")
         else:
-            self.events, _, links, self.nodes = read_trace(self.path, self.meta)
+            self.events, runtime, links, self.nodes = read_trace(self.path, self.meta)
+        self.runtime_records = runtime
+        operations = runtime_operations(self.path, runtime)
+        self.runtime = {}
+        for i, event in enumerate(self.events):
+            index = event.get("runtime_index")
+            if index in operations and all(
+                event.get(key) == runtime[index].get(key) for key in ("location", "step", "phase")
+            ):
+                self.runtime[i] = operations[index]
         self.links = defaultdict(list)
         for link in links:
             self.links[link["event_id"]].append(link)

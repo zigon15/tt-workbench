@@ -1,15 +1,17 @@
 import json
+from itertools import pairwise
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QPoint, QPointF, QSettings, QSize, Qt
+from PySide6.QtGui import QImage, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 
 from tt_explorer import command as cli
 from tt_explorer.chip import rate_text
 from tt_explorer.data import Document, Run
 from tt_explorer.links import hit_link, lane_segments
+from tt_explorer.op_path import PathCard, path_rows
 from tt_explorer.window import Viewer
 from tt_memory import allocations, tensor_rows
 from tt_topology import Link, payload_route
@@ -225,6 +227,282 @@ def test_kernel_cycles(profile, viewer):
     assert "Simulated cycles" in viewer.inspector.info.toPlainText()
 
 
+def test_chip_camera_and_hit_testing(viewer, app):
+    w = viewer
+    pane = w.active_chip
+    chip = pane.chip_map
+    x, y, scale = chip.layout_grid()
+    anchor = QPointF(x + 1.5 * scale, y + 1.5 * scale)
+    wheel = QWheelEvent(
+        anchor,
+        chip.mapToGlobal(anchor),
+        QPoint(),
+        QPoint(0, 120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.ScrollUpdate,
+        False,
+    )
+    app.sendEvent(chip, wheel)
+    nx, ny, ns = chip.layout_grid()
+    assert ns > scale and pane.zoom_label.text() == "120%"
+    assert (nx + 1.5 * ns, ny + 1.5 * ns) == pytest.approx((anchor.x(), anchor.y()))
+    QTest.mouseClick(chip, Qt.MouseButton.LeftButton, pos=anchor.toPoint())
+    assert chip.selected == (1, 1)
+    QTest.mousePress(chip, Qt.MouseButton.MiddleButton, pos=anchor.toPoint())
+    end = anchor.toPoint() + QPoint(12, 9)
+    QTest.mouseMove(chip, end)
+    QTest.mouseRelease(chip, Qt.MouseButton.MiddleButton, pos=end)
+    assert chip.layout_grid()[0] == pytest.approx(nx + 12)
+    assert chip.selected == (1, 1)
+    pane.clear_core.click()
+    chip.repaint()
+    link, segments = next(iter(chip.geometry_by_link.items()))
+    start, stop = segments[0]
+    assert chip.link_at((start + stop) / 2) == link
+    w.next.click()
+    assert chip.zoom == pytest.approx(1.2)
+    chip.zoom_at(100)
+    assert chip.zoom == 8
+    QTest.keyClick(chip, Qt.Key.Key_F)
+    assert chip.layout_grid() == pytest.approx((x, y, scale))
+
+
+def test_layer_expansion_and_shared_selection(trace, viewer, app):
+    event_file = trace / "reports/events.json"
+    events = json.loads(event_file.read_text())
+    events[0]["kernel_info"] = {
+        "compute_kernels": [{"source": "mm.cpp"}],
+        "datamovement_kernels": [{"source": "reader.cpp"}, {"source": "writer.cpp"}],
+    }
+    events.insert(
+        0, dict(events[0], id="layout", dispatch_id=10, operation="Tilize", kernel_info={})
+    )
+    event_file.write_text(json.dumps(events))
+    link_file = trace / "reports/associations.json"
+    links = json.loads(link_file.read_text())
+    link_file.write_text(json.dumps([dict(links[0], event_id="layout"), *links]))
+    w = viewer
+    w.refresh(trace)
+    _, model = path_rows(w.run, range(3), 1, "model", "layered")
+    assert [block.stage.title for block in model["PyTorch"]] == ["conv1", "Unresolved"]
+    assert path_rows(w.run, range(3), 1, "operation", "layered")[0] == [1]
+    w.tabs.arrange("grid")
+    app.processEvents()
+    assert w.tabs.views == ["path", "chip", "graph", "source"]
+    path, chip, graph, source = w.tabs.panes
+    pipeline = path.pipeline
+    calls = pipeline.rows["TT-Metal"]
+    assert [c.stage.title for c in calls] == ["Tilize", "Matmul"]
+    assert [pipeline.rows[k][0].stage.title for k in ("Compute", "Data", "Data 2")] == [
+        "mm",
+        "reader",
+        "writer",
+    ]
+    assert pipeline.current == 1
+    card = next(
+        item
+        for item in pipeline.scene().items()
+        if isinstance(item, PathCard) and item.block is calls[0]
+    )
+    pos = pipeline.mapFromScene(card.sceneBoundingRect().center())
+    QTest.mouseClick(pipeline.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    app.processEvents()
+    assert w.ops.currentRow() == w.timeline.current == 0
+    assert chip.chip_map.group is None
+    assert any(getattr(item, "active", False) for item in graph.graph.scene().items())
+    pipeline.activate(pipeline.rows["Data"][0], 0)
+    assert w.timeline.current == 1 and chip.chip_map.group is not None
+    assert "reader.cpp" in source.filename.text()
+    path.scope.setCurrentIndex(path.scope.findData("model"))
+    assert len(pipeline.rows["PyTorch"]) == 2
+    path.path_mode.setCurrentIndex(path.path_mode.findData("flame"))
+    assert len(pipeline.rows["Kernels"]) == 3
+    path.path_mode.setCurrentIndex(path.path_mode.findData("timeline"))
+    assert pipeline.order == [0, 1, 2]
+
+
+def test_pane_switching_and_persistence(trace, app, tmp_path):
+    settings = QSettings(str(tmp_path / "panes.ini"), QSettings.Format.IniFormat)
+    w = Viewer(trace.parents[1], trace, settings=settings)
+    w.resize(960, 960)
+    w.show()
+    app.processEvents()
+    w.layout_picker.setCurrentIndex(w.layout_picker.findData("columns"))
+    app.processEvents()
+    assert w.tabs.views == ["path", "chip"]
+    assert w.tabs.panes[0].pipeline.isVisible() and w.active_chip.chip_map.isVisible()
+    w.active_chip.chip_map.zoom_at(2)
+    select = w.tabs.panes[0].selector
+    select.setCurrentIndex(select.findData("chip"))
+    assert w.tabs.views == ["chip", "chip"]
+    left, right = w.tabs.visible("chip")
+    assert left.chip_map.zoom == 1 and right.chip_map.zoom == 2
+    left.network.setCurrentIndex(1)
+    right.network.setCurrentIndex(2)
+    assert [c.noc for c in left.commands] == [0]
+    assert [c.noc for c in right.commands] == [1]
+    w.tabs.rows[0].moveSplitter(380, 1)
+    original = w.tabs.rows[0].sizes()
+    w.tabs.arrange("rows")
+    select.setCurrentIndex(select.findData("source"))
+    assert w.tabs.views == ["source", "chip"]
+    w.tabs.arrange("columns")
+    app.processEvents()
+    assert w.tabs.views == ["chip", "chip"]
+    w.close()
+    settings.sync()
+    restored = Viewer(trace.parents[1], trace, settings=settings)
+    restored.resize(960, 960)
+    restored.show()
+    app.processEvents()
+    try:
+        assert restored.tabs.views == ["chip", "chip"]
+        left, right = restored.tabs.visible("chip")
+        assert left.chip_map.zoom == 1 and right.chip_map.zoom == 2
+        assert left.network.currentData() == 0 and right.network.currentData() == 1
+        assert restored.tabs.rows[0].sizes() == original
+        restored.tabs.arrange("rows")
+        assert restored.tabs.views == ["source", "chip"]
+        manifest = trace / "manifest.json"
+        original = manifest.read_text()
+        manifest.write_text(json.dumps(dict(json.loads(original), backend="cpu")))
+        restored.refresh(trace)
+        assert "chip" not in restored.tabs.views
+        manifest.write_text(original)
+        restored.refresh(trace)
+        assert restored.tabs.views == ["source", "chip"]
+        restored.search.setText("nothing matches")
+        assert not restored.indices and not restored.tabs.panes[0].code.toPlainText()
+    finally:
+        restored.close()
+
+
+def test_duplicate_panes_and_context_help(viewer, app):
+    w = viewer
+    w.tabs.arrange("columns")
+    left, right = w.tabs.panes[:2]
+    # Choosing the same view a second time must leave the original pane alone.
+    left.path_mode.setCurrentIndex(left.path_mode.findData("flame"))
+    left.pipeline.zoom(1.25)
+    scale = left.pipeline.transform().m11()
+    right.selector.setCurrentIndex(right.selector.findData("path"))
+    right.path_mode.setCurrentIndex(right.path_mode.findData("timeline"))
+    app.processEvents()
+    assert left.pipeline.mode == "flame" and right.pipeline.mode == "timeline"
+    assert left.pipeline.transform().m11() == scale
+    w.next.click()
+    assert left.pipeline.current == right.pipeline.current == 1
+    assert left.pipeline.transform().m11() == scale
+
+    def help_text(parent, name):
+        button = next(
+            b
+            for b in parent.findChildren(QToolButton, "help")
+            if b.isVisible() and b.accessibleName() == f"{name} help"
+        )
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        popup = app.activePopupWidget()
+        assert popup
+        text = popup.findChild(QLabel).text()
+        popup.close()
+        return text
+
+    assert "Flame graph" in help_text(left, "Op path")
+    assert "Execution timeline" in help_text(right, "Op path")
+
+    w.prev.click()
+    w.tabs.choose(0, "chip")
+    left.pick_core((0, 0), source=True)
+    left.chip_map.zoom_at(2)
+    w.tabs.choose(1, "chip")
+    assert left.chip_map.selected == (0, 0) and left.chip_map.zoom == 2
+    assert right.chip_map.selected is None and right.chip_map.zoom == 1
+    right.map_mode.setCurrentIndex(right.map_mode.findData("shared"))
+    routes = help_text(left, "NoC")
+    assert "Link load" in routes and "pin the link" in routes
+    chip = help_text(left, "Chip")
+    assert "Tensix" in chip and "DRAM" in chip and "click an arrow" in chip
+    assert "Shared links" in help_text(right, "NoC")
+    assert left.chip_map.selected == (0, 0)
+
+
+def test_independent_source_and_graph_choices(trace, app, tmp_path):
+    (trace / "graphs/fx.json").write_text('{"nodes":[]}')
+    settings = QSettings(str(tmp_path / "views.ini"), QSettings.Format.IniFormat)
+    w = Viewer(trace.parents[1], trace, view="path", settings=settings)
+    w.show()
+    w.tabs.arrange("columns")
+    left, right = w.tabs.panes[:2]
+    left.path_mode.setCurrentIndex(left.path_mode.findData("flame"))
+    w.tabs.choose(1, "path")
+    right.path_mode.setCurrentIndex(right.path_mode.findData("timeline"))
+    w.tabs.choose(0, "graph")
+    w.tabs.choose(1, "graph")
+    right.files.setCurrentIndex(1)
+    assert left.files.currentData() != right.files.currentData()
+    w.tabs.choose(0, "source")
+    w.tabs.choose(1, "source")
+    right.doc_choice.setCurrentIndex(1)
+    assert left.filename.text() != right.filename.text()
+    w.close()
+    settings.sync()
+    restored = Viewer(trace.parents[1], trace, settings=settings)
+    restored.show()
+    app.processEvents()
+    try:
+        a, b = restored.tabs.visible("source")
+        assert a.filename.text() == left.filename.text()
+        assert b.filename.text() == right.filename.text()
+        for slot in (0, 1):
+            restored.tabs.choose(slot, "graph")
+        assert a.files.currentIndex() == 0 and b.files.currentIndex() == 1
+        for slot in (0, 1):
+            restored.tabs.choose(slot, "path")
+        assert a.pipeline.mode == "flame" and b.pipeline.mode == "timeline"
+    finally:
+        restored.close()
+
+
+def test_runtime_mapping_and_fallback(trace):
+    location = 'loc("same layer")'
+    runtime = [
+        {"step": 0, "phase": "forward", "location": location},
+        {"step": 0, "phase": "forward", "location": location},
+    ]
+    (trace / "reports/runtime.json").write_text(json.dumps(runtime))
+    log = trace / "logs/runtime.log"
+    log.parent.mkdir()
+    lines = [
+        f'Executing operation: %1 = "ttnn.permute"() {location}\n',
+        f'Executing operation: %2 = "ttnn.conv2d"() {location}\n',
+    ]
+    log.write_text("".join(lines))
+    event = json.loads((trace / "reports/events.json").read_text())[0]
+    records = [
+        dict(event, **runtime[index], runtime_index=index, operation=name, id=f"e{i}")
+        for i, (index, name) in enumerate(((0, "Permute"), (1, "Tilize"), (1, "Matmul")))
+    ]
+    (trace / "reports/events.json").write_text(json.dumps(records))
+    link = json.loads((trace / "reports/associations.json").read_text())[0]
+    (trace / "reports/associations.json").write_text(
+        json.dumps([dict(link, event_id=e["id"]) for e in records])
+    )
+    run = Run(trace)
+    for mode in ("layered", "flame", "timeline"):
+        order, rows = path_rows(run, [0, 1, 2], 2, "layer", mode)
+        assert order == [0, 1, 2]
+        assert [(b.stage.title, b.indices) for b in rows["TT-NN"]] == [
+            ("ttnn.permute", [0]),
+            ("ttnn.conv2d", [1, 2]),
+        ]
+    log.write_text(lines[1])
+    _, rows = path_rows(Run(trace), [0, 1, 2], 1, "layer", "layered")
+    assert "TT-NN" not in rows
+    assert [b.indices for b in rows["Runtime"]] == [[0], [1, 2]]
+
+
 def test_torus_routes_and_wrap_picking():
     assert payload_route(4, 3, 0, (3, 2), ((1, 0),)) == (
         Link(0, (3, 2), (0, 2)),
@@ -266,6 +544,80 @@ def test_link_sharing_is_per_flow_and_fabric(trace):
     assert loads[Link(1, (1, 0), (0, 0))].commands == [opposite]
 
 
+def click_inspector_link(view, text):
+    cursor = view.document().find(text)
+    assert not cursor.isNull()
+    cursor.setPosition(cursor.selectionStart() + 1)
+    view.setTextCursor(cursor)
+    view.ensureCursorVisible()
+    QTest.mouseClick(
+        view.viewport(), Qt.MouseButton.LeftButton, pos=view.cursorRect(cursor).center()
+    )
+
+
+def test_shared_link_preview(viewer):
+    pane = viewer.active_chip
+    info = viewer.core_info
+    assert "SHARED LINKS" not in info.toPlainText()
+    # Each horizontal and vertical hop is used by at least two distinct flows.
+    pane.chip_map.group.transfers = [
+        Transfer((x, 0), ((dest, 1),), 0, "WRITE_", 32, 10, "BRISC", 0)
+        for x in range(3)
+        for dest in range(3)
+        if x != dest
+    ]
+    pane.filter_traffic()
+    text = info.toPlainText()
+    assert text.index("TRANSFERS") < text.index("SHARED LINKS") < text.index("DATA SOURCES")
+    assert text.count(" flows · ") == 3 and "Show more (3)" in text
+    click_inspector_link(info, "Show more")
+    assert info.toPlainText().count(" flows · ") == 6
+    click_inspector_link(info, "Show less")
+    assert info.toPlainText().count(" flows · ") == 3
+    click_inspector_link(info, "Show more")
+    pane.network.setCurrentIndex(1)
+    assert "Show more" in info.toPlainText()
+
+
+def test_memory_address_toggle(viewer, app):
+    inspector = viewer.inspector
+    memory = inspector.memory
+    inspector.setCurrentWidget(memory)
+    app.processEvents()
+    text = memory.toPlainText()
+    assert "Live at dispatch" in text and "TENSOR FOOTPRINT" in text
+    assert "0x00000001" not in text
+    click_inspector_link(memory, "Show live addresses")
+    assert "0x00000001" in memory.toPlainText()
+    click_inspector_link(memory, "Hide live addresses")
+    assert "0x00000001" not in memory.toPlainText()
+    click_inspector_link(memory, "Show live addresses")
+    viewer.next.click()
+    assert "Show live addresses" in memory.toPlainText()
+    click_inspector_link(memory, "Show live addresses")
+    assert "0x00000001" not in memory.toPlainText() and "0x00000002" in memory.toPlainText()
+
+
+def test_details_and_run_context(viewer, trace):
+    events = trace / "reports/events.json"
+    first, second = json.loads(events.read_text())
+    first["program_hash"] = "abc123"
+    events.write_text(json.dumps([first, second]))
+    viewer.select_run(trace)
+    details = viewer.inspector.info.toPlainText()
+    assert "Device" not in details.splitlines()
+    assert "abc123" not in details and "GRAPH ORIGIN" not in details
+    assert "Program cache" in details and "TENSORS" in details
+    raw = json.loads(viewer.inspector.raw.toPlainText())
+    assert raw["event"]["program_hash"] == "abc123" and raw["event"]["attribution"] == "source"
+    assert raw["links"][0]["node_id"] == "tt_forward:mm"
+    assert raw["run"] == {"experiment": "cnn", "backward": "native"}
+    second["device"] = 1
+    events.write_text(json.dumps([first, second]))
+    viewer.select_run(trace, step=0)
+    assert "Device" in viewer.inspector.info.toPlainText().splitlines()
+
+
 def test_pin_shared_link(trace, app):
     file = next((trace / "traces/noc").glob("noc_trace*.json"))
     rows = json.loads(file.read_text())
@@ -278,26 +630,29 @@ def test_pin_shared_link(trace, app):
     w.show()
     app.processEvents()
     try:
-        m = w.chip_map
+        pane = w.active_chip
+        m = pane.chip_map
+        assert "Click an arrow" not in w.core_info.toPlainText()
+        assert "Modeled routes:" not in w.core_info.toPlainText()
         shared = Link(0, (1, 0), (1, 1))
         assert m.loads[shared].shared and len(m.loads[shared].commands) == 2
-        w.map_mode.setCurrentIndex(w.map_mode.findData("shared"))
+        pane.map_mode.setCurrentIndex(pane.map_mode.findData("shared"))
         m.repaint()
         assert all(m.loads[hop].shared for hop in m.geometry_by_link)
         a, b = m.geometry_by_link[shared][0]
         QTest.mouseClick(m, Qt.MouseButton.LeftButton, pos=((a + b) / 2).toPoint())
         assert m.selected_link == shared
-        assert len(w.commands) == 2 and w.timeline.values == [3.2, None]
+        assert len(pane.commands) == 2 and w.timeline.values == [3.2, None]
         assert w.series.currentData() == "noc-link"
-        assert "WHO USES THIS LINK?" in w.core_info.toPlainText()
-        w.tx_next.click()
+        assert "FLOWS" in w.core_info.toPlainText()
+        pane.tx_next.click()
         assert len(m.transfers) == 1 and m.loads[shared].size == 64
         w.next.click()
-        assert m.selected_link == shared and not w.commands
+        assert m.selected_link == shared and not pane.commands
         w.prev.click()
-        assert len(w.commands) == 2
-        w.clear_core.click()
-        assert m.selected_link is None and len(w.commands) == 3
+        assert len(pane.commands) == 2
+        pane.clear_core.click()
+        assert m.selected_link is None and len(pane.commands) == 3
         assert w.series.currentData() == "noc"
     finally:
         w.close()
@@ -308,41 +663,54 @@ def test_viewer_navigation_and_chip(trace, app):
     w.show()
     app.processEvents()
     try:
-        assert w.tabs.currentWidget() == w.chip_page
-        assert len(w.commands) == 2
+        pane = w.active_chip
+        assert w.tabs.currentWidget() == pane.chip_page
+        info = w.core_info.toPlainText()
+        assert "PHYSICAL XY" not in info and "Tensix tiles" not in info
+        assert "TRANSFERS" in info and "DATA SOURCES" in info and "PAYLOAD DIRECTION" in info
+        assert "B/tick" not in info.split("DATA SOURCES")[0] and "32 B" in info
+        assert "B/tick" in pane.flow.text()
+        assert pane.chip_title.text().split() == ["Matmul", "·", "#11"]
+        assert w.total.isHidden() and w.status.isHidden()
+        assert len(pane.commands) == 2
         assert w.timeline.values == [3.2, None]
-        w.pick_core((0, 0), source=True)
-        assert len(w.commands) == 1 and w.commands[0].source == (0, 0)
-        w.pick_core((0, 1), source=True)
-        assert len(w.commands) == 0
-        w.clear_core.click()
-        w.tx_next.click()
-        assert len(w.chip_map.transfers) == 1 and w.chip_map.transfers[0].read
-        w.tx_all.click()
-        w.network.setCurrentIndex(2)
-        assert len(w.commands) == 1 and not w.commands[0].read
-        x, y, s = w.chip_map.layout_grid()
+        pane.pick_core((0, 0), source=True)
+        assert len(pane.commands) == 1 and pane.commands[0].source == (0, 0)
+        pane.pick_core((0, 1), source=True)
+        assert len(pane.commands) == 0
+        pane.clear_core.click()
+        pane.tx_next.click()
+        assert len(pane.chip_map.transfers) == 1 and pane.chip_map.transfers[0].read
+        pane.tx_all.click()
+        pane.network.setCurrentIndex(2)
+        assert len(pane.commands) == 1 and not pane.commands[0].read
+        x, y, s = pane.chip_map.layout_grid()
         QTest.mouseClick(
-            w.chip_map, Qt.MouseButton.LeftButton, pos=QPoint(int(x + s / 2), int(y + 1.5 * s))
+            pane.chip_map, Qt.MouseButton.LeftButton, pos=QPoint(int(x + s / 2), int(y + 1.5 * s))
         )
-        assert "DRAM channel 0" in w.core_info.toPlainText()
-        w.clear_core.click()
+        info = w.core_info.toPlainText()
+        assert "DRAM channel 0" in info and "Channel capacity" in info
+        assert "PHYSICAL XY" not in info
+        pane.clear_core.click()
         w.next.click()
-        assert w.timeline.current == 1 and not w.commands
+        assert w.timeline.current == 1 and not pane.commands
         w.tabs.setCurrentIndex(0)
         w.search.setText("Matmul")
         assert w.indices == [0]
-        w.inspect_stage(w.run.stages(0)[0])
-        assert "self.conv1" in w.code.toPlainText()
+        assert w.total.text() == "1 / 2" and not w.total.isHidden()
+        w.show_docs(w.run.stages(0)[0].documents)
+        assert "self.conv1" in pane.code.toPlainText()
         w.search.setText("missing")
-        assert not w.indices and not w.play.isEnabled()
+        assert not w.indices and not w.prev.isEnabled() and not w.next.isEnabled()
         w.search.clear()
-        w.toggle()
-        assert w.timer.isActive()
-        w.timer.timeout.emit()
-        assert w.ops.currentRow() == 1 and not w.timer.isActive()
+        assert w.total.isHidden()
+        assert not w.prev.isEnabled() and w.next.isEnabled()
+        QTest.keyClick(w, Qt.Key.Key_Right)
+        assert w.ops.currentRow() == 1 and not w.next.isEnabled()
+        QTest.keyClick(w, Qt.Key.Key_Left)
+        assert w.ops.currentRow() == 0
         w.tabs.setCurrentIndex(1)
-        assert w.graph.scene().items()
+        assert pane.graph.scene().items()
         area = w.timeline.plot()
         QTest.mouseClick(w.timeline, Qt.MouseButton.LeftButton, pos=area.topLeft().toPoint())
         assert w.ops.currentRow() == 0
@@ -353,6 +721,11 @@ def test_viewer_navigation_and_chip(trace, app):
 def test_empty_store_and_cli(tmp_path, app, trace, monkeypatch):
     w = Viewer(tmp_path / "empty")
     assert not w.indices and "No runs" in w.status.text()
+    assert not w.status.isHidden()
+    w.select_run(tmp_path / "missing")
+    assert "Cannot load run" in w.status.text() and not w.status.isHidden()
+    w.select_run(trace)
+    assert w.status.isHidden()
     w.close()
     selected = []
     monkeypatch.setattr(
@@ -365,7 +738,109 @@ def test_empty_store_and_cli(tmp_path, app, trace, monkeypatch):
     )
 
 
+def test_header_wraps_without_resetting_filters(viewer, app):
+    w = viewer
+    w.step.setCurrentIndex(1)
+    w.phase.setCurrentIndex(1)
+    w.layer.setCurrentIndex(1)
+    w.search.setText("Matmul")
+    fields = [w.step, w.phase, w.layer, w.search]
+    for width in (1920, 960, 520, 960, 1510):
+        w.resize(width, 900)
+        app.processEvents()
+        positions = [control.mapTo(w, QPoint()) for control in (w.prev, w.next, *fields)]
+        first = w.runs.mapTo(w, QPoint()).y()
+        assert len({p.y() for p in positions[2:]}) == 1
+        assert positions[0].y() == positions[1].y()
+        if width >= 1510:
+            assert all(p.y() == first for p in positions)
+        else:
+            assert positions[-1].y() > first
+        assert len({first, *(p.y() for p in positions)}) <= 2
+        assert all(a.x() + a.width() <= b.x() for a, b in pairwise(fields))
+        assert positions[-1].x() + w.search.width() <= width
+        assert w.indices == [0] and w.search.text() == "Matmul"
+        assert all(f.currentIndex() == 1 for f in fields[:3])
+
+
+def test_half_screen_and_panel_shortcuts(trace, app):
+    w = Viewer(trace.parents[1], trace)
+    w.resize(960, 1000)
+    w.show()
+    app.processEvents()
+    try:
+        assert w.width() == 960
+        assert w.windowHandle().minimumWidth() <= 960
+        assert all(w.body.sizes()) and w.timeline.isVisible()
+        assert w.filters.y() == w.navigation.y()
+        initial = w.body.sizes()
+        for key, panel in (
+            (Qt.Key.Key_1, w.operations_panel),
+            (Qt.Key.Key_2, w.inspector),
+            (Qt.Key.Key_3, w.history_panel),
+        ):
+            QTest.keyClick(w, key, Qt.KeyboardModifier.ControlModifier)
+            assert panel.isHidden()
+        assert w.tabs.width() > initial[1]
+        w.resize(1400, 900)
+        app.processEvents()
+        assert all(w.body.sizes()) and w.timeline.isVisible()
+        w.resize(960, 1000)
+        app.processEvents()
+        assert not w.ops.isVisible() and not w.inspector.isVisible()
+        assert not w.timeline.isVisible()
+    finally:
+        w.close()
+
+
+def test_narrow_viewer(trace, app):
+    w = Viewer(trace.parents[1], trace)
+    w.resize(780, 850)
+    w.show()
+    app.processEvents()
+    try:
+        assert w.filters.y() > w.run_controls.y()
+        assert w.ops.isVisible() and not w.inspector.isVisible()
+        w.panel_buttons["inspector"].click()
+        assert not w.ops.isVisible() and w.inspector.isVisible() and w.tabs.isVisible()
+        w.resize(520, 560)
+        app.processEvents()
+        assert w.size() == QSize(520, 560)
+        assert w.tabs.isVisible() and not w.timeline.isVisible()
+        assert w.active_chip.chip_map.geometry().bottom() < w.active_chip.flow.y()
+        w.panel_buttons["operations"].click()
+        assert w.ops.isVisible() and w.tabs.isHidden()
+        QTest.keyClick(w, Qt.Key.Key_Escape)
+        assert w.tabs.isVisible() and not w.ops.isVisible()
+    finally:
+        w.close()
+
+
+def test_layout_restored(trace, app, tmp_path):
+    settings = QSettings(str(tmp_path / "viewer.ini"), QSettings.Format.IniFormat)
+    w = Viewer(trace.parents[1], trace, settings=settings)
+    w.resize(760, 750)
+    w.show()
+    app.processEvents()
+    w.body.moveSplitter(230, 1)
+    w.vertical.moveSplitter(400, 1)
+    sizes = w.body.sizes(), w.vertical.sizes()
+    # Qt clamps restored geometry to the available screen on high-DPI desktops.
+    w.resize(w.minimumSize())
+    w.close()
+    restored = Viewer(trace.parents[1], trace, settings=settings)
+    restored.show()
+    app.processEvents()
+    try:
+        assert restored.size() == w.minimumSize()
+        restored.resize(760, 750)
+        app.processEvents()
+        assert (restored.body.sizes(), restored.vertical.sizes()) == sizes
+    finally:
+        restored.close()
+
+
 def test_viewer_snapshot(app, trace, tmp_path):
     image = tmp_path / "chip.png"
     assert cli.main([str(trace), "--view", "chip", "--screenshot", str(image)]) == 0
-    assert not QImage(str(image)).isNull()
+    assert QImage(str(image)).size() == QSize(1460, 954) * app.primaryScreen().devicePixelRatio()

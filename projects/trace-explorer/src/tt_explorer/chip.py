@@ -1,4 +1,4 @@
-"""Blackhole NoC link and endpoint maps, with one-transfer and aggregate playback."""
+"""Blackhole NoC link and endpoint maps for individual and aggregate transfers."""
 
 import math
 from collections import Counter
@@ -47,11 +47,17 @@ def rate_text(rate, clock=None):
 class ChipMap(QWidget):
     picked = Signal(object)
     link_picked = Signal(object)
+    zoom_changed = Signal(int)
+    focused = Signal()
 
     def __init__(self):
         super().__init__()
         self.setMouseTracking(True)
-        self.setMinimumHeight(220)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.zoom = 1.0
+        self.offset = QPointF()
+        self.drag = None
+        self.setMinimumHeight(145)
         self.chip = None
         self.group = None
         self.selected = None
@@ -59,6 +65,7 @@ class ChipMap(QWidget):
         self.selected_link = None
         self.hover_link = None
         self.loads = {}
+        self.expand_shared = False
         self.history = []
         self.transfers = []
         self.set_transfers([])
@@ -69,9 +76,50 @@ class ChipMap(QWidget):
 
     def layout_grid(self):
         scale = min((self.width() - 55) / self.chip.width, (self.height() - 46) / self.chip.height)
-        x = (self.width() - self.chip.width * scale) / 2 + 5
-        y = (self.height() - self.chip.height * scale) / 2 + 7
+        scale *= self.zoom
+        x = (self.width() - self.chip.width * scale) / 2 + 5 + self.offset.x() * scale
+        y = (self.height() - self.chip.height * scale) / 2 + 7 + self.offset.y() * scale
         return x, y, scale
+
+    def pan(self, offset):
+        # Store the displacement in tiles, so resizing a pane preserves its focus.
+        bound = (1 - 1 / self.zoom) / 2
+        dx, dy = self.chip.width * bound, self.chip.height * bound
+        self.offset = QPointF(max(-dx, min(dx, offset.x())), max(-dy, min(dy, offset.y())))
+        self.hover = self.hover_link = None
+        QToolTip.hideText()
+        self.update()
+
+    def zoom_at(self, factor, position=None):
+        if not self.chip:
+            return
+        old_scale = self.layout_grid()[2]
+        self.zoom = max(1.0, min(8.0, self.zoom * factor))
+        new_scale = self.layout_grid()[2]
+        center = QPointF(self.width() / 2 + 5, self.height() / 2 + 7)
+        anchor = center if position is None else position
+        self.pan(self.offset + (anchor - center) * (1 / new_scale - 1 / old_scale))
+        self.zoom_changed.emit(round(100 * self.zoom))
+
+    def fit(self):
+        self.zoom = 1.0
+        self.offset = QPointF()
+        self.hover = self.hover_link = None
+        self.zoom_changed.emit(100)
+        self.update()
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if delta and self.chip:
+            self.focused.emit()
+            self.zoom_at(1.2 ** (delta / 120), event.position())
+            event.accept()
+        else:
+            event.ignore()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.point_at(event) is None:
+            self.fit()
 
     def point_at(self, event):
         if self.chip:
@@ -86,11 +134,14 @@ class ChipMap(QWidget):
 
     def link_at(self, pos):
         if self.mode != "endpoints" and self.chip:
-            return hit_link(self.geometry_by_link, pos, min(6, self.layout_grid()[2] * 0.17))
+            grid = self.layout_grid()
+            self.update_geometry(grid)
+            return hit_link(self.geometry_by_link, pos, min(6, grid[2] * 0.17))
         return None
 
     def load_commands(self, transfers):
         self.loads = link_loads(self.chip, transfers)
+        self.expand_shared = False
         self.hover_link = None
         if self.selected_link is not None:
             match = self.loads.get(self.selected_link)
@@ -137,6 +188,13 @@ class ChipMap(QWidget):
         self.update()
 
     def mousePressEvent(self, event):
+        self.focused.emit()
+        if event.button() == Qt.MouseButton.MiddleButton and self.chip:
+            self.drag = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
         link = self.link_at(event.position())
         if link is not None:
             self.link_picked.emit(None if link == self.selected_link else link)
@@ -144,7 +202,16 @@ class ChipMap(QWidget):
         point = self.point_at(event)
         self.picked.emit(point if point != self.selected else None)
 
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self.drag = None
+            self.unsetCursor()
+
     def mouseMoveEvent(self, event):
+        if self.drag is not None and self.chip:
+            self.pan(self.offset + (event.position() - self.drag) / self.layout_grid()[2])
+            self.drag = event.position()
+            return
         link = self.link_at(event.position())
         if link != self.hover_link:
             self.hover_link = link
@@ -164,7 +231,6 @@ class ChipMap(QWidget):
                         else f"{len(destinations)} receivers"
                     )
                     text += f"\n{self.endpoint(source)} → {dst}"
-                text += "\nClick to isolate users"
                 QToolTip.showText(event.globalPosition().toPoint(), text, self)
             else:
                 QToolTip.hideText()
@@ -311,7 +377,7 @@ class ChipMap(QWidget):
                 p.setPen(QColor(color))
                 p.drawText(rect, center, text)
 
-    def paint_links(self, p, grid):
+    def update_geometry(self, grid):
         if self.last_grid != grid:
             self.last_grid = grid
             self.geometry_by_link = {
@@ -319,6 +385,9 @@ class ChipMap(QWidget):
                 for link in self.routes
                 if self.mode != "shared" or self.selected_link or self.loads[link].shared
             }
+
+    def paint_links(self, p, grid):
+        self.update_geometry(grid)
         visible = self.geometry_by_link
         if not visible:
             return
@@ -343,25 +412,31 @@ class ChipMap(QWidget):
             draw_lane(p, visible[focus], BRIGHT, min(13, grid[2] * 0.35), 92)
             draw_lane(p, visible[focus], BRIGHT, min(6, grid[2] * 0.17), 255)
 
-    def link_details(self):
-        if not self.loads and not self.selected_link:
+    def shared_links(self):
+        busy = sorted(
+            (k for k, v in self.loads.items() if v.shared),
+            key=lambda k: (-self.loads[k].size, -len(self.loads[k].flows), k),
+        )
+        if not busy:
             return ""
-        link = self.selected_link
-        if link is None:
-            busy = sorted(
-                (k for k, v in self.loads.items() if v.shared),
-                key=lambda k: (-self.loads[k].size, -len(self.loads[k].flows), k),
+        html = f"<h4>SHARED LINKS · {len(busy)} / {len(self.loads)}</h4>"
+        limit = 3
+        for index, hop in enumerate(busy):
+            if index == limit:
+                action = "Show less" if self.expand_shared else f"Show more ({len(busy) - limit})"
+                html += f'<p><a href="shared:toggle">{action}</a></p>'
+                if not self.expand_shared:
+                    break
+            use = self.loads[hop]
+            key = ",".join(map(str, (hop.noc, *hop.start, *hop.end)))
+            html += (
+                f'<p><a href="link:{key}">{link_name(hop)}</a><br>'
+                f"{len(use.flows)} flows · {len(use.commands)} commands · {size_text(use.size)}</p>"
             )
-            html = f"<h4>SHARED LINKS · {len(busy)} / {len(self.loads)}</h4>"
-            html += "<p>Click an arrow to pin a link. Orange marks multiple flows in one dispatch. Their timing may differ.</p>"
-            for hop in busy[:6]:
-                use = self.loads[hop]
-                key = ",".join(map(str, (hop.noc, *hop.start, *hop.end)))
-                html += (
-                    f'<p><a href="link:{key}">{link_name(hop)}</a><br>'
-                    f"{len(use.flows)} flows · {len(use.commands)} commands · {size_text(use.size)}</p>"
-                )
-            return html
+        return html
+
+    def pinned_link(self):
+        link = self.selected_link
         html = (
             f"<h4>PINNED LINK · MODELED</h4><b>{link_name(link)}</b>"
             ' &nbsp; <a href="clear:link">Clear</a>'
@@ -377,7 +452,7 @@ class ChipMap(QWidget):
                     ("Dispatch average", rate_text(rate, self.clock)),
                 ]
             )
-            html += "<h4>WHO USES THIS LINK?</h4>"
+            html += "<h4>FLOWS</h4>"
             flows = {}
             for n, t in enumerate(use.commands, 1):
                 key = (t.source, t.destinations, t.kind, t.proc, t.vc)
@@ -397,9 +472,9 @@ class ChipMap(QWidget):
                     f"{count} command{'s' if count > 1 else ''} · issue tick {ticks}</p>"
                 )
         else:
-            html += "<p>No matching commands in this dispatch.</p>"
+            html += "<p>No matching commands</p>"
         if self.history:
-            html += "<h4>LINK USE ACROSS DISPATCHES</h4>"
+            html += "<h4>DISPATCHES</h4>"
             for pos, title, size in self.history:
                 html += f'<p><a href="op:{pos}">{escape(title)}</a> · {size_text(size)}</p>'
         return html
@@ -407,12 +482,11 @@ class ChipMap(QWidget):
     def description(self):
         if not self.chip:
             return ""
-        c = self.chip
         point = self.selected
-        html = self.link_details() if self.mode != "endpoints" else ""
-        html += f"<h4>{escape(c.arch.upper())} · PHYSICAL XY</h4>"
+        html = self.pinned_link() if self.selected_link else ""
         if point:
-            html += f"<b>{self.name(point)} {coord(point)}</b>"
+            c = self.chip
+            html += f"<h4>{self.name(point)} {coord(point)}</h4>"
             if point in c.bank:
                 bank = c.bank[point]
                 html += table(
@@ -436,18 +510,7 @@ class ChipMap(QWidget):
             if self.group:
                 tx, rx = self.traffic_at(point)
                 html += table([("Sent", size_text(tx)), ("Received", size_text(rx))])
-        else:
-            html += table(
-                [
-                    ("Grid", f"{c.width} × {c.height}"),
-                    ("Tensix tiles", str(list(c.tiles.values()).count("Tensix"))),
-                    ("L1 per Tensix", size_text(c.l1)),
-                    ("DRAM channels", len(c.channels)),
-                    ("Per channel", size_text(c.dram)),
-                    ("DRAM endpoints", len(c.bank)),
-                ]
-            )
-        html += "<h4>TRANSFER SELECTION</h4>"
+        html += "<h4>TRANSFERS</h4>"
         rows = self.transfers
         if self.group:
             summary = self.group.summary(rows)
@@ -460,12 +523,13 @@ class ChipMap(QWidget):
             )
             for n, item in enumerate(summary["networks"]):
                 if item["bytes"]:
-                    html += (
-                        f'<p style="color:{NETWORKS[n]}"><b>NoC {n}</b> · {size_text(item["bytes"])}'
-                        f" · {rate_text(item['bytes_per_tick'], self.clock)}</p>"
-                    )
-            html += "<h4>DATA SOURCES</h4>"
-            for item in summary["sources"][:16]:
+                    html += f'<p style="color:{NETWORKS[n]}"><b>NoC {n}</b> · {size_text(item["bytes"])}</p>'
+            if self.mode != "endpoints" and not self.selected_link:
+                html += self.shared_links()
+            sources = summary["sources"]
+            limit = f" · 16 / {len(sources)}" if len(sources) > 16 else ""
+            html += f"<h4>DATA SOURCES{limit}</h4>"
+            for item in sources[:16]:
                 n = item["noc"]
                 point = item["xy"]
                 source = self.endpoint(point)
@@ -475,9 +539,8 @@ class ChipMap(QWidget):
                     f"<p>{source} · NoC {n}<br>"
                     f"{size_text(item['bytes'])} · {rate_text(item['bytes_per_tick'], self.clock)}</p>"
                 )
-            if len(summary["sources"]) > 16:
-                html += "<p>Top 16 sources. Select a tile to isolate its transfers.</p>"
-            html += "<h4>PAYLOAD DIRECTION</h4>"
+            limit = f" · 24 / {len(rows)}" if len(rows) > 24 else ""
+            html += f"<h4>PAYLOAD DIRECTION{limit}</h4>"
             for t in rows[:24]:
                 start = self.endpoint(t.source)
                 end = ", ".join(self.endpoint(point) for point in t.destinations) or "Unknown"
@@ -488,20 +551,10 @@ class ChipMap(QWidget):
                 )
                 if t.src_addr is not None:
                     html += f"<code>Source address: {t.src_addr:#x}</code>"
-            if len(rows) > 24:
-                html += "<p>First 24 commands shown. Use the transfer slider for individual records.</p>"
         else:
-            html += "<p>No matching NoC trace for this dispatch.</p>"
-        html += "<h4>READING THE MAP</h4><p>"
-        html += " · ".join(
-            f'<span style="color:{TILES[kind]}">{symbol} = {kind}</span>'
-            for symbol, kind in (("D", "DRAM"), ("E", "Ethernet"), ("P", "PCIe"), ("A", "ARC"))
-        )
-        html += f'. Small dots are routers. <span style="color:{ACTIVE_TENSIX}">Teal Tensix tiles</span> have recorded markers.</p>'
-        html += "<p>DRAM endpoints sharing the same channel share its capacity. Colored caps mark the configured NoC 0 and NoC 1 worker endpoints.</p>"
-        html += "<p>Modeled routes: NoC 0 goes east then south; NoC 1 goes north then west. Edge stubs are wrap links. Width shows relative payload volume. Multicast routes are estimates. Shared use alone cannot establish contention. Animation indicates direction only.</p>"
+            html += "<p>No matching NoC trace</p>"
         if self.clock:
-            html += f"<p>GB/s estimates assume {self.clock} MHz.</p>"
+            html += f"<p>Assumed clock · {self.clock} MHz</p>"
         return html
 
 

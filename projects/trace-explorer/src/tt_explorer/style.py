@@ -130,7 +130,6 @@ def icon(name, color=SUB):
         "folder": [[(2, 18), (2, 5), (10, 5), (12, 8), (21, 8), (21, 18), (2, 18)]],
         "next": [[(7, 5), (14, 12), (7, 19)], [(18, 5), (18, 19)]],
         "prev": [[(17, 5), (10, 12), (17, 19)], [(6, 5), (6, 19)]],
-        "pause": [[(9, 6), (9, 18)], [(15, 6), (15, 18)]],
         "refresh": [[(20, 4), (20, 10), (14, 10)]],
         "search": [[(15, 15), (20, 20)]],
         "fit": [
@@ -141,6 +140,7 @@ def icon(name, color=SUB):
         ],
         "plus": [[(6, 12), (18, 12)], [(12, 6), (12, 18)]],
         "minus": [[(6, 12), (18, 12)]],
+        "stages": [[(3, 6), (21, 6)], [(6, 12), (18, 12)], [(9, 18), (15, 18)]],
     }
     for points in shapes.get(name, []):
         p.drawPolyline(QPolygonF([QPointF(x, y) for x, y in points]))
@@ -148,9 +148,14 @@ def icon(name, color=SUB):
         p.drawArc(4, 4, 16, 16, 32 * 16, 303 * 16)
     if name == "search":
         p.drawEllipse(4, 4, 13, 13)
-    if name == "play":
-        p.setBrush(QColor(color))
-        p.drawPolygon(QPolygonF([QPointF(7, 5), QPointF(18, 12), QPointF(7, 19)]))
+    if name in ("operations", "inspector", "timeline"):
+        p.drawRoundedRect(2, 4, 20, 16, 2, 2)
+        x, y, width, height = {
+            "operations": (5, 7, 4, 10),
+            "inspector": (15, 7, 4, 10),
+            "timeline": (5, 13, 14, 4),
+        }[name]
+        p.fillRect(x, y, width, height, QColor(color))
     if name == "logo":
         p.setPen(Qt.PenStyle.NoPen)
         for y, shade in [(11, DIM), (7, MUTED), (3, TEXT)]:
@@ -185,17 +190,21 @@ QComboBox QAbstractItemView {{ background:{CONTROL}; border:1px solid {BORDER};
     selection-background-color:{SELECTED}; selection-color:{BRIGHT}; outline:0; padding:4px; }}
 QComboBox QAbstractItemView::item {{ padding:5px; }}
 QToolButton {{ padding:3px; }}
+QToolButton#help {{
+    padding:0; border-radius:10px; color:{SUB}; font-weight:600;
+}}
+QToolButton#stages::menu-indicator {{ image:none; }}
+QMenu {{ background:{CONTROL}; border:1px solid {BORDER}; }}
+QMenu::item:selected {{ background:{SELECTED}; }}
 QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background:{HOVER}; border-color:{DIM}; }}
-QPushButton:checked {{ background:{SELECTED}; color:{BRIGHT}; border-color:{SUB}; }}
-QToolButton#play {{ background:{TEXT}; border-color:{TEXT}; }}
-QToolButton#play:hover {{ background:{BRIGHT}; }}
-QToolButton#play:disabled {{ background:{DIM}; border-color:{BORDER}; }}
+QPushButton:checked, QToolButton:checked {{ background:{SELECTED}; color:{BRIGHT}; border-color:{SUB}; }}
 QPushButton:disabled, QToolButton:disabled, QComboBox:disabled {{ background:{PANEL}; color:{MUTED}; border-color:{EDGE}; }}
 QLineEdit {{ background:{BG}; border-color:{EDGE}; }}
 QLineEdit:focus, QComboBox:focus, QPushButton:focus, QToolButton:focus {{ border-color:{MUTED}; }}
 QPushButton#failed {{ color:{ERROR}; }}
 QTabWidget::pane {{ border:0; border-top:1px solid {EDGE}; background:{PANEL}; }}
 QTabBar::tab {{ color:{SUB}; font-weight:550; padding:9px 11px; border-bottom:2px solid transparent; }}
+#inspectorTabs QTabBar::tab {{ padding:9px 6px; font-size:12px; }}
 QTabBar::tab:hover {{ background:{CONTROL}; }}
 QTabBar::tab:selected {{ color:{BRIGHT}; border-color:{TEXT}; }}
 QTabBar {{ qproperty-drawBase:false; }}

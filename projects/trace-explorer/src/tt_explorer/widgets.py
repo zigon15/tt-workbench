@@ -238,6 +238,14 @@ def browser():
     return view
 
 
+def update_in_place(view, html):
+    """Keep the current section in view when expanding or collapsing a list."""
+    bar = view.verticalScrollBar()
+    offset = bar.value()
+    view.setHtml(html)
+    bar.setValue(offset)
+
+
 def table(rows):
     return (
         '<table width="100%" cellspacing="0">'
@@ -270,6 +278,7 @@ class Inspector(QTabWidget):
         super().__init__()
         self.setMinimumWidth(275)
         self.info, self.memory, self.kernel_list = browser(), browser(), browser()
+        self.memory.anchorClicked.connect(self.toggle_addresses)
         self.raw = QPlainTextEdit()
         self.raw.setReadOnly(True)
         self.raw.setFont(font(12, mono=True))
@@ -282,7 +291,29 @@ class Inspector(QTabWidget):
             lambda url: self.inspect.emit(self.docs[int(url.path())])
         )
 
+    def toggle_addresses(self, url):
+        if url.scheme() != "addresses":
+            return
+        self.addresses_expanded = not self.addresses_expanded
+        update_in_place(self.memory, self.memory_html())
+
+    def memory_html(self):
+        html = self.memory_summary
+        if self.active_buffers:
+            action = "Hide" if self.addresses_expanded else "Show"
+            html += f'<p><a href="addresses:toggle">{action} live addresses</a></p>'
+            if self.addresses_expanded:
+                for name, active in self.active_buffers.items():
+                    html += f"<h4>{escape(name.upper())} · LIVE ADDRESSES</h4>" + table(
+                        [(f"0x{b.address:08x}", size_text(b.size)) for b in active]
+                    )
+        return html + self.memory_tensors
+
     def display(self, run, i):
+        self.addresses_expanded = False
+        self.active_buffers = {}
+        self.memory_summary = ""
+        self.memory_tensors = ""
         if i is None:
             for page in (self.info, self.memory, self.kernel_list, self.raw):
                 page.clear()
@@ -328,25 +359,10 @@ class Inspector(QTabWidget):
         info += table(details)
         if e.get("reason"):
             info += f'<p style="color:{SUB}">{escape(e["reason"])}</p>'
-        if e.get("program_hash"):
-            info += f"<h4>PROGRAM HASH</h4><code>{escape(e['program_hash'])}</code>"
-        if links:
-            info += "<h4>GRAPH ORIGIN</h4>"
-            for link in links:
-                info += (
-                    "<p><code>"
-                    + "<br>".join(
-                        escape(x)
-                        for x in (link.get("fx_id"), link.get("forward"), link["node_id"])
-                        if x
-                    )
-                    + "</code></p>"
-                )
         tensors = tensor_info(run, i)
         self.info.setHtml(info + "<h4>TENSORS</h4>" + tensors)
         memory = "<h4>BUFFER TRACKING</h4>"
         now = e.get("tracy_ns")
-        blocks = ""
         for name, pool in run.pools.items():
             active = pool.active(now)
             memory += f"<p><b>{escape(name)}</b></p>" + table(
@@ -357,28 +373,22 @@ class Inspector(QTabWidget):
                 ]
             )
             if active:
-                blocks += f"<h4>{escape(name.upper())} · LIVE ADDRESSES</h4>" + table(
-                    [(f"0x{b.address:08x}", size_text(b.size)) for b in active]
-                )
+                self.active_buffers[name] = active
         if not run.cpu:
             for pool in ("L1", "DRAM"):
                 if not any(n.endswith(" " + pool) for n in run.pools):
                     memory += f"<p>{pool} allocations unavailable</p>"
-            memory += "<p>TT buffer bytes at the Tracy message timestamp. Per-core scratch and circular buffers can be absent.</p>"
         else:
             memory += "<p>CPU allocations unavailable.</p>"
-        memory += "<h4>TENSOR FOOTPRINT</h4>" + table(
+        memory += "<h4>TENSOR FOOTPRINT · ESTIMATE</h4>" + table(
             [
                 ("Logical", size_text(run.volume(i))),
                 ("Padded", size_text(run.volume(i, True))),
             ]
         )
-        self.memory.setHtml(
-            memory
-            + "<p>Estimated input + output sizes. Views may share storage.</p>"
-            + tensors
-            + blocks
-        )
+        self.memory_summary = memory
+        self.memory_tensors = tensors
+        self.memory.setHtml(self.memory_html())
         self.docs = []
         html = ""
         for kind, kernel in kernels(e):
@@ -390,5 +400,9 @@ class Inspector(QTabWidget):
             )
             if kernel.get("math_fidelity"):
                 html += f"<p>{escape(kernel['math_fidelity'])}</p>"
-        self.kernel_list.setHtml(html or "<p>Kernel records unavailable for this operation.</p>")
-        self.raw.setPlainText(json.dumps({"event": e, "links": links}, indent=2))
+        self.kernel_list.setHtml(html or "<p>No kernel records</p>")
+        context = {
+            "experiment": run.meta["experiment"],
+            "backward": run.meta.get("backward", "native"),
+        }
+        self.raw.setPlainText(json.dumps({"event": e, "links": links, "run": context}, indent=2))

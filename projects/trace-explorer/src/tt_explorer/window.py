@@ -5,10 +5,11 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QSettings, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -26,7 +28,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
     QTextEdit,
     QToolButton,
     QVBoxLayout,
@@ -37,10 +38,22 @@ from tt_topology import Link
 from tt_trace.artifacts import load
 
 from .chip import ChipMap, link_name, rate_text
-from .data import Document, Run, kernel_document, kernels, run_choices, short_op, size_text
-from .graph import Diagram, dependency_graph
-from .style import BG, ERROR, NETWORKS, SELECTED, SHARED, STYLE, SUB, TEXT, font, icon, palette
-from .widgets import EventDelegate, Inspector, Timeline, browser
+from .data import (
+    Document,
+    Run,
+    dependency_graph,
+    kernel_document,
+    kernels,
+    run_choices,
+    short_op,
+    size_text,
+)
+from .graph import Diagram
+from .help import help_button
+from .op_path import COMPILER_STAGES, MODES, OperationPath
+from .panes import Pane, Workspace
+from .style import ERROR, NETWORKS, SELECTED, SHARED, STYLE, SUB, TEXT, font, icon, palette
+from .widgets import EventDelegate, Inspector, Timeline, browser, update_in_place
 
 
 def box(vertical=False, margin=0, spacing=0):
@@ -58,16 +71,17 @@ def label(text, name="sub"):
     return w
 
 
-def button(symbol, hint, callback):
+def button(symbol, hint, callback=None):
     w = QToolButton()
-    w.setIcon(icon(symbol, BG if symbol == "play" else SUB))
+    w.setIcon(icon(symbol))
     w.setIconSize(QSize(18, 18))
     w.setFixedSize(30, 30)
     w.setObjectName(symbol)
     w.setToolTip(hint)
     w.setAccessibleName(hint)
     w.setCursor(Qt.CursorShape.PointingHandCursor)
-    w.clicked.connect(callback)
+    if callback is not None:
+        w.clicked.connect(callback)
     return w
 
 
@@ -104,7 +118,26 @@ def split(orientation, items, sizes, stretch):
     return group
 
 
-class Viewer(QMainWindow):
+class ChipControls(QWidget):
+    """Wrap the chip controls as the user drags the workspace splitters."""
+
+    def __init__(self, filters, actions):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 8, 8, 8)
+        row.setSpacing(6)
+        row.addWidget(filters, 1)
+        row.addWidget(actions)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        direction = QBoxLayout.Direction
+        self.layout().setDirection(
+            direction.TopToBottom if self.width() < 655 else direction.LeftToRight
+        )
+
+
+class WindowFrame(QMainWindow):
     def __init__(
         self,
         output,
@@ -115,6 +148,7 @@ class Viewer(QMainWindow):
         view=None,
         clock=None,
         link=None,
+        settings=None,
     ):
         super().__init__()
         self.setWindowTitle("Trace Explorer")
@@ -123,45 +157,63 @@ class Viewer(QMainWindow):
         self.setPalette(palette())
         self.setStyleSheet(STYLE)
         self.output = Path(output)
+        self.settings = settings
+        self.panel_state = settings.value("panels", {}) if settings is not None else {}
+        self.workspace_state = settings.value("workspace", {}) if settings is not None else {}
+        self.initial_view = view or ("chip" if link is not None else None)
+        self.layout_mode = None
         self.clock = clock
         self.run = None
         self.indices = []
-        self.docs = []
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(lambda: self.move_by(1))
+        self.documents = []
+        self.active_chip = None
+        self.animate = QTimer(self)
+        self.animate.timeout.connect(self.animate_traffic)
         base, root = box(True, spacing=1)
         base.setObjectName("base")
         self.setCentralWidget(base)
         root.addWidget(self.header())
-        root.addWidget(self.transport())
         self.inspector = Inspector()
+        self.inspector.setObjectName("inspectorTabs")
+        corner, buttons = box(margin=6)
+        buttons.addWidget(help_button(self.inspector_topic, "Inspector"))
+        self.inspector.setCornerWidget(corner)
         self.core_info = browser()
         self.core_info.anchorClicked.connect(self.inspect_traffic)
         self.inspector.inspect.connect(lambda doc: self.show_docs([doc]))
-        body = split(
+        self.operations_panel = self.operations()
+        self.tabs = Workspace(
+            lambda i: TracePane(self, i), self.layout_picker, self.workspace_state
+        )
+        self.tabs.changed.connect(self.on_tab)
+        self.body = split(
             Qt.Orientation.Horizontal,
-            [self.operations(), self.workspace(), self.inspector],
+            [self.operations_panel, self.tabs, self.inspector],
             [282, 730, 341],
             1,
         )
-        root.addWidget(split(Qt.Orientation.Vertical, [body, self.history()], [696, 164], 0), 1)
+        self.history_panel = self.history()
+        self.vertical = split(
+            Qt.Orientation.Vertical, [self.body, self.history_panel], [696, 164], 0
+        )
+        root.addWidget(self.vertical, 1)
+        self.vertical.installEventFilter(self)
+        self.body.splitterMoved.connect(self.remember_sizes)
+        self.vertical.splitterMoved.connect(self.remember_sizes)
         self.status = label("", "status")
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         root.addWidget(self.status)
-        self.setMinimumSize(975, 645)
-        size = QApplication.primaryScreen().availableGeometry().size()
-        self.resize(min(1510, int(size.width() * 0.94)), min(980, int(size.height() * 0.93)))
+        self.setMinimumSize(520, 560)
+        geometry = settings.value("geometry") if settings is not None else None
+        if not geometry or not self.restoreGeometry(geometry):
+            size = QApplication.primaryScreen().availableGeometry().size()
+            self.resize(min(1510, int(size.width() * 0.94)), min(980, int(size.height() * 0.93)))
         for key, fn in [
             ("Left", lambda: self.move_by(-1)),
             ("Right", lambda: self.move_by(1)),
-            ("Space", self.toggle),
             ("Ctrl+F", self.search.setFocus),
             ("Ctrl+O", self.open_folder),
-            (
-                "Escape",
-                lambda: (
-                    self.pick_core(None) if self.tabs.currentWidget() == self.chip_page else None
-                ),
-            ),
+            ("Escape", self.escape),
             ("Home", lambda: self.seek(0)),
             ("End", lambda: self.seek(len(self.indices) - 1)),
         ]:
@@ -173,34 +225,145 @@ class Viewer(QMainWindow):
             if not self.indices or not self.run.traffic:
                 raise ValueError("No NoC traffic recorded for this selection")
             view = "chip"
-            self.pick_link(link)
-            if not self.chip_map.history:
+            self.active_chip.pick_link(link)
+            if not self.active_chip.chip_map.history:
                 raise ValueError(
                     f"No recorded payload routes use {link_name(link)} in this selection"
                 )
-            if not self.commands:
-                self.seek(self.chip_map.history[0][0])
+            if not self.active_chip.commands:
+                self.seek(self.active_chip.chip_map.history[0][0])
         if view:
             if view == "chip" and (not self.run or not self.run.chip):
                 raise ValueError("Chip view requires a TT-Sim run and a Blackhole descriptor")
-            self.tabs.setCurrentWidget(
-                {
-                    "path": self.pipeline,
-                    "graph": self.tabs.widget(1),
-                    "chip": self.chip_page,
-                    "checks": self.check_page,
-                    "source": self.code_page,
-                }[view]
-            )
+            self.tabs.open_view(view)
+
+    def closeEvent(self, event):
+        if self.settings is not None:
+            self.settings.setValue("geometry", self.saveGeometry())
+            self.settings.setValue("panels", self.panel_state)
+            self.settings.setValue("workspace", self.tabs.save())
+            for pane in self.tabs.panes:
+                self.settings.setValue(f"pane{pane.slot}", pane.save_controls())
+        super().closeEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_layout()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Resize and obj is self.vertical and self.layout_mode:
+            self.size_timeline()
+        return super().eventFilter(obj, event)
+
+    def update_layout(self):
+        width = self.width()
+        self.wrap_header(width)
+        if width >= 1200:
+            mode = "wide"
+        elif width >= 900:
+            mode = "compact"
+        elif width >= 700:
+            mode = "narrow"
+        else:
+            mode = "single"
+        short = self.height() < 700
+        columns = self.tabs.mode in ("columns", "grid")
+        if self.layout_mode == (mode, short, columns):
+            return
+        self.layout_mode = mode, short, columns
+        # Keep manual choices separate so snapping never overwrites the wide layout.
+        self.panels = self.panel_state.setdefault(mode + ("-split" if columns else ""), {})
+        self.plot_name.setVisible(width >= 700)
+        timeline = self.panel_buttons["timeline"]
+        timeline.setEnabled(not short)
+        timeline.setToolTip(
+            "Timeline · 700 px minimum height" if short else timeline.accessibleName()
+        )
+        self.apply_panels()
+
+    def remember_sizes(self):
+        left, _, right = self.body.sizes()
+        if not self.tabs.isHidden():
+            if left:
+                self.panels["left"] = left
+            if right:
+                self.panels["right"] = right
+        if self.sender() is self.vertical and not self.history_panel.isHidden():
+            self.panels["height"] = self.history_panel.height()
+
+    def toggle_panel(self, name, checked):
+        self.panels[name] = checked
+        if checked and name != "timeline" and self.width() < 900:
+            other = "inspector" if name == "operations" else "operations"
+            self.panels[other] = False
+        self.apply_panels()
+
+    def apply_panels(self):
+        mode, short, columns = self.layout_mode
+        room = not columns or mode == "wide"
+        operations = self.panels.get("operations", room and mode != "single")
+        inspector = self.panels.get("inspector", room and mode in ("wide", "compact"))
+        history = self.panels.get("timeline", mode != "single") and not short
+        single = mode == "single" and (operations or inspector)
+        self.tabs.setVisible(not single)
+        self.operations_panel.setVisible(operations)
+        self.inspector.setVisible(inspector)
+        self.history_panel.setVisible(history)
+        self.panel_buttons["operations"].setChecked(operations)
+        self.panel_buttons["inspector"].setChecked(inspector)
+        self.panel_buttons["timeline"].setChecked(history)
+        roomy = mode == "wide" and not columns
+        left = self.panels.get("left", 282 if roomy else 196) if operations else 0
+        right = self.panels.get("right", 341 if roomy else 275) if inspector else 0
+        self.body.setSizes([left, max(355, self.width() - left - right - 2), right])
+        self.size_timeline()
+
+    def size_timeline(self):
+        available = self.vertical.height() - 1
+        height = 0
+        if not self.history_panel.isHidden():
+            default = 164
+            height = self.panels.get("height", default)
+        self.vertical.setSizes([max(1, available - height), height])
+
+    def escape(self):
+        if self.tabs.isHidden():
+            self.show_workspace()
+        elif "chip" in self.tabs.views:
+            self.active_chip.pick_core(None)
+
+    def keyPressEvent(self, event):
+        if "chip" in self.tabs.views and not self.tabs.isHidden():
+            if event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
+                self.active_chip.chip_map.zoom_at(
+                    1 / 1.2 if event.key() == Qt.Key.Key_Minus else 1.2
+                )
+                return
+            if event.key() == Qt.Key.Key_F:
+                self.active_chip.chip_map.fit()
+                return
+        super().keyPressEvent(event)
+
+    def show_workspace(self):
+        if self.tabs.isHidden():
+            self.panels.update(operations=False, inspector=False)
+            self.apply_panels()
 
     def header(self):
-        w, row = box(margin=10, spacing=9)
-        logo = QLabel()
-        logo.setPixmap(icon("logo").pixmap(29, 29))
-        row.addWidget(logo)
-        row.addWidget(label("Trace Explorer", "brand"))
-        row.addSpacing(16)
-        self.runs = combo("Select a saved run")
+        w, rows = box(True, margin=8, spacing=6)
+        self.top = QHBoxLayout()
+        self.second = QHBoxLayout()
+        for line in (self.top, self.second):
+            line.setSpacing(8)
+            rows.addLayout(line)
+
+        self.run_controls, row = box(spacing=6)
+        self.logo = QLabel()
+        self.logo.setPixmap(icon("logo").pixmap(29, 29))
+        row.addWidget(self.logo)
+        self.brand = label("Trace Explorer", "brand")
+        row.addWidget(self.brand)
+        self.runs = combo("Saved run")
         self.runs.setMaximumWidth(520)
         self.runs.currentIndexChanged.connect(lambda: self.select_run(self.runs.currentData()))
         row.addWidget(self.runs, 1)
@@ -208,53 +371,96 @@ class Viewer(QMainWindow):
         row.addWidget(
             button("refresh", "Reload runs", lambda: self.refresh(self.runs.currentData()))
         )
-        row.addStretch()
+        self.top.addWidget(self.run_controls, 1)
+        self.navigation, row = box(spacing=5)
+        self.prev = button("prev", "Previous operation  ←", lambda: self.move_by(-1))
+        self.next = button("next", "Next operation  →", lambda: self.move_by(1))
+        row.addWidget(self.prev)
+        row.addWidget(self.next)
+        self.position = label("0 / 0")
+        self.position.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.position.setMinimumWidth(70)
+        row.addWidget(self.position)
+        self.top.addWidget(self.navigation)
+        self.filters = self.filter_controls()
+        self.top.addWidget(self.filters, 1)
+
+        self.view_controls, row = box(spacing=6)
         self.badge = label("Offline", "tag")
         row.addWidget(self.badge)
         self.check_button = QPushButton("Checks")
-        self.check_button.clicked.connect(lambda: self.tabs.setCurrentWidget(self.check_page))
+        self.check_button.clicked.connect(lambda: self.tabs.open_view("checks"))
         row.addWidget(self.check_button)
+        self.layout_picker = combo("Workspace layout", 136)
+        row.addWidget(self.layout_picker)
+        self.panel_buttons = {}
+        for i, name in enumerate(("operations", "inspector", "timeline"), 1):
+            key = f"Ctrl+{i}"
+            toggle = button(
+                name,
+                f"Toggle {name}  {key}",
+                lambda checked, name=name: self.toggle_panel(name, checked),
+            )
+            toggle.setCheckable(True)
+            QShortcut(QKeySequence(key), self, activated=toggle.click)
+            self.panel_buttons[name] = toggle
+            row.addWidget(toggle)
+        self.top.addWidget(self.view_controls)
         return w
 
-    def transport(self):
-        w, row = box(margin=8, spacing=6)
-        self.prev = button("prev", "Previous operation  ←", lambda: self.move_by(-1))
-        self.play = button("play", "Play or pause  Space", self.toggle)
-        self.next = button("next", "Next operation  →", lambda: self.move_by(1))
-        for tool in (self.prev, self.play, self.next):
-            row.addWidget(tool)
-        self.position = label("0 / 0")
-        self.position.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.position.setMinimumWidth(76)
-        row.addWidget(self.position)
-        self.speed = combo("Playback speed", 81)
-        for factor in (0.5, 1, 2, 4):
-            self.speed.addItem(f"{factor}×", int(900 / factor))
-        self.speed.setCurrentIndex(1)
-        self.speed.currentIndexChanged.connect(
-            lambda: self.timer.setInterval(self.speed.currentData())
-        )
-        row.addWidget(self.speed)
-        row.addSpacing(18)
-        self.step = combo("Training step", 110)
-        self.phase = combo("Training pass", 138)
+    def filter_controls(self):
+        w, row = box(spacing=6)
+        self.step = combo("Training step")
+        self.phase = combo("Training pass")
         self.phase.addItem("Both passes", None)
         self.phase.addItem("Forward", "forward")
         self.phase.addItem("Backward", "backward")
-        self.layer = combo("Module or attribution", 157)
-        for field in (self.step, self.phase, self.layer):
+        self.layer = combo("Module or attribution")
+        for field, minimum, preferred in (
+            (self.step, 103, 110),
+            (self.phase, 128, 138),
+            (self.layer, 104, 157),
+        ):
+            field.setMinimumWidth(minimum)
+            field.setMaximumWidth(preferred)
             field.currentIndexChanged.connect(self.filter_events)
             row.addWidget(field)
         row.addStretch()
         self.search = QLineEdit()
-        self.search.setMinimumWidth(142)
+        self.search.setMinimumWidth(130)
         self.search.setMaximumWidth(305)
         self.search.setClearButtonEnabled(True)
         self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
-        self.search.setPlaceholderText("Find op, kernel or ID    Ctrl+F")
+        self.search.setPlaceholderText("Search")
+        self.search.setToolTip("Find an operation, kernel or dispatch ID · Ctrl+F")
         self.search.textChanged.connect(self.filter_events)
         row.addWidget(self.search, 1)
         return w
+
+    def wrap_header(self, width):
+        # Keep the filters and search together. At the smallest widths the
+        # steppers stay beside the run selector to keep the header to two rows.
+        self.logo.setVisible(width >= 640)
+        self.position.setVisible(width >= 600)
+        self.badge.setVisible(width >= 760)
+        self.check_button.setVisible(width >= 760)
+        self.brand.setVisible(width >= 1650)
+        self.runs.setMinimumWidth(165 if width >= 900 else 80)
+        groups = (self.run_controls, self.navigation, self.filters, self.view_controls)
+        required = sum(group.minimumSizeHint().width() for group in groups)
+        required += 16 + 3 * self.top.spacing()
+        wrapped = width < required
+        move_navigation = wrapped and width >= 760
+        if move_navigation != (self.second.indexOf(self.navigation) >= 0):
+            if move_navigation:
+                self.second.insertWidget(0, self.navigation)
+            else:
+                self.top.insertWidget(1, self.navigation)
+        if wrapped != (self.second.indexOf(self.filters) >= 0):
+            if wrapped:
+                self.second.addWidget(self.filters, 1)
+            else:
+                self.top.insertWidget(2, self.filters, 1)
 
     def operations(self):
         w, col = box(True)
@@ -266,21 +472,81 @@ class Viewer(QMainWindow):
         row.addWidget(self.total)
         col.addWidget(head)
         self.ops = QListWidget()
-        self.ops.setItemDelegate(EventDelegate(self.ops))
+        self.op_delegate = EventDelegate(self.ops)
+        self.ops.setItemDelegate(self.op_delegate)
         self.ops.setMouseTracking(True)
         self.ops.setUniformItemSizes(True)
         self.ops.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.ops.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.ops.currentRowChanged.connect(self.on_select)
+        self.ops.itemClicked.connect(self.show_workspace)
+        self.ops.itemActivated.connect(self.show_workspace)
         col.addWidget(self.ops)
         return w
 
-    def workspace(self):
-        self.tabs = QTabWidget()
-        self.tabs.setMinimumWidth(355)
-        self.pipeline = Diagram()
-        self.pipeline.inspect.connect(self.inspect_stage)
-        self.tabs.addTab(self.pipeline, "Op path")
+
+class PaneWidgets(Pane):
+    """Build only the views used in this pane. Keep hidden views for later switches."""
+
+    def __init__(self, host, slot):
+        super().__init__(combo(f"View in pane {slot + 1}"))
+        self.host = host
+        self.slot = slot
+        self.config = host.settings.value(f"pane{slot}", {}) if host.settings is not None else {}
+        self.docs = []
+        self.link_history = {}
+        self.commands = []
+        self.rendered = {}
+
+    def create_page(self, key):
+        return {
+            "path": self.path_view,
+            "graph": self.graph_view,
+            "chip": self.chip_view,
+            "source": self.source_view,
+            "checks": self.checks_view,
+        }[key]()
+
+    def path_view(self):
+        path_page, layout = box(True)
+        self.pipeline = OperationPath()
+        self.pipeline.activated.connect(self.select_branch)
+        bar, row = box(margin=6, spacing=4)
+        self.path_mode = combo("Op path view")
+        for key, name in MODES.items():
+            self.path_mode.addItem(name, key)
+        mode = self.config.get("mode", "layered")
+        self.path_mode.setCurrentIndex(max(0, self.path_mode.findData(mode)))
+        self.path_mode.currentIndexChanged.connect(self.draw_path)
+        row.addWidget(self.path_mode, 3)
+        self.scope = combo("Scope")
+        for name, key in (("Layer", "layer"), ("Model", "model"), ("Operation", "operation")):
+            self.scope.addItem(name, key)
+        self.scope.setCurrentIndex(max(0, self.scope.findData(self.config.get("scope", "layer"))))
+        self.scope.currentIndexChanged.connect(self.draw_path)
+        row.addWidget(self.scope, 2)
+        stages = button("stages", "Visible stages")
+        menu = self.stages_menu = QMenu(stages)
+        self.pipeline.hidden_stages = set(self.config.get("hidden", []))
+        for name in (*COMPILER_STAGES, "Kernels"):
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name not in self.pipeline.hidden_stages)
+            action.toggled.connect(
+                lambda visible, name=name: self.pipeline.set_stage(name, visible)
+            )
+        stages.setMenu(menu)
+        stages.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        row.addWidget(stages)
+        row.addWidget(button("minus", "Zoom out", lambda: self.pipeline.zoom(0.8)))
+        row.addWidget(button("fit", "Fit path", lambda: self.pipeline.fit(full=True)))
+        row.addWidget(button("plus", "Zoom in", lambda: self.pipeline.zoom(1.25)))
+        row.addWidget(help_button(self.path_mode.currentData, "Op path"))
+        layout.addWidget(bar)
+        layout.addWidget(self.pipeline)
+        return path_page
+
+    def graph_view(self):
         graph_page, layout = box(True)
         bar, row = box(margin=8, spacing=5)
         self.files = combo("Recorded graph or MLIR file")
@@ -291,12 +557,15 @@ class Viewer(QMainWindow):
         row.addWidget(button("minus", "Zoom out", lambda: self.graph.zoom(0.8)))
         row.addWidget(button("fit", "Fit graph", lambda: self.graph.fit(full=True)))
         row.addWidget(button("plus", "Zoom in", lambda: self.graph.zoom(1.25)))
+        row.addWidget(help_button("graph", "Data flow"))
         layout.addWidget(bar)
         layout.addWidget(self.graph)
-        self.tabs.addTab(graph_page, "Data flow")
+        return graph_page
+
+    def chip_view(self):
         self.chip_page, layout = box(True)
-        bar, row = box(margin=8, spacing=6)
-        self.map_mode = combo("Model directed router hops, isolate shared links or see endpoints")
+        filters, row = box(spacing=6)
+        self.map_mode = combo("Map view")
         self.map_mode.addItem("Link load", "links")
         self.map_mode.addItem("Shared links", "shared")
         self.map_mode.addItem("Endpoints", "endpoints")
@@ -307,28 +576,43 @@ class Viewer(QMainWindow):
         self.network.addItem("NoC 1", 1)
         self.direction = combo("Transfer direction")
         self.direction.addItems(["Reads + writes", "Reads", "Writes"])
-        for item in (self.map_mode, self.network, self.direction):
+        for key, item in (
+            ("map", self.map_mode),
+            ("network", self.network),
+            ("direction", self.direction),
+        ):
+            item.setCurrentIndex(self.config.get(key, 0))
             item.currentIndexChanged.connect(self.change_map)
         row.addWidget(self.network, 1)
         row.addWidget(self.direction, 1)
+        row.addWidget(help_button(self.map_mode.currentData, "NoC"))
+        actions, row = box(spacing=6)
+        row.addStretch()
         self.clear_core = QPushButton("Reset")
         self.clear_core.setToolTip("Clear pinned link or tile")
         self.clear_core.clicked.connect(lambda: self.pick_core(None))
         row.addWidget(self.clear_core)
         self.source_only = QPushButton("Source only")
         self.source_only.setCheckable(True)
-        self.source_only.setToolTip("Select a tile to isolate the payloads it sends")
-        self.source_only.toggled.connect(self.filter_traffic)
+        self.source_only.setToolTip("Outgoing transfers")
+        self.source_only.toggled.connect(self.change_map)
         row.addWidget(self.source_only)
-        layout.addWidget(bar)
+        self.chip_map = ChipMap()
+        self.zoom_label = label("100%")
+        self.zoom_label.setToolTip("Chip zoom")
+        self.chip_map.zoom_changed.connect(lambda value: self.zoom_label.setText(f"{value}%"))
+        row.addWidget(self.zoom_label)
+        row.addWidget(button("fit", "Fit chip  F", self.chip_map.fit))
+        row.addWidget(help_button("chip", "Chip"))
+        row.addStretch()
+        layout.addWidget(ChipControls(filters, actions))
         self.chip_title = label("", "heading")
+        self.chip_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.chip_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.chip_title)
-        self.chip_map = ChipMap()
         self.chip_map.picked.connect(self.pick_core)
         self.chip_map.link_picked.connect(self.pick_link)
-        self.animate = QTimer(self)
-        self.animate.timeout.connect(self.animate_traffic)
+        self.chip_map.focused.connect(self.activate_chip)
         layout.addWidget(self.chip_map, 1)
         self.flow = label("")
         self.flow.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -342,26 +626,28 @@ class Viewer(QMainWindow):
             "next", "Next transfer", lambda: self.transfer.setValue(self.transfer.value() + 1)
         )
         self.transfer = QSlider(Qt.Orientation.Horizontal)
-        self.transfer.setToolTip(
-            "Individual transfer by recorded tick. Far left shows the whole operation."
-        )
-        self.transfer.valueChanged.connect(self.show_transfer)
+        self.transfer.setToolTip("Transfer index")
+        self.transfer.valueChanged.connect(self.select_transfer)
         self.tx_position = label("All")
         self.tx_all = QPushButton("Show all")
         self.tx_all.clicked.connect(lambda: self.transfer.setValue(0))
         for item in (self.tx_prev, self.tx_next, self.transfer, self.tx_position, self.tx_all):
             row.addWidget(item)
         layout.addWidget(bar)
-        self.tabs.addTab(self.chip_page, "Chip / NoC")
+        return self.chip_page
+
+    def source_view(self):
         self.code_page, layout = box(True)
         bar, row = box(margin=8)
         self.doc_choice = combo("Source or IR site")
         self.doc_choice.currentIndexChanged.connect(self.show_code)
+        self.doc_choice.currentIndexChanged.connect(self.remember_doc)
         row.addWidget(self.doc_choice)
         self.doc_prev = button("prev", "Previous source or kernel", lambda: self.change_doc(-1))
         self.doc_next = button("next", "Next source or kernel", lambda: self.change_doc(1))
         row.addWidget(self.doc_prev)
         row.addWidget(self.doc_next)
+        row.addWidget(help_button("source", "Source"))
         layout.addWidget(bar)
         self.filename = label("")
         self.filename.setWordWrap(True)
@@ -372,11 +658,16 @@ class Viewer(QMainWindow):
         self.code.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.code.setReadOnly(True)
         layout.addWidget(self.code, 1)
-        self.tabs.addTab(self.code_page, "Source")
+        return self.code_page
+
+    def checks_view(self):
         self.check_page, layout = box(True, margin=12, spacing=10)
         self.check_title = label("", "heading")
         self.check_title.setWordWrap(True)
-        layout.addWidget(self.check_title)
+        head, row = box(spacing=5)
+        row.addWidget(self.check_title, 1)
+        row.addWidget(help_button("checks", "Checks"))
+        layout.addWidget(head)
         self.checks = QTableWidget(0, 5)
         self.checks.setHorizontalHeaderLabels(["Step", "Tensor", "Max abs", "Rel. L2", "Check"])
         self.checks.verticalHeader().hide()
@@ -389,13 +680,19 @@ class Viewer(QMainWindow):
         self.output_log.setReadOnly(True)
         self.output_log.setFont(font(11, mono=True))
         layout.addWidget(self.output_log)
-        self.tabs.addTab(self.check_page, "Checks")
-        self.tabs.currentChanged.connect(self.on_tab)
-        return self.tabs
+        return self.check_page
+
+
+class Viewer(WindowFrame):
+    def inspector_topic(self):
+        if self.inspector.currentWidget() == self.core_info and self.active_chip:
+            if self.active_chip.chip_map.selected_link:
+                return "noc-link"
+            return "chip-inspector"
+        return self.inspector.tabText(self.inspector.currentIndex()).lower()
 
     def history(self):
         w, col = box(True)
-        w.setMinimumHeight(145)
         top, row = box(margin=9, spacing=12)
         self.plot_name = label("Memory", "heading")
         row.addWidget(self.plot_name)
@@ -403,8 +700,8 @@ class Viewer(QMainWindow):
         self.series.currentIndexChanged.connect(self.set_series)
         row.addWidget(self.series)
         self.memory_value = label("")
-        row.addWidget(self.memory_value)
-        row.addStretch()
+        self.memory_value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        row.addWidget(self.memory_value, 1)
         row.addWidget(label("EXECUTION ORDER", "caption"))
         self.timeline = Timeline()
         self.timeline.scrub.connect(self.seek)
@@ -413,7 +710,6 @@ class Viewer(QMainWindow):
         return w
 
     def open_folder(self):
-        self.stop()
         folder = QFileDialog.getExistingDirectory(
             self, "Open run containing manifest.json", str(self.output)
         )
@@ -424,7 +720,6 @@ class Viewer(QMainWindow):
                 QMessageBox.warning(self, "Cannot open run", str(exc))
 
     def refresh(self, path=None, step=None, phase=None, module=None):
-        self.stop()
         choices = dict(run_choices(self.output))
         if path:
             path = Path(path).resolve()
@@ -441,7 +736,6 @@ class Viewer(QMainWindow):
         self.select_run(self.runs.currentData(), step, phase, module)
 
     def select_run(self, path, step=None, phase=None, module=None):
-        self.stop()
         self.run = None
         if path:
             try:
@@ -450,20 +744,19 @@ class Viewer(QMainWindow):
                 self.empty(f"Cannot load run: {exc}")
                 return
         if self.run is None:
-            self.empty("No runs found. Open a run folder or capture a run with tt-profile run.")
+            self.empty("No runs found")
             return
         r = self.run
         meta = r.meta
         self.setWindowTitle(f"{meta['experiment']}  ·  {r.path.name}  —  Trace Explorer")
         dtype = {"float32": "FP32", "bfloat16": "BF16"}.get(meta.get("precision"), "")
         self.badge.setText(f"{'CPU' if r.cpu else 'TT-Sim'}   ·   {dtype}")
-        self.status.setText(f" {r.path.name}    /    {meta.get('backward', 'native')} backward")
+        self.status.hide()
         with (
             QSignalBlocker(self.step),
             QSignalBlocker(self.phase),
             QSignalBlocker(self.layer),
             QSignalBlocker(self.search),
-            QSignalBlocker(self.files),
             QSignalBlocker(self.series),
         ):
             self.search.clear()
@@ -488,7 +781,12 @@ class Viewer(QMainWindow):
             self.series.addItem("Logical tensor bytes", "logical")
             if not r.cpu:
                 self.series.addItem("Padded tensor bytes", "padded")
-            self.files.clear()
+            if r.traffic and r.events:
+                self.series.addItem("Both NoCs · payload rate", "noc")
+                self.series.addItem("NoC 0 · payload rate", "noc0")
+                self.series.addItem("NoC 1 · payload rate", "noc1")
+                self.series.setCurrentIndex(self.series.findData("noc"))
+            self.graph_files = []
             names = {
                 "fx": "PyTorch FX",
                 "forward": "AOT · Forward",
@@ -499,36 +797,34 @@ class Viewer(QMainWindow):
             for file in sorted(
                 (r.path / "graphs").glob("*.json"), key=lambda f: (f.stem != "fx", f.name)
             ):
-                self.files.addItem(names.get(file.stem, file.stem), f"graphs/{file.name}")
+                self.graph_files.append((names.get(file.stem, file.stem), f"graphs/{file.name}"))
             for file in sorted({op["file"] for op in r.ir}):
-                self.files.addItem(Path(file).name, file)
+                self.graph_files.append((Path(file).name, file))
         self.show_checks()
         self.vertices = {}
-        self.tabs.setTabEnabled(self.tabs.indexOf(self.chip_page), bool(r.chip))
-        self.chip_map.chip = r.chip
-        self.chip_map.clock = self.clock or r.clock
-        self.chip_map.selected = None
-        self.chip_map.selected_link = None
+        self.active_chip = None
         self.timeline.link_history = {}
-        self.chip_map.hover = None
-        self.chip_map.group = None
-        self.chip_map.set_transfers([])
-        with (
-            QSignalBlocker(self.network),
-            QSignalBlocker(self.direction),
-            QSignalBlocker(self.source_only),
-        ):
-            self.source_only.setChecked(False)
-            self.network.setCurrentIndex(0)
-            self.direction.setCurrentIndex(0)
-        self.tabs.setCurrentWidget(self.pipeline if r.events else self.check_page)
+        default = "chip" if r.traffic else "path"
+        self.configure_workspace(default if r.events else "checks")
         self.filter_events(initial=True)
-        if r.traffic and r.events:
-            self.series.addItem("Both NoCs · payload rate", "noc")
-            self.series.addItem("NoC 0 · payload rate", "noc0")
-            self.series.addItem("NoC 1 · payload rate", "noc1")
-            self.series.setCurrentIndex(self.series.findData("noc"))
-            self.tabs.setCurrentWidget(self.chip_page)
+        self.on_tab()
+
+    def configure_workspace(self, default):
+        chip = bool(self.run and self.run.chip)
+        mode = self.tabs.mode or self.workspace_state.get("layout")
+        if self.initial_view:
+            mode = "single"
+        if not mode:
+            mode = "columns" if chip and default != "checks" and self.width() >= 1200 else "single"
+        with QSignalBlocker(self.tabs):
+            self.tabs.configure(chip, default, mode)
+            if self.initial_view:
+                self.tabs.open_view(self.initial_view)
+                self.initial_view = None
+            elif not self.run:
+                self.tabs.open_view("path")
+            elif not self.run.events:
+                self.tabs.open_view("checks")
 
     def show_checks(self):
         rows = self.run.checks
@@ -538,40 +834,21 @@ class Viewer(QMainWindow):
         self.check_button.setText("Run failed" if failed else text)
         self.check_button.setObjectName("failed" if failed or good < len(rows) else "check")
         self.check_button.style().polish(self.check_button)
-        self.check_title.setText(self.run.meta.get("error") or f"CPU reference   /   {text}")
-        self.checks.setRowCount(len(rows))
-        for row, check in enumerate(rows):
-            fields = [
-                str(check["step"]),
-                check["tensor"],
-                *(f"{check[k]:.4g}" if k in check else "—" for k in ("max_abs", "relative_l2")),
-                "Pass" if check["pass"] else "Fail",
-            ]
-            for col, value in enumerate(fields):
-                cell = QTableWidgetItem(value)
-                cell.setToolTip(json.dumps(check, indent=2))
-                if col == 4:
-                    cell.setForeground(QColor(TEXT if check["pass"] else ERROR))
-                self.checks.setItem(row, col, cell)
-        self.output_log.setPlainText(Document("Worker", "logs/worker.log").read(self.run.path))
-        self.output_log.moveCursor(QTextCursor.MoveOperation.End)
 
     def empty(self, text):
         self.status.setText(text)
+        self.status.setToolTip(text)
+        self.status.show()
         self.badge.setText("Offline")
-        self.checks.setRowCount(0)
-        self.check_title.setText(text)
         self.check_button.setText("No checks")
         self.check_button.setObjectName("check")
         self.check_button.style().polish(self.check_button)
-        self.output_log.clear()
-        self.tabs.setCurrentIndex(0)
-        self.chip_map.chip = None
+        self.configure_workspace("path")
+        self.active_chip = None
         self.filter_events()
-        self.pipeline.clear("Open a saved run folder to begin")
+        self.on_tab()
 
     def filter_events(self, *_, initial=False):
-        self.stop()
         r = self.run
         self.indices = (
             r.matching(
@@ -583,7 +860,9 @@ class Viewer(QMainWindow):
             if r
             else []
         )
-        self.total.setText(f"{len(self.indices)} / {len(r.events)}" if r else "0")
+        filtered = r is not None and len(self.indices) < len(r.events)
+        self.total.setText(f"{len(self.indices)} / {len(r.events)}" if filtered else "")
+        self.total.setVisible(filtered)
         with QSignalBlocker(self.ops):
             self.ops.clear()
             for i in self.indices:
@@ -632,7 +911,7 @@ class Viewer(QMainWindow):
             return
         pool = self.run.pools.get(self.series.currentData())
         if self.timeline.is_rate:
-            current = rate_text(self.timeline.values[pos], self.chip_map.clock)
+            current = rate_text(self.timeline.values[pos], self.clock or self.run.clock)
             self.memory_value.setText(f"{current}    /    Dispatch average")
             return
         current = size_text(self.timeline.values[pos])
@@ -644,94 +923,293 @@ class Viewer(QMainWindow):
     def on_select(self, row):
         count = len(self.indices)
         self.position.setText(f"{row + 1}  /  {count}")
+        self.wrap_header(self.width())
         self.prev.setEnabled(row > 0)
         self.next.setEnabled(0 <= row < count - 1)
-        self.play.setEnabled(count > 1)
         self.timeline.current = row
         self.timeline.update()
         self.memory_label()
         if row < 0:
             self.inspector.display(None, None)
-            self.pipeline.clear("No matching operations")
-            self.graph.clear()
-            self.docs = []
-            self.doc_choice.clear()
-            self.code.clear()
-            self.filename.clear()
-            self.chip_map.group = None
-            self.filter_traffic()
+            self.documents = []
+            self.refresh_panes()
             return
         i = self.indices[row]
         e = self.run.events[i]
         stages = self.run.stages(i)
-        self.pipeline.path(stages, e)
-        previous = self.doc_choice.currentIndex()
-        old_doc = self.docs[previous] if 0 <= previous < len(self.docs) else None
-        self.docs = [doc for stage in stages for doc in stage.documents]
-        self.docs.extend(kernel_document(kind, k) for kind, k in kernels(e))
+        self.documents = [doc for stage in stages for doc in stage.documents]
+        if i in self.run.runtime:
+            self.documents.extend(self.run.runtime[i].documents)
+        self.documents.extend(kernel_document(kind, k) for kind, k in kernels(e))
         self.inspector.display(self.run, i)
-        self.chip_map.group = self.run.traffic.get((e.get("device"), e.get("dispatch_id")))
-        self.filter_traffic()
-        self.status.setText(
-            f" {self.run.meta['experiment']}   /   {self.run.meta.get('backward', 'native')} backward"
-            f"     ·     {e['id']}     ·     {e.get('reason') or e['attribution'].replace('_', ' ')}"
-        )
-        if self.tabs.currentWidget() == self.code_page and old_doc:
-            # Follow the same compiler stage or kernel category across dispatches.
-            def related(doc):
-                if old_doc.kernel:
-                    return (
-                        doc.kernel
-                        and doc.title.partition(" / ")[0] == old_doc.title.partition(" / ")[0]
-                    )
-                return doc.path == old_doc.path
+        self.refresh_panes()
 
-            self.populate_docs(next((j for j, d in enumerate(self.docs) if related(d)), 0))
-        else:
-            self.on_tab()
-        if row == count - 1:
-            self.stop()
+    def refresh_panes(self):
+        for pane in self.tabs.panes:
+            if pane.view:
+                pane.render_selection()
 
     def on_tab(self, *_):
-        if self.tabs.currentWidget() == self.chip_page:
+        if self.layout_mode is not None:
+            self.update_layout()
+        self.refresh_panes()
+        chips = self.tabs.visible("chip")
+        if chips:
+            if self.active_chip not in chips:
+                self.follow_chip(chips[0])
             if self.inspector.indexOf(self.core_info) < 0:
                 self.inspector.insertTab(0, self.core_info, "Chip")
-            self.inspector.setCurrentWidget(self.core_info)
+                self.inspector.setCurrentWidget(self.core_info)
             self.animate.start(55)
         elif self.inspector.indexOf(self.core_info) >= 0:
             self.animate.stop()
             self.inspector.removeTab(self.inspector.indexOf(self.core_info))
-        if self.tabs.currentIndex() == 1:
-            self.draw_graph()
-        elif self.tabs.currentWidget() == self.code_page:
-            self.populate_docs()
+            self.follow_chip(None)
+
+    def follow_chip(self, pane):
+        """Only the active chip pane supplies the shared inspector and link chart."""
+        self.active_chip = pane
+        if pane:
+            self.core_info.setHtml(pane.chip_map.description())
+        link = pane.chip_map.selected_link if pane else None
+        self.timeline.link_history = pane.link_history if link else {}
+        with QSignalBlocker(self.series):
+            old = self.series.findData("noc-link")
+            if old >= 0:
+                self.series.removeItem(old)
+            if link:
+                self.series.addItem(link_name(link), "noc-link")
+                self.series.setCurrentIndex(self.series.findData("noc-link"))
+            elif old >= 0:
+                self.series.setCurrentIndex(self.series.findData("noc"))
+        if old >= 0 or link:
+            self.set_series()
+
+    def inspect_traffic(self, url):
+        if self.active_chip:
+            self.active_chip.inspect_traffic(url)
 
     def animate_traffic(self):
-        if self.chip_map.transfers and self.isVisible():
-            self.chip_map.progress = (self.chip_map.progress + 0.033) % 1
-            self.chip_map.update()
+        for pane in self.tabs.visible("chip"):
+            chip = pane.chip_map
+            if chip.transfers and chip.isVisible():
+                chip.progress = (chip.progress + 0.033) % 1
+                chip.update()
+
+    def show_docs(self, docs, origin=None):
+        if docs:
+            self.show_workspace()
+            pane = self.tabs.open_view("source", origin)
+            if docs[0] not in pane.docs:
+                pane.docs.extend(docs)
+            pane.populate_docs(pane.docs.index(docs[0]))
+
+    def seek(self, row):
+        if 0 <= row < len(self.indices):
+            self.ops.setCurrentRow(row)
+
+    def move_by(self, offset):
+        self.seek(self.ops.currentRow() + offset)
+
+
+class TracePane(PaneWidgets):
+    """The run and event selection belong to the window; view state belongs here."""
+
+    @property
+    def run(self):
+        return self.host.run
+
+    @property
+    def indices(self):
+        return self.host.indices
+
+    @property
+    def ops(self):
+        return self.host.ops
+
+    def save_controls(self):
+        if "path" in self.rendered:
+            self.config.update(
+                mode=self.path_mode.currentData(),
+                scope=self.scope.currentData(),
+                hidden=sorted(self.pipeline.hidden_stages),
+            )
+        if "graph" in self.rendered:
+            self.config["file"] = self.files.currentData()
+        for key in ("path", "graph"):
+            if key in self.rendered:
+                diagram = self.pipeline if key == "path" else self.graph
+                camera = {}
+                if not diagram.automatic:
+                    camera["scale"] = diagram.transform().m11()
+                    camera["center"] = diagram.mapToScene(diagram.viewport().rect().center())
+                self.config[key] = camera
+        if "chip" in self.rendered:
+            chip = self.chip_map
+            link = chip.selected_link
+            self.config.update(
+                map=self.map_mode.currentIndex(),
+                network=self.network.currentIndex(),
+                direction=self.direction.currentIndex(),
+                zoom=chip.zoom,
+                offset=chip.offset,
+                tile=list(chip.selected) if chip.selected else [],
+                source_only=self.source_only.isChecked(),
+                link=[link.noc, *link.start, *link.end] if link else [],
+                chip_run=str(self.rendered["chip"][0].path),
+            )
+        return self.config
+
+    def load_chip(self):
+        chip = self.chip_map
+        chip.chip = self.run.chip
+        chip.clock = self.host.clock or self.run.clock
+        chip.mode = self.map_mode.currentData()
+        chip.fit()
+        chip.zoom = max(1, min(8, self.config.get("zoom", 1)))
+        chip.pan(self.config.get("offset", QPointF()))
+        self.zoom_label.setText(f"{chip.zoom:.0%}")
+        chip.selected = chip.selected_link = None
+        self.link_history = {}
+        if self.config.get("chip_run") == str(self.run.path):
+            tile = tuple(self.config.get("tile", []))
+            if tile in chip.chip.tiles:
+                chip.selected = tile
+            if self.config.get("link") and self.indices:
+                noc, x, y, dx, dy = self.config["link"]
+                chip.selected_link = Link(noc, (x, y), (dx, dy))
+                device = self.run.events[self.indices[self.ops.currentRow()]]["device"]
+                read = [None, True, False][self.direction.currentIndex()]
+                self.link_history = self.run.link_history(device, chip.selected_link, read)
+        with QSignalBlocker(self.source_only):
+            self.source_only.setChecked(bool(chip.selected and self.config.get("source_only")))
+
+    def render_selection(self):
+        row = self.ops.currentRow()
+        selection = (self.run, self.indices, row)
+        last = self.rendered.get(self.view)
+        if last == selection:
+            return
+        new_run = not last or last[0] is not self.run
+        self.rendered[self.view] = selection
+        if self.view == "checks":
+            if new_run:
+                self.show_checks()
+        elif self.view == "path":
+            if row < 0:
+                self.pipeline.clear("No matching operations" if self.run else "No run selected")
+            else:
+                self.draw_path()
+        elif self.view == "graph":
+            if new_run:
+                with QSignalBlocker(self.files):
+                    previous = self.files.currentData() or self.config.get("file")
+                    self.files.clear()
+                    for name, filename in self.host.graph_files if self.run else ():
+                        self.files.addItem(name, filename)
+                    self.files.setCurrentIndex(max(0, self.files.findData(previous)))
+                self.graph.automatic = True
+            self.graph.clear()
+            self.draw_graph()
+        elif self.view == "source":
+            self.follow_source()
+        elif self.view == "chip":
+            if new_run:
+                self.load_chip()
+            event = self.run.events[self.indices[row]] if row >= 0 else {}
+            self.chip_map.group = self.run.traffic.get(
+                (event.get("device"), event.get("dispatch_id"))
+            )
+            self.filter_traffic()
+        if new_run and self.view in ("graph", "path") and self.config.get(self.view):
+            diagram = self.pipeline if self.view == "path" else self.graph
+            camera = self.config.pop(self.view)
+            diagram.automatic = False
+            diagram.resetTransform()
+            diagram.scale(camera["scale"], camera["scale"])
+            QTimer.singleShot(0, lambda: diagram.centerOn(camera["center"]))
+
+    def show_checks(self):
+        if not self.run:
+            self.checks.setRowCount(0)
+            self.check_title.setText("No run selected")
+            self.output_log.clear()
+            return
+        title = self.run.meta.get("error") or f"CPU reference   /   {self.host.check_button.text()}"
+        self.check_title.setText(title)
+        self.checks.setRowCount(len(self.run.checks))
+        for row, check in enumerate(self.run.checks):
+            fields = [
+                str(check["step"]),
+                check["tensor"],
+                *(f"{check[k]:.4g}" if k in check else "—" for k in ("max_abs", "relative_l2")),
+                "Pass" if check["pass"] else "Fail",
+            ]
+            for col, value in enumerate(fields):
+                cell = QTableWidgetItem(value)
+                cell.setToolTip(json.dumps(check, indent=2))
+                if col == 4:
+                    cell.setForeground(QColor(TEXT if check["pass"] else ERROR))
+                self.checks.setItem(row, col, cell)
+        self.output_log.setPlainText(Document("Worker", "logs/worker.log").read(self.run.path))
+        self.output_log.moveCursor(QTextCursor.MoveOperation.End)
+
+    def draw_path(self):
+        for action in self.stages_menu.actions():
+            action.setEnabled(
+                action.text() == "Kernels" or self.path_mode.currentData() != "timeline"
+            )
+        row = self.ops.currentRow()
+        if 0 <= row < len(self.indices):
+            self.pipeline.display(
+                self.run,
+                self.indices,
+                self.indices[row],
+                self.scope.currentData(),
+                self.path_mode.currentData(),
+            )
+
+    def select_branch(self, index, stage, inspect):
+        if index not in self.indices:
+            return
+        self.host.seek(self.indices.index(index))
+        sources = self.host.tabs.visible("source")
+        if stage.documents and (inspect or sources):
+            self.host.show_docs(stage.documents, self)
+        else:
+            self.host.inspector.setCurrentWidget(self.host.inspector.info)
+
+    def activate_chip(self):
+        if self.host.active_chip is not self:
+            self.host.follow_chip(self)
+        self.host.inspector.setCurrentWidget(self.host.core_info)
+
+    def select_transfer(self, pos):
+        self.activate_chip()
+        self.show_transfer(pos)
 
     def pick_core(self, point, source=False):
-        self.stop()
         self.unpin()
         self.chip_map.selected = point
         with QSignalBlocker(self.source_only):
             self.source_only.setChecked(source)
         self.filter_traffic()
-        self.inspector.setCurrentWidget(self.core_info)
+        self.activate_chip()
 
     def inspect_traffic(self, url):
         action = url.scheme()
         if action == "clear":
             self.pick_link(None)
+        elif action == "shared":
+            self.chip_map.expand_shared = not self.chip_map.expand_shared
+            update_in_place(self.host.core_info, self.chip_map.description())
         elif action == "link":
             noc, x, y, dx, dy = map(int, url.path().split(","))
             self.pick_link(Link(noc, (x, y), (dx, dy)))
         elif action == "tx":
             self.transfer.setValue(int(url.path()))
         elif action == "op":
-            self.stop()
-            self.seek(int(url.path()))
+            self.host.seek(int(url.path()))
         else:
             self.pick_core(tuple(map(int, url.path().split(","))), source=True)
 
@@ -739,18 +1217,15 @@ class Viewer(QMainWindow):
         self.unpin()
         self.chip_map.mode = self.map_mode.currentData()
         self.filter_traffic()
+        self.activate_chip()
 
     def unpin(self):
         self.chip_map.selected_link = None
-        self.timeline.link_history = {}
-        pos = self.series.findData("noc-link")
-        if pos >= 0:
-            if pos == self.series.currentIndex():
-                self.series.setCurrentIndex(self.series.findData("noc"))
-            self.series.removeItem(pos)
+        self.link_history = {}
+        if self.host.active_chip is self:
+            self.host.follow_chip(self)
 
     def pick_link(self, link):
-        self.stop()
         self.unpin()
         if link is not None and self.indices:
             self.chip_map.selected = None
@@ -759,11 +1234,10 @@ class Viewer(QMainWindow):
                 self.source_only.setChecked(False)
             device = self.run.events[self.indices[self.ops.currentRow()]]["device"]
             read = [None, True, False][self.direction.currentIndex()]
-            self.timeline.link_history = self.run.link_history(device, link, read)
-            self.series.addItem(link_name(link), "noc-link")
-            self.series.setCurrentIndex(self.series.count() - 1)
+            self.link_history = self.run.link_history(device, link, read)
         self.filter_traffic()
-        self.inspector.setCurrentWidget(self.core_info)
+        self.host.follow_chip(self)
+        self.activate_chip()
 
     def filter_traffic(self, *_):
         chip = self.chip_map
@@ -786,7 +1260,7 @@ class Viewer(QMainWindow):
         chip.history = []
         if chip.selected_link:
             for pos, i in enumerate(self.indices):
-                volume = self.timeline.link_history.get(i)
+                volume = self.link_history.get(i)
                 if volume:
                     event = self.run.events[i]
                     layer = "+".join(self.run.modules[i]) or short_op(event["operation"])
@@ -807,16 +1281,19 @@ class Viewer(QMainWindow):
         self.transfer.setEnabled(count > 0)
         self.tx_all.setEnabled(pos > 0)
         chip.set_transfers(self.commands[pos - 1 : pos] if pos else self.commands)
-        self.core_info.setHtml(chip.description())
+        if self.host.active_chip is self:
+            self.host.core_info.setHtml(chip.description())
         if not chip.chip or not self.indices or self.ops.currentRow() < 0:
             self.chip_title.clear()
+            self.chip_title.setToolTip("")
             self.flow.clear()
             return
         i = self.indices[self.ops.currentRow()]
         event = self.run.events[i]
         self.chip_title.setText(
-            f"{chip.chip.arch}    /    {short_op(event['operation'])}    ·    #{event.get('dispatch_id', '—')}"
+            f"{short_op(event['operation'])}    ·    #{event.get('dispatch_id', '—')}"
         )
+        self.chip_title.setToolTip(f"{chip.chip.arch} / {self.chip_title.text()}")
         self.flow.setTextFormat(Qt.TextFormat.RichText)
         if chip.group:
             reads = sum(t.size for t in chip.transfers if t.read)
@@ -827,9 +1304,11 @@ class Viewer(QMainWindow):
                 mode = f"Pinned {link_name(chip.selected_link)}"
             elif chip.mode != "endpoints":
                 shared = sum(use.shared for use in chip.loads.values())
-                mode = f"<span style='color:{SHARED}'>{shared} shared</span> / {len(chip.loads)} modeled links"
+                mode = (
+                    f"<span style='color:{SHARED}'>{shared} shared</span> / {len(chip.loads)} links"
+                )
             else:
-                mode = "Core I/O in KiB · hover for paths" if chip.dense else "Source → destination"
+                mode = "Core I/O (KiB)" if chip.dense else "Source → destination"
             detail = (
                 f"{len(chip.group.cores)} recorded cores   ·   {size_text(reads)} read   ·   "
                 f"{size_text(writes)} written   ·   {mode}<br>"
@@ -838,7 +1317,7 @@ class Viewer(QMainWindow):
             )
         else:
             source = "Saved" if chip.chip.captured else "Local reference"
-            detail = f"{source} topology only · No matched traffic for this operation.<br>Capture with --noc to record transfers."
+            detail = f"{source} topology · No matching traffic"
         self.flow.setText(detail)
 
     def draw_graph(self, *_):
@@ -853,12 +1332,11 @@ class Viewer(QMainWindow):
         }
         selected.update(n.removeprefix("tt_") for n in list(selected))
         filename = self.files.currentData()
-        if filename not in self.vertices:
-            self.vertices[filename] = dependency_graph(self.run, filename)
-        self.graph.dependencies(self.vertices[filename], selected)
+        if filename not in self.host.vertices:
+            self.host.vertices[filename] = dependency_graph(self.run, filename)
+        self.graph.dependencies(self.host.vertices[filename], selected)
 
     def jump(self, vertex):
-        self.stop()
         candidates = []
         for pos, i in enumerate(self.indices):
             links = self.run.links[self.run.events[i]["id"]]
@@ -874,23 +1352,27 @@ class Viewer(QMainWindow):
             ):
                 candidates.append(pos)
         if candidates:
-            self.seek(min(candidates, key=lambda j: abs(j - self.ops.currentRow())))
-        self.inspect_stage(vertex.stage)
-
-    def inspect_stage(self, stage):
-        if stage.documents:
-            self.show_docs(stage.documents)
+            self.host.seek(min(candidates, key=lambda j: abs(j - self.ops.currentRow())))
+        if vertex.stage.documents:
+            self.host.show_docs(vertex.stage.documents, self)
         else:
-            self.inspector.setCurrentIndex(3)
+            if self.host.inspector.isHidden():
+                self.host.toggle_panel("inspector", True)
+            self.host.inspector.setCurrentWidget(self.host.inspector.raw)
 
-    def show_docs(self, docs):
-        self.stop()
-        if not docs:
+    def follow_source(self):
+        self.docs = self.host.documents.copy()
+        if not self.docs:
+            self.doc_choice.clear()
+            self.code.clear()
+            self.filename.clear()
             return
-        if docs[0] not in self.docs:
-            self.docs.extend(docs)
-        self.tabs.setCurrentWidget(self.code_page)
-        self.populate_docs(self.docs.index(docs[0]))
+        preferred = self.config.get("document", "")
+        match = next((j for j, doc in enumerate(self.docs) if doc.title == preferred), None)
+        if match is None:
+            path = self.config.get("document_path")
+            match = next((j for j, doc in enumerate(self.docs) if doc.path == path), 0)
+        self.populate_docs(match)
 
     def populate_docs(self, pos=0):
         with QSignalBlocker(self.doc_choice):
@@ -902,6 +1384,11 @@ class Viewer(QMainWindow):
 
     def change_doc(self, delta):
         self.doc_choice.setCurrentIndex(self.doc_choice.currentIndex() + delta)
+
+    def remember_doc(self, pos):
+        if 0 <= pos < len(self.docs):
+            doc = self.docs[pos]
+            self.config.update(document=doc.title, document_path=doc.path)
 
     def show_code(self, pos):
         self.doc_prev.setEnabled(pos > 0)
@@ -926,26 +1413,6 @@ class Viewer(QMainWindow):
             self.code.setTextCursor(selection.cursor)
             self.code.centerCursor()
 
-    def seek(self, row):
-        if 0 <= row < len(self.indices):
-            self.ops.setCurrentRow(row)
-
-    def move_by(self, offset):
-        self.seek(self.ops.currentRow() + offset)
-
-    def stop(self):
-        self.timer.stop()
-        self.play.setIcon(icon("play", BG))
-
-    def toggle(self):
-        if self.timer.isActive():
-            self.stop()
-        elif len(self.indices) > 1:
-            if self.ops.currentRow() == len(self.indices) - 1:
-                self.seek(0)
-            self.play.setIcon(icon("pause", BG))
-            self.timer.start(self.speed.currentData())
-
 
 def launch(output, path=None, screenshot=None, **filters):
     if screenshot and not QApplication.instance():
@@ -957,7 +1424,8 @@ def launch(output, path=None, screenshot=None, **filters):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setStyle("Fusion")
     app.setFont(font())
-    window = Viewer(output, path, **filters)
+    settings = None if screenshot else QSettings("TT Workbench", "Trace Explorer")
+    window = Viewer(output, path, settings=settings, **filters)
     if screenshot:
         window.resize(1460, 954)
         window.show()
