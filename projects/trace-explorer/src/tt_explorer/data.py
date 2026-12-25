@@ -6,11 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tt_memory import allocations, tensor_rows
-from tt_trace.artifacts import WORKSPACE, load
+from tt_trace.artifacts import METAL, load
 from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
 from tt_trace.traces import graph_nodes, lowering, read_trace, tracy_messages
 
-METAL = WORKSPACE / "upstream/tt-metal"
 DIALECTS = {"stablehlo": "StableHLO", "ttir": "TTIR", "ttnn": "TT-NN"}
 
 

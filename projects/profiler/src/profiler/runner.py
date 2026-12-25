@@ -12,8 +12,8 @@ from pathlib import Path
 import torch
 
 from tt_experiments import cnn
+from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
-from tt_trace.artifacts import load, new_run, save
 
 from .tensors import fingerprint, read_tensors
 
@@ -90,9 +90,7 @@ def prepare(
         shutil.copyfile(ROOT / "revisions.lock", run / "inputs/revisions.lock")
     shutil.copyfile(cnn.__file__, run / "inputs/cnn.py")
     if backend == "ttsim":
-        library = Path(
-            os.environ.get("TT_METAL_SIMULATOR", ROOT / "toolchains/ttsim/blackhole/libttsim.so")
-        )
+        library = Path(os.environ.get("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so"))
         if library.is_file():
             cfg["simulator_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
         descriptor = library.parent / "soc_descriptor.yaml"
@@ -109,8 +107,8 @@ def prepare(
 
 def tool(name):
     for folder in (
-        ROOT / "upstream/tt-metal/build/tools/profiler/bin",
-        ROOT / "toolchains/tracy" / ("csvexport" if name == "memory" else name),
+        METAL / "build/tools/profiler/bin",
+        TOOLCHAINS / "tracy",
     ):
         path = folder / f"tracy-{name}"
         if path.is_file():
@@ -119,7 +117,7 @@ def tool(name):
 
 
 def simulator_env(env, run, python):
-    library = Path(env.get("TT_METAL_SIMULATOR", ROOT / "toolchains/ttsim/blackhole/libttsim.so"))
+    library = Path(env.get("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so"))
     library = library.resolve()
     if not library.is_file() or not (library.parent / "soc_descriptor.yaml").is_file():
         raise ValueError(

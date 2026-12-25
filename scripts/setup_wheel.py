@@ -5,11 +5,10 @@ import hashlib
 import subprocess
 import tarfile
 import urllib.request
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOLS = ROOT / "toolchains"
-VENV = TOOLS / "tt-venv"
+from workspace import DOWNLOADS, TOOLCHAINS
+
+VENV = TOOLCHAINS / "tt-venv"
 WHEEL = (
     "https://pypi.eng.aws.tenstorrent.com/pjrt-plugin-tt/"
     "pjrt_plugin_tt-1.5.0.dev20260831000501-cp312-cp312-manylinux_2_34_x86_64.whl"
@@ -31,7 +30,8 @@ def main():
     if SFPI_SHA256 not in (metal / "tt_metal/sfpi-version").read_text():
         raise SystemExit("SFPI pin differs from the plugin's runtime requirement")
     if not (metal / "runtime/sfpi/compiler/bin/riscv-tt-elf-g++").is_file():
-        archive = TOOLS / SFPI
+        DOWNLOADS.mkdir(parents=True, exist_ok=True)
+        archive = DOWNLOADS / SFPI
         if not archive.exists():
             url = f"https://github.com/tenstorrent/sfpi/releases/download/7.69.0/{SFPI}"
             urllib.request.urlretrieve(url, archive)

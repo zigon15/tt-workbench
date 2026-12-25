@@ -8,14 +8,14 @@ import yaml
 
 from tt_topology import Point, Topology, payload_route
 
-from .artifacts import WORKSPACE, load
+from .artifacts import METAL, SIMULATOR, load
 
 
 def topology_for_run(path):
     for file in (
         path / "inputs/soc_descriptor.yaml",
-        WORKSPACE / "toolchains/ttsim/blackhole/soc_descriptor.yaml",
-        WORKSPACE / "upstream/tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml",
+        SIMULATOR / "soc_descriptor.yaml",
+        METAL / "tt_metal/soc_descriptors/blackhole_140_arch.yaml",
     ):
         if file.is_file():
             return Topology(

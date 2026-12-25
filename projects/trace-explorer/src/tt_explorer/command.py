@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from tt_topology import Link
-from tt_trace.artifacts import resolve_run
+from tt_trace.artifacts import DEFAULT_RUNS, resolve_run
 
 
 def positive(value):
@@ -57,7 +57,9 @@ def open_run(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Trace Explorer for saved profiling runs")
-    parser.add_argument("--output", type=Path, default=Path("output"), help="run store")
+    parser.add_argument(
+        "--output", type=Path, default=DEFAULT_RUNS, help="run store (default: %(default)s)"
+    )
     add_arguments(parser)
     try:
         return open_run(parser.parse_args(argv))

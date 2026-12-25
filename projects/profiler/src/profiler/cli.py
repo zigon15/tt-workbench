@@ -11,7 +11,7 @@ from pathlib import Path
 import questionary
 
 from tt_experiments.cnn import MODELS
-from tt_trace.artifacts import load, resolve_run, save
+from tt_trace.artifacts import DEFAULT_RUNS, TOOLCHAINS, load, resolve_run, save
 
 from .compare import compare, comparison_table
 from .report import failure, report
@@ -44,7 +44,9 @@ def tolerance(value):
 
 def parser():
     cli = argparse.ArgumentParser(prog="tt-profile", description=__doc__)
-    cli.add_argument("--output", type=Path, default=Path("output"), help="run store")
+    cli.add_argument(
+        "--output", type=Path, default=DEFAULT_RUNS, help="run store (default: %(default)s)"
+    )
     cli.add_argument(
         "-i", "--interactive", action="store_true", help="prompt for missing selections"
     )
@@ -136,7 +138,7 @@ def tt_interpreter(override):
         return override.absolute()
     if importlib.util.find_spec("pjrt_plugin_tt"):
         return Path(sys.executable)
-    return ROOT / "toolchains/tt-venv/bin/python"
+    return TOOLCHAINS / "tt-venv/bin/python"
 
 
 def smoke_test(args):

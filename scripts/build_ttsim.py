@@ -2,16 +2,16 @@
 """Build Blackhole TT-Sim, verify its PCI ID, and stage it for TT-Metal."""
 
 import ctypes
-from pathlib import Path
 import shutil
 import subprocess
+from pathlib import Path
 
+from workspace import TOOLCHAINS, UPSTREAM
 
-ROOT = Path(__file__).resolve().parents[1]
-SIM = ROOT / "upstream/ttsim"
-DESCRIPTOR = ROOT / "upstream/tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml"
+SIM = UPSTREAM / "ttsim"
+DESCRIPTOR = UPSTREAM / "tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml"
 TARGET = Path("src/_out/release_bh/libttsim.so")
-DEST = ROOT / "toolchains/ttsim/blackhole"
+DEST = TOOLCHAINS / "ttsim/blackhole"
 
 
 def check_device(library):

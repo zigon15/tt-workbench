@@ -3,17 +3,31 @@
 set -eo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
-mlir="$root/upstream/tt-mlir"
-xla="$root/upstream/tt-xla"
+output="$root/output"
+if [[ ${1:-} == --inside ]]; then output="$STACK_OUTPUT"; fi
+mlir="$output/upstream/tt-mlir"
+xla="$output/upstream/tt-xla"
 if [[ ${1:-} != --inside ]]; then
     mlir_tag=$(cd "$mlir" && bash .github/get-docker-tag.sh)
     tag=$(cd "$xla" && bash .github/get-docker-tag.sh "$mlir_tag")
     image="ghcr.io/tenstorrent/tt-xla/tt-xla-ci-ubuntu-24-04:$tag"
-    mkdir -p toolchains/container-home
+    mkdir -p "$output/toolchains/container-home"
+    workdir="$root"
+    mounts=()
+    # Existing CMake trees, venv scripts and native libraries embed the pre-move
+    # paths. Provide those paths only inside Podman until the stack is rebuilt.
+    if grep -Fq "CMAKE_HOME_DIRECTORY:INTERNAL=$root/upstream/" \
+        "$xla/build/CMakeCache.txt" "$mlir/env/build/CMakeCache.txt" 2>/dev/null; then
+        workdir="$root/workbench"
+        mounts=(-v "$output:$output" -v "$output/upstream:$root/upstream"
+                -v "$output/toolchains:$root/toolchains")
+        output="$root"
+    fi
     tty=()
     if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
-    exec podman run --rm "${tty[@]}" -v "$root:$root" -w "$root" \
-        -e HOME="$root/toolchains/container-home" -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-4}" \
+    exec podman run --rm "${tty[@]}" -v "$root:$workdir" -w "$workdir" "${mounts[@]}" \
+        -e STACK_OUTPUT="$output" -e HOME="$output/toolchains/container-home" \
+        -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-4}" \
         -e LOCAL_LLVM="${LOCAL_LLVM:-0}" \
         -e CCACHE_MAXSIZE=8G -e UV_HTTP_TIMEOUT=300 --entrypoint bash "$image" \
         scripts/stack.sh --inside "$@"
@@ -21,13 +35,13 @@ fi
 shift
 export TTMLIR_TOOLCHAIN_DIR=/opt/ttmlir-toolchain
 if [[ ${1:-} == llvm ]]; then
-    export TTMLIR_TOOLCHAIN_DIR="$root/toolchains/ttmlir"
+    export TTMLIR_TOOLCHAIN_DIR="$output/toolchains/ttmlir"
     mkdir -p "$TTMLIR_TOOLCHAIN_DIR"
     cd "$mlir"
     # ExternalProject normally clones all LLVM history. Let it clone a local
     # shallow mirror containing exactly the commit required by this toolchain.
     revision=$(sed -n 's/^set(LLVM_PROJECT_VERSION "\([a-f0-9]*\)").*/\1/p' env/CMakeLists.txt)
-    mirror="$root/toolchains/llvm-$revision.git"
+    mirror="$output/toolchains/llvm-$revision.git"
     if [[ ! -d "$mirror" ]]; then git init --bare -b main "$mirror"; fi
     if ! git -C "$mirror" cat-file -e "$revision^{commit}" 2>/dev/null; then
         git -C "$mirror" fetch --depth=1 https://github.com/llvm/llvm-project.git \
@@ -40,7 +54,7 @@ if [[ ${1:-} == llvm ]]; then
     exit
 fi
 if [[ $LOCAL_LLVM == 1 ]]; then
-    export TTMLIR_TOOLCHAIN_DIR="$root/toolchains/ttmlir"
+    export TTMLIR_TOOLCHAIN_DIR="$output/toolchains/ttmlir"
     test -x "$TTMLIR_TOOLCHAIN_DIR/bin/mlir-opt"
 fi
 cd "$xla"
@@ -55,7 +69,7 @@ if [[ ${1:-} == build ]]; then
     uv pip install -r python_package/requirements.txt questionary==2.1.1 \
         'cmake==4.2.1' ninja setuptools wheel 'pip<26'
     cmake -G Ninja -B build -DTTMLIR_SOURCE_DIR_OVERRIDE="$mlir" \
-        -DTTMLIR_TTMETAL_SOURCE_DIR="$root/upstream/tt-metal" \
+        -DTTMLIR_TTMETAL_SOURCE_DIR="$output/upstream/tt-metal" \
         -DTTMLIR_ENABLE_PERF_TRACE=ON -DTT_RUNTIME_DEBUG=ON
     cmake --build build
     exit
@@ -65,4 +79,5 @@ source venv/activate
 cd "$root"
 export PYTHONPATH="$root/projects/profiler/src:$root/experiments/src:$root/packages/tt-trace/src:$root/packages/tt-topology/src:$PYTHONPATH"
 source scripts/blackhole-env.sh
+export PYTHONPYCACHEPREFIX="$root/output/cache/python"
 exec python -m profiler "$@"

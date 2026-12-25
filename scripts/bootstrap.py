@@ -2,15 +2,13 @@
 """Fetch the locked upstream sources or check an existing workspace offline."""
 
 import argparse
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
-
-ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = ROOT / "upstream"
+from workspace import DOWNLOADS, OUTPUT, ROOT, TOOLCHAINS, UPSTREAM
 
 
 def git(path, *args):
@@ -58,8 +56,14 @@ def check_repo(path, url, commit, tag, check_only):
     modules = submodule_status(path)
     if not check_only and any(line.startswith("-") for line in modules):
         git(
-            path, "submodule", "update", "--init", "--recursive",
-            "--depth=1", "--filter=blob:none", "--jobs=4",
+            path,
+            "submodule",
+            "update",
+            "--init",
+            "--recursive",
+            "--depth=1",
+            "--filter=blob:none",
+            "--jobs=4",
         )
         modules = submodule_status(path)
     for line in modules:
@@ -73,16 +77,19 @@ def main():
     parser.add_argument("--check", action="store_true", help="verify pins without fetching")
     args = parser.parse_args()
     if not args.check:
-        for name in ("upstream", "toolchains", "output"):
-            (ROOT / name).mkdir(exist_ok=True)
+        for path in (UPSTREAM, TOOLCHAINS, DOWNLOADS, OUTPUT / "runs", OUTPUT / "logs"):
+            path.mkdir(parents=True, exist_ok=True)
 
     for line in (ROOT / "revisions.lock").read_text().splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         name, repo, commit, *tags = line.split()
         path = UPSTREAM / name
-        if (len(tags) > 1 or not path.resolve().is_relative_to(UPSTREAM)
-                or not re.fullmatch("[0-9a-f]{40}", commit)):
+        if (
+            len(tags) > 1
+            or not path.resolve().is_relative_to(UPSTREAM)
+            or not re.fullmatch("[0-9a-f]{40}", commit)
+        ):
             raise ValueError(f"Invalid lock entry: {line}")
         print(f"{name:12} {commit[:12]}", end="  ", flush=True)
         url = f"https://github.com/{repo}.git"

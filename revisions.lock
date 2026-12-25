@@ -1,4 +1,4 @@
-# Path under upstream/  GitHub owner/repository  Commit  [Release tag]
+# Path under output/upstream/  GitHub owner/repository  Commit  [Release tag]
 # The roadmap's TT-XLA revision and its compiler/runtime dependencies.
 tt-xla      tenstorrent/tt-xla        9570c9b72d9f8d06409140cb079c57b53ccf88d9
 tt-mlir     tenstorrent/tt-mlir       c282803f8f628881e805b2bbf6dc5bf53a0d230d

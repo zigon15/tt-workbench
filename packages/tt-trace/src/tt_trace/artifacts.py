@@ -11,6 +11,12 @@ WORKSPACE = next(
     (p for p in Path(__file__).resolve().parents if (p / "revisions.lock").is_file()),
     Path.cwd(),
 )
+OUTPUT = WORKSPACE / "output"
+METAL = OUTPUT / "upstream/tt-metal"
+TOOLCHAINS = OUTPUT / "toolchains"
+SIMULATOR = TOOLCHAINS / "ttsim/blackhole"
+# The run store follows the launch directory, including for installed CLIs.
+DEFAULT_RUNS = Path("output/runs")
 
 
 def save(path, data):
