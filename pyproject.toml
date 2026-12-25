@@ -1,0 +1,32 @@
+[project]
+name = "tt-workbench"
+version = "0.1.0"
+description = "Tools for profiling, visualizing and optimizing Tenstorrent workloads"
+requires-python = ">=3.12,<3.13"
+dependencies = ["tt-profiler", "tt-trace-explorer"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["projects/*", "packages/*", "experiments"]
+
+[tool.uv.sources]
+tt-profiler = { workspace = true }
+tt-trace-explorer = { workspace = true }
+tt-trace = { workspace = true }
+tt-memory = { workspace = true }
+tt-topology = { workspace = true }
+tt-experiments = { workspace = true }
+torch = { url = "https://download.pytorch.org/whl/cpu/torch-2.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl" }
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff"]
+
+[tool.ruff]
+line-length = 100
+src = ["projects/*/src", "packages/*/src", "experiments/src"]
+extend-exclude = ["upstream", "toolchains", "output"]
+
+[tool.pytest.ini_options]
+testpaths = ["projects", "packages", "tests"]

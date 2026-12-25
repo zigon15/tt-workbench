@@ -1,0 +1,10 @@
+[project]
+name = "tt-experiments"
+version = "0.1.0"
+description = "Reproducible PyTorch models for TT Workbench"
+requires-python = ">=3.12,<3.13"
+dependencies = ["torch==2.11.0+cpu"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"

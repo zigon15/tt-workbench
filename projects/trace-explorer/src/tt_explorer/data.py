@@ -1,0 +1,299 @@
+"""Read-only model for a recorded run. Never execute source or load tensor pickles."""
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from tt_memory import allocations, tensor_rows
+from tt_trace.artifacts import WORKSPACE, load
+from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
+from tt_trace.traces import graph_nodes, lowering, read_trace, tracy_messages
+
+METAL = WORKSPACE / "upstream/tt-metal"
+DIALECTS = {"stablehlo": "StableHLO", "ttir": "TTIR", "ttnn": "TT-NN"}
+
+
+def size_text(value):
+    if value is None:
+        return "Unavailable"
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return f"{value:.2f}".rstrip("0").rstrip(".") + " " + unit
+        value /= 1024
+
+
+def shape_text(dims):
+    return " × ".join(map(str, dims)) if dims else "scalar"
+
+
+def short_op(name):
+    name = name.removesuffix("DeviceOperation").removesuffix(".default").removeprefix("aten.")
+    return re.sub(r"<built-in (?:function|method) (\w+).*?>", r"\1", name)
+
+
+def ir_priority(site):
+    # A single marker can survive on many layout conversions. Lead with the
+    # compute operation and keep every matched location in the source selector.
+    op = site["operation"].partition(".")[2]
+    return (
+        op not in {"conv2d", "convolution", "matmul", "dot_general", "relu", "maximum"},
+        "runtime" not in site["file"],
+    )
+
+
+def run_choices(output):
+    for file in sorted(output.glob("*/*/manifest.json"), key=lambda p: p.parent.name, reverse=True):
+        try:
+            meta = load(file)
+            if meta.get("format") == 1:
+                yield file.parent.resolve(), meta
+        except (OSError, ValueError, AttributeError):
+            continue  # another process may be writing a new manifest
+
+
+@dataclass(frozen=True)
+class Document:
+    title: str
+    path: str
+    line: int = 0
+    fallback: str = ""
+    kernel: bool = False
+
+    def read(self, run):
+        root = METAL if self.kernel else run
+        file = (root / self.path).resolve()
+        if not file.is_relative_to(root.resolve()) or not file.is_file():
+            return self.fallback or f"Source unavailable: {self.path}"
+        return file.read_text(errors="replace")
+
+
+@dataclass
+class Stage:
+    name: str
+    title: str
+    detail: str
+    documents: list[Document]
+
+
+def kernels(event):
+    info = event.get("kernel_info") or {}
+    for key, label in (("compute_kernels", "Compute"), ("datamovement_kernels", "Data movement")):
+        for item in info.get(key, []):
+            yield label, item
+
+
+def kernel_document(label, item):
+    path = item.get("source", "")
+    return Document(f"{label}  /  {Path(path).name}", path, kernel=True)
+
+
+class Run:
+    def __init__(self, path):
+        self.path = path.resolve()
+        self.meta = load(self.path / "manifest.json")
+        if self.meta.get("format") != 1:
+            raise ValueError("Unsupported run format")
+        self.cpu = self.meta["backend"] == "cpu"
+        reports = self.path / "reports"
+        if (reports / "events.json").exists() and (reports / "associations.json").exists():
+            self.events = load(reports / "events.json")
+            links = load(reports / "associations.json")
+            self.nodes = graph_nodes(self.path)
+        else:
+            self.events, _, links, self.nodes = read_trace(self.path, self.meta)
+        self.links = defaultdict(list)
+        for link in links:
+            self.links[link["event_id"]].append(link)
+        check = reports / "comparison.json"
+        self.checks = load(check)["tensors"] if check.exists() else []
+        self.pools = allocations(self.path / "traces/allocations.csv")
+        self.chip = None if self.cpu else topology_for_run(self.path)
+        self.traffic = read_traffic(self.path, self.chip)
+        self.clock = clock_mhz(self.path)
+        for event in self.events:
+            group = self.traffic.get((event.get("device"), event.get("dispatch_id")))
+            if group:
+                event["recorded_cores"] = len(group.cores)
+                event["noc_transfers"] = len(group.transfers)
+        self._recover_tensors()
+        self.tensors = [list(self._tensors(e)) for e in self.events]
+        self.modules = [
+            list(dict.fromkeys(a["module"] for a in self.links[e["id"]] if a.get("module")))
+            for e in self.events
+        ]
+        self.layers = list(dict.fromkeys(m for group in self.modules for m in group))
+        ir = reports / "lowering.json"
+        self.ir = load(ir) if ir.exists() else lowering(self.path)
+        self.by_node = defaultdict(list)
+        for op in self.ir:
+            for key in op["nodes"]:
+                self.by_node[key].append(op)
+        self._lines = {}
+
+    def _recover_tensors(self):
+        # Older reports omit tensor metadata. Use matching raw events in memory
+        # only, so opening archived results never alters the saved reports.
+        raw = self.path / "traces/messages.csv"
+        if self.cpu or not raw.is_file() or any("input_tensors" in e for e in self.events):
+            return
+        records, _ = tracy_messages(raw)
+        index = {(r.get("dispatch_id"), r.get("tracy_ns")): r for r in records}
+        for event in self.events:
+            record = index.get((event.get("dispatch_id"), event.get("tracy_ns")), {})
+            for key in ("input_tensors", "optional_input_tensors", "output_tensors"):
+                event[key] = record.get(key)
+
+    def _tensors(self, event):
+        if self.cpu:
+            for link in self.links[event["id"]]:
+                node = self.nodes.get(link["node_id"], {})
+                for i, key in enumerate(node.get("inputs", [])):
+                    yield from tensor_rows(f"Input {i}", self.nodes.get(key, {}).get("result"))
+            yield from tensor_rows("Output", event.get("result"))
+        else:
+            for label, key in (
+                ("Input", "input"),
+                ("Optional", "optional_input"),
+                ("Output", "output"),
+            ):
+                yield from tensor_rows(label, event.get(f"{key}_tensors"))
+
+    def volume(self, i, padded=False):
+        sizes = [t.size(padded) for t in self.tensors[i]]
+        return sum(sizes) if sizes and None not in sizes else None
+
+    def link_history(self, device, link, read=None):
+        """Bytes on one directed link across dispatches, including repeated routes."""
+        history = {}
+        for i, event in enumerate(self.events):
+            if event.get("device") != device:
+                continue
+            group = self.traffic.get((device, event.get("dispatch_id")))
+            if group:
+                history[i] = sum(
+                    t.size
+                    for t in group.transfers
+                    if t.noc == link.noc
+                    and (read is None or t.read == read)
+                    and link in route(self.chip, t)
+                )
+        return history
+
+    def matching(self, step=None, phase=None, layer=None, query=""):
+        hits = []
+        for i, e in enumerate(self.events):
+            if (step is not None and e["step"] != step) or (phase and e["phase"] != phase):
+                continue
+            if layer and layer not in self.modules[i] and layer != e["attribution"]:
+                continue
+            if query:
+                fields = [
+                    e["operation"],
+                    e.get("dispatch_id"),
+                    e.get("program_hash"),
+                    *self.modules[i],
+                    e["attribution"],
+                ]
+                fields.extend(a.get("role") for a in self.links[e["id"]])
+                fields.extend(k.get("name") for _, k in kernels(e))
+                if (
+                    query.casefold()
+                    not in " ".join(str(v) for v in fields if v is not None).casefold()
+                ):
+                    continue
+            hits.append(i)
+        return hits
+
+    def stages(self, i):
+        """Group all contributing node markers, without forcing one-to-one rewrites."""
+        event = self.events[i]
+        links = self.links[event["id"]]
+        nodes = [self.nodes[a["node_id"]] for a in links if a["node_id"] in self.nodes]
+        stages = []
+        if nodes:
+            sources = []
+            for node in nodes:
+                trace = node.get("source") or ""
+                match = re.search(r'File "([^"]+)", line (\d+)', trace)
+                label = f"{Path(match[1]).name}:{match[2]}" if match else "Call site"
+                sources.append(
+                    Document(label, "inputs/cnn.py", int(match[2]) if match else 0, trace)
+                )
+            stages.append(Stage("PyTorch", " + ".join(self.modules[i]), sources[0].title, sources))
+            fx = [self.nodes[n["fx"]] for n in nodes if n.get("fx") in self.nodes]
+            if fx:
+                stages.append(self.node_stage("FX", fx))
+            if self.cpu:
+                stages.append(self.node_stage("AOTAutograd", nodes))
+            else:
+                aot = [
+                    self.nodes[k]
+                    for n in nodes
+                    if (k := n["id"].removeprefix("tt_")) in self.nodes
+                    and self.nodes[k]["fx"] == n["fx"]
+                    and self.nodes[k]["target"] == n["target"]
+                ]
+                if aot:
+                    stages.append(self.node_stage("AOTAutograd", aot))
+                stages.append(self.node_stage("TT-XLA", nodes))
+                for dialect, name in DIALECTS.items():
+                    ops = [
+                        op
+                        for n in nodes
+                        for op in self.by_node[n["id"]]
+                        if op["operation"].startswith(dialect + ".")
+                    ]
+                    if not ops:
+                        continue
+                    ops.sort(key=ir_priority)
+                    titles = list(dict.fromkeys(op["operation"] for op in ops))
+                    docs = [
+                        Document(
+                            f"{op['operation']} · {Path(op['file']).stem}:{op['line']}",
+                            op["file"],
+                            op["line"],
+                        )
+                        for op in ops
+                    ]
+                    title = titles[0] + (f"   +{len(titles) - 1}" if len(titles) > 1 else "")
+                    stages.append(Stage(name, title, f"{len(docs)} IR sites", docs))
+        else:
+            detail = event.get("reason") or "Compiler-inserted argument handling"
+            stages.append(
+                Stage("Origin", event["attribution"].replace("_", " ").title(), detail, [])
+            )
+        raw = "traces/cpu.jsonl" if self.cpu else "traces/messages.csv"
+        line = i + 1 if self.cpu else event.get("csv_line", 0)
+        call = event.get("dispatch_id", i + 1)
+        stages.append(
+            Stage(
+                "CPU" if self.cpu else "TT-Metal",
+                short_op(event["operation"]),
+                f"#{call}",
+                [Document("Execution record", raw, line)],
+            )
+        )
+        return stages
+
+    def node_stage(self, name, nodes):
+        docs = []
+        for node in nodes:
+            graph, value = node["id"].split(":", 1)
+            path = f"graphs/{graph}.py"
+            doc = Document(node["id"], path)
+            if path not in self._lines:
+                self._lines[path] = doc.read(self.path).splitlines()
+            lines = self._lines[path]
+            line = next(
+                (i for i, s in enumerate(lines, 1) if s.strip().startswith(value + " =")), 0
+            )
+            docs.append(Document(node["id"], path, line))
+        title = " + ".join(
+            n["module"] if n["op"] == "call_module" and n["module"] else short_op(n["target"])
+            for n in nodes
+        )
+        detail = nodes[0]["name"]
+        if title == detail and isinstance(nodes[0].get("result"), dict):
+            detail = shape_text(nodes[0]["result"]["shape"]).replace(" × ", "×")
+        return Stage(name, title, detail, docs)

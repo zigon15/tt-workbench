@@ -1,0 +1,176 @@
+"""Run one experiment in an isolated process. A fatal PJRT error must leave a report."""
+
+import ctypes
+import importlib
+import importlib.metadata as packages
+import os
+import platform
+import resource
+import time
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import patch
+
+import torch
+
+from tt_experiments.cnn import MODELS
+from tt_trace.artifacts import append, load, save
+
+from .graphs import Graphs, pointwise_backward
+from .tensors import read_tensors
+
+
+def versions():
+    info = {"python": platform.python_version(), "torch": torch.__version__}
+    for package in ("torch-xla", "pjrt-plugin-tt", "tt-lang"):
+        try:
+            info[package] = packages.version(package)
+        except packages.PackageNotFoundError:
+            continue
+    if "pjrt-plugin-tt" in info:
+        info["plugin_build"] = packages.metadata("pjrt-plugin-tt")["Summary"]
+    return info
+
+
+def tracy_marker():
+    """Use the same libtracy instance as PJRT (TracyCMessage, Tracy 0.13.3)."""
+    if "TRACY_PORT" not in os.environ:
+        return None
+    paths = {
+        line.split()[-1]
+        for line in Path("/proc/self/maps").read_text().splitlines()
+        if "/libtracy.so" in line
+    }
+    if len(paths) != 1:
+        print(f"No unique Tracy library: {paths}")
+        return None
+    lib = ctypes.CDLL(paths.pop())
+    log = lib.___tracy_emit_logString
+    log.argtypes = [ctypes.c_int8, ctypes.c_int32, ctypes.c_int32, ctypes.c_size_t, ctypes.c_char_p]
+    log.restype = None
+
+    def emit(message):
+        data = message.encode()
+        log(2, 0, 0, len(data), data)
+
+    return emit
+
+
+def training_steps(run, cfg, graphs, device, backend, sync, emit):
+    fixture = read_tensors(run / "inputs/fixture.pt")
+    model = MODELS[cfg["experiment"]]()
+    model.load_state_dict({k: fixture[k] for k in model.state_dict()})
+    dtype = getattr(torch, cfg["precision"])
+    model.to(dtype=dtype).to(device).train()
+    x = fixture["x"].to(dtype).to(device).requires_grad_()
+    dy = fixture["dy"].to(dtype).to(device)
+    compiled = torch.compile(model, backend=backend, fullgraph=True, dynamic=False)
+    sync()
+    for step in range(cfg["steps"]):
+        graphs.step = step
+        model.zero_grad(set_to_none=True)
+        x.grad = None
+        for phase in ("forward", "backward"):
+            print(f"step={step} phase={phase}", flush=True)
+            if emit:
+                emit(f"TTP_STEP:{step}:{phase}")
+            start = time.perf_counter_ns()
+            with torch.profiler.record_function(f"step{step}/{phase}"):
+                if phase == "forward":
+                    y = compiled(x)
+                else:
+                    y.backward(dy)
+                sync()
+            elapsed = time.perf_counter_ns() - start
+            if emit:
+                emit("TTP_END")
+            append(
+                run / "traces/phases.jsonl",
+                {
+                    "step": step,
+                    "phase": phase,
+                    "synchronised_host_ns": elapsed,
+                },
+            )
+            if phase == "forward":
+                results = {"y": y}
+            else:
+                results = {"x.grad": x.grad}
+                results.update({f"{name}.grad": p.grad for name, p in model.named_parameters()})
+            # Save forward data before attempting backward, including on unsupported targets.
+            torch.save(
+                {k: v.detach().cpu().clone() for k, v in results.items() if v is not None},
+                run / f"tensors/{step}_{phase}.pt",
+            )
+
+
+def simulate(run, cfg, graphs):
+    import torch_xla
+    import torch_xla.runtime as xr
+    from torch_xla.debug import metrics
+
+    xr.set_device_type("TT")
+    device = torch_xla.device()
+    if xr.device_type() != "TT" or device.type != "xla":
+        raise RuntimeError(f"Unexpected device: {device} / {xr.device_type()}")
+    backend = importlib.import_module("tt_torch.backend.backend")
+    tagged = cfg["tt_mode"] == "metadata"
+    options = {
+        "export_path": str(run / "graphs"),
+        "export_model_name": cfg["experiment"],
+    }
+    if cfg.get("fp32_acc"):
+        options["fp32_dest_acc_en"] = True
+    torch_xla.set_custom_compile_options(options)
+
+    def compile_fx(gm, inputs):
+        graphs.capture(gm, "fx")
+        return backend.tt_backend(gm, inputs, options={"tt_legacy_compile": tagged})
+
+    compiler = graphs.tt_compiler(backend.fw_compiler, tagged)
+    decompose = nullcontext()
+    if graphs.pointwise:
+        table = dict(backend.populate_decompositions())
+        table[torch.ops.aten.convolution_backward.default] = pointwise_backward
+        decompose = patch.object(backend, "populate_decompositions", return_value=table)
+    with patch.object(backend, "fw_compiler", compiler), decompose:
+        try:
+            training_steps(
+                run,
+                cfg,
+                graphs,
+                device,
+                compile_fx,
+                lambda: torch_xla.sync(wait=True),
+                tracy_marker(),
+            )
+        finally:
+            save(run / "traces/fallbacks.json", metrics.executed_fallback_ops())
+            (run / "logs/xla-metrics.txt").write_text(metrics.metrics_report())
+
+
+def main():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    run = Path.cwd()
+    cfg = load(run / "manifest.json")
+    save(run / "logs/versions.json", versions())
+    torch.manual_seed(cfg["seed"])
+    torch.set_num_threads(1)
+    graphs = Graphs(run, cfg.get("backward") == "matmul")
+    cpu = cfg["backend"] == "cpu"
+    profile = (
+        torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU], record_shapes=True)
+        if cpu
+        else nullcontext()
+    )
+    with profile:
+        if cpu:
+            training_steps(run, cfg, graphs, "cpu", graphs.cpu_backend, lambda: None, None)
+        else:
+            simulate(run, cfg, graphs)
+    if cpu:
+        profile.export_chrome_trace(str(run / "traces/host.json"))
+
+
+if __name__ == "__main__":
+    main()

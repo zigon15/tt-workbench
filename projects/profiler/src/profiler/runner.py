@@ -1,0 +1,239 @@
+"""Generate common CPU inputs and coordinate the compiler, simulator and trace tools."""
+
+import hashlib
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import torch
+
+from tt_experiments import cnn
+from tt_trace.artifacts import WORKSPACE as ROOT
+from tt_trace.artifacts import load, new_run, save
+
+from .tensors import fingerprint, read_tensors
+
+TOLERANCES = {
+    "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
+    "bfloat16": {"atol": 0.125, "rtol": 0.05, "relative_l2": 0.04},
+}
+
+
+def fixture_and_reference(experiment, seed, size, reference=None):
+    torch.manual_seed(seed)
+    model = cnn.MODELS[experiment]().train()
+    if reference:
+        meta = load(reference / "manifest.json")
+        if meta["backend"] != "cpu" or meta["experiment"] != experiment:
+            raise ValueError("Reference must be a CPU run of the selected experiment")
+        fixture = read_tensors(reference / "inputs/fixture.pt")
+        if fingerprint(fixture) != meta["fixture_sha256"]:
+            raise ValueError("Reference inputs have changed since capture")
+        model.load_state_dict({k: fixture[k] for k in model.state_dict()})
+    else:
+        x = torch.randn(1, 32, size, size)
+        fixture = {**model.state_dict(), "x": x, "dy": torch.randn_like(x)}
+    x = fixture["x"].clone().requires_grad_()
+    y = model(x)
+    y.backward(fixture["dy"])
+    expected = {"y": y.detach(), "x.grad": x.grad}
+    expected.update({f"{k}.grad": v.grad for k, v in model.named_parameters()})
+    return fixture, expected
+
+
+def prepare(
+    output,
+    experiment,
+    backend,
+    steps,
+    seed,
+    size,
+    precision,
+    reference,
+    tt_mode,
+    backward="native",
+    fp32_acc=False,
+    limits=None,
+    noc=False,
+):
+    if reference:
+        meta = load(reference / "manifest.json")
+        seed, size = meta["seed"], meta["size"]
+    fixture, expected = fixture_and_reference(experiment, seed, size, reference)
+    run = new_run(output, experiment, backend)
+    torch.save(fixture, run / "inputs/fixture.pt")
+    torch.save(expected, run / "inputs/eager.pt")
+    cfg = {
+        "format": 1,
+        "run_id": run.name,
+        "experiment": experiment,
+        "backend": backend,
+        "steps": steps,
+        "seed": seed,
+        "size": size,
+        "precision": precision,
+        "tolerances": {**TOLERANCES[precision], **(limits or {})},
+        "fixture_sha256": fingerprint(fixture),
+        "reference": reference.name if reference else None,
+        "reference_torch": torch.__version__,
+        "tt_mode": tt_mode if backend == "ttsim" else None,
+        "status": "running",
+        "backward": backward,
+        "fp32_acc": fp32_acc,
+        "noc": noc,
+    }
+    if (ROOT / "revisions.lock").exists():
+        shutil.copyfile(ROOT / "revisions.lock", run / "inputs/revisions.lock")
+    shutil.copyfile(cnn.__file__, run / "inputs/cnn.py")
+    if backend == "ttsim":
+        library = Path(
+            os.environ.get("TT_METAL_SIMULATOR", ROOT / "toolchains/ttsim/blackhole/libttsim.so")
+        )
+        if library.is_file():
+            cfg["simulator_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
+        descriptor = library.parent / "soc_descriptor.yaml"
+        if descriptor.is_file():
+            shutil.copyfile(descriptor, run / "inputs/soc_descriptor.yaml")
+        if tool("capture"):
+            version = subprocess.run(
+                [tool("capture"), "--help"], check=False, capture_output=True, text=True
+            ).stdout.partition("\n")[0]
+            cfg["tracy_capture"] = version
+    save(run / "manifest.json", cfg)
+    return run
+
+
+def tool(name):
+    for folder in (
+        ROOT / "upstream/tt-metal/build/tools/profiler/bin",
+        ROOT / "toolchains/tracy" / ("csvexport" if name == "memory" else name),
+    ):
+        path = folder / f"tracy-{name}"
+        if path.is_file():
+            return path
+    return shutil.which(f"tracy-{name}")
+
+
+def simulator_env(env, run, python):
+    library = Path(env.get("TT_METAL_SIMULATOR", ROOT / "toolchains/ttsim/blackhole/libttsim.so"))
+    library = library.resolve()
+    if not library.is_file() or not (library.parent / "soc_descriptor.yaml").is_file():
+        raise ValueError(
+            "Missing Blackhole library or descriptor. Run python3 scripts/build_ttsim.py"
+        )
+    if not Path(python).is_file():
+        raise ValueError(f"No TT interpreter at {python}")
+    libdir = subprocess.check_output(
+        [python, "-c", "import sys;print(sys.base_prefix + '/lib')"], text=True
+    ).strip()
+    env.update(
+        PJRT_DEVICE="TT",
+        ARCH_NAME="blackhole",
+        XLA_HLO_DEBUG="1",
+        # PJRT uses a fixed descriptor filename in the process temp directory.
+        TMPDIR=str(run / "logs"),
+        TT_METAL_SIMULATOR=str(library),
+        TT_METAL_SIMULATOR_HOME=str(library.parent),
+        TT_METAL_SLOW_DISPATCH_MODE="1",
+        TT_METAL_DISABLE_SFPLOADMACRO="1",
+        TTNN_OP_PROFILER="1",
+        TT_METAL_PROFILER_NO_CACHE_OP_INFO="1",
+        TT_METAL_PROFILER_DIR=str(run / "traces/metal"),
+        TTMLIR_RUNTIME_LOGGER_LEVEL="DEBUG",
+        TTMLIR_RUNTIME_LOGGER_FILE=str(run / "logs/runtime.log"),
+        LD_LIBRARY_PATH=os.pathsep.join(filter(None, [libdir, env.get("LD_LIBRARY_PATH")])),
+    )
+
+
+def execute(run, timeout, tt_python=None):
+    cfg = load(run / "manifest.json")
+    env = os.environ.copy()
+    # The wheel worker runs in its own venv. Expose just the workspace sources
+    # so it keeps its own torch, torch-xla and native runtime libraries.
+    sources = [ROOT / "projects/profiler/src", ROOT / "experiments/src"]
+    sources.extend((ROOT / "packages").glob("*/src"))
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(p) for p in sources if p.is_dir()]
+        + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
+    )
+    python = sys.executable
+    capture = None
+    trace = run / "traces/metal.tracy"
+    with (run / "logs/worker.log").open("w") as log, (run / "logs/tracy.log").open("w") as tlog:
+        if cfg["backend"] == "ttsim":
+            python = str(tt_python.absolute()) if tt_python else sys.executable
+            simulator_env(env, run, python)
+            if cfg.get("noc"):
+                folder = run / "traces/noc"
+                folder.mkdir(exist_ok=True)
+                # Flush on TT-MLIR's normal profiler reads. Waiting for teardown
+                # alone can lose the entire recording on TT-Sim.
+                env.update(
+                    TT_METAL_DEVICE_PROFILER="1",
+                    TT_METAL_PROFILER_MID_RUN_DUMP="1",
+                    TT_METAL_DEVICE_PROFILER_NOC_EVENTS="1",
+                    TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH=str(folder),
+                    TT_METAL_PROFILER_DISABLE_PUSH_TO_TRACY="1",
+                )
+            if not tool("capture") or not tool("csvexport"):
+                raise ValueError("Tracy tools missing. Run tt-profile build tracy")
+            if not cfg["tracy_capture"].startswith("tracy-capture 0.13.3 "):
+                raise ValueError(f"Unsupported Tracy version: {cfg['tracy_capture']}")
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = str(sock.getsockname()[1])
+            env["TRACY_PORT"] = port
+            env["TT_METAL_MEM_PROFILER"] = "1"
+            capture = subprocess.Popen(
+                [tool("capture"), "-a", "127.0.0.1", "-p", port, "-o", trace],
+                stdout=tlog,
+                stderr=subprocess.STDOUT,
+            )
+        try:
+            with subprocess.Popen(
+                [python, "-u", "-m", "profiler.worker"],
+                cwd=run,
+                env=env,
+                start_new_session=True,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            ) as proc:
+                try:
+                    code = proc.wait(timeout=timeout)
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    if proc.returncode is None:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    raise
+        finally:
+            if capture:
+                try:
+                    capture.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    capture.kill()
+                    capture.wait()
+                if capture.returncode == 0 and trace.is_file():
+                    with (run / "traces/messages.csv").open("w") as stream:
+                        subprocess.run(
+                            [tool("csvexport"), "-m", "-s", ";", trace],
+                            stdout=stream,
+                            stderr=tlog,
+                            check=True,
+                            timeout=90,
+                        )
+                    # Keep the message export usable with older Tracy builds.
+                    reader = tool("memory")
+                    if reader:
+                        path = run / "traces/allocations.csv"
+                        with path.open("w") as stream:
+                            result = subprocess.run(
+                                [reader, trace], stdout=stream, stderr=tlog, check=False, timeout=90
+                            )
+                        if result.returncode:
+                            path.unlink()
+                            print("Tracy memory export failed", file=tlog)
+        if code:
+            raise RuntimeError(f"Worker exited {code}; see {run / 'logs/worker.log'}")

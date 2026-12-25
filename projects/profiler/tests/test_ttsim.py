@@ -1,0 +1,67 @@
+"""Opt-in checks against a real TT-Sim library, PJRT plugin and Tracy capture."""
+
+import os
+from collections import Counter
+
+import pytest
+
+from profiler.cli import main
+from profiler.report import report
+from tt_trace.artifacts import load
+
+pytestmark = pytest.mark.skipif(os.getenv("TEST_TTSIM") != "1", reason="requires Blackhole TT-Sim")
+
+
+def test_single_conv_training(tmp_path):
+    options = ["--output", str(tmp_path), "--backend", "ttsim", "--backward", "matmul"]
+    assert main(["run", "single_conv", *options]) == 0
+    run = next((tmp_path / "single_conv").iterdir())
+    assert load(run / "manifest.json")["numeric_pass"]
+    assert len(load(run / "reports/comparison.json")["tensors"]) == 6
+
+
+def test_two_step_attribution(tmp_path):
+    # Exercise the trace independently of the separate numerical gate. The
+    # release wheel can exceed the BF16 limits at the ReLU boundary.
+    status = main(
+        [
+            "run",
+            "tiny_cnn",
+            "--output",
+            str(tmp_path),
+            "--backend",
+            "ttsim",
+            "--backward",
+            "matmul",
+            "--noc",
+        ]
+    )
+    assert status in (0, 2)
+    run = next((tmp_path / "tiny_cnn").iterdir())
+    assert load(run / "manifest.json")["status"] == "completed"
+    events = load(run / "reports/events.json")
+    links = load(run / "reports/associations.json")
+    raw = (run / "traces/messages.csv").read_text()
+    assert len(events) == raw.count("`TT_DNN_DEVICE_OP:")
+    assert sum(Counter(e["attribution"] for e in events).values()) == len(events)
+    assert len({e["id"] for e in events}) == len(events)
+    by_id = {e["id"]: e for e in events}
+    assert all(e.get("reason") for e in events if e["attribution"] == "unresolved")
+    assert any(e.get("kernel_info") for e in events)
+    traffic = load(run / "reports/noc.json")
+    assert {g["event_id"] for g in traffic} <= by_id.keys()
+    assert any(g["ticks"] and g["transfers"] for g in traffic)
+    assert any(s["kind"] == "DRAM" for g in traffic for s in g["sources"])
+    kernels = load(run / "reports/kernels.json")
+    assert any(k["kind"] == "compute_kernels" and k["uses"] for k in kernels)
+    assert any(e.get("program_cache_hit") and e["step"] == 1 for e in events)
+    for step in range(2):
+        for module in ("conv1", "conv2"):
+            layer = [
+                a for a in links if a["module"] == module and by_id[a["event_id"]]["step"] == step
+            ]
+            assert any(by_id[a["event_id"]]["phase"] == "forward" for a in layer)
+            assert {"input_gradient", "weight_gradient"} <= {a["role"] for a in layer}
+            assert all(a["fx_id"] for a in layer)
+    assert report(run)["events"] == len(events)
+    assert load(run / "reports/associations.json") == links

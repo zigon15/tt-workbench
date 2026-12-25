@@ -1,0 +1,13 @@
+[project]
+name = "tt-trace-explorer"
+version = "0.1.0"
+description = "Offline PySide6 viewer for execution traces, memory and NoC traffic"
+requires-python = ">=3.12"
+dependencies = ["PySide6-Essentials>=6.8,<7", "tt-trace", "tt-topology", "tt-memory"]
+
+[project.scripts]
+tt-explorer-ui = "tt_explorer.command:main"
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"

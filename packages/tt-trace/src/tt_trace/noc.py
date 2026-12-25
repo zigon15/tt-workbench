@@ -1,0 +1,241 @@
+"""Join TT-Metal NoC traces to device dispatches, in physical NoC 0 coordinates."""
+
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+
+import yaml
+
+from tt_topology import Point, Topology, payload_route
+
+from .artifacts import WORKSPACE, load
+
+
+def topology_for_run(path):
+    for file in (
+        path / "inputs/soc_descriptor.yaml",
+        WORKSPACE / "toolchains/ttsim/blackhole/soc_descriptor.yaml",
+        WORKSPACE / "upstream/tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml",
+    ):
+        if file.is_file():
+            return Topology(
+                yaml.safe_load(file.read_text()), captured=file.parent == path / "inputs"
+            )
+    return None
+
+
+@dataclass(frozen=True)
+class Transfer:
+    issuer: Point
+    peers: tuple[Point, ...]
+    noc: int
+    kind: str
+    size: int
+    timestamp: int
+    proc: str
+    vc: int | None
+    src_addr: int | None = None
+    dst_addr: int | None = None
+
+    @property
+    def read(self):
+        return self.kind.startswith("READ")
+
+    @property
+    def source(self):
+        if self.read:
+            return self.peers[0] if self.peers else None
+        return self.issuer
+
+    @property
+    def destinations(self):
+        return (self.issuer,) if self.read else self.peers
+
+    def edges(self):
+        # sx/sy is the RISC issuing the command. Read data returns to that RISC.
+        for point in self.peers:
+            yield (point, self.issuer) if self.read else (self.issuer, point)
+
+    @classmethod
+    def parse(cls, row, topology):
+        kind = row["type"]
+        if (
+            not kind.startswith(("READ", "WRITE"))
+            or row.get("noc") not in ("NOC_0", "NOC_1")
+            or any(k in kind for k in ("SET_STATE", "SET_TRID", "BARRIER", "FLUSH"))
+        ):
+            return None
+        peers = ()
+        if "mcast_start_x" in row:
+            x0, x1 = sorted([row["mcast_start_x"], row["mcast_end_x"]])
+            y0, y1 = sorted([row["mcast_start_y"], row["mcast_end_y"]])
+            peers = tuple(
+                (x, y)
+                for (x, y), name in topology.tiles.items()
+                if name == "Tensix" and x0 <= x <= x1 and y0 <= y <= y1
+            )
+        elif "dx" in row and "dy" in row and "WITH_STATE" not in kind:
+            # With-state commands can have placeholder coordinates in older exports.
+            peers = ((row["dx"], row["dy"]),)
+        return cls(
+            (row["sx"], row["sy"]),
+            peers,
+            int(row["noc"][-1]),
+            kind,
+            int(row["num_bytes"]),
+            row["timestamp"],
+            row["proc"],
+            row.get("vc"),
+            row.get("src_addr"),
+            row.get("dst_addr"),
+        )
+
+
+def route(chip, transfer):
+    return payload_route(
+        chip.width, chip.height, transfer.noc, transfer.source, transfer.destinations
+    )
+
+
+@dataclass
+class LinkUse:
+    commands: list[Transfer] = field(default_factory=list)
+    flows: set = field(default_factory=set)
+    size: int = 0
+
+    def add(self, transfer):
+        self.commands.append(transfer)
+        self.flows.add((transfer.source, transfer.destinations))
+        self.size += transfer.size
+
+    @property
+    def shared(self):
+        return len(self.flows) > 1
+
+
+def link_loads(chip, transfers):
+    loads = {}
+    for transfer in transfers:
+        for hop in route(chip, transfer):
+            if hop not in loads:
+                loads[hop] = LinkUse()
+            loads[hop].add(transfer)
+    return loads
+
+
+@dataclass
+class Traffic:
+    cores: dict = field(default_factory=lambda: defaultdict(set))
+    transfers: list[Transfer] = field(default_factory=list)
+    starts: dict = field(default_factory=dict)
+    ends: dict = field(default_factory=dict)
+    ticks: int | None = None
+
+    def finish(self):
+        """Bound commands by matched BRISC/NCRISC kernel markers, not individual packet latency."""
+        self.transfers.sort(key=lambda t: t.timestamp)
+        if not self.starts or self.starts.keys() != self.ends.keys():
+            return
+        for key, start in self.starts.items():
+            if start is None or self.ends[key] is None or self.ends[key] <= start:
+                return
+        for t in self.transfers:
+            key = t.issuer, t.proc
+            if key not in self.starts or not self.starts[key] <= t.timestamp <= self.ends[key]:
+                return
+        self.ticks = max(self.ends.values()) - min(self.starts.values())
+
+    def summary(self, transfers=None):
+        """Count one injection per command, including multicast."""
+        by_noc = Counter()
+        by_source = Counter()
+        for t in self.transfers if transfers is None else transfers:
+            by_noc[t.noc] += t.size
+            by_source[t.source, t.noc] += t.size
+
+        def volume(size):
+            return {"bytes": size, "bytes_per_tick": size / self.ticks if self.ticks else None}
+
+        return {
+            "ticks": self.ticks,
+            "cores": len(self.cores),
+            "networks": [volume(by_noc[n]) for n in range(2)],
+            "sources": [
+                {"xy": point, "noc": noc, **volume(size)}
+                for (point, noc), size in by_source.most_common()
+            ],
+        }
+
+
+def clock_mhz(run):
+    path = run / "traces/metal/.logs/profile_log_device.csv"
+    if path.is_file():
+        with path.open() as stream:
+            match = re.search(r"CHIP_FREQ\[MHz\]:\s*(\d+)", stream.readline())
+        if match and int(match[1]) > 0:
+            return int(match[1])
+    return None
+
+
+def read_traffic(run, topology):
+    records = defaultdict(Traffic)
+    if topology is None:
+        return records
+    for file in sorted((run / "traces/noc").glob("noc_trace*.json")):
+        identity = re.fullmatch(r"noc_trace_dev(\d+).*_ID(\d+)\.json", file.name)
+        if not identity:
+            continue
+        device, dispatch = map(int, identity.groups())
+        for row in load(file):
+            if (row.get("src_device_id"), row.get("run_host_id")) != (device, dispatch):
+                continue
+            group = records[device, dispatch]
+            point = row["sx"], row["sy"]
+            group.cores[point].add(row["proc"])
+            if row.get("zone") in ("BRISC-KERNEL", "NCRISC-KERNEL"):
+                key = point, row["proc"]
+                target = group.starts if row["zone_phase"] == "ZONE_START" else group.ends
+                target[key] = row["timestamp"] if key not in target else None
+            if row.get("type"):
+                item = Transfer.parse(row, topology)
+                if item:
+                    group.transfers.append(item)
+    for group in records.values():
+        group.finish()
+    return records
+
+
+def summarize(run, events):
+    chip = topology_for_run(run)
+    records = read_traffic(run, chip)
+    summaries = []
+    for event in events:
+        group = records.get((event.get("device"), event.get("dispatch_id")))
+        if not group:
+            continue
+        summary = group.summary()
+        loads = link_loads(chip, group.transfers)
+        summary["modeled_links"] = [
+            {
+                "noc": link.noc,
+                "from": link.start,
+                "to": link.end,
+                "wrap": link.wraps,
+                "bytes": use.size,
+                "bytes_per_tick": use.size / group.ticks if group.ticks else None,
+                "commands": len(use.commands),
+                "flows": len(use.flows),
+            }
+            for link, use in sorted(loads.items(), key=lambda pair: -pair[1].size)
+        ]
+        for source in summary["sources"]:
+            source["kind"] = chip.tiles.get(source["xy"], "unknown")
+            source["dram_channel"] = chip.bank.get(source["xy"])
+        summary.update(
+            event_id=event["id"],
+            device=event["device"],
+            dispatch_id=event["dispatch_id"],
+            transfers=len(group.transfers),
+        )
+        summaries.append(summary)
+    return summaries
