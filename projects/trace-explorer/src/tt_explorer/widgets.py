@@ -297,10 +297,22 @@ class Inspector(QTabWidget):
         if run.cpu:
             details.append(("Host time", f"{e['host_ns'] / 1000:,.2f} µs"))
         else:
+            details.append(("Dispatch", e.get("dispatch_id", "—")))
+            if len(run.devices) > 1:
+                details.append(("Device", e.get("device", "—")))
+            span = run.cycles[i]
+            if span:
+                details.extend(
+                    [
+                        ("Start cycle", f"{span.start:,}"),
+                        ("End cycle", f"{span.end:,}" if span.end is not None else "—"),
+                        ("Simulated cycles", f"{span.duration:,}" if span.end else "Incomplete"),
+                    ]
+                )
+            elif any(run.cycles):
+                details.append(("Simulated cycles", "Unavailable"))
             details.extend(
                 [
-                    ("Dispatch", e.get("dispatch_id", "—")),
-                    ("Device", e.get("device", "—")),
                     (
                         "Program cache",
                         {True: "Hit", False: "Miss"}.get(e.get("program_cache_hit"), "—"),

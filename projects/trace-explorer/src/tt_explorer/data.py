@@ -8,6 +8,7 @@ from pathlib import Path
 from tt_memory import allocations, tensor_rows
 from tt_trace.artifacts import METAL, load
 from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
+from tt_trace.cycles import read_kernel_cycles
 from tt_trace.traces import graph_nodes, lowering, read_trace, tracy_messages
 
 DIALECTS = {"stablehlo": "StableHLO", "ttir": "TTIR", "ttnn": "TT-NN"}
@@ -110,8 +111,13 @@ class Run:
         self.chip = None if self.cpu else topology_for_run(self.path)
         self.traffic = read_traffic(self.path, self.chip)
         self.clock = clock_mhz(self.path)
+        timing = {} if self.cpu else read_kernel_cycles(self.path)
+        self.devices = {e["device"] for e in self.events if e.get("device") is not None}
+        self.cycles = []
         for event in self.events:
-            group = self.traffic.get((event.get("device"), event.get("dispatch_id")))
+            key = event.get("device"), event.get("dispatch_id")
+            self.cycles.append(timing.get(key))
+            group = self.traffic.get(key)
             if group:
                 event["recorded_cores"] = len(group.cores)
                 event["noc_transfers"] = len(group.transfers)

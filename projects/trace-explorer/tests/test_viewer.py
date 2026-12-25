@@ -13,6 +13,7 @@ from tt_explorer.links import hit_link, lane_segments
 from tt_explorer.window import Viewer
 from tt_memory import allocations, tensor_rows
 from tt_topology import Link, payload_route
+from tt_trace.cycles import KernelSpan
 from tt_trace.noc import Transfer, link_loads, summarize
 
 
@@ -187,6 +188,41 @@ def test_rate_is_payload_per_dispatch_window(trace):
     file.write_text(json.dumps(json.loads(file.read_text())[:-1]))
     (partial,) = summarize(trace, run.events)
     assert partial["networks"][1] == {"bytes": 32, "bytes_per_tick": None}
+
+
+@pytest.fixture
+def viewer(trace, app):
+    w = Viewer(trace.parents[1], trace, view="chip")
+    w.resize(1450, 1000)
+    w.show()
+    app.processEvents()
+    yield w
+    w.close()
+
+
+@pytest.fixture
+def profile(trace):
+    file = trace / "traces/metal/.logs/profile_log_device.csv"
+    file.parent.mkdir(parents=True)
+    file.write_text(
+        "ARCH: blackhole, CHIP_FREQ[MHz]: 0\n"
+        "PCIe slot, core_x, core_y, RISC processor type, timer_id, time[cycles since reset], "
+        "data, run host ID, trace id, trace id counter, zone name, type\n"
+        "0,1,1,BRISC,1,80,0,11,,,BRISC-FW,ZONE_START\n"
+        "0,1,1,BRISC,2,100,0,11,,,BRISC-KERNEL,ZONE_START\n"
+        "0,1,1,BRISC,2,115,0,11,,,BRISC-KERNEL,ZONE_END\n"
+        "0,2,1,TRISC_0,3,105,0,11,,,TRISC-KERNEL,ZONE_START\n"
+        "0,2,1,TRISC_0,3,120,0,11,,,TRISC-KERNEL,ZONE_END\n"
+        "1,1,1,BRISC,2,12,0,11,,,BRISC-KERNEL,ZONE_START\n"
+        "0,1,1,NCRISC,4,130,0,12,,,NCRISC-KERNEL,ZONE_START\n"
+        "0,1,1,NCRISC,4,200,0,12,,,NCRISC-KERNEL,ZONE_END\n"
+    )
+    return file
+
+
+def test_kernel_cycles(profile, viewer):
+    assert viewer.run.cycles == [KernelSpan(100, 120), KernelSpan(130, 200)]
+    assert "Simulated cycles" in viewer.inspector.info.toPlainText()
 
 
 def test_torus_routes_and_wrap_picking():
