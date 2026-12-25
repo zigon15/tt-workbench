@@ -20,6 +20,7 @@ from .runner import ROOT, execute, prepare, simulator_env
 HAS_VIEWER = importlib.util.find_spec("tt_explorer") is not None
 
 BUILDS = {
+    "packages": ["uv", "build", "--all-packages", "--out-dir", "output/dist"],
     "viewer": ["bash", "scripts/build_viewer.sh"],
     "simulator": [sys.executable, "scripts/build_ttsim.py"],
     "tracy": ["bash", "scripts/build_tracy.sh"],

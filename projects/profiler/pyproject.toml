@@ -15,5 +15,8 @@ dependencies = [
 tt-profile = "profiler.cli:main"
 
 [build-system]
-requires = ["setuptools>=75"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.12.6,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "profiler"
