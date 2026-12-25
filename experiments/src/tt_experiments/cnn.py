@@ -1,9 +1,13 @@
-"""Roadmap tests 0 and 1. Keep model code independent of the execution backend."""
+"""Small convolution fixtures shared by the CPU and TT workers."""
 
 from torch import nn
 
 
 class SingleConv(nn.Module):
+    input_channels = 32
+    sizes = (8, 16, 32)
+    forward_only = False
+
     def __init__(self):
         super().__init__()
         self.conv1 = nn.Conv2d(32, 32, 1, bias=False)
@@ -22,6 +26,3 @@ class TinyCNN(SingleConv):
         x = self.conv1(x)
         x = self.relu(x)
         return self.conv2(x)
-
-
-MODELS = {"single_conv": SingleConv, "tiny_cnn": TinyCNN}

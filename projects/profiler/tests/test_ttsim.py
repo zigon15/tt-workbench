@@ -20,6 +20,18 @@ def test_single_conv_training(tmp_path):
     assert len(load(run / "reports/comparison.json")["tensors"]) == 6
 
 
+def test_resnet18_core_activity(tmp_path):
+    options = ["--output", str(tmp_path), "--backend", "ttsim", "--steps", "1", "--noc"]
+    assert main(["run", "resnet18", *options]) == 0
+    run = next((tmp_path / "resnet18").iterdir())
+    traffic = load(run / "reports/noc.json")
+    active = {g["event_id"] for g in traffic if g["cores"] and g["transfers"]}
+    links = load(run / "reports/associations.json")
+    modules = {link["module"] for link in links if link["event_id"] in active}
+    assert {"conv1", "layer2.0.downsample.0", "layer4.1.conv2", "fc"} <= modules
+    assert load(run / "traces/fallbacks.json") == []
+
+
 def test_two_step_attribution(tmp_path):
     # Exercise the trace independently of the separate numerical gate. The
     # release wheel can exceed the BF16 limits at the ReLU boundary.

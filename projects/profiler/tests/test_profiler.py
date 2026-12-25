@@ -5,10 +5,10 @@ import torch
 
 from profiler import cli
 from profiler.compare import compare, tensor_error
-from profiler.graphs import pointwise_backward
+from profiler.graphs import module_path, pointwise_backward
 from profiler.report import report
-from profiler.runner import TOLERANCES
-from profiler.tensors import read_tensors
+from profiler.runner import TOLERANCES, fixture_and_reference
+from profiler.tensors import fingerprint, read_tensors
 from tt_trace.artifacts import load
 
 
@@ -135,3 +135,65 @@ def test_tensor_checks():
         json.dumps(bad, allow_nan=False)
     with pytest.raises(ValueError):
         pointwise_backward(x, x, x, None, [1, 1], [0, 0], [1, 1], False, [0, 0], 1, [])
+
+
+def test_sequential_module_path():
+    name = "getattr(getattr(L['self'].layer2, '0').downsample, '1')"
+    assert module_path({"nn_module_stack": {"bn": (name, None)}}) == "layer2.0.downsample.1"
+
+
+def test_forward_only(tmp_path):
+    options = ["--output", str(tmp_path), "--steps", "1"]
+    assert cli.main(["run", "single_conv", "--forward-only", *options]) == 0
+    path = next((tmp_path / "single_conv").iterdir())
+    assert load(path / "manifest.json")["backward"] == "none"
+    assert len(compare(path)["tensors"]) == 1
+    assert cli.main(["run", "--reference", str(path), "--backward", "native", *options]) == 1
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--forward-only", "--backward", "native", *options])
+
+
+def test_inference_fixture_and_comparison(tmp_path):
+    assert cli.main(["run", "resnet18", "--output", str(tmp_path)]) == 0
+    path = next((tmp_path / "resnet18").iterdir())
+    meta = load(path / "manifest.json")
+    assert meta["backward"] == "none"
+    assert meta["numeric_pass"]
+    assert {e["phase"] for e in load(path / "reports/events.json")} == {"forward"}
+    checks = load(path / "reports/comparison.json")["tensors"]
+    assert [(row["step"], row["tensor"], row["shape"]) for row in checks] == [
+        (0, "y", [1, 1000]),
+        (1, "y", [1, 1000]),
+    ]
+    assert not list((path / "tensors").glob("*backward*"))
+    fixture, expected = fixture_and_reference("resnet18", 7, 32, path)
+    assert fixture["x"].shape == (1, 3, 32, 32)
+    assert "dy" not in fixture
+    assert fingerprint(fixture) == meta["fixture_sha256"]
+    assert expected.keys() == {"y"}
+    assert not expected["y"].requires_grad
+    torch.testing.assert_close(expected["y"], read_tensors(path / "inputs/eager.pt")["y"])
+    (path / "tensors/1_forward.pt").unlink()
+    assert not compare(path)["pass"]
+
+
+def test_experiment_options(tmp_path, monkeypatch):
+    options = ["--output", str(tmp_path)]
+    assert cli.main(["run", "resnet18", "--size", "8", *options]) == 1
+    assert cli.main(["run", "resnet18", "--backward", "matmul", *options]) == 1
+    assert cli.main(["run", "tiny_cnn", "--size", "224", *options]) == 1
+    assert not list(tmp_path.iterdir())
+
+    answers = iter(["cpu", "resnet18", "64", "float32"])
+
+    def select(label, choices):
+        answer = next(answers)
+        assert answer in choices
+        if label == "Spatial size":
+            assert choices == ["32", "64", "224"]
+        return answer
+
+    monkeypatch.setattr(cli, "choose", select)
+    assert cli.main(["run", "-i", "--steps", "1", *options]) == 0
+    path = next((tmp_path / "resnet18").iterdir())
+    assert load(path / "manifest.json")["size"] == 64

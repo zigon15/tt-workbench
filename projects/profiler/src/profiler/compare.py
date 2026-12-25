@@ -45,8 +45,9 @@ def compare(run, reference=None):
         reference_id = meta["run_id"]
     eager = read_tensors(run / "inputs/eager.pt")
     rows = []
+    phases = ("forward",) if cfg.get("backward") == "none" else ("forward", "backward")
     for step in range(cfg["steps"]):
-        for phase in ("forward", "backward"):
+        for phase in phases:
             path = f"tensors/{step}_{phase}.pt"
             actual = read_tensors(run / path) if (run / path).exists() else {}
             names = {k for k in eager if (k == "y") == (phase == "forward")}

@@ -1,6 +1,7 @@
 """Generate common CPU inputs and coordinate the compiler, simulator and trace tools."""
 
 import hashlib
+import inspect
 import os
 import shutil
 import signal
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import torch
 
-from tt_experiments import cnn
+from tt_experiments import MODELS
 from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
@@ -23,22 +24,36 @@ TOLERANCES = {
 }
 
 
-def fixture_and_reference(experiment, seed, size, reference=None):
+def fixture_and_reference(experiment, seed, size, reference=None, *, forward_only=None):
+    model_type = MODELS[experiment]
+    if forward_only is None:
+        forward_only = model_type.forward_only
+    if size not in model_type.sizes:
+        raise ValueError(f"{experiment} supports --size {model_type.sizes}")
+    if model_type.forward_only and not forward_only:
+        raise ValueError(f"{experiment} supports forward-only inference; omit --backward")
     torch.manual_seed(seed)
-    model = cnn.MODELS[experiment]().train()
+    model = model_type().train(not forward_only)
     if reference:
         meta = load(reference / "manifest.json")
         if meta["backend"] != "cpu" or meta["experiment"] != experiment:
             raise ValueError("Reference must be a CPU run of the selected experiment")
+        if (meta.get("backward") == "none") != forward_only:
+            raise ValueError("Reference and candidate must use the same training or inference mode")
         fixture = read_tensors(reference / "inputs/fixture.pt")
         if fingerprint(fixture) != meta["fixture_sha256"]:
             raise ValueError("Reference inputs have changed since capture")
         model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     else:
-        x = torch.randn(1, 32, size, size)
-        fixture = {**model.state_dict(), "x": x, "dy": torch.randn_like(x)}
+        x = torch.randn(1, model.input_channels, size, size)
+        fixture = {**model.state_dict(), "x": x}
+    if forward_only:
+        with torch.no_grad():
+            return fixture, {"y": model(fixture["x"])}
     x = fixture["x"].clone().requires_grad_()
     y = model(x)
+    if not reference:
+        fixture["dy"] = torch.randn_like(y)
     y.backward(fixture["dy"])
     expected = {"y": y.detach(), "x.grad": x.grad}
     expected.update({f"{k}.grad": v.grad for k, v in model.named_parameters()})
@@ -63,7 +78,9 @@ def prepare(
     if reference:
         meta = load(reference / "manifest.json")
         seed, size = meta["seed"], meta["size"]
-    fixture, expected = fixture_and_reference(experiment, seed, size, reference)
+    fixture, expected = fixture_and_reference(
+        experiment, seed, size, reference, forward_only=backward == "none"
+    )
     run = new_run(output, experiment, backend)
     torch.save(fixture, run / "inputs/fixture.pt")
     torch.save(expected, run / "inputs/eager.pt")
@@ -88,8 +105,15 @@ def prepare(
     }
     if (ROOT / "revisions.lock").exists():
         shutil.copyfile(ROOT / "revisions.lock", run / "inputs/revisions.lock")
-    shutil.copyfile(cnn.__file__, run / "inputs/cnn.py")
+    source = Path(inspect.getfile(MODELS[experiment]))
+    shutil.copyfile(source, run / "inputs" / source.name)
+    cfg["model_source"] = source.name
     if backend == "ttsim":
+        if noc and experiment == "resnet18":
+            # The default 1000-program buffer drops NoC markers in the later blocks.
+            cfg["profiler_program_support_count"] = int(
+                os.environ.get("TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT", "8000")
+            )
         library = Path(os.environ.get("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so"))
         if library.is_file():
             cfg["simulator_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
@@ -168,6 +192,10 @@ def execute(run, timeout, tt_python=None):
             if cfg.get("noc"):
                 folder = run / "traces/noc"
                 folder.mkdir(exist_ok=True)
+                if "profiler_program_support_count" in cfg:
+                    env["TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT"] = str(
+                        cfg["profiler_program_support_count"]
+                    )
                 # Flush on TT-MLIR's normal profiler reads. Waiting for teardown
                 # alone can lose the entire recording on TT-Sim.
                 env.update(

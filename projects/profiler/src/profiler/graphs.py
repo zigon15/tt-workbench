@@ -1,6 +1,7 @@
 """Capture Dynamo and AOTAutograd provenance at the compiler boundaries."""
 
 import operator
+import re
 import time
 
 import torch
@@ -17,6 +18,12 @@ def module_path(meta):
     if not stack:
         return None
     name = list(stack.values())[-1][0]
+    # Some Dynamo versions spell Sequential indices as nested getattr calls.
+    while name.startswith("getattr("):
+        normalized = re.sub(r"getattr\(([^()]+), '(\d+)'\)", r"\1.\2", name)
+        if normalized == name:
+            break
+        name = normalized
     return name.removeprefix("L['self'].")
 
 

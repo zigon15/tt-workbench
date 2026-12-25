@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import torch
 
-from tt_experiments.cnn import MODELS
+from tt_experiments import MODELS
 from tt_trace.artifacts import append, load, save
 
 from .graphs import Graphs, pointwise_backward
@@ -56,26 +56,33 @@ def tracy_marker():
     return emit
 
 
-def training_steps(run, cfg, graphs, device, backend, sync, emit):
+def capture_steps(run, cfg, graphs, device, backend, sync, emit):
     fixture = read_tensors(run / "inputs/fixture.pt")
     model = MODELS[cfg["experiment"]]()
     model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     dtype = getattr(torch, cfg["precision"])
-    model.to(dtype=dtype).to(device).train()
-    x = fixture["x"].to(dtype).to(device).requires_grad_()
-    dy = fixture["dy"].to(dtype).to(device)
+    training = cfg.get("backward") != "none"
+    model.to(dtype=dtype).to(device).train(training)
+    x = fixture["x"].to(dtype).to(device).requires_grad_(training)
+    phases = ("forward", "backward") if training else ("forward",)
+    if training:
+        dy = fixture["dy"].to(dtype).to(device)
     compiled = torch.compile(model, backend=backend, fullgraph=True, dynamic=False)
     sync()
     for step in range(cfg["steps"]):
         graphs.step = step
-        model.zero_grad(set_to_none=True)
-        x.grad = None
-        for phase in ("forward", "backward"):
+        if training:
+            model.zero_grad(set_to_none=True)
+            x.grad = None
+        for phase in phases:
             print(f"step={step} phase={phase}", flush=True)
             if emit:
                 emit(f"TTP_STEP:{step}:{phase}")
             start = time.perf_counter_ns()
-            with torch.profiler.record_function(f"step{step}/{phase}"):
+            with (
+                torch.set_grad_enabled(training),
+                torch.profiler.record_function(f"step{step}/{phase}"),
+            ):
                 if phase == "forward":
                     y = compiled(x)
                 else:
@@ -135,7 +142,7 @@ def simulate(run, cfg, graphs):
         decompose = patch.object(backend, "populate_decompositions", return_value=table)
     with patch.object(backend, "fw_compiler", compiler), decompose:
         try:
-            training_steps(
+            capture_steps(
                 run,
                 cfg,
                 graphs,
@@ -165,7 +172,7 @@ def main():
     )
     with profile:
         if cpu:
-            training_steps(run, cfg, graphs, "cpu", graphs.cpu_backend, lambda: None, None)
+            capture_steps(run, cfg, graphs, "cpu", graphs.cpu_backend, lambda: None, None)
         else:
             simulate(run, cfg, graphs)
     if cpu:

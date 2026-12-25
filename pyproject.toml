@@ -31,4 +31,4 @@ cache-dir = "output/cache/ruff"
 
 [tool.pytest.ini_options]
 cache_dir = "output/cache/pytest"
-testpaths = ["projects", "packages", "tests"]
+testpaths = ["experiments/tests", "projects", "packages", "tests"]

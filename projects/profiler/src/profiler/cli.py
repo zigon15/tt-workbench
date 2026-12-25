@@ -10,7 +10,7 @@ from pathlib import Path
 
 import questionary
 
-from tt_experiments.cnn import MODELS
+from tt_experiments import MODELS
 from tt_trace.artifacts import DEFAULT_RUNS, TOOLCHAINS, load, resolve_run, save
 
 from .compare import compare, comparison_table
@@ -56,7 +56,7 @@ def parser():
     smoke = subs.add_parser("smoke", help="run a TT-XLA addition using the simulator")
     smoke.add_argument("--tt-python", type=Path)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
-    run = subs.add_parser("run", help="capture a training experiment")
+    run = subs.add_parser("run", help="capture a training or inference experiment")
     run.add_argument("experiment", choices=MODELS, nargs="?")
     run.add_argument("--backend", choices=["cpu", "ttsim"])
     run.add_argument(
@@ -65,11 +65,21 @@ def parser():
         default=None,
         help="instrument TT-Metal kernels to record NoC transfers and cores",
     )
-    run.add_argument("--size", type=int, choices=[8, 16, 32])
+    run.add_argument(
+        "--size", type=int, choices=sorted({s for m in MODELS.values() for s in m.sizes})
+    )
     run.add_argument("--seed", type=int)
     run.add_argument("--steps", type=positive, default=2)
     run.add_argument("--precision", choices=["float32", "bfloat16"])
-    run.add_argument("--backward", choices=["native", "matmul"])
+    mode = run.add_mutually_exclusive_group()
+    mode.add_argument("--backward", choices=["native", "matmul"])
+    mode.add_argument(
+        "--forward-only",
+        dest="backward",
+        action="store_const",
+        const="none",
+        help="capture inference in eval mode without gradients (default for resnet18)",
+    )
     run.add_argument(
         "--tt-mode",
         choices=["metadata", "default"],
@@ -84,9 +94,7 @@ def parser():
         "--tt-python", type=Path, help="Python interpreter with the Tenstorrent PJRT plugin"
     )
     run.add_argument("--timeout", type=positive, default=600, help="worker time limit in seconds")
-    run.add_argument(
-        "--reference", help="use a saved CPU run's weights, inputs, dy, seed and shape"
-    )
+    run.add_argument("--reference", help="reuse a CPU run's fixture, seed and shape")
     diff = subs.add_parser("compare", help="compare tensors from two runs")
     diff.add_argument("reference", nargs="?")
     diff.add_argument("candidate", nargs="?")
@@ -177,15 +185,23 @@ def run_experiment(args):
     if reference:
         meta = load(reference / "manifest.json")
         args.experiment = args.experiment or meta["experiment"]
+        if meta.get("backward") == "none" and args.backward is None:
+            args.backward = "none"
         if args.size is not None or args.seed is not None:
             raise ValueError("--reference already supplies --size and --seed")
+    if not args.experiment:
+        args.experiment = choose("Experiment", list(MODELS)) if args.interactive else "tiny_cnn"
+    model = MODELS[args.experiment]
+    if model.forward_only and args.backward is None:
+        args.backward = "none"
     if args.interactive:
-        args.experiment = args.experiment or choose("Experiment", ["tiny_cnn", "single_conv"])
         if not reference:
-            args.size = args.size or int(choose("Spatial size", ["8", "16", "32"]))
+            args.size = args.size or int(choose("Spatial size", [str(s) for s in model.sizes]))
         dtypes = ["float32", "bfloat16"] if args.backend == "cpu" else ["bfloat16", "float32"]
         args.precision = args.precision or choose("Precision", dtypes)
-        args.backward = args.backward or choose("1×1 backward", ["native", "matmul"])
+        if args.backward is None:
+            modes = ["native", "matmul"] if reference else ["native", "matmul", "none"]
+            args.backward = choose("Backward", modes)
         if args.backend == "ttsim":
             args.tt_mode = args.tt_mode or choose("TT-XLA path", ["metadata", "default"])
             if args.noc is None:
@@ -206,11 +222,11 @@ def run_experiment(args):
     }
     run = prepare(
         args.output,
-        args.experiment or "tiny_cnn",
+        args.experiment,
         args.backend,
         args.steps,
         7 if args.seed is None else args.seed,
-        args.size or 8,
+        args.size or model.sizes[0],
         args.precision or ("float32" if args.backend == "cpu" else "bfloat16"),
         reference,
         args.tt_mode or "metadata",

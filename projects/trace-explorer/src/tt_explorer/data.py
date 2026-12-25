@@ -212,13 +212,14 @@ class Run:
         stages = []
         if nodes:
             sources = []
+            # Older runs stored every experiment in inputs/cnn.py.
+            source = Path(self.meta.get("model_source", "cnn.py")).name
             for node in nodes:
                 trace = node.get("source") or ""
-                match = re.search(r'File "([^"]+)", line (\d+)', trace)
-                label = f"{Path(match[1]).name}:{match[2]}" if match else "Call site"
-                sources.append(
-                    Document(label, "inputs/cnn.py", int(match[2]) if match else 0, trace)
-                )
+                frames = re.findall(r'File "([^"]+)", line (\d+)', trace)
+                line = next((int(n) for path, n in frames if Path(path).name == source), 0)
+                label = f"{source}:{line}" if line else "Call site"
+                sources.append(Document(label, f"inputs/{source}", line, trace))
             stages.append(Stage("PyTorch", " + ".join(self.modules[i]), sources[0].title, sources))
             fx = [self.nodes[n["fx"]] for n in nodes if n.get("fx") in self.nodes]
             if fx:
