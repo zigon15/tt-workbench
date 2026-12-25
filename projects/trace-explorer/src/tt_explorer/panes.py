@@ -9,6 +9,7 @@ VIEWS = {
     "chip": "Chip / NoC",
     "source": "Source",
     "checks": "Checks",
+    "performance": "Performance",
 }
 LAYOUTS = {
     "single": ("Single", 1, 1),

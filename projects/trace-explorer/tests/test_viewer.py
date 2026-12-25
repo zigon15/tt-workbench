@@ -1,19 +1,25 @@
+import csv
 import json
+from io import StringIO
 from itertools import pairwise
+from zipfile import ZipFile
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QSettings, QSize, Qt
 from PySide6.QtGui import QImage, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QToolButton
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QToolButton
 
 from tt_explorer import command as cli
 from tt_explorer.chip import rate_text
 from tt_explorer.data import Document, Run
+from tt_explorer.export import export_run
 from tt_explorer.links import hit_link, lane_segments
+from tt_explorer.metrics import compute_ops
 from tt_explorer.op_path import PathCard, path_rows
+from tt_explorer.style import NETWORKS
 from tt_explorer.window import Viewer
-from tt_memory import allocations, tensor_rows
+from tt_memory import Tensor, allocations, tensor_rows
 from tt_topology import Link, payload_route
 from tt_trace.cycles import KernelSpan
 from tt_trace.noc import Transfer, link_loads, summarize
@@ -222,9 +228,462 @@ def profile(trace):
     return file
 
 
-def test_kernel_cycles(profile, viewer):
-    assert viewer.run.cycles == [KernelSpan(100, 120), KernelSpan(130, 200)]
-    assert "Simulated cycles" in viewer.inspector.info.toPlainText()
+def test_cycle_axis_and_scrubbing(profile, viewer, app):
+    w = viewer
+    t = w.timeline
+    assert w.cycles_button.isChecked()
+    assert w.order_caption.isHidden()
+    assert t.cycles == [KernelSpan(100, 120), KernelSpan(130, 200)]
+    assert "Simulated cycles" in w.inspector.info.toPlainText()
+    area = t.plot()
+    assert t.interval(0, area)[1] == pytest.approx(area.width() * 0.2)
+    point = QPointF(area.left() + area.width() * 0.4, area.center().y()).toPoint()
+    QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=point)
+    assert t.current == 1
+    gap = QPointF(area.left() + area.width() * 0.25, area.center().y()).toPoint()
+    QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=gap)
+    assert t.current == 1
+    # The step label covers the gap up to the next step's first kernel.
+    QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(gap.x(), 12))
+    assert all(chart.current == 0 for chart, _ in w.charts)
+    QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(point.x(), 12))
+    assert t.current == 1
+    w.steps_button.click()
+    assert not t.cycles and t.current == 1 and t.series == "noc"
+    QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=point)
+    assert t.current == 0
+    w.step.setCurrentIndex(2)
+    w.cycles_button.click()
+    app.processEvents()
+    assert w.indices == [1] and w.step.currentData() == 1
+    assert t.cycles == [KernelSpan(130, 200)] and t.current == 0
+    assert t.interval(0, t.plot())[1] == pytest.approx(t.plot().width())
+
+
+def test_step_guides_follow_filtered_operations(trace, app):
+    file = trace / "reports/events.json"
+    first, second = json.loads(file.read_text())
+    extra = dict(first, id="extra", operation="Copy", dispatch_id=13)
+    file.write_text(json.dumps([first, extra, second]))
+    w = Viewer(trace.parents[1], trace)
+    w.resize(1250, 920)
+    w.show()
+    app.processEvents()
+    try:
+        t = w.timeline
+        assert w.op_delegate.step_starts == {0, 2}
+        assert all(chart.step_starts == [0, 2] for chart, _ in w.charts)
+        w.seek(2)
+        QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(int(t.plot().center().x()), 12))
+        assert w.ops.currentRow() == 0
+        w.search.setText("Copy")
+        assert w.op_delegate.step_starts == {1, 2}
+        assert t.step_starts == [0, 1]
+        QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(int(t.plot().right()) - 5, 12))
+        assert w.ops.currentRow() == 1
+    finally:
+        w.close()
+
+
+def test_default_metric_without_noc(trace, app):
+    next((trace / "traces/noc").glob("*.json")).unlink()
+    w = Viewer(trace.parents[1], trace)
+    try:
+        assert w.series.keys == ["compute"] and w.timeline.series == "compute"
+        assert w.steps_button.isChecked() and not w.cycles_button.isEnabled()
+    finally:
+        w.close()
+
+
+def test_incomplete_markers_and_axis_preference(trace, profile, app, tmp_path):
+    settings = QSettings(str(tmp_path / "axis.ini"), QSettings.Format.IniFormat)
+    profile.write_text(profile.read_text() + "0,2,1,BRISC,2,131,0,12,,,BRISC-KERNEL,ZONE_START\n")
+    w = Viewer(trace.parents[1], trace, settings=settings)
+    try:
+        assert w.timeline.cycles[1] == KernelSpan(130, None)
+        assert w.order_caption.text() == "1 INCOMPLETE"
+        assert not w.order_caption.isHidden()
+        w.next.click()
+        assert "Incomplete" in w.inspector.info.toPlainText()
+        w.search.setText("Copy")
+        assert w.steps_button.isChecked() and not w.cycles_button.isEnabled()
+        assert w.order_caption.isHidden()
+        w.search.clear()
+        assert w.cycles_button.isChecked()
+        w.steps_button.click()
+    finally:
+        w.close()
+    restored = Viewer(trace.parents[1], trace, settings=settings)
+    try:
+        assert restored.steps_button.isChecked() and restored.cycles_button.isEnabled()
+        restored.cycles_button.click()
+        profile.unlink()
+        restored.refresh(trace)
+        assert not restored.cycles_button.isEnabled() and restored.steps_button.isChecked()
+        assert restored.prefer_cycles
+    finally:
+        restored.close()
+
+
+def test_metric_checklist_and_shared_axis(profile, viewer, app):
+    w = viewer
+    menu = w.series
+    menu.showPopup()
+    view = menu.view()
+
+    def toggle(key):
+        index = menu.model().index(menu.findData(key), 0)
+        QTest.mouseClick(
+            view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(index).center()
+        )
+        app.processEvents()
+        assert view.isVisible()
+
+    toggle("compute")
+    toggle("logical")
+    toggle("noc")
+    assert menu.keys == ["transfer", "logical"]
+    assert [t.series for t, _ in w.charts] == menu.keys
+    QTest.keyClick(view, Qt.Key.Key_Return)
+    assert not view.isVisible() and menu.keys == ["transfer", "logical"]
+    first, second = (t for t, _ in w.charts)
+    assert first.values == [64, None] and second.values == [4096, None]
+    assert first.cycles == second.cycles and first.plot().width() == second.plot().width()
+    QTest.mouseClick(second, Qt.MouseButton.LeftButton, pos=second.plot().center().toPoint())
+    assert first.current == second.current == w.ops.currentRow() == 1
+    w.steps_button.click()
+    assert not first.cycles and not second.cycles and first.current == second.current == 1
+    w.phase.setCurrentIndex(1)
+    assert first.values == [64] and second.values == [4096]
+    w.cycles_button.click()
+    assert first.cycles == second.cycles == [KernelSpan(100, 120)]
+    menu.showPopup()
+    toggle("logical")
+    toggle("transfer")  # Never remove the last metric.
+    menu.hidePopup()
+    assert menu.keys == ["transfer"] and len(w.charts) == 1
+    assert "Read" in w.memory_value.text()
+
+
+def test_stacked_noc_chart(viewer):
+    w = viewer
+    assert w.series.keys == ["noc", "compute", "transfer"]
+    assert [chart.series for chart, _ in w.charts] == w.series.keys
+    buttons = w.history_panel.findChildren(QToolButton, "help")
+    assert len(buttons) == 4 and all(b.size() == QSize(21, 21) for b in buttons)
+    assert w.series.findData("noc0") == w.series.findData("noc1") == -1
+    assert w.timeline.segments == [(1.6, 1.6), None]
+    assert w.timeline.values == [3.2, None]
+    legend = w.charts[0][1].text()
+    assert "NoC 0" in legend and "NoC 1" in legend
+    image = w.timeline.grab().toImage()
+    area = w.timeline.plot()
+    for n, fraction in enumerate((0.75, 0.25)):
+        pos = QPointF(area.left() + area.width() / 8, area.top() + fraction * area.height())
+        pixel = (pos * image.devicePixelRatio()).toPoint()
+        assert image.pixelColor(pixel).name() == NETWORKS[n]
+    w.active_chip.network.setCurrentIndex(1)
+    assert w.timeline.segments[0] == (1.6, 1.6)
+    w.series.setCurrentIndex(w.series.findData("logical"))
+    assert not w.timeline.segments and w.timeline.values == [4096, None]
+
+
+def test_activity_charts(viewer):
+    w = viewer
+    w.series.setCurrentIndex(w.series.findData("transfer"))
+    assert w.timeline.segments == [(32, 32), None]
+    assert w.timeline.values == [64, None]
+    assert "Read" in w.memory_value.text() and "Write" in w.memory_value.text()
+    w.series.setCurrentIndex(w.series.findData("utilization"))
+    assert w.timeline.values == [50, None] and w.timeline.maximum == 100
+    assert "1 / 2 Tensix cores" in w.memory_value.text()
+    w.next.click()
+    assert w.memory_value.text() == "Unavailable"
+    w.series.setCurrentIndex(w.series.findData("compute"))
+    # The fixture's matmul is missing its second operand; Copy has zero arithmetic work.
+    assert w.timeline.values == [None, 0]
+    w.search.setText("Copy")
+    assert w.timeline.values == [0]
+
+
+def test_performance_groups_and_coverage(trace, profile):
+    run = Run(trace)
+    run.tensors[0] = [
+        Tensor(label, "FLOAT32", shape, shape, "L1")
+        for label, shape in [("Input 0", (2, 3)), ("Input 1", (3, 4)), ("Output", (2, 4))]
+    ]
+    kernel = {"name": "mm", "source": "kernels/mm.cpp"}
+    run.events[0]["kernel_info"] = {"compute_kernels": [kernel, kernel]}
+    run.modules[0].append("conv2")
+    stats = run.stats.selection([0, 1])
+    first, second = stats["operations"]
+    assert first["cycles"] == 20 and first["ops"] == 48
+    assert first["ops_per_cycle"] == 2.4 and first["ops_per_byte"] == 0.75
+    assert first["core_pct"] == 50 and first["busiest_link_bpt"] == 1.6
+    assert second["ops"] == 0 and second["payload_bytes"] is None
+    assert second["ops_per_byte"] is None
+    assert sum(g["calls"] for g in stats["layers"]) == 2
+    assert stats["kernels"][0]["event_ids"] == ["e0"]
+    assert stats["totals"]["cycles"] == 90 and stats["totals"]["traffic_calls"] == 1
+    assert stats["totals"]["ops_per_cycle"] == 48 / 90
+    assert stats["totals"]["ops_per_byte"] == 0.75
+    assert stats["totals"]["peak_live_bytes"] == 300
+    filtered = run.stats.selection([1])
+    assert filtered["totals"]["gap_cycles"] == 10
+    assert filtered["operations"][0]["cycle_pct"] == 100
+    assert filtered["totals"]["payload_bytes"] is None
+    assert filtered["totals"]["ops_per_cycle"] == 0
+    assert all(note["event_id"] == "e1" for note in filtered["observations"])
+
+
+def test_performance_incomplete_timing(trace, profile):
+    run = Run(trace)
+    run.cycles[0] = KernelSpan(100, None)
+    report = run.stats.selection([0, 1])
+    assert report["totals"]["cycles"] == 70 and report["totals"]["timed_calls"] == 1
+    assert report["operations"][0]["cycle_pct"] is None
+    assert report["operations"][1]["gap_cycles"] is None
+    assert report["observations"][0]["event_id"] == "e0"
+    assert report["totals"]["ops_per_byte"] is None
+    assert report["operations"][0]["bytes_per_tick"] == 3.2
+
+
+def exported_totals(viewer, path):
+    export_run(viewer.run, path, viewer.indices)
+    with ZipFile(path) as archive:
+        report = json.loads(archive.read("report.json"))
+        (row,) = csv.DictReader(StringIO(archive.read("totals.csv").decode()))
+    assert int(row["run_calls"]) == report["run_calls"] == len(viewer.run.events)
+    totals = report["totals"]
+    for field, value in totals.items():
+        if field == "event_ids":
+            assert json.loads(row[field]) == value
+        else:
+            assert row[field] == ("" if value is None else str(value))
+    return totals
+
+
+def test_timeline_summary_and_exports(trace, profile, viewer, app, tmp_path):
+    events = trace / "reports/events.json"
+    first, second = json.loads(events.read_text())
+    shape = {"W": "1[1]", "Z": "1[1]", "Y": "12[6]", "X": "8[8]"}
+    first.update(
+        operation="aten.relu.default",
+        input_tensors=[],
+        output_tensors=[{"shape": shape, "dtype": "BFLOAT16"}],
+    )
+    events.write_text(json.dumps([first, second]))
+    w = viewer
+    w.refresh(trace)
+    panel = w.timeline_summary
+
+    def displayed():
+        return {k: v.text() for k, (_, v) in panel.fields.items() if v.isVisible()}
+
+    # The summary includes metrics outside the chart menu's current selection.
+    w.series.select(["compute"])
+    app.processEvents()
+    assert panel.x() >= w.chart_scroll.geometry().right()
+    assert panel.scope.text() == "2 calls"
+    full = exported_totals(w, tmp_path / "full.zip")
+    expected = {
+        "cycles": (90, "90"),
+        "ops": (48, "48 Op"),
+        "payload_bytes": (64, "64 B *"),
+        "ops_per_byte": (0.75, "0.75 *"),
+        "ops_per_cycle": (48 / 90, "0.5333"),
+        "core_pct": (50, "50% *"),
+        "padding_pct": (100, "100% *"),
+    }
+    assert {key: full[key] for key in expected} == {k: n for k, (n, _) in expected.items()}
+    assert displayed() == {k: text for k, (_, text) in expected.items()}
+    assert "1 of 2 calls" in panel.fields["ops_per_byte"][1].toolTip()
+    assert full["intensity_calls"] == full["core_calls"] == 1
+    assert full["throughput_calls"] == 2
+    w.seek(1)
+    w.steps_button.click()
+    assert displayed()["cycles"] == "90"
+    w.search.setText("copy")
+    assert panel.scope.text() == "1 / 2 calls"
+    filtered = exported_totals(w, tmp_path / "filtered.zip")
+    assert filtered["event_ids"] == ["e1"]
+    assert filtered["cycles"] == 70 and displayed()["cycles"] == "70"
+    assert filtered["ops"] == 0 and displayed()["ops"] == "0 Op"
+    assert filtered["ops_per_cycle"] == 0 and displayed()["ops_per_cycle"] == "0"
+    for key in ("ops_per_byte", "payload_bytes", "core_pct", "padding_pct"):
+        assert filtered[key] is None and displayed()[key] == "—"
+    w.search.setText("relu")
+    assert displayed()["ops_per_byte"] == "0.75" and displayed()["ops_per_cycle"] == "2.4"
+    w.search.setText("no matches")
+    assert panel.scope.text() == "0 / 2 calls" and set(displayed().values()) == {"—"}
+
+
+def test_timeline_summary_cpu(trace, viewer, tmp_path):
+    manifest = trace / "manifest.json"
+    manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), backend="cpu")))
+    next((trace / "traces/noc").glob("*.json")).unlink()
+    events = trace / "reports/events.json"
+    first, second = json.loads(events.read_text())
+    first.update(
+        host_ns=1_000_000, operation="aten.relu.default", result={"shape": [4], "dtype": "FLOAT32"}
+    )
+    second.update(host_ns=500_000)
+    events.write_text(json.dumps([first, second]))
+    viewer.refresh(trace)
+    fields = viewer.timeline_summary.fields
+    assert {k: v.text() for k, (_, v) in fields.items() if v.isVisible()} == {
+        "ops": "4 Op",
+        "host_ns": "1.5 ms",
+        "logical_bytes": "16 B *",
+    }
+    totals = exported_totals(viewer, tmp_path / "cpu.zip")
+    assert totals["host_ns"] == 1_500_000 and totals["logical_bytes"] == 16 and totals["ops"] == 4
+
+
+def test_export_from_cli(trace, profile, tmp_path, monkeypatch):
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setattr("tt_explorer.window.launch", lambda *_a, **_kw: pytest.fail("opened Qt"))
+    (trace / "graphs/ops.mlir").write_text("%a = stablehlo.add %arg\n%b = ttnn.relu %a\n")
+    (trace / "reports/lowering.json").write_text(
+        json.dumps(
+            [
+                {"file": "graphs/ops.mlir", "line": n, "operation": op, "nodes": ["tt_forward:mm"]}
+                for n, op in enumerate(("stablehlo.add", "ttnn.relu"), 1)
+            ]
+        )
+    )
+    destination = tmp_path / "reports/optimized.zip"
+    assert (
+        cli.main(
+            [
+                "--output",
+                str(tmp_path),
+                "--export",
+                str(destination),
+                "--phase",
+                "forward",
+                "--clock-mhz",
+                "500",
+            ]
+        )
+        == 0
+    )
+    with ZipFile(destination) as archive:
+        assert archive.testzip() is None
+        report = json.loads(archive.read("report.json"))
+        assert report["totals"]["event_ids"] == ["e0"]
+        assert report["operations"][0]["estimated_gb_s"] == 1.6
+        assert report["steps"][0]["cycles"] == 20
+        assert report["phases"][0]["phase"] == "forward"
+        assert report["tensors"][0]["logical_bytes"] == 4096
+        assert [b["bytes"] for b in report["memory"]] == [200, 100]
+        assert len(report["transfers"]) == 2
+        assert report["transfers"][0]["source"] == [0, 0]
+        assert report["transfers"][0]["destinations"] == [[1, 1]]
+        assert report["links"] and report["noc"][0]["ticks"] == 20
+        flow = json.loads(archive.read("dataflow.json"))
+        assert flow == report["dataflow"]
+        assert flow["associations"][0]["node_id"] == "tt_forward:mm"
+        assert flow["ir_dependencies"]["graphs/ops.mlir"][1]["parents"] == ["L1"]
+        assert len(flow["events"]) == 1
+        for name in (
+            "operations",
+            "steps",
+            "layers",
+            "tensors",
+            "memory",
+            "transfers",
+            "links",
+            "kernels",
+        ):
+            records = list(csv.DictReader(StringIO(archive.read(f"{name}.csv").decode())))
+            assert len(records) == len(report[name])
+        assert "1 of 2 calls selected" in archive.read("summary.md").decode()
+    with pytest.raises(SystemExit):
+        cli.main([str(trace), "--export", str(destination), "--module", "missing"])
+    with pytest.raises(ValueError, match="zip"):
+        export_run(Run(trace), trace / "manifest.json")
+
+
+def test_performance_pane_and_export(profile, viewer, app, tmp_path, monkeypatch):
+    w = viewer
+    w.tabs.arrange("columns")
+    w.tabs.choose(0, "performance")
+    p = w.tabs.panes[0].performance
+    assert p.report["totals"]["cycles"] == 90
+    assert p.table.topLevelItem(0).text(2) == "70"
+    assert "PERFORMANCE" in w.inspector.info.toPlainText()
+    p.mode.setCurrentIndex(p.mode.findData("steps"))
+    p.table.sortItems(2, Qt.SortOrder.AscendingOrder)
+    assert p.table.topLevelItem(0).text(2) == "20"
+    item = p.table.topLevelItem(1)
+    item.setExpanded(True)
+    app.processEvents()
+    cell = p.table.visualItemRect(item.child(0))
+    QTest.mouseClick(
+        p.table.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=QPoint(cell.left() + 24, cell.center().y()),
+    )
+    assert w.ops.currentRow() == 1
+    assert "10 cycles" in w.inspector.info.toPlainText()
+    for metric, expected in {
+        "cycles": [20, 70],
+        "gap_cycles": [None, 10],
+        "ops_per_cycle": [None, 0],
+        "ops_per_byte": [None, None],
+        "padding_pct": [1500, None],
+        "live_bytes": [300, 100],
+        "busiest_link_bpt": [1.6, None],
+    }.items():
+        w.series.select([metric])
+        assert w.timeline.values == expected
+    w.search.setText("copy")
+    assert p.report["totals"]["calls"] == 1 and p.table.topLevelItemCount() == 1
+    destination = tmp_path / "from-ui.zip"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(destination), ""))
+    p.filtered.trigger()
+    w.search.clear()
+    assert w.export_job.wait(5000)
+    app.processEvents()
+    assert w.export_job is None
+    with ZipFile(destination) as archive:
+        assert json.loads(archive.read("report.json"))["totals"]["event_ids"] == ["e1"]
+    w.search.setText("no matches")
+    assert not p.filtered.isEnabled() and p.table.topLevelItemCount() == 0
+
+
+def test_compute_ops():
+    def tensor(label, *shape):
+        return Tensor(label, "BFLOAT16", shape, shape, "CPU")
+
+    a = tensor("Input 0", 1, 1, 32, 64)
+    b = tensor("Input 1", 1, 1, 32, 64)
+    c = tensor("Output 0", 1, 1, 32, 32)
+    event = {"operation": "MatmulDeviceOperation"}
+    assert compute_ops(event, [a, b, c]) is None
+    event["attributes"] = {"transpose_b": "true"}
+    assert compute_ops(event, [a, b, c]) == 131072
+    x = tensor("Input 0", 1, 32, 8, 8)
+    weight = tensor("Input 1", 32, 32, 1, 1)
+    y = tensor("Output", 1, 32, 8, 8)
+    assert compute_ops({"operation": "aten.convolution.default"}, [x, weight, y]) == 131072
+    stem = {
+        "operation": "Conv2dDeviceOperation",
+        "attributes": {"groups": "1", "output_channels": "64"},
+    }
+    packed = [
+        tensor("Input 0", 1, 1, 2728, 8),
+        tensor("Input 1", 1, 1, 147, 64),
+        tensor("Output 0", 1, 1, 256, 64),
+    ]
+    assert compute_ops(stem, packed) == 2 * 16 * 16 * 64 * 7 * 7 * 3
+    stem["attributes"]["groups"] = "2"
+    assert compute_ops(stem, packed) is None
+    gradients = [x, x, weight, y, tensor("Output 1", 32, 32, 1, 1)]
+    assert compute_ops({"operation": "aten.convolution_backward.default"}, gradients) == 262144
+    assert compute_ops({"operation": "aten.relu.default"}, [x, y]) == 2048
+    assert compute_ops({"operation": "unknown"}, [x, y]) is None
 
 
 def test_chip_camera_and_hit_testing(viewer, app):
@@ -411,6 +870,10 @@ def test_duplicate_panes_and_context_help(viewer, app):
 
     assert "Flame graph" in help_text(left, "Op path")
     assert "Execution timeline" in help_text(right, "Op path")
+    assert "multiple metrics" in help_text(w, "Timeline")
+    assert "NoC 0" in help_text(w.chart_scroll, "Timeline")
+    w.series.setCurrentIndex(w.series.findData("logical"))
+    assert "Padded size" in help_text(w, "Timeline")
 
     w.prev.click()
     w.tabs.choose(0, "chip")
@@ -644,6 +1107,7 @@ def test_pin_shared_link(trace, app):
         assert m.selected_link == shared
         assert len(pane.commands) == 2 and w.timeline.values == [3.2, None]
         assert w.series.currentData() == "noc-link"
+        assert w.series.keys == ["noc-link", "noc", "compute", "transfer"]
         assert "FLOWS" in w.core_info.toPlainText()
         pane.tx_next.click()
         assert len(m.transfers) == 1 and m.loads[shared].size == 64
@@ -654,6 +1118,7 @@ def test_pin_shared_link(trace, app):
         pane.clear_core.click()
         assert m.selected_link is None and len(pane.commands) == 3
         assert w.series.currentData() == "noc"
+        assert w.series.keys == ["noc", "compute", "transfer"]
     finally:
         w.close()
 

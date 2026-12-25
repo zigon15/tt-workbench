@@ -3,6 +3,7 @@
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from tt_memory import allocations, tensor_rows
@@ -224,6 +225,12 @@ class Run:
             for key in op["nodes"]:
                 self.by_node[key].append(op)
         self._lines = {}
+
+    @cached_property
+    def stats(self):
+        from .statistics import Statistics
+
+        return Statistics(self)
 
     def _recover_tensors(self):
         # Older reports omit tensor metadata. Use matching raw events in memory

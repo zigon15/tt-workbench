@@ -176,6 +176,11 @@ QSplitter::handle:hover {{ background:{DIM}; }}
 QLabel {{ background:transparent; }}
 QLabel#brand {{ font-size:18px; font-weight:650; }}
 QLabel#heading {{ font-size:15px; font-weight:600; }}
+QLabel#metric {{ font-weight:600; }}
+QFrame#timelineSummary {{ background:{BG}; border:1px solid {EDGE}; border-radius:6px; }}
+#timelineSummary QLabel {{ font-size:12px; }}
+#timelineSummary QLabel#summaryTitle {{ font-size:13px; font-weight:600; padding-bottom:3px; }}
+#timelineSummary QLabel#rate {{ color:{TEAL}; font-weight:600; }}
 QLabel#caption {{ font-size:11px; font-weight:600; letter-spacing:1px; color:{MUTED}; }}
 QLabel#sub {{ color:{SUB}; }}
 QLabel#tag {{ color:{TEXT}; background:{CONTROL}; border-radius:4px; padding:4px 9px; font-weight:600; }}
@@ -202,14 +207,18 @@ QPushButton:disabled, QToolButton:disabled, QComboBox:disabled {{ background:{PA
 QLineEdit {{ background:{BG}; border-color:{EDGE}; }}
 QLineEdit:focus, QComboBox:focus, QPushButton:focus, QToolButton:focus {{ border-color:{MUTED}; }}
 QPushButton#failed {{ color:{ERROR}; }}
+QPushButton#steps {{ border-top-right-radius:0; border-bottom-right-radius:0; }}
+QPushButton#cycles {{ border-top-left-radius:0; border-bottom-left-radius:0; }}
 QTabWidget::pane {{ border:0; border-top:1px solid {EDGE}; background:{PANEL}; }}
 QTabBar::tab {{ color:{SUB}; font-weight:550; padding:9px 11px; border-bottom:2px solid transparent; }}
 #inspectorTabs QTabBar::tab {{ padding:9px 6px; font-size:12px; }}
 QTabBar::tab:hover {{ background:{CONTROL}; }}
 QTabBar::tab:selected {{ color:{BRIGHT}; border-color:{TEXT}; }}
 QTabBar {{ qproperty-drawBase:false; }}
-QListWidget, QGraphicsView, QTextBrowser, QPlainTextEdit, QTableWidget {{
+QListWidget, QGraphicsView, QTextBrowser, QPlainTextEdit, QTableWidget, QTreeWidget {{
     outline:none; border:none; selection-background-color:{SELECTED}; selection-color:{BRIGHT}; }}
+QTreeWidget::item {{ padding:4px 6px; }}
+QTreeWidget::item:hover {{ background:{HOVER}; }}
 QPlainTextEdit {{ background:{BG}; color:{TEXT}; padding:10px; }}
 QHeaderView::section {{ background:{CONTROL}; color:{SUB}; border:0; padding:6px; }}
 QTableWidget {{ gridline-color:{EDGE}; }}

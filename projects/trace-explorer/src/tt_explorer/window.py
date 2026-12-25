@@ -3,9 +3,10 @@
 import json
 import os
 import sys
+from itertools import pairwise
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QSettings, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QSettings, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QSplitter,
@@ -52,8 +54,24 @@ from .graph import Diagram
 from .help import help_button
 from .op_path import COMPILER_STAGES, MODES, OperationPath
 from .panes import Pane, Workspace
+from .performance import ExportJob, Performance, TimelineSummary
 from .style import ERROR, NETWORKS, SELECTED, SHARED, STYLE, SUB, TEXT, font, icon, palette
-from .widgets import EventDelegate, Inspector, Timeline, browser, update_in_place
+from .widgets import STACKS, EventDelegate, Inspector, Timeline, browser, update_in_place
+
+CHARTS = {
+    "cycles": "Duration",
+    "gap_cycles": "Gap",
+    "ops_per_cycle": "Throughput",
+    "ops_per_byte": "Intensity",
+    "padding_pct": "Padding",
+    "live_bytes": "Footprint",
+    "busiest_link_bpt": "Busiest link",
+    "compute": "Compute",
+    "transfer": "Transfer",
+    "utilization": "Core use",
+    "noc": "NoC rate",
+    "noc-link": "NoC rate",
+}
 
 
 def box(vertical=False, margin=0, spacing=0):
@@ -94,6 +112,83 @@ class Selector(QComboBox):
         x, y = self.width() - 14, self.height() // 2
         p.drawLine(x - 4, y - 2, x, y + 2)
         p.drawLine(x, y + 2, x + 4, y - 2)
+
+
+class MetricSelector(Selector):
+    """Keep the popup open while toggling metrics, in selection order."""
+
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.keys = []
+        self.setAccessibleName("Chart metrics")
+        self.setFixedWidth(215)
+        self.currentIndexChanged.connect(lambda: self.select([self.currentData()]))
+
+    def showPopup(self):
+        super().showPopup()
+        self.view().viewport().installEventFilter(self)
+        self.view().installEventFilter(self)
+
+    def initStyleOption(self, option):
+        super().initStyleOption(option)
+        if len(self.keys) > 1:
+            option.currentText = f"{len(self.keys)} metrics selected"
+
+    def select(self, keys):
+        self.keys = keys
+        with QSignalBlocker(self):
+            self.setCurrentIndex(self.findData(keys[0]))
+            for i in range(self.count()):
+                checked = self.itemData(i) in keys
+                state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+                self.setItemData(i, state, Qt.ItemDataRole.CheckStateRole)
+        names = [self.itemText(self.findData(k)) for k in keys]
+        self.setToolTip("Select one or more metrics:\n" + "\n".join(names))
+        self.update()
+        self.changed.emit()
+
+    def toggle(self, index):
+        if index.isValid():
+            key = self.itemData(index.row())
+            if key not in self.keys:
+                self.select([*self.keys, key])
+            elif len(self.keys) > 1:
+                self.select([k for k in self.keys if k != key])
+            self.view().setCurrentIndex(index)
+
+    def eventFilter(self, obj, event):
+        if (
+            event.type() == QEvent.Type.MouseButtonRelease
+            and obj is self.view().viewport()
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self.toggle(self.view().indexAt(event.position().toPoint()))
+            return True
+        if (
+            event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+            and obj is self.view()
+            and event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        ):
+            # Qt otherwise commits the highlighted row as a single selection on Enter.
+            if event.type() == QEvent.Type.ShortcutOverride:
+                event.accept()
+            elif event.key() == Qt.Key.Key_Space:
+                self.toggle(self.view().currentIndex())
+            else:
+                self.hidePopup()
+            return True
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Space):
+            self.showPopup()
+        else:
+            super().keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 def combo(hint, width=None):
@@ -158,12 +253,14 @@ class WindowFrame(QMainWindow):
         self.setStyleSheet(STYLE)
         self.output = Path(output)
         self.settings = settings
+        self.prefer_cycles = settings is None or settings.value("timelineAxis") != "steps"
         self.panel_state = settings.value("panels", {}) if settings is not None else {}
         self.workspace_state = settings.value("workspace", {}) if settings is not None else {}
         self.initial_view = view or ("chip" if link is not None else None)
         self.layout_mode = None
         self.clock = clock
         self.run = None
+        self.export_job = None
         self.indices = []
         self.documents = []
         self.active_chip = None
@@ -213,6 +310,7 @@ class WindowFrame(QMainWindow):
             ("Right", lambda: self.move_by(1)),
             ("Ctrl+F", self.search.setFocus),
             ("Ctrl+O", self.open_folder),
+            ("Ctrl+E", lambda: self.export_stats(True)),
             ("Escape", self.escape),
             ("Home", lambda: self.seek(0)),
             ("End", lambda: self.seek(len(self.indices) - 1)),
@@ -238,10 +336,13 @@ class WindowFrame(QMainWindow):
             self.tabs.open_view(view)
 
     def closeEvent(self, event):
+        if self.export_job:
+            self.export_job.wait()
         if self.settings is not None:
             self.settings.setValue("geometry", self.saveGeometry())
             self.settings.setValue("panels", self.panel_state)
             self.settings.setValue("workspace", self.tabs.save())
+            self.settings.setValue("timelineAxis", "cycles" if self.prefer_cycles else "steps")
             for pane in self.tabs.panes:
                 self.settings.setValue(f"pane{pane.slot}", pane.save_controls())
         super().closeEvent(event)
@@ -289,7 +390,7 @@ class WindowFrame(QMainWindow):
             if right:
                 self.panels["right"] = right
         if self.sender() is self.vertical and not self.history_panel.isHidden():
-            self.panels["height"] = self.history_panel.height()
+            self.panels[self.height_key()] = self.history_panel.height()
 
     def toggle_panel(self, name, checked):
         self.panels[name] = checked
@@ -318,12 +419,18 @@ class WindowFrame(QMainWindow):
         self.body.setSizes([left, max(355, self.width() - left - right - 2), right])
         self.size_timeline()
 
+    def height_key(self):
+        # A saved single-chart height is too short for the default three charts.
+        return "height" if len(self.charts) <= 1 else f"height-{len(self.charts)}"
+
     def size_timeline(self):
         available = self.vertical.height() - 1
         height = 0
         if not self.history_panel.isHidden():
             default = 164
-            height = self.panels.get("height", default)
+            if len(self.charts) > 1:
+                default = min(max(164, available // 2), 80 + 105 * len(self.charts))
+            height = self.panels.get(self.height_key(), default)
         self.vertical.setSizes([max(1, available - height), height])
 
     def escape(self):
@@ -505,7 +612,14 @@ class PaneWidgets(Pane):
             "chip": self.chip_view,
             "source": self.source_view,
             "checks": self.checks_view,
+            "performance": self.performance_view,
         }[key]()
+
+    def performance_view(self):
+        self.performance = Performance(combo("Group performance statistics"))
+        self.performance.seek.connect(self.host.seek)
+        self.performance.export.connect(self.host.export_stats)
+        return self.performance
 
     def path_view(self):
         path_page, layout = box(True)
@@ -691,23 +805,85 @@ class Viewer(WindowFrame):
             return "chip-inspector"
         return self.inspector.tabText(self.inspector.currentIndex()).lower()
 
+    def chart_topic(self):
+        if len(self.series.keys) > 1:
+            return "metrics"
+        key = self.series.currentData()
+        return key if key in CHARTS else "memory"
+
     def history(self):
         w, col = box(True)
         top, row = box(margin=9, spacing=12)
         self.plot_name = label("Memory", "heading")
         row.addWidget(self.plot_name)
-        self.series = combo("Memory series", 215)
-        self.series.currentIndexChanged.connect(self.set_series)
+        row.addWidget(help_button(self.chart_topic, "Timeline"))
+        self.series = MetricSelector()
+        self.series.changed.connect(self.set_series)
         row.addWidget(self.series)
+        axes, buttons = box()
+        self.steps_button = QPushButton("Steps")
+        self.cycles_button = QPushButton("Cycles")
+        self.steps_button.setToolTip("Give every operation the same width in execution order")
+        for control in (self.steps_button, self.cycles_button):
+            control.setObjectName(control.text().lower())
+            control.setCheckable(True)
+            control.setAutoExclusive(True)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
+            control.clicked.connect(self.choose_axis)
+            buttons.addWidget(control)
+        row.addWidget(axes)
         self.memory_value = label("")
         self.memory_value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         row.addWidget(self.memory_value, 1)
-        row.addWidget(label("EXECUTION ORDER", "caption"))
+        self.order_caption = label("", "caption")
+        row.addWidget(self.order_caption)
         self.timeline = Timeline()
         self.timeline.scrub.connect(self.seek)
+        self.charts = []
+        self.chart_scroll = QScrollArea()
+        self.chart_scroll.setMinimumHeight(98)
+        self.chart_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.chart_scroll.setWidgetResizable(True)
+        self.chart_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content, self.chart_column = box(True)
+        self.chart_scroll.setWidget(content)
         col.addWidget(top)
-        col.addWidget(self.timeline, 1)
+        charts, layout = box()
+        layout.setContentsMargins(0, 0, 9, 4)
+        layout.addWidget(self.chart_scroll, 1)
+        self.timeline_summary = TimelineSummary()
+        layout.addWidget(self.timeline_summary, 0, Qt.AlignmentFlag.AlignTop)
+        col.addWidget(charts, 1)
         return w
+
+    def choose_axis(self):
+        self.prefer_cycles = self.cycles_button.isChecked()
+        self.update_axis()
+        self.chart_label()
+
+    def update_axis(self):
+        spans = [self.run.cycles[i] for i in self.indices]
+        timed = [span for span in spans if span]
+        missing = sum(not span or span.end is None for span in spans)
+        reason = ""
+        if missing == len(spans):
+            reason = "No complete TT-Metal kernel timing for this selection"
+        elif len({self.run.events[i].get("device") for i in self.indices}) > 1:
+            reason = "Choose operations from one device to use its cycle counter"
+        elif any((a.end or a.start) > b.start for a, b in pairwise(timed)):
+            reason = "Overlapping or out-of-order dispatches cannot share this cycle axis"
+        active = self.prefer_cycles and not reason
+        self.cycles_button.setEnabled(not reason)
+        self.cycles_button.setToolTip(
+            reason or "Simulated cycles since reset · width = kernel span"
+        )
+        (self.cycles_button if active else self.steps_button).setChecked(True)
+        self.order_caption.setText(f"{missing} INCOMPLETE" if active and missing else "")
+        self.order_caption.setVisible(bool(self.order_caption.text()))
+        self.op_delegate.cycles = self.run.cycles if active else None
+        self.ops.viewport().update()
+        for chart, _ in self.charts:
+            chart.set_axis(spans if active else [])
 
     def open_folder(self):
         folder = QFileDialog.getExistingDirectory(
@@ -718,6 +894,38 @@ class Viewer(WindowFrame):
                 self.refresh(Path(folder))
             except (OSError, KeyError, ValueError) as exc:
                 QMessageBox.warning(self, "Cannot open run", str(exc))
+
+    def export_stats(self, filtered):
+        if not self.run or self.export_job:
+            return
+        if filtered and not self.indices:
+            self.status.setText("No matching calls to export")
+            return
+        scope = "filtered" if filtered else "full"
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            f"Export {scope} optimization report",
+            f"{self.run.path.name}-{scope}.zip",
+            "Optimization report (*.zip)",
+        )
+        if not path:
+            return
+        job = ExportJob(self.run, path, self.indices.copy() if filtered else None, self.clock)
+        self.export_job = job
+        self.status.setText(f"Exporting {path}…")
+        job.finished.connect(self.export_finished)
+        job.start()
+
+    def export_finished(self):
+        job = self.export_job
+        self.export_job = None
+        if job.error:
+            self.status.setText("Export failed")
+            QMessageBox.warning(self, "Cannot export statistics", job.error)
+        else:
+            self.status.setText(f"Exported {job.destination}")
+        self.status.setToolTip(self.status.text())
+        job.deleteLater()
 
     def refresh(self, path=None, step=None, phase=None, module=None):
         choices = dict(run_choices(self.output))
@@ -781,11 +989,23 @@ class Viewer(WindowFrame):
             self.series.addItem("Logical tensor bytes", "logical")
             if not r.cpu:
                 self.series.addItem("Padded tensor bytes", "padded")
-            if r.traffic and r.events:
-                self.series.addItem("Both NoCs · payload rate", "noc")
-                self.series.addItem("NoC 0 · payload rate", "noc0")
-                self.series.addItem("NoC 1 · payload rate", "noc1")
-                self.series.setCurrentIndex(self.series.findData("noc"))
+            self.series.addItem("Compute · MOp", "compute")
+            if r.traffic:
+                self.series.addItem("Data transfer · bytes", "transfer")
+                self.series.addItem("Core utilization · %", "utilization")
+                self.series.addItem("NoCs · payload rate", "noc")
+            if any(r.cycles):
+                self.series.addItem("Duration · cycles", "cycles")
+                self.series.addItem("Throughput · Op/cycle", "ops_per_cycle")
+                self.series.addItem("Dispatch gap · cycles", "gap_cycles")
+            if r.traffic:
+                self.series.addItem("Intensity · Op/byte", "ops_per_byte")
+                self.series.addItem("Busiest link · B/tick", "busiest_link_bpt")
+            if not r.cpu:
+                self.series.addItem("Padding overhead · %", "padding_pct")
+            if r.pools:
+                self.series.addItem("Tracked live bytes", "live_bytes")
+            self.series.select(["noc", "compute", "transfer"] if r.traffic else ["compute"])
             self.graph_files = []
             names = {
                 "fx": "PyTorch FX",
@@ -863,6 +1083,12 @@ class Viewer(WindowFrame):
         filtered = r is not None and len(self.indices) < len(r.events)
         self.total.setText(f"{len(self.indices)} / {len(r.events)}" if filtered else "")
         self.total.setVisible(filtered)
+        self.timeline_summary.display(r, self.indices)
+        self.op_delegate.step_starts = {
+            i
+            for pos, i in enumerate(self.indices)
+            if not pos or r.events[i]["step"] != r.events[self.indices[pos - 1]]["step"]
+        }
         with QSignalBlocker(self.ops):
             self.ops.clear()
             for i in self.indices:
@@ -897,28 +1123,103 @@ class Viewer(WindowFrame):
             )
         self.seek(pos)
 
-    def set_series(self):
-        self.plot_name.setText(
-            "NoC rate" if str(self.series.currentData()).startswith("noc") else "Memory"
-        )
-        self.timeline.configure(self.run, self.indices, self.series.currentData())
-        self.memory_label()
+    def build_charts(self, keys):
+        while self.chart_column.count():
+            widget = self.chart_column.takeAt(0).widget()
+            if widget is not self.timeline:
+                widget.hide()
+                widget.deleteLater()
+        self.charts.clear()
+        multi = len(keys) > 1
+        self.plot_name.setText("Timeline" if multi else CHARTS.get(keys[0], "Memory"))
+        for n, key in enumerate(keys):
+            chart = self.timeline if n == 0 else Timeline()
+            chart.set_axes(top=n == 0, bottom=n == len(keys) - 1 or len(keys) > 3)
+            if n:
+                chart.scrub.connect(self.seek)
+                chart.current = self.timeline.current
+            value = self.memory_value
+            if multi:
+                head, row = box(spacing=10)
+                row.setContentsMargins(12, 3, 12, 0)
+                row.addWidget(label(self.series.itemText(self.series.findData(key)), "metric"))
+                row.addWidget(help_button(key if key in CHARTS else "memory", "Timeline"))
+                value = label("")
+                value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                row.addWidget(value, 1)
+                self.chart_column.addWidget(head)
+            self.chart_column.addWidget(chart, chart.minimumHeight())
+            self.charts.append((chart, value))
+        if self.layout_mode is not None:
+            self.size_timeline()
 
-    def memory_label(self):
+    def set_series(self):
+        keys = self.series.keys or [None]
+        if [chart.series for chart, _ in self.charts] != keys:
+            self.build_charts(keys)
+        for (chart, _), key in zip(self.charts, keys):
+            chart.link_history = self.timeline.link_history
+            chart.configure(self.run, self.indices, key)
+        self.update_axis()
+        self.chart_label()
+
+    def chart_label(self):
         pos = self.timeline.current
-        if not 0 <= pos < len(self.indices):
+        if len(self.charts) > 1:
+            self.memory_value.setTextFormat(Qt.TextFormat.PlainText)
+            self.memory_value.setToolTip("")
             self.memory_value.clear()
+            if 0 <= pos < len(self.indices):
+                i = self.indices[pos]
+                text = f"#{i + 1}   {short_op(self.run.events[i]['operation'])}"
+                if self.timeline.cycles:
+                    span = self.timeline.cycles[pos]
+                    if span and span.duration is not None:
+                        text += f"   ·   {span.duration:,} cycles"
+                    else:
+                        text += "   ·   Incomplete timing"
+                self.memory_value.setText(text)
+        for chart, value in self.charts:
+            self.metric_value(chart, value, pos)
+
+    def metric_value(self, chart, label, pos):
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setToolTip("")
+        if not 0 <= pos < len(self.indices):
+            label.clear()
             return
-        pool = self.run.pools.get(self.series.currentData())
-        if self.timeline.is_rate:
-            current = rate_text(self.timeline.values[pos], self.clock or self.run.clock)
-            self.memory_value.setText(f"{current}    /    Dispatch average")
+        pool = self.run.pools.get(chart.series)
+        if chart.details:
+            current = chart.display_value(chart.values[pos])
+            detail = chart.details[pos]
+            label.setText(f"{current}   ·   {detail}" if detail else current)
             return
-        current = size_text(self.timeline.values[pos])
+        if chart.segments:
+            label.setTextFormat(Qt.TextFormat.RichText)
+            names, colors = STACKS[chart.series]
+            values = chart.segments[pos] or (None, None)
+            fmt = rate_text if chart.is_rate else size_text
+            legend = " &nbsp; ".join(
+                f"<span style='color:{color}'>■ {name} &nbsp; {fmt(amount)}</span>"
+                for name, amount, color in zip(names, values, colors)
+            )
+            total = (
+                rate_text(chart.values[pos], self.clock or self.run.clock)
+                if chart.is_rate
+                else size_text(chart.values[pos])
+            )
+            label.setText(f"{legend} &nbsp; · &nbsp; Total {total}")
+            label.setToolTip(label.text())
+            return
+        if chart.is_rate:
+            current = rate_text(chart.values[pos], self.clock or self.run.clock)
+            label.setText(f"{current}    /    Dispatch average")
+            return
+        current = size_text(chart.values[pos])
         legend = (
             f"Tracked peak  {size_text(pool.peak)}" if pool else "Estimated I/O · includes views"
         )
-        self.memory_value.setText(f"{current}    /    {legend}")
+        label.setText(f"{current}    /    {legend}")
 
     def on_select(self, row):
         count = len(self.indices)
@@ -926,9 +1227,10 @@ class Viewer(WindowFrame):
         self.wrap_header(self.width())
         self.prev.setEnabled(row > 0)
         self.next.setEnabled(0 <= row < count - 1)
-        self.timeline.current = row
-        self.timeline.update()
-        self.memory_label()
+        for chart, _ in self.charts:
+            chart.current = row
+            chart.update()
+        self.chart_label()
         if row < 0:
             self.inspector.display(None, None)
             self.documents = []
@@ -975,15 +1277,16 @@ class Viewer(WindowFrame):
         self.timeline.link_history = pane.link_history if link else {}
         with QSignalBlocker(self.series):
             old = self.series.findData("noc-link")
+            keys = [k for k in self.series.keys if k != "noc-link"]
             if old >= 0:
                 self.series.removeItem(old)
             if link:
                 self.series.addItem(link_name(link), "noc-link")
-                self.series.setCurrentIndex(self.series.findData("noc-link"))
-            elif old >= 0:
-                self.series.setCurrentIndex(self.series.findData("noc"))
+                if len(self.series.keys) == 1:
+                    keys.clear()
+                keys.insert(0, "noc-link")
         if old >= 0 or link:
-            self.set_series()
+            self.series.select(keys or ["noc"])
 
     def inspect_traffic(self, url):
         if self.active_chip:
@@ -1095,6 +1398,10 @@ class TracePane(PaneWidgets):
         if self.view == "checks":
             if new_run:
                 self.show_checks()
+        elif self.view == "performance":
+            self.performance.display(
+                self.run, self.indices, row, new_run or last[1] != self.indices
+            )
         elif self.view == "path":
             if row < 0:
                 self.pipeline.clear("No matching operations" if self.run else "No run selected")

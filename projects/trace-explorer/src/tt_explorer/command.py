@@ -27,7 +27,9 @@ def add_arguments(view):
     view.add_argument("--step", type=int, help="initial training step, starting at zero")
     view.add_argument("--phase", choices=["forward", "backward"])
     view.add_argument("--module", help="initial layer, e.g. conv1")
-    view.add_argument("--view", choices=["path", "chip", "graph", "source", "checks"])
+    view.add_argument(
+        "--view", choices=["path", "chip", "graph", "source", "checks", "performance"]
+    )
     view.add_argument("--clock-mhz", type=positive, help="assumed MHz for estimating NoC GB/s")
     view.add_argument(
         "--link",
@@ -35,13 +37,35 @@ def add_arguments(view):
         metavar="NOC:X,Y:X,Y",
         help="pin one directed hop in the chip view, e.g. 1:0,10:0,9",
     )
-    view.add_argument("--screenshot", type=Path, metavar="PNG", help="render the view and exit")
+    action = view.add_mutually_exclusive_group()
+    action.add_argument("--screenshot", type=Path, metavar="PNG", help="render the view and exit")
+    action.add_argument(
+        "--export", type=Path, metavar="ZIP", help="export optimization statistics and exit"
+    )
 
 
 def open_run(args):
+    path = resolve_run(args.output, args.run_id) if args.run_id else None
+    if args.export:
+        from tt_explorer.data import Run, run_choices
+        from tt_explorer.export import export_run
+
+        if args.link:
+            raise ValueError("--link only applies to the chip view")
+        if not path:
+            path = next((p for p, _ in run_choices(args.output)), None)
+        if not path:
+            raise ValueError("No runs found")
+        run = Run(path)
+        indices = run.matching(args.step, args.phase, args.module)
+        if not indices and (args.step is not None or args.phase or args.module):
+            raise ValueError("No matching operations to export")
+        export_run(run, args.export, indices, args.clock_mhz)
+        print(f"Exported {len(indices)} calls to {args.export}")
+        return 0
+
     from tt_explorer.window import launch
 
-    path = resolve_run(args.output, args.run_id) if args.run_id else None
     return launch(
         args.output,
         path,

@@ -3,7 +3,7 @@
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QLabel, QMenu, QToolButton, QWidgetAction
 
-from .style import ACTIVE_TENSIX, MUTED, NETWORKS, SHARED, TILES
+from .style import ACTIVE_TENSIX, AMBER, MUTED, NETWORKS, SHARED, TEAL, TILES
 
 
 def swatch(color, label):
@@ -24,9 +24,22 @@ PIN_LINK = (
     "Hover an arrow for payload and rate. Click it to pin the link, inspect its flows "
     "and chart its use across dispatches. <b>Esc</b> clears the pin."
 )
+CHART_CONTROLS = (
+    "Click a blue step label to jump to its first visible operation.<br><br>"
+    "<b>Steps</b> gives each operation equal width. <b>Cycles</b> shows kernel spans "
+    "in simulated cycles since reset. Amber dashes mark incomplete timing.<br><br>"
+    "Hover for values. Click or drag any chart to select an operation."
+)
 PATH_CONTROLS = "Choose the scope above. Drag to pan, Ctrl+wheel to zoom."
 
 TOPICS = {
+    "metrics": (
+        "Timeline",
+        (
+            "Check multiple metrics to compare them on the same horizontal axis. "
+            "Each chart has its own scale. Uncheck metrics to remove them."
+        ),
+    ),
     "layered": (
         "Layered graph",
         (
@@ -90,9 +103,64 @@ TOPICS = {
         "Endpoints",
         f"{TILE_KEY}<br><br>Arrows connect sources to destinations. Brighter tiles have more traffic. Hover a tile to reveal paths, or click it to filter transfers.",
     ),
+    "noc": (
+        "NoC rate",
+        (
+            f"{swatch(NETWORKS[0], 'NoC 0')} below · {swatch(NETWORKS[1], 'NoC 1')} above<br><br>"
+            "Each bar shows total payload bytes divided by ticks in that dispatch."
+        ),
+    ),
     "noc-link": (
         "Pinned link",
         "Bytes crossing the selected hop per dispatch tick. Click a flow to show its first transfer, or a dispatch to jump to it. Esc clears the link.",
+    ),
+    "performance": (
+        "Performance",
+        (
+            "Sort by any column. Expand a group to see its calls, or click an observation to jump. "
+            "Totals include known values only. Shares use summed complete simulator spans, which may overlap. "
+            "Ratios use calls with both measurements. Export the entire run or the current operation filters."
+        ),
+    ),
+    "cycles": (
+        "Duration",
+        "Simulated cycles from the first kernel start to the last end of this dispatch.",
+    ),
+    "gap_cycles": (
+        "Dispatch gap",
+        "Cycles since the previous dispatch ended on this device, before filtering. Overlapping or missing boundaries leave gaps in the chart.",
+    ),
+    "ops_per_cycle": (
+        "Throughput",
+        "Estimated logical operations divided by simulated dispatch cycles.",
+    ),
+    "ops_per_byte": (
+        "Arithmetic intensity",
+        "Estimated logical operations per recorded NoC payload byte, including reads and writes.",
+    ),
+    "padding_pct": (
+        "Padding overhead",
+        "Extra padded tensor bytes divided by logical tensor bytes, including views.",
+    ),
+    "live_bytes": (
+        "Tracked live bytes",
+        "Sum of live allocations across all recorded memory pools at the dispatch timestamp.",
+    ),
+    "busiest_link_bpt": (
+        "Busiest link",
+        "Highest modeled directed hop payload per BRISC/NCRISC tick in this dispatch. Shared routes alone do not establish congestion.",
+    ),
+    "compute": (
+        "Compute · MOp",
+        "Estimated millions of logical operations per call. One multiply-add counts as two. Unknown operations leave gaps.",
+    ),
+    "transfer": (
+        "Data transfer",
+        f"{swatch(TEAL, 'Read')} · {swatch(AMBER, 'Write')}<br><br>Recorded NoC bytes per call. Multicast counts once.",
+    ),
+    "utilization": (
+        "Core utilization",
+        "Share of Tensix cores with recorded activity in this dispatch. A core counts once, regardless of how long it ran.",
     ),
     "memory": (
         "Memory",
@@ -141,7 +209,9 @@ def help_button(topic, name):
     def show():
         key = topic() if callable(topic) else topic
         title, body = TOPICS[key]
-        if name == "Op path":
+        if name == "Timeline":
+            body += f"<br><br>{CHART_CONTROLS}"
+        elif name == "Op path":
             body += f"<br><br>{PATH_CONTROLS}"
         elif name == "Inspector" and key == "memory":
             body += "<br><br>Select a dispatch to inspect tensor sizes. Choose Show live addresses to see individual buffers."
