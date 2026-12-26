@@ -7,7 +7,7 @@ If you have a ZIP, start with [profile analysis](profile-analysis.md).
 
 Run from the repository root on Linux x86-64. Install `uv` and run
 `uv sync --locked` for the Python 3.12 workspace. CPU captures need no simulator.
-For TT-Sim, follow the [Blackhole setup](reference.md#blackhole-simulator-and-binary-tt-xla)
+For TT-Sim, follow the [Blackhole setup](reference.md#blackhole-simulator-and-tt-xla)
 and verify it with `uv run tt-profile smoke`.
 
 | Experiment | `--size` (first is default) | Mode |
@@ -75,7 +75,7 @@ Choose a model and either generate an eager CPU reference in this run or reuse
 a completed CPU capture.
 The latter fixes the fixture, seed, shape and training/inference mode.
 Select **Compiler** for TT options and **Checks & runtime** for tolerances,
-the worker timeout, interpreter and NoC buffer size.
+the worker timeout and NoC buffer size.
 
 In **New profile** and **Duplicate and edit**, hover over **Backward path**
 to see which gradients `matmul` rewrites and when it can bypass a TT-Sim
@@ -118,8 +118,8 @@ on `PATH` for captures. Offline viewing, export and comparison work without it.
 ## Reuse a preset in the CLI
 
 Each new run stores its configuration in `manifest.json` → `profile` and
-`inputs/profile.json`. Load only trusted presets: `tt_python` selects an
-executable. Paths to a reference or TT interpreter may need updating after a move.
+`inputs/profile.json`. Remove `tt_python` from older presets to use the local source
+build. Reference paths may need updating after a move.
 
 ```bash
 uv run tt-profile run --config /path/to/run/inputs/profile.json --steps 3

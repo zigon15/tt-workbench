@@ -13,6 +13,7 @@ from pathlib import Path
 from tt_experiments import BENCHMARKS, MODELS
 from tt_trace.artifacts import (
     DEFAULT_RUNS,
+    WORKSPACE,
     load,
     resolve_run,
     resolve_suite,
@@ -20,13 +21,9 @@ from tt_trace.artifacts import (
     save,
 )
 
-from .compare import compare, comparison_table
 from .config import CHOICES, catalog, preset, resolve
 from .optimizations import OPTIONS
-from .provenance import build_lock, preview
-from .report import report
-from .runner import ROOT
-from .suite import resolve_suite_config, run_job, smoke_test
+from .provenance import build_lock
 
 HAS_VIEWER = importlib.util.find_spec("tt_explorer") is not None
 
@@ -35,7 +32,6 @@ BUILDS = {
     "viewer": ["bash", "scripts/build_viewer.sh"],
     "simulator": [sys.executable, "scripts/build_ttsim.py"],
     "tracy": ["bash", "scripts/build_tracy.sh"],
-    "wheel": [sys.executable, "scripts/setup_wheel.py"],
     "llvm": ["bash", "scripts/stack.sh", "llvm"],
     "stack": ["bash", "scripts/stack.sh", "build"],
 }
@@ -63,11 +59,9 @@ def parser():
     options = subs.add_parser(
         "options", help="describe profile controls and installed TT options as JSON"
     )
-    options.add_argument("--tt-python", type=Path)
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS)
     smoke = subs.add_parser("smoke", help="run a TT-XLA addition using the simulator")
-    smoke.add_argument("--tt-python", type=Path)
     smoke.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     run = argparse.ArgumentParser(add_help=False)
@@ -131,9 +125,6 @@ def parser():
             run.add_argument(flag, type=type(option.choices[0]), choices=option.choices, help=hint)
     for flag in ("atol", "rtol", "relative-l2"):
         run.add_argument(f"--{flag}", type=tolerance, help="override the limit before running")
-    run.add_argument(
-        "--tt-python", type=Path, help="Python interpreter with the Tenstorrent PJRT plugin"
-    )
     run.add_argument("--timeout", type=positive, help="worker time limit in seconds")
     suite = subs.add_parser("suite", parents=[run], help="profile a selection of models")
     suite.add_argument("--models", nargs="+", choices=BENCHMARKS)
@@ -208,7 +199,6 @@ def suite_request(args, config):
             "backend",
             "backward",
             "tt_mode",
-            "tt_python",
             "noc",
             "profiler_program_support_count",
             "timeout",
@@ -218,8 +208,6 @@ def suite_request(args, config):
             *OPTIONS,
         }
     }
-    if "tt_python" in overrides:
-        overrides["tt_python"] = str(overrides["tt_python"])
     for profile in config["profiles"]:
         preset(profile)
         profile.update(overrides)
@@ -231,6 +219,8 @@ def suite_request(args, config):
 
 
 def run_experiment(args):
+    from .suite import resolve_suite_config, run_job
+
     config = None
     if args.config:
         if str(args.config) != "-":
@@ -295,14 +285,16 @@ def main(argv=None):
             cli.print_help()
             return 0
         if args.command == "options":
-            print(json.dumps({**catalog(args.tt_python), "source": preview(args.output)}))
+            print(json.dumps(catalog()))
             return 0
         if args.command == "build":
             target = args.target
-            with build_lock(target in ("stack", "llvm", "simulator", "tracy", "wheel")):
-                return subprocess.run(BUILDS[target], cwd=ROOT, check=False).returncode
+            with build_lock(target in ("stack", "llvm", "simulator", "tracy")):
+                return subprocess.run(BUILDS[target], cwd=WORKSPACE, check=False).returncode
         if args.command == "smoke":
-            return smoke_test(args.output, args.tt_python, args.allow_dirty, terminal)
+            from .suite import smoke_test
+
+            return smoke_test(args.output, args.allow_dirty, terminal)
         if args.command in ("run", "suite"):
             return run_experiment(args)
         if args.command == "visualize":
@@ -310,12 +302,16 @@ def main(argv=None):
 
             return open_run(args)
         if args.command == "compare":
+            from .compare import compare, comparison_table
+
             reference = resolve_run(args.output, args.reference)
             candidate = resolve_run(args.output, args.candidate)
             result = compare(candidate, reference)
             print(comparison_table(result))
             save(candidate / "reports" / f"against-{run_id(reference)}.json", result)
             return 0 if result["pass"] else 2
+        from .report import report
+
         run = resolve_run(args.output, args.run_id)
         print(report(run))
         print(run / "reports/summary.md")

@@ -29,12 +29,10 @@ SOURCE = """    while (1) {
 def runtime(tmp_path, monkeypatch):
     for name in ("TT_METAL_RUNTIME_ROOT", "TT_PJRT_PLUGIN_DIR", "TTMLIR_DISABLE_MOCK_DEVICE"):
         monkeypatch.delenv(name, raising=False)
-    plugin = tmp_path / "plugin"
-    monkeypatch.setattr(op_model, "PLUGIN", plugin)
-    metal = plugin / "tt-metal"
+    metal = tmp_path / "tt-metal"
+    monkeypatch.setattr(op_model, "METAL", metal)
     (tmp_path / "logs").mkdir()
     for path, text, module, key in (
-        (plugin / "pjrt_plugin_tt.so", "plugin", op_model, "PLUGIN_SHA256"),
         (tmp_path / "inputs/soc_descriptor.yaml", "soc", op_model, "SOC_SHA256"),
         (metal / op_model.P150, "harvest_mask: 192", op_model, "P150_SHA256"),
         (metal / firmware.BRISC, SOURCE, firmware, "BRISC_SHA256"),
@@ -49,7 +47,7 @@ def runtime(tmp_path, monkeypatch):
 @pytest.mark.parametrize("noc,level", [(True, 0), (True, 1), (False, 2), (False, 0)])
 def test_worker_overlays(tmp_path, runtime, noc, level):
     cfg = {**runtime, "noc": noc, "optimizations": {"optimization_level": level}}
-    op_model.prepare_runtime(tmp_path, cfg, op_model.WHEEL / "bin/python")
+    op_model.prepare_runtime(tmp_path, cfg)
     assert ("noc_firmware" in cfg) == noc
     assert ("op_model" in cfg) == bool(level)
     env = {"TT_METAL_CACHE": str(tmp_path / "cache")}
@@ -74,26 +72,21 @@ def test_worker_overlays(tmp_path, runtime, noc, level):
             assert env["TT_METAL_CACHE"] == str(tmp_path / "cache")
             assert source == SOURCE
     assert not root.exists()
-    assert (op_model.PLUGIN / "tt-metal" / firmware.BRISC).read_text() == SOURCE
+    assert (op_model.METAL / firmware.BRISC).read_text() == SOURCE
     assert (tmp_path / "inputs/brisc.cc").exists() == noc
 
 
 @pytest.mark.parametrize(
     "override",
-    ["simulator", "plugin", "firmware", "python", "TT_METAL_RUNTIME_ROOT", "TT_PJRT_PLUGIN_DIR"],
+    ["simulator", "firmware", "TT_METAL_RUNTIME_ROOT", "TT_PJRT_PLUGIN_DIR"],
 )
 def test_skip_unknown_runtime(tmp_path, runtime, monkeypatch, override):
-    python = op_model.WHEEL / "bin/python"
     if override == "simulator":
         runtime["simulator_sha256"] = "different"
-    elif override == "plugin":
-        (op_model.PLUGIN / "pjrt_plugin_tt.so").write_text("different")
     elif override == "firmware":
-        (op_model.PLUGIN / "tt-metal" / firmware.BRISC).write_text(SOURCE + "\n")
-    elif override == "python":
-        python = tmp_path / "python"
+        (op_model.METAL / firmware.BRISC).write_text(SOURCE + "\n")
     else:
         monkeypatch.setenv(override, "custom")
-    op_model.prepare_runtime(tmp_path, runtime, python)
+    op_model.prepare_runtime(tmp_path, runtime)
     assert "noc_firmware" not in runtime
     assert not (tmp_path / "inputs/brisc.cc").exists()

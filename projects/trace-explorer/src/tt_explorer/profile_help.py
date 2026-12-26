@@ -79,8 +79,6 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
         "noc": noc,
         "timeout": "One time limit covers worker startup, compilation and all steps. "
         "Trace export runs separately.",
-        "tt_python": "Leave blank to build and run the local TT stack. An explicitly selected "
-        "wheel must match the source and supply build evidence. Otherwise the profiler builds from source.",
         "profiler_program_support_count": buffer,
         "output": "Set the run directory when launching Trace Explorer with --output DIR.",
     }

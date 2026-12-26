@@ -1,16 +1,13 @@
 """Resolve a capture request once, independently of terminal and desktop prompts."""
 
-import importlib.util
 import math
-import subprocess
-import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from tt_experiments import BENCHMARKS, MODELS
-from tt_trace.artifacts import TOOLCHAINS, load, resolve_run
+from tt_trace.artifacts import load, resolve_run
 
-from .optimizations import OPTIONS, supported
+from .optimizations import OPTIONS
 
 TOLERANCES = {
     "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
@@ -30,12 +27,7 @@ CHOICES = {
 }
 
 
-def catalog(override=None):
-    python = tt_interpreter(override)
-    try:
-        available = supported(python if override else None)
-    except (ValueError, OSError, subprocess.SubprocessError):
-        available = set()
+def catalog():
     return {
         "version": 1,
         "benchmarks": list(BENCHMARKS),
@@ -53,10 +45,7 @@ def catalog(override=None):
         "precision": PRECISION,
         "tolerances": TOLERANCES,
         "choices": CHOICES,
-        "tt_python": str(python),
-        "optimizations": {
-            k: {**asdict(v), "supported": k in available} for k, v in OPTIONS.items()
-        },
+        "optimizations": {k: asdict(v) for k, v in OPTIONS.items()},
     }
 
 
@@ -78,21 +67,15 @@ def preset(data):
             valid = type(value) is int and (key == "seed" or value >= (0 if key == "warmup" else 1))
         elif key in TOLERANCES["float32"]:
             valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
-        elif key in ("reference", "tt_python", "name", "description"):
+        elif key == "tt_python":
+            raise ValueError("Remove tt_python from this preset to use the source-built TT stack")
+        elif key in ("reference", "name", "description"):
             valid = isinstance(value, str) and value.strip() and "\0" not in value
         else:
             raise ValueError(f"Unknown preset field: {key}")
         if not valid:
             raise ValueError(f"Invalid preset value for {key}: {value!r}")
     return options
-
-
-def tt_interpreter(override):
-    if override:
-        return Path(override).absolute()
-    if importlib.util.find_spec("pjrt_plugin_tt"):
-        return Path(sys.executable)
-    return TOOLCHAINS / "tt-venv/bin/python"
 
 
 @dataclass(frozen=True)
@@ -108,7 +91,6 @@ class Profile:
     tolerances: dict
     reference: Path | None
     timeout: int
-    tt_python: Path | None
     tt_mode: str | None
     optimizations: dict
     profiler_program_support_count: int | None
@@ -124,8 +106,6 @@ class Profile:
             values.pop("seed")
             values.pop("size")
             values["reference"] = str(self.reference)
-        if self.tt_python:
-            values["tt_python"] = str(self.tt_python)
         return {"version": 1, **{k: v for k, v in values.items() if v is not None}}
 
 
@@ -165,7 +145,7 @@ def resolve(output, options):
         values["timeout"] = TT_TRAINING_TIMEOUT.get(experiment, DEFAULTS["timeout"])
     overrides = {k: request[k] for k in OPTIONS if k in request}
     count = values.get("profiler_program_support_count")
-    if not tt and ({"tt_python", "tt_mode"} & request.keys() or values.get("noc") or overrides):
+    if not tt and ("tt_mode" in request or values.get("noc") or overrides):
         raise ValueError("TT-specific options require --backend ttsim")
     if count is not None and not values.get("noc"):
         raise ValueError("--profiler-program-support-count requires --noc")
@@ -183,7 +163,6 @@ def resolve(output, options):
         tolerances={k: values.get(k, v) for k, v in TOLERANCES[precision].items()},
         reference=reference,
         timeout=values["timeout"],
-        tt_python=tt_interpreter(values["tt_python"]) if tt and values.get("tt_python") else None,
         tt_mode=values["tt_mode"] if tt else None,
         optimizations=overrides,
         profiler_program_support_count=count,

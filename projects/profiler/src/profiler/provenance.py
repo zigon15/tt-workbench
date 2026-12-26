@@ -2,7 +2,6 @@
 
 import fcntl
 import hashlib
-import json
 import os
 import signal
 import subprocess
@@ -156,19 +155,6 @@ def previous_build():
         return {}
 
 
-def preview(output):
-    repos, _ = inspect_sources(True, output, preview=True)
-    try:
-        cached = previous_build()
-        current = (
-            cached.get("inputs") == build_inputs(repos) and cached.get("artifacts") == artifacts()
-        )
-        state = "Source build verified" if current else "Build required before capture"
-    except OSError:
-        state = "Source build unavailable"
-    return {"repositories": repos, "build": state}
-
-
 @contextmanager
 def build_lock(tt):
     if not tt:
@@ -217,47 +203,8 @@ def run_stage(folder, command, message, notify, cancelled, env=None):
         raise RuntimeError(f"{message} failed ({proc.returncode}); see {log}")
 
 
-def wheel_info(python, inputs):
-    """Only accept an explicitly selected wheel with matching build evidence."""
-    if not python.is_file():
-        raise ValueError(f"No TT interpreter at {python}")
-    script = """
-import importlib.metadata as m, json
-d = m.distribution('pjrt-plugin-tt')
-print(json.dumps([d.metadata['Summary'], str(d.locate_file('pjrt_plugin_tt'))]))
-"""
-    summary, location = json.loads(subprocess.check_output([python, "-c", script], timeout=20))
-    commits = dict(part.split("=", 1) for part in summary.split(", ") if "=" in part)
-    plugin = Path(location)
-    evidence = plugin / "profile-build.json"
-    if not evidence.is_file():
-        return None
-    record = load(evidence)
-    for name, key in (
-        ("tt-xla", "commit"),
-        ("tt-mlir", "tt-mlir-commit"),
-        ("tt-metal", "tt-metal-commit"),
-    ):
-        source = inputs["sources"][name]
-        if source["dirty"] or source["commit"] != commits.get(key):
-            return None
-    if record.get("inputs") != inputs or record.get("plugin_sha256") != digest(
-        plugin / "pjrt_plugin_tt.so"
-    ):
-        return None
-    return {
-        "runtime": "wheel",
-        "plugin_build": summary,
-        "plugin_sha256": record["plugin_sha256"],
-        "inputs": inputs,
-        "simulator_sha256": digest(SIMULATOR / "libttsim.so"),
-    }
-
-
-def ensure_stack(folder, repos, python, notify, cancelled):
+def ensure_stack(folder, repos, notify, cancelled):
     """Caller holds the build lock through the final worker's exit."""
-    if python and not python.is_file():
-        raise ValueError(f"No TT interpreter at {python}")
     for key in ("TT_PJRT_PLUGIN_DIR", "TT_METAL_RUNTIME_ROOT"):
         if os.environ.get(key):
             raise ValueError(f"Unset {key} to verify the source build")
@@ -285,11 +232,6 @@ def ensure_stack(folder, repos, python, notify, cancelled):
         run_stage(
             folder, [sys.executable, "scripts/build_ttsim.py"], "Building TT-Sim", notify, cancelled
         )
-    if python:
-        wheel = wheel_info(python, inputs)
-        if wheel:
-            return wheel
-        notify("progress", message="Wheel does not match source; selecting the local stack")
     if previous != inputs or not actual or actual != saved:
         refresh = not previous or previous.get("requirements") == inputs["requirements"]
         run_stage(

@@ -66,7 +66,7 @@ def test_build_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(provenance, "run_stage", lambda _, command, *args: calls.append(command))
 
     def build(key):
-        provenance.ensure_stack(tmp_path, key, None, None, None)
+        provenance.ensure_stack(tmp_path, key, None, None)
 
     build(inputs)
     assert not calls
@@ -81,27 +81,19 @@ def test_build_cache(monkeypatch, tmp_path):
     assert not calls
 
 
-def test_wheel_requires_matching_sources_and_artifact(tmp_path, monkeypatch):
-    inputs = {"sources": {k: {"commit": k, "dirty": False} for k in provenance.STACK}}
-    plugin = tmp_path / "pjrt_plugin_tt.so"
-    plugin.write_bytes(b"known")
-    (tmp_path / "libttsim.so").write_bytes(b"sim")
-    monkeypatch.setattr(provenance, "SIMULATOR", tmp_path)
-    summary = "commit=tt-xla, tt-mlir-commit=tt-mlir, tt-metal-commit=tt-metal"
-    monkeypatch.setattr(
-        subprocess, "check_output", lambda *a, **k: json.dumps([summary, str(tmp_path)])
-    )
-    assert provenance.wheel_info(plugin, inputs) is None
-    save(
-        tmp_path / "profile-build.json",
-        {"inputs": inputs, "plugin_sha256": provenance.digest(plugin)},
-    )
-    assert provenance.wheel_info(plugin, inputs)["runtime"] == "wheel"
-    inputs["sources"]["tt-metal"]["dirty"] = True
-    assert provenance.wheel_info(plugin, inputs) is None
-    inputs["sources"]["tt-metal"]["dirty"] = False
-    plugin.write_bytes(b"changed")
-    assert provenance.wheel_info(plugin, inputs) is None
+def test_options_never_probe_runtime(monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        pytest.fail("options must be static")
+
+    monkeypatch.setattr(provenance, "inspect_sources", unexpected)
+    monkeypatch.setattr(provenance, "artifacts", unexpected)
+    monkeypatch.setattr(suite, "supported", unexpected)
+    assert main(["options"]) == 0
+    schema = json.loads(capsys.readouterr().out)
+    assert "source" not in schema and "tt_python" not in schema
+    assert "supported" not in schema["optimizations"]["fx_fusion"]
+    with pytest.raises(ValueError, match="Remove tt_python"):
+        suite.preset({"version": 1, "tt_python": "/custom/python"})
 
 
 def test_source_change_invalidates_capture(tmp_path, monkeypatch):

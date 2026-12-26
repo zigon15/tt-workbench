@@ -129,7 +129,7 @@ def test_profile_help_follows_workload_and_runtime(tmp_path, app):
     fields = dialog.fields
     select(fields["backend"], "cpu")
     assert "FP32" in fields["atol"].toolTip()
-    for key in ("noc", "tt_python", "profiler_program_support_count"):
+    for key in ("noc", "profiler_program_support_count"):
         assert not fields[key].isEnabled() and dialog.labels[key].isEnabled()
         assert "Select TT-Sim" in fields[key].toolTip()
     select(fields["backend"], "ttsim")
@@ -213,17 +213,11 @@ def test_profile_help_hover(tmp_path, app, tab, key):
 
 def test_compiler_guidance_and_resets_follow_workload(tmp_path, app):
     schema = catalog()
-    for key, option in schema["optimizations"].items():
-        option["supported"] = key != "dram_saving"
     dialog = ProfileDialog(None, schema, tmp_path)
     fields, compiler = dialog.fields, dialog.compiler
     select(fields["backend"], "ttsim")
-    assert not fields["dram_saving"].isEnabled()
-    assert "detected TT installation" in fields["dram_saving"].toolTip()
-    fields["tt_python"].setText("/custom/python")
     assert fields["dram_saving"].isEnabled()
-    assert "custom interpreter" in fields["dram_saving"].toolTip()
-    fields["tt_python"].clear()
+    assert "tt_python" not in fields
     select(fields["experiment"], "resnet18")
     select(fields["backward"], "none")
     assert "fixed weights" in fields["const_eval"].toolTip()

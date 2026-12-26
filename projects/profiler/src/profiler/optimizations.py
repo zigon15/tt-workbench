@@ -1,7 +1,5 @@
 """Allowlisted TT compiler controls. Omitted values leave the compiler in charge."""
 
-import json
-import subprocess
 from dataclasses import dataclass
 
 
@@ -114,44 +112,18 @@ def compiler_options(overrides):
     return fx, pjrt
 
 
-def supported(python):
+def supported():
     """Check the selected installation without loading PJRT or initializing a device.
 
     The plugin has no option enumeration API. Check for literal option keys in
     the parser binary and backend source; execution still validates the graph.
     """
-    if python is None:
-        from .provenance import PLUGIN, UPSTREAM
+    from .provenance import PLUGIN, UPSTREAM
 
-        if not PLUGIN.exists():
-            return set(OPTIONS)  # The first build will check these before launch.
-        fx = (UPSTREAM / "tt-xla/python_package/tt_torch/backend/backend.py").read_bytes()
-        plugin = PLUGIN.read_bytes()
-        return {
-            name
-            for name, option in OPTIONS.items()
-            if option.key.encode() in (fx if option.stage == "PyTorch FX" else plugin)
-        }
-    script = """
-import importlib.util, json, pathlib, sys
-def read(package, filename):
-    spec = importlib.util.find_spec(package)
-    if spec and spec.submodule_search_locations:
-        path = pathlib.Path(next(iter(spec.submodule_search_locations))) / filename
-        if path.is_file():
-            return path.read_bytes()
-    return b''
-fx = read('tt_torch', 'backend/backend.py')
-plugin = read('pjrt_plugin_tt', 'pjrt_plugin_tt.so')
-print(json.dumps([name for name, (key, frontend) in json.loads(sys.argv[1]).items()
-                  if key.encode() in (fx if frontend else plugin)]))
-"""
-    keys = {k: (v.key, v.stage == "PyTorch FX") for k, v in OPTIONS.items()}
-    result = subprocess.run(
-        [python, "-c", script, json.dumps(keys)],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=True,
-    )
-    return set(json.loads(result.stdout))
+    fx = (UPSTREAM / "tt-xla/python_package/tt_torch/backend/backend.py").read_bytes()
+    plugin = PLUGIN.read_bytes()
+    return {
+        name
+        for name, option in OPTIONS.items()
+        if option.key.encode() in (fx if option.stage == "PyTorch FX" else plugin)
+    }

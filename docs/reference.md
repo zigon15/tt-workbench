@@ -5,7 +5,7 @@ below from the repository root.
 
 - [Workspace](#workspace) and [run files](#experiment-outputs)
 - [Profiler](#run-the-profiler) and [Trace Explorer](#trace-explorer)
-- [Upstream sources](#get-the-source), [Blackhole simulator](#blackhole-simulator-and-binary-tt-xla)
+- [Upstream sources](#get-the-source), [Blackhole simulator](#blackhole-simulator-and-tt-xla)
   and [Ubuntu source build](#ubuntu-2404-source-build)
 
 ## Workspace
@@ -94,8 +94,8 @@ report from saved data and requires no accelerator or XLA installation.
 ### Compiler settings
 
 `tt-profile options` prints the model registry, defaults, allowed values and
-detected compiler controls as JSON. `--tt-python PATH` probes another installation.
-Detection checks for backend and PJRT option keys. A graph or runtime can still
+compiler controls as JSON. Capture checks the requested backend and PJRT option
+keys once the source build is ready. A graph or runtime can still
 reject an option. `tt-profile run --json` streams one JSON event per line on
 stdout (`progress`, `run`, `error`, `report`); check the process exit status and
 stderr too. The `run` event contains the absolute directory in `path`.
@@ -502,7 +502,7 @@ information where available. `kernels.json` groups compute and data-movement
 kernel sources by compiled name and lists their dispatches. The unmodified
 raw capture stays in `traces/`.
 
-## Blackhole simulator and binary TT-XLA
+## Blackhole simulator and TT-XLA
 
 After [fetching the upstream sources](#get-the-source), use a C++20 compiler, CMake, Ninja,
 pkg-config, Git, FreeType development headers and rootless Podman. Allow substantial disk
@@ -526,14 +526,9 @@ the nested incremental builds and records their inputs and binary hashes in
 a suite this setup runs once. The worker checks loaded libraries against the
 recorded hashes. See [suite capture](profile-capture.md#profile-a-suite).
 
-`tt-profile build wheel` installs a published plugin in `output/toolchains/tt-venv/`.
-Its TT-XLA/TT-MLIR/TT-Metal commits are `873c53c4`, `e2b21a72`, `d5f9bc4a`, with
-SFPI 7.69.0. These differ from the source pins. An explicit `--tt-python PATH`
-requests a wheel probe. Wheel reuse requires matching clean compiler revisions
-and a `pjrt_plugin_tt/profile-build.json` with the same `inputs` as the build
-record and `plugin_sha256` for the plugin. Missing evidence or a mismatch
-selects the local source build. The editable package summary can list upstream
-dependency pins; use `provenance.json` and `logs/libraries.json` for the actual build.
+TT-Sim captures use the local source build in Podman. Remove `tt_python` from
+old presets before reusing them. Historical captures remain readable.
+See `build.json` and `logs/libraries.json` for the actual build.
 
 ```bash
 uv run tt-profile run tiny_cnn --backend ttsim --reference CPU_RUN_ID --tt-mode default
@@ -555,7 +550,7 @@ device durations and counters require silicon.
 
 ### Backward path and numerical gates
 
-`--backward native` is the baseline. On the above wheel, native 1×1 backward
+`--backward native` is the baseline. Earlier TT-XLA builds with native 1×1 backward
 hit `Reader indices buffer page size 132 exceeds worst-case CB size 64` at
 8×8, 16×16 and 32×32. The forward tensors, exported programs and failure
 logs are kept. `--backward matmul` explicitly decomposes only the gradient
@@ -572,7 +567,7 @@ the native path fails.
 All tensors must match shape, be finite and pass both `allclose` and relative
 L2 checks. `--atol`, `--rtol` and `--relative-l2` set limits **before** a run.
 The two-layer BF16 matmul variant at seed 7 exceeded the input and first-layer
-gradient limits on both the wheel and the pinned source build. `--fp32-acc` requests FP32 destination registers;
+gradient limits on the pinned source build. `--fp32-acc` requests FP32 destination registers;
 the [matrix engine](https://github.com/tenstorrent/tt-metal/blob/d04395ed862b4c65eb6877000c40200f456cb74e/docs/source/tt-metalium/tt_metal/advanced_topics/fp32_accuracy.rst)
 can still use reduced precision. `run` exits 1 for execution or missing-trace
 failures and 2 for numerical mismatches; `compare` exits 2 on mismatches.

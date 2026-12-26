@@ -105,7 +105,10 @@ def test_explicit_options(tmp_path, capsys):
         cli.main(["run", "--steps", "0"])
 
 
-def test_failed_worker_keeps_evidence(tmp_path):
+def test_failed_setup_keeps_diagnostics(tmp_path, monkeypatch):
+    from profiler import provenance
+
+    monkeypatch.setattr(provenance, "UPSTREAM", tmp_path / "missing")
     assert (
         cli.main(
             [
@@ -114,8 +117,6 @@ def test_failed_worker_keeps_evidence(tmp_path):
                 "--allow-dirty",
                 "--backend",
                 "ttsim",
-                "--tt-python",
-                str(tmp_path / "missing"),
                 "--output",
                 str(tmp_path),
             ]
@@ -124,9 +125,8 @@ def test_failed_worker_keeps_evidence(tmp_path):
     )
     run = next((tmp_path / "single").iterdir())
     assert load(run / "manifest.json")["status"] == "failed"
-    assert (run / "inputs/fixture.pt").is_file()
-    assert not report(run)["numeric_pass"]
-    assert "Failure:" in (run / "reports/summary.md").read_text()
+    assert not (run / "inputs/fixture.pt").exists()
+    assert "Missing TT sources" in (run / "reports/summary.md").read_text()
 
 
 def test_replay_corrects_failure_and_separates_mock_dispatches(tmp_path):

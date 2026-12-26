@@ -18,7 +18,7 @@ uv run tt-profile suite --models tiny_cnn tiny_mlp --warmup 1 --steps 3 --worker
 
 Open `reports/summary.md` in the printed run directory. For command help,
 run `uv run tt-profile`. To capture device kernels and
-network transfers, complete the [simulator setup](../docs/reference.md#blackhole-simulator-and-binary-tt-xla)
+network transfers, complete the [simulator setup](../docs/reference.md#blackhole-simulator-and-tt-xla)
 and run:
 
 ```bash

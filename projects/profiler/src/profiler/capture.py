@@ -11,9 +11,35 @@ from .runner import execute, prepare
 _fixture_lock = Lock()
 
 
-def capture(
-    output, profile, notify, cancelled=lambda: False, *, run=None, provenance=None, setup_error=None
-):
+def record_failure(run, profile, provenance, error, *, cancelled=False):
+    """Preserve an early failure without fabricating a fixture or trace."""
+    from tt_trace.artifacts import run_id
+
+    save(
+        run / "manifest.json",
+        {
+            "format": 1,
+            "run_id": run_id(run),
+            "profile": profile.preset(),
+            "experiment": profile.experiment,
+            "backend": profile.backend,
+            "steps": profile.steps + profile.warmup,
+            "warmup": profile.warmup,
+            "measured_steps": profile.steps,
+            "provenance": provenance,
+            "status": "failed",
+            "cancelled": cancelled,
+            "error": error,
+            "stage": "setup",
+            "numeric_pass": None,
+            "events": 0,
+        },
+    )
+    (run / "reports/summary.md").write_text(f"# {profile.experiment}\n\nFailure: {error}\n")
+    (run / "logs/setup.log").write_text(error + "\n")
+
+
+def capture(output, profile, notify, cancelled=lambda: False, *, run=None, provenance=None):
     notify("progress", message="Preparing inputs and eager CPU reference")
     # Seeding and thread counts are process-wide in eager PyTorch. Only the
     # short fixture stage is serialized; workers run in independent processes.
@@ -24,10 +50,8 @@ def capture(
     try:
         if cancelled():
             raise KeyboardInterrupt
-        if setup_error:
-            raise RuntimeError(setup_error)
         notify("progress", message="Starting worker")
-        execute(run, profile.timeout, profile.tt_python, notify, cancelled)
+        execute(run, profile.timeout, notify, cancelled)
         if cancelled():
             raise KeyboardInterrupt
         cfg["status"] = "completed"

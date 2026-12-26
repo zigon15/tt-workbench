@@ -10,10 +10,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from tt_experiments import BENCHMARKS
-from tt_trace.artifacts import OUTPUT, WORKSPACE, load, new_folder, new_run, run_id, save
+from tt_trace.artifacts import OUTPUT, load, new_folder, new_run, run_id, save
 
-from .capture import capture
+from .capture import capture, record_failure
 from .config import preset, resolve
+from .optimizations import supported
 from .provenance import (
     BUILD_RECORD,
     STACK_SCRIPT,
@@ -25,7 +26,7 @@ from .provenance import (
     run_stage,
     save_sources,
 )
-from .runner import simulator_env, tool
+from .runner import tool
 
 
 def resolve_suite_config(output, data):
@@ -57,8 +58,8 @@ def resolve_suite_config(output, data):
     names = {p.experiment for p in profiles}
     if len(profiles) != len(names) or names - BENCHMARKS.keys():
         raise ValueError("Choose each benchmark model at most once")
-    if len({(p.backend, p.tt_python) for p in profiles}) != 1:
-        raise ValueError("Suite models must share the same backend and interpreter")
+    if len({p.backend for p in profiles}) != 1:
+        raise ValueError("Suite models must share the same backend")
     return profiles
 
 
@@ -93,37 +94,34 @@ def prepare_stack(folder, profiles, repos, notify, cancelled):
     first = profiles[0]
     if first.backend == "cpu":
         return {"runtime": "cpu"}
-    record = ensure_stack(folder, repos, first.tt_python, notify, cancelled)
+    record = ensure_stack(folder, repos, notify, cancelled)
+    requested = {key for profile in profiles for key in profile.optimizations}
+    if requested and (missing := requested - supported()):
+        raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
     if not all(tool(name) for name in ("capture", "csvexport")):
         run_stage(
             folder, ["bash", "scripts/build_tracy.sh"], "Building Tracy tools", notify, cancelled
         )
     identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
     env = os.environ.copy()
-    if record["runtime"] == "source":
-        command = ["bash", STACK_SCRIPT, "check", folder]
-        env.update(
-            TMPDIR=str(folder / "logs"),
-            PJRT_DEVICE="TT",
-            TT_METAL_CACHE=str(OUTPUT / "cache/profiles" / identity / "smoke"),
-        )
-        plugin = record["artifacts"]["pjrt_plugin_tt.so"]
-    else:
-        simulator_env(env, folder, first.tt_python)
-        command = [first.tt_python, WORKSPACE / "scripts/smoke.py"]
-        plugin = record["plugin_sha256"]
+    command = ["bash", STACK_SCRIPT, "check", folder]
+    env.update(
+        TMPDIR=str(folder / "logs"),
+        PJRT_DEVICE="TT",
+        TT_METAL_CACHE=str(OUTPUT / "cache/profiles" / identity / "smoke"),
+    )
     run_stage(folder, command, "Checking Blackhole simulator", notify, cancelled, env)
     save(folder / "build.json", record)
     return {
         "runtime": record["runtime"],
         "build_id": identity,
-        "plugin_sha256": plugin,
-        "artifacts": record.get("artifacts", {}),
+        "plugin_sha256": record["artifacts"]["pjrt_plugin_tt.so"],
+        "artifacts": record["artifacts"],
     }
 
 
-def smoke_test(output, python, allow_dirty, notify):
-    profile = resolve(output, {"backend": "ttsim", "tt_python": python})
+def smoke_test(output, allow_dirty, notify):
+    profile = resolve(output, {"backend": "ttsim"})
     with build_lock(True):
         repos, _ = inspect_sources(True, output)
         require_clean(repos, allow_dirty)
@@ -162,10 +160,8 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
         "workers": workers,
         "started_at": now(),
     }
-    interpreter = profiles[0].tt_python
-    missing_interpreter = tt and interpreter is not None and not interpreter.is_file()
     # A rejected request can save its diagnostic without waiting on a live TT job.
-    with build_lock(tt and not missing and not missing_interpreter):
+    with build_lock(tt and not missing):
         if suite:
             folder = new_folder(output, "suites", suite.get("name") or "suite")
             save(
@@ -190,8 +186,6 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
             notify("preparing", path=str(folder))
         save_sources(folder, provenance, patches)
         try:
-            if missing_interpreter:
-                raise ValueError(f"No TT interpreter at {interpreter}")
             if missing:
                 raise ValueError(
                     "Missing TT sources. Run python3 scripts/bootstrap.py. " + "; ".join(missing)
@@ -231,20 +225,9 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
                 for entry in state["models"].values():
                     if entry["status"] in ("queued", "running"):
                         entry.update(status="cancelled" if code == 130 else "skipped")
-            elif (
-                code != 130
-                and "runtime" not in provenance
-                and not (folder / "manifest.json").exists()
-            ):
-                capture(
-                    output,
-                    first,
-                    notify,
-                    cancelled,
-                    run=folder,
-                    provenance=provenance,
-                    setup_error=error,
-                )
+            elif not (folder / "manifest.json").exists():
+                record_failure(folder, first, provenance, error, cancelled=code == 130)
+                notify("run", path=str(folder))
         try:
             changed = not missing and repos != inspect_sources(tt, output)[0]
         except (OSError, ValueError):

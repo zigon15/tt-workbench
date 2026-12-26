@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QTabWidget,
@@ -112,7 +111,7 @@ class CompilerField(QWidget):
     def modified(self):
         return self.box.currentData() != self.default
 
-    def refresh(self, label, reason, inference, custom):
+    def refresh(self, label, reason, inference):
         option = self.option
         self.reset.setVisible(self.modified and not reason)
         self.box.setEnabled(not reason)
@@ -124,9 +123,6 @@ class CompilerField(QWidget):
         advice = option.get("recommendation")
         if inference:
             advice = option.get("inference_recommendation") or advice
-        note = ""
-        if custom and self.default is None and not reason:
-            note = "The profiler checks custom interpreter support when the run starts."
         set_guidance(
             self.box,
             label,
@@ -134,7 +130,6 @@ class CompilerField(QWidget):
             option.get("tradeoff"),
             option.get("measure"),
             advice if not reason else "",
-            note,
             reason=reason,
             status=status,
         )
@@ -222,7 +217,6 @@ class ProfileDialog(QDialog):
             self.text(key, label)
         self.heading("Execution")
         self.text("timeout", "Timeout (seconds)")
-        self.text("tt_python", "TT interpreter", "Automatic · verified source build")
         self.text("profiler_program_support_count", "NoC buffer (programs)", "Automatic")
         self.directory = QLabel(str(output.resolve()))
         self.directory.setWordWrap(True)
@@ -264,7 +258,6 @@ class ProfileDialog(QDialog):
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
         for key in ("experiment", "reference", "noc", "precision", "backward", *self.compiler):
             self.fields[key].currentIndexChanged.connect(self.update_options)
-        self.fields["tt_python"].textChanged.connect(self.update_options)
         if profile is None:
             profile = {"version": 1, "backend": "ttsim", "noc": True}
         self.populate(profile)
@@ -301,7 +294,7 @@ class ProfileDialog(QDialog):
             labels.append(source["build"])
         self.source.setText("   ·   ".join(labels))
         self.source.setToolTip("\n".join(details))
-        self.allow_dirty.setVisible(bool(dirty))
+        self.allow_dirty.setVisible(not source or bool(dirty))
         self.submit_button.setEnabled(not missing and (not dirty or self.allow_dirty.isChecked()))
         self.submit_button.setText(
             "Build and run" if tt and source.get("build", "").startswith("Build") else "Run profile"
@@ -464,17 +457,13 @@ class ProfileDialog(QDialog):
         self.warning.setVisible(bool(warning))
         self.compiler_notice.setVisible(not tt)
         self.update_profile_fields()
-        python = self.fields["tt_python"].text().strip()
-        custom = bool(python and python != self.catalog["tt_python"])
         for key, field in self.compiler.items():
             reason = ""
             if not tt:
                 reason = self.compiler_notice.text()
-            elif not custom and not field.option.get("supported", True):
-                reason = "The detected TT installation does not expose this option."
             elif key == "const_eval_cpu" and self.value("const_eval") is False:
                 reason = "Constant evaluation is Off. Select On or Compiler default first."
-            field.refresh(self.labels[key], reason, self.value("backward") == "none", custom)
+            field.refresh(self.labels[key], reason, self.value("backward") == "none")
         self.reset_compiler.setEnabled(tt and any(f.modified for f in self.compiler.values()))
         for key, default in self.catalog["tolerances"][self.value("precision")].items():
             self.fields[key].setPlaceholderText(f"Default: {default}")
@@ -488,7 +477,7 @@ class ProfileDialog(QDialog):
         elif reference and reference.get("backward") == "none":
             disabled["backward"] = "The selected CPU reference is for inference only."
         if backend != "ttsim":
-            disabled["noc"] = disabled["tt_python"] = "Select TT-Sim on the Workload tab."
+            disabled["noc"] = "Select TT-Sim on the Workload tab."
         if backend != "ttsim" or not self.value("noc"):
             disabled["profiler_program_support_count"] = (
                 "Select TT-Sim and turn on Capture NoC traffic on the Workload tab."
@@ -587,7 +576,7 @@ class ProfileDialog(QDialog):
             text = field.text().strip()
             if not text and key not in ("steps", "seed", "timeout"):
                 continue
-            if key in ("name", "tt_python", "description"):
+            if key in ("name", "description"):
                 result[key] = text
             elif key in ("atol", "rtol", "relative_l2"):
                 value = float(text)
@@ -648,15 +637,5 @@ class ProfileDialog(QDialog):
         if not self.submit_button.isEnabled():
             self.message.setText("Check source status and confirm any uncommitted changes.")
             return
-        if values := self.validated():
-            python = values.get("profiles", [values])[0].get("tt_python")
-            if python and (
-                QMessageBox.question(
-                    self,
-                    "Use custom interpreter?",
-                    f"Run this executable as the TT interpreter?\n{python}",
-                )
-                != QMessageBox.StandardButton.Yes
-            ):
-                return
+        if self.validated():
             self.accept()

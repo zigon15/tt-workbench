@@ -76,6 +76,8 @@ def kernel_index(events, by_event):
 
 def report(run):
     cfg = load(run / "manifest.json")
+    if cfg.get("stage") == "setup":
+        raise ValueError(f"Capture stopped during setup: {cfg['error']}")
     out = run / "reports"
     out.mkdir(exist_ok=True)
     result = compare(run)

@@ -22,7 +22,6 @@ from tt_trace.artifacts import WORKSPACE as ROOT
 
 from .config import TOLERANCES  # noqa: F401 - existing public import
 from .op_model import prepare_runtime, runtime_root
-from .optimizations import supported
 from .provenance import STACK_SCRIPT
 from .tensors import fingerprint, read_tensors
 
@@ -128,7 +127,7 @@ def prepare(output, profile, *, run=None, provenance=None):
         descriptor = library.parent / "soc_descriptor.yaml"
         if descriptor.is_file():
             shutil.copyfile(descriptor, run / "inputs/soc_descriptor.yaml")
-        prepare_runtime(run, cfg, profile.tt_python)
+        prepare_runtime(run, cfg)
         if tool("capture"):
             version = subprocess.run(
                 [tool("capture"), "--help"], check=False, capture_output=True, text=True
@@ -152,34 +151,17 @@ def tool(name):
     return shutil.which(f"tracy-{name}")
 
 
-def simulator_env(env, run, python):
-    library = Path(env.get("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so"))
-    library = library.resolve()
-    if not library.is_file() or not (library.parent / "soc_descriptor.yaml").is_file():
-        raise ValueError(
-            "Missing Blackhole library or descriptor. Run python3 scripts/build_ttsim.py"
-        )
-    if not Path(python).is_file():
-        raise ValueError(f"No TT interpreter at {python}")
-    libdir = subprocess.check_output(
-        [python, "-c", "import sys;print(sys.base_prefix + '/lib')"], text=True
-    ).strip()
+def simulator_env(env, run):
     env.update(
         PJRT_DEVICE="TT",
-        ARCH_NAME="blackhole",
         XLA_HLO_DEBUG="1",
         # PJRT uses a fixed descriptor filename in the process temp directory.
         TMPDIR=str(run / "logs"),
-        TT_METAL_SIMULATOR=str(library),
-        TT_METAL_SIMULATOR_HOME=str(library.parent),
-        TT_METAL_SLOW_DISPATCH_MODE="1",
-        TT_METAL_DISABLE_SFPLOADMACRO="1",
         TTNN_OP_PROFILER="1",
         TT_METAL_PROFILER_NO_CACHE_OP_INFO="1",
         TT_METAL_PROFILER_DIR=str(run / "traces/metal"),
         TTMLIR_RUNTIME_LOGGER_LEVEL="DEBUG",
         TTMLIR_RUNTIME_LOGGER_FILE=str(run / "logs/runtime.log"),
-        LD_LIBRARY_PATH=os.pathsep.join(filter(None, [libdir, env.get("LD_LIBRARY_PATH")])),
     )
 
 
@@ -242,21 +224,12 @@ def tracy_port():
             _ports.remove(port)
 
 
-def execute(run, timeout, tt_python, notify, cancelled):
+def execute(run, timeout, notify, cancelled):
     cfg = load(run / "manifest.json")
     env = os.environ.copy()
-    # The wheel worker runs in its own venv. Expose just the workspace sources
-    # so it keeps its own torch, torch-xla and native runtime libraries.
-    sources = [ROOT / "projects/profiler/src", ROOT / "experiments/src"]
-    sources.extend((ROOT / "packages").glob("*/src"))
-    env["PYTHONPATH"] = os.pathsep.join(
-        [str(p) for p in sources if p.is_dir()]
-        + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
-    )
-    python = sys.executable
     provenance = cfg.get("provenance", {})
-    local = provenance.get("runtime") == "source"
-    if cfg["backend"] == "ttsim":
+    tt = cfg["backend"] == "ttsim"
+    if tt:
         cache = TOOLCHAINS.parent / "cache/profiles" / provenance["build_id"]
         env["TT_METAL_CACHE"] = str(cache / str(provenance.get("slot", 0)))
         env["OMP_NUM_THREADS"] = "1"
@@ -268,14 +241,8 @@ def execute(run, timeout, tt_python, notify, cancelled):
         (run / "logs/worker.log").open("w") as log,
         (run / "logs/tracy.log").open("w") as tlog,
     ):
-        if cfg["backend"] == "ttsim":
-            if tt_python and not local:
-                python = str(tt_python.absolute())
-            simulator_env(env, run, python)
-            if cfg.get("optimizations"):
-                missing = cfg["optimizations"].keys() - supported(None if local else python)
-                if missing:
-                    raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
+        if tt:
+            simulator_env(env, run)
             env["TT_METAL_LOGGER_LEVEL"] = "INFO"
             if cfg.get("noc"):
                 folder = run / "traces/noc"
@@ -308,8 +275,8 @@ def execute(run, timeout, tt_python, notify, cancelled):
             with subprocess.Popen(
                 (
                     ["bash", STACK_SCRIPT, "worker", run]
-                    if local
-                    else [python, "-u", "-m", "profiler.worker"]
+                    if tt
+                    else [sys.executable, "-u", "-m", "profiler.worker"]
                 ),
                 cwd=run,
                 env=env,
@@ -330,7 +297,7 @@ def execute(run, timeout, tt_python, notify, cancelled):
                 except BaseException:
                     if proc.returncode is None:
                         try:
-                            if local and (cid := run / "logs/container.id").is_file():
+                            if tt and (cid := run / "logs/container.id").is_file():
                                 subprocess.run(
                                     ["podman", "kill", "--cidfile", cid],
                                     check=False,

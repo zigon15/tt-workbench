@@ -21,7 +21,7 @@ Start from a clean Git checkout. For a local experiment, explicitly pass
 Select a run on the dashboard, then choose a model and **Open trace**.
 
 - [Projects](projects/README.md) — how each program works and how to run it.
-- [Simulator setup](docs/reference.md#blackhole-simulator-and-binary-tt-xla) — capture device kernels and network-on-chip traffic.
+- [Simulator setup](docs/reference.md#blackhole-simulator-and-tt-xla) — capture device kernels and network-on-chip traffic.
 - [Reference](docs/reference.md) — workspace layout, run files, viewer controls and build options.
 
 ![Trace Explorer showing network traffic from a simulated Blackhole run](docs/images/blackhole-noc.png)
