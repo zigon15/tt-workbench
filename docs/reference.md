@@ -17,11 +17,11 @@ The [uv workspace](../pyproject.toml) shares one `uv.lock` and one set of
 | Member | Purpose |
 |---|---|
 | [Profiler](../projects/profiler/) | `tt-profile` captures training and inference, compares tensors and rebuilds reports. |
-| [Trace Explorer](../projects/trace-explorer/) | `tt-explorer-ui` opens and compares saved runs in PySide6 and can launch the profiler in a separate process. |
-| [tt-trace](../packages/tt-trace/) | Run files, source attribution, IR indexing, Tracy and NoC readers. |
+| [Trace Explorer](../projects/trace-explorer/) | `tt-explorer-ui` opens and compares saved runs in PySide6 and can call the profiler API on a background thread. |
+| [tt-trace](../packages/tt-trace/) | Run formats, source attribution, IR indexing, Tracy readers, NoC accounting and benchmark measurements. |
 | [tt-topology](../packages/tt-topology/) | Physical tile coordinates, DRAM endpoints and directional routing. |
 | [tt-memory](../packages/tt-memory/) | Logical and padded tensor sizes, buffer lifetimes and peak usage. |
-| [Experiments](../experiments/) | Reproducible model fixtures shared by the backends. |
+| [Experiments](../experiments/) | Model registry, input shapes, supported passes, capture policies and lazy model construction. |
 
 The [profiler roadmap](roadmaps/tenstorrent-profiler-roadmap.md) starts with
 two identical-shaped convolutions. A future placement project can use
@@ -90,6 +90,41 @@ uses the same fixture. The CPU worker runs the AOTAutograd graphs through an
 FX interpreter and records actual node calls. `compare` checks that the
 experiment, step count and input fingerprint match. `replay` rebuilds the
 report from saved data and requires no accelerator or XLA installation.
+
+### Python API
+
+The CLI and desktop use the same [profiler API](../projects/profiler/src/profiler/api.py).
+From the workspace environment, run a capture synchronously:
+
+```python
+from profiler.api import Cancellation, ProfileRequest, run_profile
+
+request = ProfileRequest(experiment="tiny_mlp", backend="cpu", steps=2, backward="none")
+token = Cancellation()
+result = run_profile(request, on_progress=print, cancelled=token)
+print(result.status, result.path)
+```
+
+`run_profile` also accepts a version 1 preset, a suite configuration or a saved
+manifest. `resolve_job` validates the request without starting a build or a worker.
+`catalog()` returns static metadata without loading PyTorch or inspecting the stack.
+The desktop starts a `QThread` and forwards typed callbacks through Qt signals.
+Suite callbacks may run concurrently. Call `token.cancel()` from another thread
+to stop the whole capture, or `token.cancel("tiny_mlp")` for one model.
+The CLI converts events to text or newline-delimited JSON for scripts.
+
+Invalid requests and unapproved source changes raise an exception before creating
+a run. `DirtySources` permits a caller to confirm and retry with `allow_dirty=True`.
+Once started, a job returns a result with `code` 0 (completed), 1 (failed),
+2 (numerical mismatch) or 130 (cancelled). Separate host processes handle eager
+fixtures and tensor comparison. CPU execution uses a host worker; TT-Sim uses a
+Podman worker. The GUI process never loads tensor files.
+
+To add a model, put its implementation in `experiments/src/tt_experiments/`
+and register a `ModelSpec` in the [catalogue](../experiments/src/tt_experiments/__init__.py).
+Set `channels` for image inputs; vector models take the feature count in their
+constructor. The first size and backward path are the defaults. Use `CapturePolicy`
+for memory reservations, simulator timeouts, NoC buffers and training warnings.
 
 ### Compiler settings
 
@@ -327,7 +362,7 @@ return to all filtered calls. Each pane remembers its scope and offers three vie
 
 Drag to pan and use Ctrl+wheel to zoom. Double-click a stage for its source,
 or click a kernel to open its C++ file. Local TT-Metal sources may differ
-from a wheel.
+from the revision used for an archived capture.
 
 TT-NN call names come from `logs/runtime.log` when the complete ordered
 location sequence matches the trace. Without a match, the viewer shows
@@ -501,6 +536,14 @@ carry actual dispatch IDs, program hashes, reported cache flags and kernel
 information where available. `kernels.json` groups compute and data-movement
 kernel sources by compiled name and lists their dispatches. The unmodified
 raw capture stays in `traces/`.
+
+Version 2 manifests use `warmup_steps`, `measured_steps` and `total_steps`.
+For version 1, `steps` included warm-up. Use `tt_trace.artifacts.step_counts`
+for both formats. New run settings are stored directly in the manifest. Use
+`tt_trace.artifacts.saved_profile` to extract a reusable preset.
+If setup fails before execution, `stage: "setup"` marks a diagnostic run.
+Check `logs/setup.log` and any build or fixture logs. The profiler skips
+subsequent stages and leaves unavailable measurements empty.
 
 ## Blackhole simulator and TT-XLA
 

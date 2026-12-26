@@ -47,8 +47,10 @@ Replace `SUITE_ID` with the printed directory name. In **New run**, enable
 **Select multiple models** and choose input size, passes and measured steps
 for each model. Compiler settings, seed, precision and instrumentation are shared.
 **Save preset** writes a version 1 suite with a `profiles` array of individual
-presets. Choose **Compare against** to remember a baseline. Selecting only
-one model in the editor makes a single capture.
+presets. Choose **Compare against** to remember a baseline. Selecting one
+model for a new run makes a single capture. Reopening an existing suite
+preserves its suite identity and any per-model overrides. The editor lists
+fields that differ; changing a shared field applies its new value to the selection.
 
 Each simulator runs in its own process with its own Tracy connection, temporary
 files and compilation cache slot. **Auto** limits concurrency to two workers.
@@ -112,7 +114,9 @@ and gray means cancellation or no checks. Hover for the first mismatch or
 failure reason. Click the status to open **Checks**.
 The **File** menu offers
 **View configuration**, **Run again**, **Duplicate and edit** and
-**Compare with…**. Reruns use the currently installed model code and runtime.
+**Compare with…**. **Run again** submits the saved settings directly.
+**Duplicate and edit** opens the editor. Both use the currently installed model
+code and runtime.
 
 Captures require `tt-profiler` in the viewer's Python environment. The standalone
 viewer supports offline viewing, export and comparison. Opening the editor

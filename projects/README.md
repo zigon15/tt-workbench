@@ -16,7 +16,9 @@ uv run tt-profile run tiny_cnn --backend cpu
 uv run tt-profile suite --models tiny_cnn tiny_mlp --warmup 1 --steps 3 --workers 2
 ```
 
-Open `reports/summary.md` in the printed run directory. For command help,
+Open `reports/summary.md` in the printed run directory. To repeat a capture,
+use `uv run tt-profile run --config /path/to/run/manifest.json`. The
+[Python API](../docs/reference.md#python-api) accepts the same settings. For command help,
 run `uv run tt-profile`. To capture device kernels and
 network transfers, complete the [simulator setup](../docs/reference.md#blackhole-simulator-and-tt-xla)
 and run:

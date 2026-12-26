@@ -35,6 +35,7 @@ This snippet specifies the CPU reference. It is a proposed fixture, not a tested
 import torch
 from torch import nn
 
+
 class TinyCNN(nn.Module):
     def __init__(self):
         super().__init__()
@@ -44,6 +45,7 @@ class TinyCNN(nn.Module):
 
     def forward(self, x):
         return self.conv2(self.relu(self.conv1(x)))
+
 
 torch.manual_seed(7)
 model = TinyCNN().train()
