@@ -17,7 +17,7 @@ The [uv workspace](../pyproject.toml) shares one `uv.lock` and one set of
 | Member | Purpose |
 |---|---|
 | [Profiler](../projects/profiler/) | `tt-profile` captures training and inference, compares tensors and rebuilds reports. |
-| [Trace Explorer](../projects/trace-explorer/) | `tt-explorer-ui` opens saved runs in PySide6 without importing PyTorch. |
+| [Trace Explorer](../projects/trace-explorer/) | `tt-explorer-ui` opens and compares saved runs in PySide6 and can launch the profiler in a separate process. |
 | [tt-trace](../packages/tt-trace/) | Run files, source attribution, IR indexing, Tracy and NoC readers. |
 | [tt-topology](../packages/tt-topology/) | Physical tile coordinates, DRAM endpoints and directional routing. |
 | [tt-memory](../packages/tt-memory/) | Logical and padded tensor sizes, buffer lifetimes and peak usage. |
@@ -91,6 +91,30 @@ uses the same fixture. The CPU worker runs the AOTAutograd graphs through an
 FX interpreter and records actual node calls. `compare` checks that the
 experiment, step count and input fingerprint match. `replay` rebuilds the
 report from saved data and requires no accelerator or XLA installation.
+
+### Compiler settings
+
+`tt-profile options` prints the model registry, defaults, allowed values and
+detected compiler controls as JSON. `--tt-python PATH` probes another installation.
+Detection checks for backend and PJRT option keys. A graph or runtime can still
+reject an option. `tt-profile run --json` streams one JSON event per line on
+stdout (`progress`, `run`, `error`, `report`); check the process exit status and
+stderr too. The `run` event contains the absolute directory in `path`.
+
+The following TT-Sim flags have the same names in presets with underscores.
+Omit an optimization to preserve compiler defaults. Boolean controls accept
+both `--flag` and `--no-flag`. Hover over the corresponding desktop controls
+for explanations.
+
+| Option | Effect |
+|---|---|
+| `--fx-fusion`, `--composite-ops` | Control TT's PyTorch FX fusion passes and composite operation handling. Fusion can change source attribution. |
+| `--optimization-level 0/1/2` | Select baseline, optimizer with convolution fusion, or additional memory layout optimization. |
+| `--const-eval`, `--const-eval-cpu` | Evaluate constant subgraphs ahead of time and choose whether to run them on CPU. Omit CPU placement when constant evaluation is off. |
+| `--permute-matmul-fusion`, `--dram-saving` | Experimental transpose fusion and DRAM memory management. |
+| `--math-fidelity` | `lofi`, `hifi2`, `hifi3`, `hifi4` or `ttnn_default` (let each operation choose). Check accuracy after changing this. |
+| `--fp32-acc` | Request FP32 destination accumulation; `--no-fp32-acc` explicitly disables it. |
+| `--profiler-program-support-count N` | Override the device profiler program buffer count with `--noc`. |
 
 ### ResNet-18 inference
 

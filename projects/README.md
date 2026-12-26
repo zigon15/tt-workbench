@@ -36,8 +36,14 @@ uv run tt-explorer-ui --view chip
 
 ## Trace Explorer
 
-[Trace Explorer](trace-explorer/) reads saved run files without rerunning the
-model. Select an operation to see its graph, source and numerical checks.
+[Trace Explorer](trace-explorer/) opens saved runs offline. **New profile**
+(Ctrl+N) launches the optional profiler in the background. Select a workload,
+choose TT-Sim for compiler controls, then run or copy the CLI command.
+Use the menu beside **New profile** to duplicate a run or **Compare with…**
+a baseline and export differences in totals, operation groups and settings.
+See [profile presets](../docs/profile-capture.md#capture-from-trace-explorer).
+
+Select an operation to see its graph, source and numerical checks.
 For simulator runs captured with `--noc`, open **Chip / NoC** to inspect
 transfers between cores and memory.
 

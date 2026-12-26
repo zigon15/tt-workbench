@@ -120,6 +120,29 @@ traversed link; summing them would overstate injected payload.
 
 ## Compare an optimization
 
+Open the candidate and choose **New profile ▾ → Compare with…**. Select a
+baseline run or browse to its directory. The same step, pass, layer and search
+filters apply to both captures. Clear the checkbox to compare entire runs.
+Check the warnings, numerical results and **Settings** tab before interpreting
+the differences. The **Operations** tab groups calls by layer, phase and
+operation, so a fused or missing group can appear on only one side.
+
+**Export comparison** writes `comparison.json`, `metrics.csv`, `groups.csv`
+and `settings.csv` in a separate ZIP. Each metric row gives `baseline`,
+`candidate`, `unit`, `delta` (candidate minus baseline) and `delta_unit`
+(percentage points for percentages). `baseline_covered` and `candidate_covered`
+count contributing calls out of `baseline_calls` and `candidate_calls`.
+Missing measurements leave blank CSV cells and JSON `null`; either missing
+value leaves the delta unavailable.
+
+Totals use the Performance pane calculations. Additional NoC rows take the
+maximum across selected calls: `pressure_pct` (%) and `shared_flows` (flows)
+over directed links, `distance_hops` (hops) and `byte_hops` (B·hops) over
+endpoint pairs, and `dram_bytes` and `l1_bytes` (B) over individual tiles.
+Coverage counts calls with a known sample. Both captures use the viewer's
+link capacity. These are peaks across whole dispatches regardless of map
+styling or selected transfers.
+
 Rank groups by cycles and payload, then inspect the largest contributors.
 Use `observations` as leads. For example, repeated zero-op calls with high
 payload warrant checking layouts and adjacent consumers for avoidable copies.

@@ -19,6 +19,45 @@ The CLI accepts registered experiments in [`MODELS`](../experiments/src/tt_exper
 Training steps reuse the same inputs, weights and output gradient, clearing
 gradients each step. There is no optimizer update.
 
+## Capture from Trace Explorer
+
+From the workspace root, run `uv run tt-explorer-ui`. Choose **New profile**
+(Ctrl+N), even with no saved runs. Select a model, CPU or TT-Sim, and either
+generate an eager CPU reference in this run or reuse a completed CPU capture.
+The latter fixes the fixture, seed, shape and training/inference mode.
+Select **Compiler** for TT options and **Checks & runtime** for tolerances,
+the worker timeout, interpreter and NoC buffer size.
+
+**Save preset** and **Load preset** use versioned JSON. **Copy CLI** copies a
+shell-quoted command with the same choices. **Run profile** opens a progress
+window. Hide it to inspect older runs; click **Profiling…** to reopen it.
+Cancel stops the worker and retains partial files. Completion opens the exact
+run, including **Checks** on mismatches. The menu beside **New profile** offers
+**View configuration**, **Run again**, **Duplicate and edit** and
+**Compare with…**. Reruns use the currently installed model code and runtime.
+
+The viewer requires the profiler in its Python environment or `tt-profile`
+on `PATH` for captures. Offline viewing, export and comparison work without it.
+`--output DIR` selects the run store for both browsing and new captures.
+
+## Reuse a preset in the CLI
+
+Each new run stores its configuration in `manifest.json` → `profile` and
+`inputs/profile.json`. Load only trusted presets: `tt_python` selects an
+executable. Paths to a reference or TT interpreter may need updating after a move.
+
+```bash
+uv run tt-profile run --config /path/to/run/inputs/profile.json --steps 3
+uv run tt-profile run single_conv --backend ttsim --forward-only --steps 1 \
+  --optimization-level 0 --math-fidelity hifi4 --no-fx-fusion
+```
+
+Explicit flags override preset fields. A minimal preset is
+`{"version":1,"experiment":"single_conv","backend":"cpu","steps":1}`.
+Use underscore keys for hyphenated flags and `"backward":"none"` for
+inference. Omit `seed` and `size` when supplying `reference`.
+See [compiler settings](reference.md#compiler-settings) for the available controls.
+
 ## Capture a reproducible pair
 
 First generate a CPU reference. Each invocation prints `Run:` followed by a

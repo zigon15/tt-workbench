@@ -17,8 +17,9 @@ uv run tt-profile run tiny_cnn --backend cpu
 uv run tt-explorer-ui
 ```
 
-The profiler prints the path to `reports/summary.md`. The viewer opens the
-latest run and requires a desktop session.
+The profiler prints the path to `reports/summary.md`. On a desktop you can
+also start with `uv run tt-explorer-ui` and choose **New profile** (Ctrl+N).
+Use its menu to rerun a capture, change compiler settings or compare runs.
 
 - [Projects](projects/README.md) — how each program works and how to run it.
 - [Simulator setup](docs/reference.md#blackhole-simulator-and-binary-tt-xla) — capture device kernels and network-on-chip traffic.
