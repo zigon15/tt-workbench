@@ -1,0 +1,66 @@
+diff --git a/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp b/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
+index 086f83d7e..b1d64304b 100644
+--- a/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
++++ b/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
+@@ -1173,10 +1173,27 @@ public:
+     auto resultType =
+         this->getTypeConverter()->convertType(op.getResult().getType());
+
++    // TTNN updates both buffers in place. Equal-width layers can share their
++    // initial zeros/ones after CSE, but backward needs each layer's own saved
++    // statistics. Keep each writable copy distinct through subsequent CSE.
++    auto privateStatistic = [&](Value original, Value converted) -> Value {
++      if (original.hasOneUse()) {
++        return converted;
++      }
++      auto copy = rewriter.create<ttnn::AssignOp>(
++          op.getLoc(), converted.getType(), converted);
++      copy->setAttr("ttnn.batch_norm_buffer",
++                    DistinctAttr::create(rewriter.getUnitAttr()));
++      return copy.getResult();
++    };
++    Value mean =
++        privateStatistic(op.getRunningMean(), adaptor.getRunningMean());
++    Value variance =
++        privateStatistic(op.getRunningVariance(), adaptor.getRunningVariance());
+     auto batchNormTrainingOp = rewriter.create<ttnn::BatchNormTrainingOp>(
+-        op.getLoc(), resultType, adaptor.getOperand(), adaptor.getRunningMean(),
+-        adaptor.getRunningVariance(), adaptor.getEpsilon(),
+-        adaptor.getMomentum(), adaptor.getScale(), adaptor.getOffset());
++        op.getLoc(), resultType, adaptor.getOperand(), mean, variance,
++        adaptor.getEpsilon(), adaptor.getMomentum(), adaptor.getScale(),
++        adaptor.getOffset());
+
+     // TTIR expects the running mean and variance to be returned as separate
+     // results.
+diff --git a/test/ttmlir/Dialect/TTIR/batch_norm/batch_norm_training_test.mlir b/test/ttmlir/Dialect/TTIR/batch_norm/batch_norm_training_test.mlir
+index eb333e2ce..f1d78a12b 100644
+--- a/test/ttmlir/Dialect/TTIR/batch_norm/batch_norm_training_test.mlir
++++ b/test/ttmlir/Dialect/TTIR/batch_norm/batch_norm_training_test.mlir
+@@ -13,4 +13,26 @@ module @jit_batch_norm_training {
+     return %3#0, %3#1, %3#2 : tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>
+     // CHECK: return [[RESULT]], [[VAL4]], [[VAL5]]
+   }
++
++  // Equal-width layers share their initial values after CSE, but each call
++  // must return its own statistics for the backward pass.
++  // CHECK-LABEL: func.func public @shared_initial_statistics
++  func.func public @shared_initial_statistics(%x: tensor<2x32x1x1xbf16>, %y: tensor<2x32x1x1xbf16>, %scale: tensor<32xbf16>, %bias: tensor<32xbf16>) -> (tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>, tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>) {
++    %mean = "ttir.zeros"() <{shape = array<i32: 32>}> : () -> tensor<32xbf16>
++    %var = "ttir.ones"() <{shape = array<i32: 32>}> : () -> tensor<32xbf16>
++    // CHECK: [[M0:%[0-9]+]] = "ttnn.assign"(
++    // CHECK: [[V0:%[0-9]+]] = "ttnn.assign"(
++    // CHECK: [[Y0:%[0-9]+]] = "ttnn.batch_norm_training"({{[^,]+}}, [[M0]], [[V0]],
++    // CHECK: [[MEAN0:%[0-9]+]] = "ttnn.reshape"([[M0]])
++    // CHECK: [[VAR0:%[0-9]+]] = "ttnn.reshape"([[V0]])
++    %a:3 = "ttir.batch_norm_training"(%x, %scale, %bias, %mean, %var) <{dimension = 1 : i32, epsilon = 1.0e-5 : f32, momentum = 1.0 : f32}> : (tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>, tensor<32xbf16>, tensor<32xbf16>) -> (tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>)
++    // CHECK: [[M1:%[0-9]+]] = "ttnn.assign"(
++    // CHECK: [[V1:%[0-9]+]] = "ttnn.assign"(
++    // CHECK: [[Y1:%[0-9]+]] = "ttnn.batch_norm_training"({{[^,]+}}, [[M1]], [[V1]],
++    // CHECK: [[MEAN1:%[0-9]+]] = "ttnn.reshape"([[M1]])
++    // CHECK: [[VAR1:%[0-9]+]] = "ttnn.reshape"([[V1]])
++    %b:3 = "ttir.batch_norm_training"(%y, %scale, %bias, %mean, %var) <{dimension = 1 : i32, epsilon = 1.0e-5 : f32, momentum = 1.0 : f32}> : (tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>, tensor<32xbf16>, tensor<32xbf16>) -> (tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>)
++    // CHECK: return [[Y0]], [[MEAN0]], [[VAR0]], [[Y1]], [[MEAN1]], [[VAR1]]
++    return %a#0, %a#1, %a#2, %b#0, %b#1, %b#2 : tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>, tensor<2x32x1x1xbf16>, tensor<32xbf16>, tensor<32xbf16>
++  }
+ }

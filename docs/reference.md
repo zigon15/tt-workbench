@@ -528,11 +528,15 @@ capture rebuilds the stack automatically.
 - [Reader buffer sizing](../scripts/tt-metal-conv-reader.patch) accounts for
   each block header and start/end pair in the compressed reader indices.
   This matters for narrow convolutions that compute weight gradients.
+- The [BatchNorm patch](../scripts/tt-mlir-batch-norm.patch) gives each
+  training layer private copies of shared statistics. This keeps the saved
+  means and variances available for that layer's backward pass.
 
 ```bash
 git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-scatter.patch"
 git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-conv-fp32.patch"
 git -C output/upstream/tt-metal apply "$PWD/scripts/tt-metal-conv-reader.patch"
+git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-batch-norm.patch"
 uv run tt-profile suite --models tiny_cnn residual_cnn encoder_decoder_cnn \
   --backend ttsim --backward native --noc --allow-dirty
 ```
