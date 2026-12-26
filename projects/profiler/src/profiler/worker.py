@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import torch
 
-from tt_experiments import MODELS
+from tt_experiments import make_model
 from tt_trace.artifacts import append, load, save
 
 from .graphs import Graphs, pointwise_backward
@@ -59,7 +59,7 @@ def tracy_marker():
 
 def capture_steps(run, cfg, graphs, device, backend, sync, emit):
     fixture = read_tensors(run / "inputs/fixture.pt")
-    model = MODELS[cfg["experiment"]]()
+    model = make_model(cfg["experiment"], cfg["size"])
     model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     dtype = getattr(torch, cfg["precision"])
     training = cfg.get("backward") != "none"

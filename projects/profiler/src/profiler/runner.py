@@ -14,7 +14,7 @@ from pathlib import Path
 
 import torch
 
-from tt_experiments import MODELS
+from tt_experiments import MODELS, make_model
 from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
@@ -26,16 +26,14 @@ from .tensors import fingerprint, read_tensors
 
 def fixture_and_reference(experiment, seed, size, reference=None, *, forward_only=None):
     model_type = MODELS[experiment]
-    if forward_only is None:
-        forward_only = model_type.forward_only
     if size not in model_type.sizes:
         raise ValueError(f"{experiment} supports --size {model_type.sizes}")
-    if model_type.forward_only and not forward_only:
-        raise ValueError(f"{experiment} supports forward-only inference; omit --backward")
+    meta = load(reference / "manifest.json") if reference else None
+    if forward_only is None:
+        forward_only = (meta.get("backward") if meta else model_type.backward_paths[0]) == "none"
     torch.manual_seed(seed)
-    model = model_type().train(not forward_only)
+    model = make_model(experiment, size).train(not forward_only)
     if reference:
-        meta = load(reference / "manifest.json")
         if meta["backend"] != "cpu" or meta["experiment"] != experiment:
             raise ValueError("Reference must be a CPU run of the selected experiment")
         if (meta.get("backward") == "none") != forward_only:
@@ -45,16 +43,28 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, forward_onl
             raise ValueError("Reference inputs have changed since capture")
         model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     else:
-        x = torch.randn(1, model.input_channels, size, size)
+        batch = 1 if forward_only else model.training_batch_size
+        shape = (size,) if getattr(model, "vector", False) else (model.input_channels, size, size)
+        x = torch.randn(batch, *shape)
+        # Preserve the original BatchNorm buffers across eager reference execution.
         fixture = {**model.state_dict(), "x": x}
+        if not forward_only:
+            fixture.update({k: v.clone() for k, v in model.named_buffers()})
     if forward_only:
         with torch.no_grad():
             return fixture, {"y": model(fixture["x"])}
-    x = fixture["x"].clone().requires_grad_()
-    y = model(x)
-    if not reference:
-        fixture["dy"] = torch.randn_like(y)
-    y.backward(fixture["dy"])
+    # Match the isolated worker's reduction order. Small BatchNorm differences
+    # at batch two can grow substantially through the residual blocks.
+    threads = torch.get_num_threads()
+    try:
+        torch.set_num_threads(1)
+        x = fixture["x"].clone().requires_grad_()
+        y = model(x)
+        if not reference:
+            fixture["dy"] = torch.randn_like(y)
+        y.backward(fixture["dy"])
+    finally:
+        torch.set_num_threads(threads)
     expected = {"y": y.detach(), "x.grad": x.grad}
     expected.update({f"{k}.grad": v.grad for k, v in model.named_parameters()})
     return fixture, expected
@@ -76,8 +86,10 @@ def prepare(output, profile):
         "experiment": experiment,
         "backend": backend,
         "steps": profile.steps,
+        "input_shape": list(fixture["x"].shape),
         "seed": seed,
         "size": size,
+        "batch_size": fixture["x"].shape[0],
         "precision": profile.precision,
         "tolerances": profile.tolerances,
         "fixture_sha256": fingerprint(fixture),
@@ -98,7 +110,7 @@ def prepare(output, profile):
     if backend == "ttsim":
         if profile.profiler_program_support_count:
             cfg["profiler_program_support_count"] = profile.profiler_program_support_count
-        elif profile.noc and experiment == "resnet18":
+        elif profile.noc and experiment in ("resnet18", "alexnet"):
             # The default 1000-program buffer drops NoC markers in the later blocks.
             cfg["profiler_program_support_count"] = int(
                 os.environ.get("TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT", "8000")

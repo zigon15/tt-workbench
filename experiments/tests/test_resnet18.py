@@ -10,7 +10,7 @@ from tt_experiments.resnet18 import BasicBlock, ResNet18
 def test_resnet18_architecture():
     model = MODELS["resnet18"]()
     assert isinstance(model, ResNet18)
-    assert model.forward_only
+    assert model.backward_paths == ("native", "none")
     assert model.input_channels == 3
     assert model.sizes == (32, 64, 224)
     assert sum(p.numel() for p in model.parameters()) == 11_689_512

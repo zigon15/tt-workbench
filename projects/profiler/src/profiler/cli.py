@@ -86,7 +86,11 @@ def parser():
     run.add_argument("--steps", type=positive)
     run.add_argument("--precision", choices=CHOICES["precision"])
     mode = run.add_mutually_exclusive_group()
-    mode.add_argument("--backward", choices=["native", "matmul"])
+    mode.add_argument(
+        "--backward",
+        choices=["native", "matmul"],
+        help="capture gradients (default: native); resnet18 uses a batch of two",
+    )
     mode.add_argument(
         "--forward-only",
         dest="backward",
@@ -214,18 +218,16 @@ def prompts(args):
     if not args.experiment:
         args.experiment = choose("Experiment", list(MODELS))
     model = MODELS[args.experiment]
-    if model.forward_only and args.backward is None:
-        args.backward = "none"
     if not reference:
-        args.size = args.size or int(choose("Spatial size", [str(s) for s in model.sizes]))
+        label = "Features" if getattr(model, "vector", False) else "Spatial size"
+        args.size = args.size or int(choose(label, [str(s) for s in model.sizes]))
     dtypes = CHOICES["precision"]
     args.precision = args.precision or choose(
         "Precision", dtypes if args.backend == "cpu" else dtypes[::-1]
     )
     if args.backward is None:
-        args.backward = choose(
-            "Backward", ["native", "matmul"] if reference else CHOICES["backward"]
-        )
+        paths = [p for p in model.backward_paths if not reference or p != "none"]
+        args.backward = paths[0] if len(paths) == 1 else choose("Backward", paths)
     if args.backend == "ttsim":
         args.tt_mode = args.tt_mode or choose("TT-XLA path", CHOICES["tt_mode"])
         if args.noc is None:

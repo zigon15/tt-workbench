@@ -102,8 +102,9 @@ def report(run):
         "",
         (
             f"Execution: **{cfg['status']}** · CPU comparison: **{'pass' if result['pass'] else 'failed'}** · "
-            f"{cfg['precision']} · {cfg['size']}×{cfg['size']} · "
-            f"seed {cfg['seed']} · backward: {cfg.get('backward', 'native')}"
+            f"{cfg['precision']} · {shape} · "
+            f"batch {cfg.get('batch_size', 1)} · seed {cfg['seed']} · "
+            f"backward: {cfg.get('backward', 'native')}"
         ),
         "",
         (

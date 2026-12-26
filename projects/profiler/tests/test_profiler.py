@@ -1,11 +1,13 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 import torch
 
 from profiler import cli
 from profiler.compare import compare, tensor_error
-from profiler.graphs import module_path, pointwise_backward
+from profiler.config import resolve
+from profiler.graphs import Graphs, module_path, pointwise_backward
 from profiler.report import report
 from profiler.runner import TOLERANCES, fixture_and_reference
 from profiler.tensors import fingerprint, read_tensors
@@ -192,6 +194,22 @@ def test_sequential_module_path():
     assert module_path({"nn_module_stack": {"bn": (name, None)}}) == "layer2.0.downsample.1"
 
 
+def test_tt_partition_with_saved_relu_mask(tmp_path):
+    (tmp_path / "graphs").mkdir()
+    graphs = Graphs(tmp_path)
+    compile_graph = graphs.tt_compiler(
+        lambda gm, *_: SimpleNamespace(module=gm, node_info={}), tagged=False
+    )
+    forward = torch.fx.symbolic_trace(lambda primals_1: primals_1 <= 0)
+    mask = list(forward.graph.nodes)[1]
+    mask.meta["partitioner_tag"] = "is_backward"
+    compile_graph(forward, [], {})
+    assert (tmp_path / "graphs/tt_forward.json").exists()
+    backward = torch.fx.symbolic_trace(lambda tangents_1: tangents_1.neg())
+    compile_graph(backward, [], {})
+    assert (tmp_path / "graphs/tt_backward.json").exists()
+
+
 def test_forward_only(tmp_path):
     options = ["--output", str(tmp_path), "--steps", "1"]
     assert cli.main(["run", "single_conv", "--forward-only", *options]) == 0
@@ -204,10 +222,15 @@ def test_forward_only(tmp_path):
 
 
 def test_inference_fixture_and_comparison(tmp_path):
-    assert cli.main(["run", "resnet18", "--output", str(tmp_path)]) == 0
+    assert (
+        cli.main(["run", "resnet18", "--forward-only", "--output", str(tmp_path)])
+        == 0
+    )
     path = next((tmp_path / "resnet18").iterdir())
     meta = load(path / "manifest.json")
     assert meta["backward"] == "none"
+    assert meta["batch_size"] == 1
+    assert resolve(tmp_path, {"reference": str(path), "backend": "ttsim"}).backward == "none"
     assert meta["numeric_pass"]
     assert {e["phase"] for e in load(path / "reports/events.json")} == {"forward"}
     checks = load(path / "reports/comparison.json")["tensors"]
@@ -227,6 +250,32 @@ def test_inference_fixture_and_comparison(tmp_path):
     assert not compare(path)["pass"]
 
 
+def test_resnet18_native_backward(tmp_path):
+    assert cli.main(["run", "resnet18", "--output", str(tmp_path)]) == 0
+    run = next((tmp_path / "resnet18").iterdir())
+    meta = load(run / "manifest.json")
+    assert meta["numeric_pass"] and meta["backward"] == "native"
+    assert meta["batch_size"] == 2
+    profile = resolve(tmp_path, {"reference": str(run), "backend": "ttsim"})
+    assert profile.backward == "native"
+    fixture, expected = fixture_and_reference("resnet18", 7, 32, run)
+    assert fixture["x"].shape == (2, 3, 32, 32)
+    assert fixture["dy"].shape == (2, 1000)
+    assert fixture["bn1.num_batches_tracked"].item() == 0
+    assert fingerprint(fixture) == meta["fixture_sha256"]
+    assert len(expected) == 64
+    events = load(run / "reports/events.json")
+    links = load(run / "reports/associations.json")
+    for step in (0, 1):
+        ids = {e["id"] for e in events if e["step"] == step and e["phase"] == "backward"}
+        layers = {a["module"] for a in links if a["event_id"] in ids}
+        assert {"conv1", "layer2.0.downsample.0", "layer4.1.conv2", "fc"} <= layers
+        gradients = read_tensors(run / f"tensors/{step}_backward.pt")
+        assert gradients.keys() == expected.keys() - {"y"}
+        for name, gradient in gradients.items():
+            torch.testing.assert_close(gradient, expected[name])
+
+
 def test_experiment_options(tmp_path, monkeypatch):
     options = ["--output", str(tmp_path)]
     assert cli.main(["run", "resnet18", "--size", "8", *options]) == 1
@@ -234,13 +283,15 @@ def test_experiment_options(tmp_path, monkeypatch):
     assert cli.main(["run", "tiny_cnn", "--size", "224", *options]) == 1
     assert not list(tmp_path.iterdir())
 
-    answers = iter(["cpu", "resnet18", "64", "float32"])
+    answers = iter(["cpu", "resnet18", "64", "float32", "none"])
 
     def select(label, choices):
         answer = next(answers)
         assert answer in choices
         if label == "Spatial size":
             assert choices == ["32", "64", "224"]
+        if label == "Backward":
+            assert choices == ["native", "none"]
         return answer
 
     monkeypatch.setattr(cli, "choose", select)

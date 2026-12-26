@@ -1,4 +1,4 @@
-"""ResNet-18 inference fixture shared by the CPU and TT workers."""
+"""ResNet-18 fixture shared by the CPU and TT workers."""
 
 from torch import nn
 
@@ -38,11 +38,13 @@ class Classifier(nn.Linear):
 
 
 class ResNet18(nn.Module):
-    """ImageNet architecture with seeded random weights and a batch of one."""
+    """ImageNet architecture with seeded random weights."""
 
     input_channels = 3
     sizes = (32, 64, 224)
-    forward_only = True
+    backward_paths = ("native", "none")
+    # At 32×32 the last BatchNorm layers have only one value per image/channel.
+    training_batch_size = 2
 
     def __init__(self):
         super().__init__()

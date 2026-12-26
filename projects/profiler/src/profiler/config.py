@@ -7,7 +7,7 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from tt_experiments import MODELS
+from tt_experiments import BENCHMARKS, MODELS
 from tt_trace.artifacts import TOOLCHAINS, load, resolve_run
 
 from .optimizations import OPTIONS, supported
@@ -18,6 +18,7 @@ TOLERANCES = {
 }
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULTS = {"seed": 7, "steps": 2, "timeout": 600, "tt_mode": "metadata"}
+TT_TRAINING_TIMEOUT = {"resnet18": 3600, "alexnet": 3600}
 CHOICES = {
     "experiment": list(MODELS),
     "backend": list(PRECISION),
@@ -37,8 +38,16 @@ def catalog(override=None):
         available = set()
     return {
         "version": 1,
+        "benchmarks": list(BENCHMARKS),
         "models": {
-            k: {"sizes": m.sizes, "forward_only": m.forward_only} for k, m in MODELS.items()
+            k: {
+                "sizes": m.sizes,
+                "vector": getattr(m, "vector", False),
+                "forward_only": m.backward_paths == ("none",),
+                "backward_paths": m.backward_paths,
+                "tt_training_timeout": TT_TRAINING_TIMEOUT.get(k, DEFAULTS["timeout"]),
+            }
+            for k, m in MODELS.items()
         },
         "defaults": DEFAULTS,
         "precision": PRECISION,
@@ -125,12 +134,26 @@ def resolve(output, options):
         if "steps" not in request:
             values["steps"] = meta["steps"]
         values.update(seed=meta["seed"], size=meta["size"])
-        if meta.get("backward") == "none":
-            values.setdefault("backward", "none")
+        values.setdefault("backward", "none" if meta.get("backward") == "none" else "native")
     experiment = values.get("experiment", next(iter(MODELS)))
     model = MODELS[experiment]
+    if values.get("size", model.sizes[0]) not in model.sizes:
+        raise ValueError(f"{experiment} supports --size {model.sizes}")
+    if reference and (
+        meta["backend"] != "cpu"
+        or meta["experiment"] != experiment
+        or meta["status"] != "completed"
+    ):
+        raise ValueError("Choose a completed CPU reference for the same experiment")
+    backward = values.get("backward", model.backward_paths[0])
+    if reference and (meta.get("backward") == "none") != (backward == "none"):
+        raise ValueError("Reference and candidate must use the same training or inference mode")
+    if backward not in model.backward_paths:
+        raise ValueError(f"{experiment} supports backward paths: {', '.join(model.backward_paths)}")
     precision = values.get("precision", PRECISION[backend])
     tt = backend == "ttsim"
+    if tt and backward != "none" and "timeout" not in request:
+        values["timeout"] = TT_TRAINING_TIMEOUT.get(experiment, DEFAULTS["timeout"])
     overrides = {k: request[k] for k in OPTIONS if k in request}
     count = values.get("profiler_program_support_count")
     if not tt and ({"tt_python", "tt_mode"} & request.keys() or values.get("noc") or overrides):
@@ -147,7 +170,7 @@ def resolve(output, options):
         seed=values["seed"],
         size=values.get("size", model.sizes[0]),
         precision=precision,
-        backward=values.get("backward", "none" if model.forward_only else "native"),
+        backward=backward,
         tolerances={k: values.get(k, v) for k, v in TOLERANCES[precision].items()},
         reference=reference,
         timeout=values["timeout"],

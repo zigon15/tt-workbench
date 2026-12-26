@@ -150,15 +150,14 @@ class Graphs:
         )(gm, inputs)
 
     def tt_compiler(self, original, tagged):
-        # TT-XLA calls fw_compiler for both halves of AOTAutograd. The backward
-        # compiler can run lazily, so inspect the partition tags on the graph.
+        # TT-XLA calls fw_compiler for both halves of AOTAutograd. The partitioner
+        # can move backward-tagged operations into forward (e.g. ResNet's ReLU
+        # masks). Only the backward graph takes the supplied output gradient.
         def compile_graph(gm, inputs, options, *args, **kwargs):
             phase = (
                 "backward"
                 if any(
-                    n.meta.get("partitioner_tag") == "is_backward"
-                    or "fwd_nn_module_stack" in n.meta
-                    for n in gm.graph.nodes
+                    n.op == "placeholder" and n.name.startswith("tangents_") for n in gm.graph.nodes
                 )
                 else "forward"
             )

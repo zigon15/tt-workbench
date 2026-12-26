@@ -6,7 +6,8 @@ from torch import nn
 class SingleConv(nn.Module):
     input_channels = 32
     sizes = (8, 16, 32)
-    forward_only = False
+    backward_paths = ("native", "matmul", "none")
+    training_batch_size = 1
 
     def __init__(self):
         super().__init__()

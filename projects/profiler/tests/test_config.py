@@ -13,7 +13,14 @@ def test_backend_defaults(tmp_path):
     cpu = resolve(tmp_path, {})
     assert (cpu.experiment, cpu.size, cpu.precision) == ("tiny_cnn", 8, "float32")
     tt = resolve(tmp_path, {"experiment": "resnet18", "backend": "ttsim"})
-    assert (tt.size, tt.backward, tt.precision, tt.tt_mode) == (32, "none", "bfloat16", "metadata")
+    assert (tt.size, tt.precision, tt.tt_mode) == (32, "bfloat16", "metadata")
+    assert tt.backward == "native"
+    training = {"experiment": "resnet18", "backend": "ttsim", "backward": "native"}
+    assert tt == resolve(tmp_path, training)
+    assert tt.timeout == 3600
+    assert resolve(tmp_path, {**training, "backward": "none"}).timeout == 600
+    assert resolve(tmp_path, {**training, "timeout": 90}).timeout == 90
+    assert resolve(tmp_path, {**training, "backend": "cpu"}).timeout == 600
     with pytest.raises(ValueError, match="TT-specific"):
         resolve(tmp_path, {"tt_mode": "metadata"})
 
@@ -116,7 +123,8 @@ def test_compiler_routing(tmp_path):
 def test_json_capture_and_preset(tmp_path, capsys):
     assert main(["options"]) == 0
     catalog = json.loads(capsys.readouterr().out)
-    assert catalog["models"]["resnet18"]["forward_only"]
+    assert not catalog["models"]["resnet18"]["forward_only"]
+    assert catalog["models"]["resnet18"]["backward_paths"] == ["native", "none"]
     assert catalog["optimizations"]["optimization_level"]["choices"] == [0, 1, 2]
     path = tmp_path / "preset.json"
     path.write_text(json.dumps({"version": 1, "name": "test", "steps": 3, "backward": "none"}))
