@@ -1,4 +1,4 @@
-"""Shared viewer options and standalone desktop entry point."""
+"""Command-line interface for desktop viewing and headless exports."""
 
 import argparse
 import math

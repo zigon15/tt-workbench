@@ -5,14 +5,14 @@ from tt_explorer import command
 from tt_explorer.analysis.data import Run
 
 
-def test_view_profile_through_compatibility_command(tmp_path, monkeypatch):
+def test_explorer_opens_profiler_output(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.chdir(tmp_path)
     assert cli.main(["run", "single_conv", "--allow-dirty"]) == 0
     run = next((tmp_path / "output/runs/single").iterdir())
     assert Run(run).events
     screenshot = tmp_path / "path.png"
-    assert cli.main(["visualize", run.name, "--screenshot", str(screenshot)]) == 0
+    assert command.main([run.name, "--screenshot", str(screenshot)]) == 0
     assert screenshot.read_bytes().startswith(b"\x89PNG")
 
     opened = []

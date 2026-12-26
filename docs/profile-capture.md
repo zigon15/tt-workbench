@@ -92,8 +92,9 @@ settings and how the profiler checks numerical errors.
 or **Reset compiler settings** to restore all compiler defaults and the
 metadata execution path. Both keep your workload and numerical limits intact.
 
-**Save preset** and **Load preset** use versioned JSON. **Copy CLI** copies a
-shell-quoted command with the same choices. **Run profile** closes the current
+**Save preset** and **Load preset** use versioned JSON. To reuse the same choices
+in a terminal, pass the saved file to `tt-profile run --config` or
+`tt-profile suite --config`. **Run profile** closes the current
 trace and opens a capture screen. The previous run remains on disk. The bar
 at the top animates during startup and the first pass, which can include
 compilation. It then counts completed passes. Training has two passes per

@@ -1,17 +1,16 @@
 """Desktop capture and CLI parity, with no device required."""
 
 import json
-import shlex
 
 import pytest
 from PySide6.QtCore import QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtGui import QHelpEvent
-from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton, QToolTip
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QToolButton, QToolTip
 
-from profiler.api import Progress
-from profiler.cli import parser
+from profiler.api import Progress, resolve_job
+from profiler.cli import parser, request_from_args
 from profiler.config import catalog, resolve
-from tt_explorer.profiling.dialog import ProfileDialog, arguments
+from tt_explorer.profiling.dialog import ProfileDialog
 from tt_explorer.profiling.progress import failure_detail
 from tt_explorer.ui.controls import select
 from tt_explorer.ui.style import AMBER, ERROR, TEAL
@@ -25,7 +24,7 @@ def app():
     return QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
 
 
-def test_dialog_cli_parity(tmp_path, app):
+def test_dialog_cli_parity(tmp_path, app, monkeypatch):
     schema = catalog()
     for option in schema["optimizations"].values():
         option["supported"] = True
@@ -34,7 +33,6 @@ def test_dialog_cli_parity(tmp_path, app):
     initial = dialog.configuration()
     assert initial["backend"] == "ttsim" and initial["noc"] is True
     assert initial["precision"] == "bfloat16"
-    assert "--noc" in arguments(initial, tmp_path)
     select(fields["backend"], "cpu")
     assert not fields["fx_fusion"].isEnabled()
     assert dialog.value("noc") is False and "noc" not in dialog.configuration()
@@ -60,13 +58,14 @@ def test_dialog_cli_parity(tmp_path, app):
     profile = dialog.configuration()
     assert profile["backward"] == "none" and profile["precision"] == "bfloat16"
     assert profile["const_eval"] is False and profile["optimization_level"] == 0
-    dialog.copy()
-    argv = shlex.split(app.clipboard().text())[3:]
-    assert argv == arguments(profile, tmp_path)
-    expected = resolve(tmp_path, vars(parser().parse_args(argv)))
-    assert expected == resolve(tmp_path, profile)
-    dialog.populate(json.loads(json.dumps(expected.preset())))
-    assert resolve(tmp_path, dialog.configuration()) == expected
+    path = tmp_path / "profile.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
+    dialog.write()
+    args = parser().parse_args(["run", "--config", str(path)])
+    expected = resolve_job(request_from_args(args), tmp_path)
+    assert expected == resolve_job(profile, tmp_path)
+    dialog.populate(expected.profiles[0].preset())
+    assert resolve_job(dialog.configuration(), tmp_path) == expected
     fields["steps"].setText("0")
     assert dialog.validated() is None
     dialog.close()
@@ -82,7 +81,7 @@ def test_presets_keep_backend_and_noc_choices(tmp_path, app):
     select(dialog.fields["noc"], False)
     select(dialog.fields["backend"], "cpu")
     select(dialog.fields["backend"], "ttsim")
-    assert "--no-noc" in arguments(dialog.configuration(), tmp_path)
+    assert dialog.configuration()["noc"] is False
     dialog.close()
 
 

@@ -201,11 +201,10 @@ their project or package.
 
 ## Trace Explorer
 
-Launch the viewer on the host.
-The full workspace also supports `tt-profile visualize` for existing scripts.
+Launch the viewer on the host with `tt-explorer-ui`.
 
 ```bash
-uv run tt-profile visualize
+uv run tt-explorer-ui
 uv run tt-explorer-ui RUN_ID --step 1 --phase backward --module conv1
 uv run tt-explorer-ui /path/to/run --view chip
 ```
@@ -312,7 +311,7 @@ The executable includes PySide6 and the offline readers. It opens saved runs
 without a Python environment, PyTorch or a simulator. It looks for `output/runs/`
 and optional TT-Metal kernel sources relative to the launch directory.
 Pass a run directory or `--output DIR` to browse captures elsewhere.
-`--screenshot FILE` also works with `tt-profile visualize` and exits after rendering.
+`--screenshot FILE` saves a PNG and exits after rendering.
 
 ### Performance and export
 

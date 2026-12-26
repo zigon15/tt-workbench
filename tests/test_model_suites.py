@@ -2,14 +2,14 @@
 
 import csv
 import json
-import shlex
 from io import StringIO
 from zipfile import ZipFile
 
 from PySide6.QtCore import QEventLoop, QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from profiler.config import catalog
+from profiler.cli import parser, request_from_args
 from tt_explorer.analysis.data import Run
 from tt_explorer.exports.history import export_history
 from tt_explorer.exports.performance import export_run
@@ -20,7 +20,7 @@ from tt_trace.artifacts import load
 from tt_trace.benchmarks import METRICS, compare_metric
 
 
-def test_suite_editor(tmp_path):
+def test_suite_editor(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     schema = catalog()
     dialog = ProfileDialog(None, schema, tmp_path)
@@ -38,9 +38,12 @@ def test_suite_editor(tmp_path):
     assert config["profiles"][0]["backward"] == "matmul"
     assert config["profiles"][1]["size"] == 64
     assert all(p["warmup"] == 1 for p in config["profiles"])
-    dialog.copy()
-    argv = shlex.split(app.clipboard().text())
-    assert json.loads(argv[2]) == config and "--allow-dirty" in argv
+    path = tmp_path / "suite.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
+    dialog.write()
+    args = parser().parse_args(["suite", "--config", str(path)])
+    assert not args.allow_dirty
+    assert request_from_args(args) == config
     dialog.populate(config)
     assert dialog.configuration() == config
     assert not dialog.allow_dirty.isChecked() and "allow_dirty" not in config
@@ -53,6 +56,7 @@ def test_suite_editor(tmp_path):
     assert all(p["seed"] == 13 for p in edited)
     assert edited[1]["precision"] == "float32" and edited[1]["optimization_level"] == 0
     dialog.close()
+    app.processEvents()
 
 
 def test_desktop_suite(tmp_path):
@@ -121,7 +125,6 @@ def test_desktop_suite(tmp_path):
 
 def test_registered_model_needs_no_ui_or_cli_branches(tmp_path, monkeypatch):
     from profiler.api import resolve_job
-    from profiler.cli import parser, request_from_args
     from profiler.scheduler import reservation
     from tt_experiments import MODELS, CapturePolicy, ModelSpec, make_model
 

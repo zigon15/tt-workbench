@@ -1,7 +1,6 @@
 """Command-line interface to TT Workbench captures and reports."""
 
 import argparse
-import importlib.util
 import json
 import math
 import signal
@@ -28,8 +27,6 @@ from .api import PROFILE_KEYS, Cancellation, catalog, run_profile
 from .build import build_lock
 from .config import CHOICES, preset
 from .optimizations import OPTIONS
-
-HAS_VIEWER = importlib.util.find_spec("tt_explorer") is not None
 
 BUILDS = {
     "packages": ["uv", "build", "--all-packages", "--out-dir", "output/dist"],
@@ -142,14 +139,7 @@ def parser():
     diff.add_argument("candidate")
     replay = subs.add_parser("replay", help="rebuild reports offline from a run ID or path")
     replay.add_argument("run_id")
-    commands = [run, suite, diff, replay, build, options]
-    if HAS_VIEWER:
-        from tt_explorer.command import add_arguments
-
-        view = subs.add_parser("visualize", help="open the native PySide6 trace explorer")
-        add_arguments(view)
-        commands.append(view)
-    for sub in commands:
+    for sub in (run, suite, diff, replay, build, options):
         sub.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     return cli
 
@@ -247,10 +237,6 @@ def main(argv=None):
             return smoke_test(args.output, args.allow_dirty, terminal)
         if args.command in ("run", "suite"):
             return run_experiment(args)
-        if args.command == "visualize":
-            from tt_explorer.command import open_run
-
-            return open_run(args)
         if args.command == "compare":
             from .compare import compare, comparison_table
 

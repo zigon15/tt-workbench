@@ -1,11 +1,8 @@
 """Edit capture settings using the optional profiler's lightweight catalogue."""
 
-import json
-import shlex
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -27,24 +24,6 @@ from tt_explorer.profiling.model_picker import ModelPicker
 from tt_explorer.ui.controls import combo, select
 from tt_explorer.ui.style import AMBER
 from tt_trace.artifacts import load, resolve_run, save, saved_profile, step_counts
-
-
-def arguments(profile, output):
-    """Render a human-readable invocation for Copy CLI only."""
-    if "profiles" in profile:
-        return ["suite", "--config", "-", "--output", str(output.resolve())]
-    args = ["run", profile["experiment"], "--output", str(output.resolve())]
-    for key, value in profile.items():
-        if key in ("version", "experiment"):
-            continue
-        flag = key.replace("_", "-")
-        if key == "backward" and value == "none":
-            args.append("--forward-only")
-        elif isinstance(value, bool):
-            args.append("--" + ("" if value else "no-") + flag)
-        else:
-            args.append(f"--{flag}={value}")
-    return args
 
 
 class CompilerField(QWidget):
@@ -198,7 +177,6 @@ class ProfileDialog(QDialog):
         for label, slot in [
             ("Load preset", self.read),
             ("Save preset", self.write),
-            ("Copy CLI", self.copy),
             ("Cancel", self.reject),
             ("Run profile", self.submit),
         ]:
@@ -527,17 +505,6 @@ class ProfileDialog(QDialog):
                     self.message.setText("Preset saved")
                 except OSError as exc:
                     self.message.setText(str(exc))
-
-    def copy(self):
-        if values := self.validated():
-            args = ["uv", "run", "tt-profile", *arguments(values, self.output)]
-            if self.allow_dirty.isChecked():
-                args.append("--allow-dirty")
-            command = shlex.join(args)
-            if "profiles" in values:
-                command = shlex.join(["printf", "%s\\n", json.dumps(values)]) + " | " + command
-            QApplication.clipboard().setText(command)
-            self.message.setText("Command copied")
 
     def submit(self):
         if self.validated():
