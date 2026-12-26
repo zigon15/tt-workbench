@@ -17,8 +17,11 @@ from tt_trace.artifacts import load
 @pytest.fixture(scope="module")
 def cpu(tmp_path_factory):
     output = tmp_path_factory.mktemp("results")
-    assert cli.main(["run", "tiny_cnn", "--backend", "cpu", "--output", str(output)]) == 0
-    return next((output / "tiny_cnn").iterdir())
+    assert (
+        cli.main(["run", "tiny_cnn", "--allow-dirty", "--backend", "cpu", "--output", str(output)])
+        == 0
+    )
+    return next((output / "single").iterdir())
 
 
 def test_cpu_attribution_and_replay(cpu):
@@ -63,6 +66,7 @@ def test_saved_inputs_and_matmul(cpu, tmp_path):
                 "run",
                 "--reference",
                 str(cpu),
+                "--allow-dirty",
                 "--output",
                 str(tmp_path),
                 "--backward",
@@ -73,7 +77,7 @@ def test_saved_inputs_and_matmul(cpu, tmp_path):
         )
         == 0
     )
-    other = next((tmp_path / "tiny_cnn").iterdir())
+    other = next((tmp_path / "single").iterdir())
     assert compare(other, cpu)["pass"]
     assert cli.main(["compare", str(cpu), str(other)]) == 0
     assert (
@@ -94,8 +98,8 @@ def test_questionary_and_explicit_options(tmp_path, monkeypatch):
             return next(answers)
 
     monkeypatch.setattr(cli.questionary, "select", lambda *a, **kw: Menu())
-    assert cli.main(["-i", "--output", str(tmp_path)]) == 0
-    run = next((tmp_path / "single_conv").iterdir())
+    assert cli.main(["-i", "--allow-dirty", "--output", str(tmp_path)]) == 0
+    run = next((tmp_path / "single").iterdir())
     assert len(compare(run)["tensors"]) == 6
     assert cli.main(["--output", str(tmp_path), "replay", run.name]) == 0
     assert cli.main(["compare", str(run), str(run)]) == 0
@@ -110,6 +114,7 @@ def test_failed_worker_keeps_evidence(tmp_path):
             [
                 "run",
                 "single_conv",
+                "--allow-dirty",
                 "--backend",
                 "ttsim",
                 "--tt-python",
@@ -120,7 +125,7 @@ def test_failed_worker_keeps_evidence(tmp_path):
         )
         == 1
     )
-    run = next((tmp_path / "single_conv").iterdir())
+    run = next((tmp_path / "single").iterdir())
     assert load(run / "manifest.json")["status"] == "failed"
     assert (run / "inputs/fixture.pt").is_file()
     assert not report(run)["numeric_pass"]
@@ -211,9 +216,9 @@ def test_tt_partition_with_saved_relu_mask(tmp_path):
 
 
 def test_forward_only(tmp_path):
-    options = ["--output", str(tmp_path), "--steps", "1"]
+    options = ["--output", str(tmp_path), "--steps", "1", "--allow-dirty"]
     assert cli.main(["run", "single_conv", "--forward-only", *options]) == 0
-    path = next((tmp_path / "single_conv").iterdir())
+    path = next((tmp_path / "single").iterdir())
     assert load(path / "manifest.json")["backward"] == "none"
     assert len(compare(path)["tensors"]) == 1
     assert cli.main(["run", "--reference", str(path), "--backward", "native", *options]) == 1
@@ -223,10 +228,10 @@ def test_forward_only(tmp_path):
 
 def test_inference_fixture_and_comparison(tmp_path):
     assert (
-        cli.main(["run", "resnet18", "--forward-only", "--output", str(tmp_path)])
+        cli.main(["run", "resnet18", "--allow-dirty", "--forward-only", "--output", str(tmp_path)])
         == 0
     )
-    path = next((tmp_path / "resnet18").iterdir())
+    path = next((tmp_path / "single").iterdir())
     meta = load(path / "manifest.json")
     assert meta["backward"] == "none"
     assert meta["batch_size"] == 1
@@ -251,8 +256,8 @@ def test_inference_fixture_and_comparison(tmp_path):
 
 
 def test_resnet18_native_backward(tmp_path):
-    assert cli.main(["run", "resnet18", "--output", str(tmp_path)]) == 0
-    run = next((tmp_path / "resnet18").iterdir())
+    assert cli.main(["run", "resnet18", "--allow-dirty", "--output", str(tmp_path)]) == 0
+    run = next((tmp_path / "single").iterdir())
     meta = load(run / "manifest.json")
     assert meta["numeric_pass"] and meta["backward"] == "native"
     assert meta["batch_size"] == 2
@@ -277,7 +282,7 @@ def test_resnet18_native_backward(tmp_path):
 
 
 def test_experiment_options(tmp_path, monkeypatch):
-    options = ["--output", str(tmp_path)]
+    options = ["--output", str(tmp_path), "--allow-dirty"]
     assert cli.main(["run", "resnet18", "--size", "8", *options]) == 1
     assert cli.main(["run", "resnet18", "--backward", "matmul", *options]) == 1
     assert cli.main(["run", "tiny_cnn", "--size", "224", *options]) == 1
@@ -296,5 +301,5 @@ def test_experiment_options(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "choose", select)
     assert cli.main(["run", "-i", "--steps", "1", *options]) == 0
-    path = next((tmp_path / "resnet18").iterdir())
+    path = next((tmp_path / "single").iterdir())
     assert load(path / "manifest.json")["size"] == 64

@@ -33,7 +33,7 @@ CHOICES = {
 def catalog(override=None):
     python = tt_interpreter(override)
     try:
-        available = supported(python)
+        available = supported(python if override else None)
     except (ValueError, OSError, subprocess.SubprocessError):
         available = set()
     return {
@@ -67,11 +67,18 @@ def preset(data):
     for key, value in options.items():
         if key in CHOICES:
             valid = type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
-        elif key in ("size", "steps", "timeout", "profiler_program_support_count", "seed"):
-            valid = type(value) is int and (key == "seed" or value > 0)
+        elif key in (
+            "size",
+            "steps",
+            "timeout",
+            "profiler_program_support_count",
+            "seed",
+            "warmup",
+        ):
+            valid = type(value) is int and (key == "seed" or value >= (0 if key == "warmup" else 1))
         elif key in TOLERANCES["float32"]:
             valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
-        elif key in ("reference", "tt_python", "name"):
+        elif key in ("reference", "tt_python", "name", "description"):
             valid = isinstance(value, str) and value.strip() and "\0" not in value
         else:
             raise ValueError(f"Unknown preset field: {key}")
@@ -106,6 +113,8 @@ class Profile:
     optimizations: dict
     profiler_program_support_count: int | None
     noc: bool
+    warmup: int = 0
+    description: str | None = None
 
     def preset(self):
         values = asdict(self)
@@ -132,7 +141,7 @@ def resolve(output, options):
         meta = load(reference / "manifest.json")
         values.setdefault("experiment", meta["experiment"])
         if "steps" not in request:
-            values["steps"] = meta["steps"]
+            values["steps"] = meta.get("measured_steps", meta["steps"])
         values.update(seed=meta["seed"], size=meta["size"])
         values.setdefault("backward", "none" if meta.get("backward") == "none" else "native")
     experiment = values.get("experiment", next(iter(MODELS)))
@@ -174,9 +183,11 @@ def resolve(output, options):
         tolerances={k: values.get(k, v) for k, v in TOLERANCES[precision].items()},
         reference=reference,
         timeout=values["timeout"],
-        tt_python=tt_interpreter(values.get("tt_python")) if tt else None,
+        tt_python=tt_interpreter(values["tt_python"]) if tt and values.get("tt_python") else None,
         tt_mode=values["tt_mode"] if tt else None,
         optimizations=overrides,
         profiler_program_support_count=count,
         noc=values.get("noc", False),
+        warmup=values.get("warmup", 0),
+        description=values.get("description"),
     )

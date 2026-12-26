@@ -1,8 +1,10 @@
 """Run one experiment in an isolated process. A fatal PJRT error must leave a report."""
 
 import ctypes
+import hashlib
 import importlib
 import importlib.metadata as packages
+import importlib.util
 import os
 import platform
 import resource
@@ -112,6 +114,35 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
             )
 
 
+def verify_libraries(run, provenance):
+    # Editable TT-XLA's package description uses its upstream pins, even when
+    # CMake was given a different TT-MLIR or TT-Metal checkout. Verify the
+    # binaries loaded by this process against the actual build instead.
+    expected = provenance.get("artifacts", {})
+    if not expected:
+        return
+    loaded = {}
+    verified = set()
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) != 6:
+            continue
+        path = Path(fields[5])
+        name = path.name.partition(".so")[0] + ".so"
+        if name not in expected or path in loaded:
+            continue
+        with path.open("rb") as stream:
+            loaded[path] = hashlib.file_digest(stream, "sha256").hexdigest()
+        if loaded[path] != expected[name]:
+            raise ValueError(f"Unexpected library in worker: {path}")
+        verified.add(name)
+    save(run / "logs/libraries.json", {str(k): v for k, v in loaded.items()})
+    required = {name for name in expected if name.endswith(".so")}
+    missing = required - verified
+    if missing:
+        raise ValueError(f"Could not verify runtime libraries: {sorted(missing)}")
+
+
 def simulate(run, cfg, graphs):
     import torch_xla
     import torch_xla.runtime as xr
@@ -119,6 +150,7 @@ def simulate(run, cfg, graphs):
 
     xr.set_device_type("TT")
     device = torch_xla.device()
+    verify_libraries(run, cfg.get("provenance", {}))
     if xr.device_type() != "TT" or device.type != "xla":
         raise RuntimeError(f"Unexpected device: {device} / {xr.device_type()}")
     backend = importlib.import_module("tt_torch.backend.backend")
@@ -161,7 +193,17 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     run = Path.cwd()
     cfg = load(run / "manifest.json")
-    save(run / "logs/versions.json", versions())
+    info = versions()
+    provenance = cfg.get("provenance", {})
+    if cfg["backend"] == "ttsim" and provenance.get("build_id"):
+        spec = importlib.util.find_spec("pjrt_plugin_tt")
+        plugin = Path(spec.origin).parent / "pjrt_plugin_tt.so"
+        with plugin.open("rb") as stream:
+            info["plugin_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        save(run / "logs/versions.json", info)
+        if info["plugin_sha256"] != provenance["plugin_sha256"]:
+            raise ValueError("Worker plugin differs from verified build")
+    save(run / "logs/versions.json", info)
     torch.manual_seed(cfg["seed"])
     torch.set_num_threads(1)
     graphs = Graphs(run, cfg.get("backward") == "matmul")

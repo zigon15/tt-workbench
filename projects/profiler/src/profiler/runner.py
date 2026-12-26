@@ -10,17 +10,20 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 
 import torch
 
 from tt_experiments import MODELS, make_model
-from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
+from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, run_id, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
 from .config import TOLERANCES  # noqa: F401 - existing public import
 from .op_model import prepare_runtime, runtime_root
 from .optimizations import supported
+from .provenance import STACK_SCRIPT
 from .tensors import fingerprint, read_tensors
 
 
@@ -70,22 +73,25 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, forward_onl
     return fixture, expected
 
 
-def prepare(output, profile):
+def prepare(output, profile, *, run=None, provenance=None):
     experiment, backend = profile.experiment, profile.backend
     reference, seed, size = profile.reference, profile.seed, profile.size
     fixture, expected = fixture_and_reference(
         experiment, seed, size, reference, forward_only=profile.backward == "none"
     )
-    run = new_run(output, experiment, backend)
+    run = run or new_run(output, experiment, backend)
     torch.save(fixture, run / "inputs/fixture.pt")
     torch.save(expected, run / "inputs/eager.pt")
     cfg = {
         "format": 1,
         "profile": profile.preset(),
-        "run_id": run.name,
+        "run_id": run_id(run),
+        "provenance": provenance or {},
         "experiment": experiment,
         "backend": backend,
-        "steps": profile.steps,
+        "steps": profile.steps + profile.warmup,
+        "measured_steps": profile.steps,
+        "warmup": profile.warmup,
         "input_shape": list(fixture["x"].shape),
         "seed": seed,
         "size": size,
@@ -93,7 +99,7 @@ def prepare(output, profile):
         "precision": profile.precision,
         "tolerances": profile.tolerances,
         "fixture_sha256": fingerprint(fixture),
-        "reference": reference.name if reference else None,
+        "reference": run_id(reference) if reference else None,
         "reference_torch": torch.__version__,
         "tt_mode": profile.tt_mode,
         "status": "running",
@@ -107,6 +113,7 @@ def prepare(output, profile):
     source = Path(inspect.getfile(MODELS[experiment]))
     shutil.copyfile(source, run / "inputs" / source.name)
     cfg["model_source"] = source.name
+    cfg["model_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
     if backend == "ttsim":
         if profile.profiler_program_support_count:
             cfg["profiler_program_support_count"] = profile.profiler_program_support_count
@@ -214,6 +221,27 @@ def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
                 return proc.returncode
 
 
+_port_lock = Lock()
+_ports = set()
+
+
+@contextmanager
+def tracy_port():
+    with _port_lock:
+        while True:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = str(sock.getsockname()[1])
+            if port not in _ports:
+                _ports.add(port)
+                break
+    try:
+        yield port
+    finally:
+        with _port_lock:
+            _ports.remove(port)
+
+
 def execute(run, timeout, tt_python, notify, cancelled):
     cfg = load(run / "manifest.json")
     env = os.environ.copy()
@@ -226,18 +254,26 @@ def execute(run, timeout, tt_python, notify, cancelled):
         + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
     )
     python = sys.executable
+    provenance = cfg.get("provenance", {})
+    local = provenance.get("runtime") == "source"
+    if cfg["backend"] == "ttsim":
+        cache = TOOLCHAINS.parent / "cache/profiles" / provenance["build_id"]
+        env["TT_METAL_CACHE"] = str(cache / str(provenance.get("slot", 0)))
+        env["OMP_NUM_THREADS"] = "1"
     capture = None
     trace = run / "traces/metal.tracy"
     with (
+        tracy_port() as port,
         runtime_root(run, cfg, env),
         (run / "logs/worker.log").open("w") as log,
         (run / "logs/tracy.log").open("w") as tlog,
     ):
         if cfg["backend"] == "ttsim":
-            python = str(tt_python.absolute()) if tt_python else sys.executable
+            if tt_python and not local:
+                python = str(tt_python.absolute())
             simulator_env(env, run, python)
             if cfg.get("optimizations"):
-                missing = cfg["optimizations"].keys() - supported(python)
+                missing = cfg["optimizations"].keys() - supported(None if local else python)
                 if missing:
                     raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
             env["TT_METAL_LOGGER_LEVEL"] = "INFO"
@@ -261,9 +297,6 @@ def execute(run, timeout, tt_python, notify, cancelled):
                 raise ValueError("Tracy tools missing. Run tt-profile build tracy")
             if not cfg["tracy_capture"].startswith("tracy-capture 0.13.3 "):
                 raise ValueError(f"Unsupported Tracy version: {cfg['tracy_capture']}")
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", 0))
-                port = str(sock.getsockname()[1])
             env["TRACY_PORT"] = port
             env["TT_METAL_MEM_PROFILER"] = "1"
             capture = subprocess.Popen(
@@ -273,7 +306,11 @@ def execute(run, timeout, tt_python, notify, cancelled):
             )
         try:
             with subprocess.Popen(
-                [python, "-u", "-m", "profiler.worker"],
+                (
+                    ["bash", STACK_SCRIPT, "worker", run]
+                    if local
+                    else [python, "-u", "-m", "profiler.worker"]
+                ),
                 cwd=run,
                 env=env,
                 start_new_session=True,
@@ -292,7 +329,18 @@ def execute(run, timeout, tt_python, notify, cancelled):
                     )
                 except BaseException:
                     if proc.returncode is None:
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        try:
+                            if local and (cid := run / "logs/container.id").is_file():
+                                subprocess.run(
+                                    ["podman", "kill", "--cidfile", cid],
+                                    check=False,
+                                    stdout=log,
+                                    stderr=subprocess.STDOUT,
+                                    timeout=15,
+                                )
+                        finally:
+                            if proc.poll() is None:
+                                os.killpg(proc.pid, signal.SIGKILL)
                     raise
         finally:
             if capture:

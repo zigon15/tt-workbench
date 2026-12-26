@@ -113,6 +113,15 @@ def report(run):
         ),
         "",
     ]
+    for repo, info in cfg.get("provenance", {}).get("repositories", {}).items():
+        lines.append(f"- {repo}: `{info['commit']}`{' (dirty)' if info['dirty'] else ''}")
+    lines.extend(
+        [
+            "",
+            f"Warm-up: {cfg.get('warmup', 0)} · measured steps: {cfg.get('measured_steps', cfg['steps'])}",
+            "",
+        ]
+    )
     if cfg.get("error"):
         lines.extend([f"Failure: {cfg['error']}", ""])
     if not cpu:

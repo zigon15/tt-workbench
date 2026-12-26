@@ -13,9 +13,17 @@ pytestmark = pytest.mark.skipif(os.getenv("TEST_TTSIM") != "1", reason="requires
 
 
 def test_single_conv_training(tmp_path):
-    options = ["--output", str(tmp_path), "--backend", "ttsim", "--backward", "matmul"]
+    options = [
+        "--allow-dirty",
+        "--output",
+        str(tmp_path),
+        "--backend",
+        "ttsim",
+        "--backward",
+        "matmul",
+    ]
     assert main(["run", "single_conv", *options]) == 0
-    run = next((tmp_path / "single_conv").iterdir())
+    run = next((tmp_path / "single").iterdir())
     assert load(run / "manifest.json")["numeric_pass"]
     assert len(load(run / "reports/comparison.json")["tensors"]) == 6
 
@@ -23,6 +31,7 @@ def test_single_conv_training(tmp_path):
 @pytest.mark.parametrize("level", [0, 1, 2])
 def test_compiler_levels(tmp_path, level):
     args = [
+        "--allow-dirty",
         "--output",
         str(tmp_path),
         "--backend",
@@ -37,7 +46,7 @@ def test_compiler_levels(tmp_path, level):
         "--no-fx-fusion",
     ]
     assert main(["run", "single_conv", *args]) == 0
-    run = next((tmp_path / "single_conv").iterdir())
+    run = next((tmp_path / "single").iterdir())
     meta = load(run / "manifest.json")
     assert meta["numeric_pass"] and meta["events"]
     assert meta["profile"]["optimization_level"] == level
@@ -54,12 +63,44 @@ def test_compiler_levels(tmp_path, level):
         assert not any(p.is_symlink() for p in (run / "logs").rglob("*"))
 
 
+def test_single_conv_noc_flush(tmp_path):
+    options = [
+        "--allow-dirty",
+        "--output",
+        str(tmp_path),
+        "--backend",
+        "ttsim",
+        "--steps",
+        "1",
+        "--noc",
+    ]
+    assert main(["run", "single_conv", "--forward-only", *options]) == 0
+    run = next((tmp_path / "single").iterdir())
+    meta = load(run / "manifest.json")
+    traffic = load(run / "reports/noc.json")
+    assert len(traffic) == meta["events"] > 0
+    assert all(g["ticks"] and g["transfers"] for g in traffic)
+
+
 def test_resnet18_core_activity(tmp_path):
-    options = ["--output", str(tmp_path), "--backend", "ttsim", "--steps", "1", "--noc"]
-    assert main(["run", "resnet18", *options]) == 0
-    run = next((tmp_path / "resnet18").iterdir())
+    options = [
+        "--allow-dirty",
+        "--output",
+        str(tmp_path),
+        "--backend",
+        "ttsim",
+        "--steps",
+        "1",
+        "--noc",
+    ]
+    assert main(["run", "resnet18", "--forward-only", *options]) == 0
+    run = next((tmp_path / "single").iterdir())
     traffic = load(run / "reports/noc.json")
     active = {g["event_id"] for g in traffic if g["cores"] and g["transfers"]}
+    if "noc_firmware" in load(run / "manifest.json"):
+        # The host used to reset the profiler while the last cores were flushing.
+        assert active == {event["id"] for event in load(run / "reports/events.json")}
+        assert all(g["ticks"] for g in traffic)
     links = load(run / "reports/associations.json")
     modules = {link["module"] for link in links if link["event_id"] in active}
     assert {"conv1", "layer2.0.downsample.0", "layer4.1.conv2", "fc"} <= modules
@@ -73,6 +114,7 @@ def test_two_step_attribution(tmp_path):
         [
             "run",
             "tiny_cnn",
+            "--allow-dirty",
             "--output",
             str(tmp_path),
             "--backend",
@@ -83,7 +125,7 @@ def test_two_step_attribution(tmp_path):
         ]
     )
     assert status in (0, 2)
-    run = next((tmp_path / "tiny_cnn").iterdir())
+    run = next((tmp_path / "single").iterdir())
     assert load(run / "manifest.json")["status"] == "completed"
     events = load(run / "reports/events.json")
     links = load(run / "reports/associations.json")

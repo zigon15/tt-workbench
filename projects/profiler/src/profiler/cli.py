@@ -4,23 +4,32 @@ import argparse
 import importlib.util
 import json
 import math
-import os
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import questionary
 
-from tt_experiments import MODELS
-from tt_trace.artifacts import DEFAULT_RUNS, load, resolve_run, save
+from tt_experiments import BENCHMARKS, MODELS
+from tt_trace.artifacts import (
+    DEFAULT_RUNS,
+    load,
+    resolve_run,
+    resolve_suite,
+    run_files,
+    run_id,
+    save,
+)
 
-from .capture import capture
 from .compare import compare, comparison_table
-from .config import CHOICES, catalog, preset, resolve, tt_interpreter
+from .config import CHOICES, catalog, preset, resolve
 from .optimizations import OPTIONS
+from .provenance import build_lock, preview
 from .report import report
-from .runner import ROOT, simulator_env
+from .runner import ROOT
+from .suite import resolve_suite_config, run_job, smoke_test
 
 HAS_VIEWER = importlib.util.find_spec("tt_explorer") is not None
 
@@ -55,6 +64,7 @@ def parser():
     cli.add_argument(
         "-i", "--interactive", action="store_true", help="prompt for missing selections"
     )
+    cli.add_argument("--allow-dirty", action="store_true", help="accept uncommitted changes once")
     subs = cli.add_subparsers(dest="command")
     options = subs.add_parser(
         "options", help="describe profile controls and installed TT options as JSON"
@@ -64,14 +74,24 @@ def parser():
     build.add_argument("target", choices=BUILDS, nargs="?")
     smoke = subs.add_parser("smoke", help="run a TT-XLA addition using the simulator")
     smoke.add_argument("--tt-python", type=Path)
+    smoke.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
-    run = subs.add_parser("run", help="capture a training or inference experiment")
+    run = argparse.ArgumentParser(add_help=False)
     run.add_argument(
         "--config", type=Path, help="read a version 1 profile preset (flags override fields)"
     )
     run.add_argument("--name", help="display name for this capture")
+    run.add_argument("--description", help="purpose of the experiment")
+    run.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="record and accept local changes once",
+    )
+    run.add_argument(
+        "--warmup", type=int, help="additional initial steps excluded from benchmark statistics"
+    )
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
-    run.add_argument("experiment", choices=MODELS, nargs="?")
     run.add_argument("--backend", choices=CHOICES["backend"])
     run.add_argument(
         "--noc",
@@ -96,7 +116,7 @@ def parser():
         dest="backward",
         action="store_const",
         const="none",
-        help="capture inference in eval mode without gradients (default for resnet18)",
+        help="capture inference in eval mode without gradients",
     )
     run.add_argument(
         "--tt-mode",
@@ -108,25 +128,35 @@ def parser():
     )
     for name, option in OPTIONS.items():
         flag = "--" + name.replace("_", "-")
+        prefix = "Experimental. " if option.experimental else ""
+        details = (option.help, option.tradeoff, option.recommendation)
+        hint = prefix + " ".join(filter(None, details))
         if type(option.choices[0]) is bool:
-            run.add_argument(flag, action=argparse.BooleanOptionalAction, help=option.help)
+            run.add_argument(flag, action=argparse.BooleanOptionalAction, help=hint)
         else:
-            run.add_argument(
-                flag, type=type(option.choices[0]), choices=option.choices, help=option.help
-            )
+            run.add_argument(flag, type=type(option.choices[0]), choices=option.choices, help=hint)
     for flag in ("atol", "rtol", "relative-l2"):
         run.add_argument(f"--{flag}", type=tolerance, help="override the limit before running")
     run.add_argument(
         "--tt-python", type=Path, help="Python interpreter with the Tenstorrent PJRT plugin"
     )
     run.add_argument("--timeout", type=positive, help="worker time limit in seconds")
+    suite = subs.add_parser("suite", parents=[run], help="profile a selection of models")
+    suite.add_argument("--models", nargs="+", choices=BENCHMARKS)
+    suite.add_argument("--workers", help="concurrent captures (auto or a positive integer)")
+    suite.add_argument("--fail-fast", action=argparse.BooleanOptionalAction, default=None)
+    suite.add_argument("--retry", help="retry unfinished or failed models from a suite")
+    suite.add_argument("--baseline", help="suite ID for comparison in Explorer")
+    suite.add_argument("--control-stdin", action="store_true", help=argparse.SUPPRESS)
+    run = subs.add_parser("run", parents=[run], help="capture a training or inference experiment")
+    run.add_argument("experiment", choices=MODELS, nargs="?")
     run.add_argument("--reference", help="reuse a CPU run's fixture, seed and shape")
     diff = subs.add_parser("compare", help="compare tensors from two runs")
     diff.add_argument("reference", nargs="?")
     diff.add_argument("candidate", nargs="?")
     replay = subs.add_parser("replay", help="rebuild reports offline from a run ID or path")
     replay.add_argument("run_id", nargs="?")
-    commands = [run, diff, replay, build]
+    commands = [run, suite, diff, replay, build, options]
     if HAS_VIEWER:
         from tt_explorer.command import add_arguments
 
@@ -157,9 +187,9 @@ def choose(label, choices):
 def saved_run(output, value, label, interactive):
     if not value and interactive:
         choices = []
-        for path in sorted(output.glob("*/*/manifest.json"), reverse=True):
+        for path in sorted(run_files(output), reverse=True):
             meta = load(path)
-            title = f"{meta['experiment']} · {path.parent.name} · {meta['status']}"
+            title = f"{meta['experiment']} · {run_id(path.parent)} · {meta['status']}"
             choices.append(questionary.Choice(title, value=str(path.parent)))
         value = choose(label, choices)
     if not value:
@@ -167,19 +197,14 @@ def saved_run(output, value, label, interactive):
     return resolve_run(output, value)
 
 
-def smoke_test(args):
-    run = args.output.resolve() / "smoke/add"
-    (run / "logs").mkdir(parents=True, exist_ok=True)
-    python = tt_interpreter(args.tt_python)
-    env = os.environ.copy()
-    simulator_env(env, run, python)
-    return subprocess.run(
-        [python, ROOT / "scripts/smoke.py"], cwd=run, env=env, check=False
-    ).returncode
-
-
 def terminal(event, **data):
-    if event == "run":
+    if event in ("suite", "suite_report"):
+        print(f"Suite: {data['path']} {data.get('status', '')}", flush=True)
+    elif event == "model":
+        print(f"{data['model']}: {data['status']}", flush=True)
+    elif event == "progress" and "phase" not in data:
+        print(data["message"], flush=True)
+    elif event == "run":
         print(f"Run: {data['path']}", flush=True)
     elif event == "error":
         print(data["message"], file=sys.stderr)
@@ -193,7 +218,7 @@ def prompts(args):
     args.backend = args.backend or choose("Backend", CHOICES["backend"])
     if not args.reference and args.backend == "ttsim":
         choices = []
-        for path in sorted(args.output.glob("*/*/manifest.json"), reverse=True):
+        for path in sorted(run_files(args.output), reverse=True):
             meta = load(path)
             if (
                 meta["backend"] == "cpu"
@@ -202,7 +227,7 @@ def prompts(args):
             ):
                 choices.append(
                     questionary.Choice(
-                        f"{meta['experiment']} · {path.parent.name}", value=str(path.parent)
+                        f"{meta['experiment']} · {run_id(path.parent)}", value=str(path.parent)
                     )
                 )
         if choices and args.seed is None and args.size is None:
@@ -239,31 +264,114 @@ def prompts(args):
             args.fp32_acc = True
 
 
+def suite_request(args, config):
+    if sum(map(bool, (args.models, args.retry, args.config))) != 1:
+        raise ValueError("Specify one of --models, --config or --retry")
+    if args.retry:
+        path = resolve_suite(args.output, args.retry)
+        config = load(path / "configuration.json")
+        jobs = load(path / "suite.json")["models"]
+        config["profiles"] = [
+            p for p in config["profiles"] if jobs[p["experiment"]]["status"] != "passed"
+        ]
+        config["retry_of"] = path.name
+    if args.models:
+        config = {"version": 1, "profiles": [{"version": 1, "experiment": m} for m in args.models]}
+    if not isinstance(config, dict) or not isinstance(config.get("profiles"), list):
+        raise TypeError("Expected a suite with profiles")
+    overrides = {
+        k: v
+        for k, v in vars(args).items()
+        if v is not None
+        and k
+        in {
+            "size",
+            "steps",
+            "seed",
+            "warmup",
+            "precision",
+            "backend",
+            "backward",
+            "tt_mode",
+            "tt_python",
+            "noc",
+            "profiler_program_support_count",
+            "timeout",
+            "atol",
+            "rtol",
+            "relative_l2",
+            *OPTIONS,
+        }
+    }
+    if "tt_python" in overrides:
+        overrides["tt_python"] = str(overrides["tt_python"])
+    for profile in config["profiles"]:
+        preset(profile)
+        profile.update(overrides)
+    for key in ("name", "description", "workers", "fail_fast", "baseline"):
+        value = getattr(args, key)
+        if value is not None:
+            config[key] = int(value) if key == "workers" and value != "auto" else value
+    return config
+
+
 def run_experiment(args):
+    config = None
     if args.config:
-        for key, value in preset(load(args.config)).items():
-            if getattr(args, key) is None:
-                setattr(args, key, value)
-    if args.interactive:
-        prompts(args)
-    profile = resolve(args.output, vars(args))
-    if not args.json:
-        return capture(args.output, profile, terminal)
+        if str(args.config) != "-":
+            config = load(args.config)
+        elif getattr(args, "control_stdin", False):
+            config = json.loads(sys.stdin.readline())
+        else:
+            config = json.load(sys.stdin)
+    suite = None
+    if args.command == "suite":
+        suite = suite_request(args, config)
+        profiles = resolve_suite_config(args.output, suite)
+    else:
+        if args.config:
+            for key, value in preset(config).items():
+                if getattr(args, key) is None:
+                    setattr(args, key, value)
+        if args.interactive:
+            prompts(args)
+        if args.warmup is not None and args.warmup < 0:
+            raise ValueError("Warm-up steps must be nonnegative")
+        profiles = [resolve(args.output, vars(args))]
+
+    lock = threading.Lock()
 
     def emit(event, **data):
-        print(json.dumps({"event": event, **data}), flush=True)
+        with lock:
+            if args.json:
+                print(json.dumps({"event": event, **data}), flush=True)
+            else:
+                terminal(event, **data)
 
-    cancelled = False
+    cancelled = set()
 
     def cancel(*_):
-        nonlocal cancelled
-        cancelled = True
+        cancelled.add(None)
 
-    previous = signal.signal(signal.SIGTERM, cancel)
+    def controls():
+        for line in sys.stdin:
+            cancelled.add(line.strip())
+
+    if suite and args.control_stdin:
+        threading.Thread(target=controls, daemon=True).start()
+    previous = {s: signal.signal(s, cancel) for s in (signal.SIGINT, signal.SIGTERM)}
     try:
-        return capture(args.output, profile, emit, lambda: cancelled)
+        return run_job(
+            args.output,
+            profiles,
+            emit,
+            lambda name=None: name in cancelled,
+            suite=suite,
+            allow_dirty=args.allow_dirty,
+        )
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for s, handler in previous.items():
+            signal.signal(s, handler)
 
 
 def main(argv=None):
@@ -278,9 +386,12 @@ def main(argv=None):
             if HAS_VIEWER:
                 actions.insert(1, "visualize")
             command = choose("Action", actions)
-            args = cli.parse_args(["--output", str(args.output), "--interactive", command])
+            consent = ["--allow-dirty"] if args.allow_dirty else []
+            args = cli.parse_args(
+                ["--output", str(args.output), "--interactive", *consent, command]
+            )
         if args.command == "options":
-            print(json.dumps(catalog(args.tt_python)))
+            print(json.dumps({**catalog(args.tt_python), "source": preview(args.output)}))
             return 0
         if args.command == "build":
             target = args.target
@@ -288,10 +399,11 @@ def main(argv=None):
                 target = choose("Build target", list(BUILDS))
             if not target:
                 raise ValueError("Provide a build target or use -i")
-            return subprocess.run(BUILDS[target], cwd=ROOT, check=False).returncode
+            with build_lock(target in ("stack", "llvm", "simulator", "tracy", "wheel")):
+                return subprocess.run(BUILDS[target], cwd=ROOT, check=False).returncode
         if args.command == "smoke":
-            return smoke_test(args)
-        if args.command == "run":
+            return smoke_test(args.output, args.tt_python, args.allow_dirty, terminal)
+        if args.command in ("run", "suite"):
             return run_experiment(args)
         if args.command == "visualize":
             from tt_explorer.command import open_run
@@ -304,7 +416,7 @@ def main(argv=None):
             candidate = saved_run(args.output, args.candidate, "Candidate", args.interactive)
             result = compare(candidate, reference)
             print(comparison_table(result))
-            save(candidate / "reports" / f"against-{reference.name}.json", result)
+            save(candidate / "reports" / f"against-{run_id(reference)}.json", result)
             return 0 if result["pass"] else 2
         run = saved_run(args.output, args.run_id, "Run", args.interactive)
         print(report(run))
@@ -312,6 +424,6 @@ def main(argv=None):
         return 0
     except KeyboardInterrupt:
         return 130
-    except (ValueError, OSError, KeyError, RuntimeError, ImportError) as exc:
+    except (ValueError, OSError, KeyError, RuntimeError, ImportError, TypeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

@@ -120,6 +120,23 @@ def test_compiler_routing(tmp_path):
         resolve(tmp_path, {"backend": "ttsim", "const_eval": False, "const_eval_cpu": True})
 
 
+def test_compiler_guidance_is_shared_with_cli(capsys, monkeypatch):
+    # Keep argparse from wrapping hyphenated names such as TT-Sim across lines.
+    monkeypatch.setenv("COLUMNS", "240")
+    assert main(["options"]) == 0
+    options = json.loads(capsys.readouterr().out)["optimizations"]
+    with pytest.raises(SystemExit) as result:
+        parser().parse_args(["run", "--help"])
+    assert result.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    for option in options.values():
+        prefix = "Experimental. " if option["experimental"] else ""
+        assert prefix + " ".join(option["help"].split()) in help_text
+        for detail in (option["recommendation"], option["tradeoff"]):
+            if detail:
+                assert detail in help_text
+
+
 def test_json_capture_and_preset(tmp_path, capsys):
     assert main(["options"]) == 0
     catalog = json.loads(capsys.readouterr().out)
@@ -129,20 +146,42 @@ def test_json_capture_and_preset(tmp_path, capsys):
     path = tmp_path / "preset.json"
     path.write_text(json.dumps({"version": 1, "name": "test", "steps": 3, "backward": "none"}))
     assert (
-        main(["run", "--config", str(path), "--json", "--steps", "1", "--output", str(tmp_path)])
+        main(
+            [
+                "run",
+                "--allow-dirty",
+                "--config",
+                str(path),
+                "--json",
+                "--steps",
+                "1",
+                "--output",
+                str(tmp_path),
+            ]
+        )
         == 0
     )
     messages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    run = next((tmp_path / "tiny_cnn").iterdir())
+    run = next((tmp_path / "single").iterdir())
     assert {"event": "run", "path": str(run)} in messages
     assert messages[-1]["event"] == "report" and messages[-1]["numeric_pass"]
     assert any(m.get("message") == "step=0 phase=forward" for m in messages)
     saved = json.loads((run / "inputs/profile.json").read_text())
     assert saved["name"] == "test" and saved["steps"] == 1
     assert (
-        main(["run", "--config", str(run / "inputs/profile.json"), "--output", str(tmp_path)]) == 0
+        main(
+            [
+                "run",
+                "--allow-dirty",
+                "--config",
+                str(run / "inputs/profile.json"),
+                "--output",
+                str(tmp_path),
+            ]
+        )
+        == 0
     )
-    assert len(list((tmp_path / "tiny_cnn").iterdir())) == 2
+    assert len(list((tmp_path / "single").iterdir())) == 2
 
 
 @pytest.mark.parametrize(

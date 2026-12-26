@@ -8,8 +8,8 @@ from tt_explorer.data import Run
 def test_view_profile_through_compatibility_command(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["run", "single_conv"]) == 0
-    run = next((tmp_path / "output/runs/single_conv").iterdir())
+    assert cli.main(["run", "single_conv", "--allow-dirty"]) == 0
+    run = next((tmp_path / "output/runs/single").iterdir())
     assert Run(run).events
     screenshot = tmp_path / "path.png"
     assert cli.main(["visualize", run.name, "--screenshot", str(screenshot)]) == 0
@@ -22,8 +22,8 @@ def test_view_profile_through_compatibility_command(tmp_path, monkeypatch):
 
 
 def test_view_nested_layers_and_saved_source(tmp_path):
-    assert cli.main(["run", "resnet18", "--output", str(tmp_path)]) == 0
-    run = Run(next((tmp_path / "resnet18").iterdir()))
+    assert cli.main(["run", "resnet18", "--allow-dirty", "--output", str(tmp_path)]) == 0
+    run = Run(next((tmp_path / "single").iterdir()))
     for layer in ("conv1", "layer2.0.downsample.0", "layer4.1.conv2", "flatten", "fc"):
         assert run.matching(step=0, layer=layer)
     for stage in range(1, 5):
