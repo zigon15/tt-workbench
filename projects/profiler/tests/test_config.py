@@ -29,10 +29,40 @@ def test_native_failure_is_reported_without_waiting_for_timeout(tmp_path):
     log.parent.mkdir()
     log.write_text("LLVM ERROR: OpModel device worker grid does not match\n")
     with pytest.raises(RuntimeError, match="worker grid"):
-        wait_worker(Worker(), tmp_path, 1, None, lambda: False)
+        wait_worker(Worker(), tmp_path, 1, None, lambda: False, steps=1, training=False)
     assert failure(tmp_path) == log.read_text().strip()
     log.write_text("[62501] ERROR: UnsupportedFunctionality: noc_cmd_ctrl\n")
     assert "UnsupportedFunctionality" in failure(tmp_path)
+
+
+@pytest.mark.parametrize("training, code", [(True, 0), (False, 0), (True, 1)])
+def test_progress_counts_only_finished_phases(tmp_path, training, code):
+    class Worker:
+        returncode = code
+
+        def wait(self, timeout):
+            return self.returncode
+
+    log = tmp_path / "logs/worker.log"
+    log.parent.mkdir()
+    phases = ["forward", "backward"] if training else ["forward"]
+    lines = [f"step={step} phase={phase}\n" for step in range(2) for phase in phases]
+    log.write_text("Compiling…\n" + "".join(lines))
+    events = []
+    wait_worker(
+        Worker(),
+        tmp_path,
+        1,
+        lambda event, **data: events.append(data),
+        lambda: False,
+        steps=2,
+        training=training,
+    )
+    assert [e["completed"] for e in events] == list(range(len(lines) + int(code == 0)))
+    assert all(e["total"] == len(lines) for e in events)
+    assert [(e["step"], e["phase"]) for e in events if "step" in e] == [
+        (step, phase) for step in range(2) for phase in phases
+    ]
 
 
 def test_compiler_routing(tmp_path):

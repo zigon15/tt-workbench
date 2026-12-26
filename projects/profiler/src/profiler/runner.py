@@ -3,6 +3,7 @@
 import hashlib
 import inspect
 import os
+import re
 import shutil
 import signal
 import socket
@@ -163,8 +164,10 @@ def simulator_env(env, run, python):
     )
 
 
-def wait_worker(proc, run, timeout, notify, cancelled):
+def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
     deadline = time.monotonic() + timeout
+    phases = 2 if training else 1
+    total = steps * phases
     with (run / "logs/worker.log").open(errors="replace") as progress:
         while True:
             if cancelled():
@@ -177,13 +180,25 @@ def wait_worker(proc, run, timeout, notify, cancelled):
             except subprocess.TimeoutExpired:
                 pass
             for line in progress:
-                if line.startswith("step="):
-                    notify("progress", message=line.strip())
+                if match := re.fullmatch(r"step=(\d+) phase=(forward|backward)\n", line):
+                    step, phase = int(match[1]), match[2]
+                    # A new phase starts only after the previous sync and tensor save.
+                    notify(
+                        "progress",
+                        message=line.strip(),
+                        step=step,
+                        steps=steps,
+                        phase=phase,
+                        completed=step * phases + int(phase == "backward"),
+                        total=total,
+                    )
                 elif line.startswith("LLVM ERROR:"):
                     # LLVM has aborted compilation. Native teardown can hang with
                     # an open simulator, so let execute clean up the worker group.
                     raise RuntimeError(line.strip())
             if proc.returncode is not None:
+                if proc.returncode == 0:
+                    notify("progress", message="Finalizing traces", completed=total, total=total)
                 return proc.returncode
 
 
@@ -253,7 +268,15 @@ def execute(run, timeout, tt_python, notify, cancelled):
                 stderr=subprocess.STDOUT,
             ) as proc:
                 try:
-                    code = wait_worker(proc, run, timeout, notify, cancelled)
+                    code = wait_worker(
+                        proc,
+                        run,
+                        timeout,
+                        notify,
+                        cancelled,
+                        steps=cfg["steps"],
+                        training=cfg["backward"] != "none",
+                    )
                 except BaseException:
                     if proc.returncode is None:
                         os.killpg(proc.pid, signal.SIGKILL)
