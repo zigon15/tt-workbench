@@ -10,6 +10,8 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .data import dependency_graph, short_op
+from .flows import group_flows
+from .map_metrics import METRICS, TILE_METRICS, distance
 from .path_data import MODES, path_rows, spans
 
 NOTES = [
@@ -18,6 +20,9 @@ NOTES = [
     "Gaps use the previous dispatch on the same device before filtering. A gap does not prove idle time.",
     "MOp estimates logical work (two ops per multiply-add). Ratios use calls with both measurements.",
     "NoC payload counts multicast once. Rates use BRISC/NCRISC ticks. Modeled shared hops do not prove contention.",
+    "Link pressure compares modeled demand with link_capacity_bpt. It cannot establish stalls.",
+    "Tile noc_link, noc_pair and noc_tile metrics contain [NoC 0, NoC 1, NoC 0 minus NoC 1].",
+    "For total transport cost, sum byte_hops over transfers. A command can span many links and receivers.",
     "Core percentage measures Tensix participation. Padding is extra bytes relative to logical I/O, including views.",
     "Kernel rows describe enclosing dispatches and can overlap. A multi-layer call has one combined layer label.",
     "Graph definitions and memory pool peaks describe the whole run. Selected calls identify their graph origins.",
@@ -78,6 +83,7 @@ def transfers(run, indices):
         group = run.traffic.get((row["device"], row["dispatch_id"]))
         if group:
             for n, t in enumerate(group.transfers):
+                mean, hops = distance(run.chip, t)
                 yield {
                     "event_id": row["event_id"],
                     "device": row["device"],
@@ -94,7 +100,44 @@ def transfers(run, indices):
                     "vc": t.vc,
                     "src_addr": t.src_addr,
                     "dst_addr": t.dst_addr,
+                    "distance_hops": mean,
+                    "route_hops": hops,
+                    "byte_hops": t.size * hops if hops is not None else None,
                 }
+
+
+def flows(run, indices):
+    for i in indices:
+        row = run.stats.rows[i]
+        group = run.traffic.get((row["device"], row["dispatch_id"]))
+        if not group:
+            continue
+        for flow in group_flows(run.chip, group.transfers):
+            yield {
+                "event_id": row["event_id"],
+                "device": row["device"],
+                "dispatch_id": row["dispatch_id"],
+                "noc": flow.noc,
+                "source": flow.source,
+                "destinations": flow.targets,
+                "direction": flow.direction,
+                "commands": len(flow.commands),
+                "bytes": flow.size,
+                "route_hops": flow.route_hops,
+            }
+
+
+def map_rows(run, indices, domain):
+    for i in indices:
+        row = run.stats.rows[i]
+        identity = {key: row[key] for key in ("event_id", "device", "dispatch_id")}
+        data = run.stats.chip_metrics(i)
+        if domain == "tiles":
+            for tile in data.tile_rows():
+                yield {**identity, "kind": run.chip.tiles[tile["xy"]], **tile}
+        else:
+            for (source, target, noc), metrics in data.pairs.items():
+                yield {**identity, "noc": noc, "from": source, "to": target, **metrics}
 
 
 def memory(run, indices):
@@ -248,6 +291,7 @@ def write_report(archive, run, indices, clock):
         manifest=run.meta,
         run_calls=len(run.events),
         clock_mhz=clock,
+        link_capacity_bpt=run.link_capacity,
         notes=NOTES,
         topology_captured=run.chip.captured if run.chip else None,
         run_peak_bytes={name: pool.peak for name, pool in run.pools.items()},
@@ -283,6 +327,8 @@ def write_report(archive, run, indices, clock):
                     "cycle_pct",
                     "busiest_link_bpt",
                     "shared_links",
+                    "noc0_peak_pressure_pct",
+                    "noc1_peak_pressure_pct",
                     "estimated_gb_s",
                 ]
                 if run.events
@@ -317,6 +363,9 @@ def write_report(archive, run, indices, clock):
         ],
     )
     # Stream large command lists twice to avoid retaining a second copy of the trace.
+    metrics = "bytes bytes_per_tick commands flows shared uniform link_capacity_bpt " + " ".join(
+        key for key in METRICS if key not in ("bytes", "bytes_per_tick", "commands", "flows")
+    )
     streams = {
         "op_path": (
             lambda: op_path(run, indices),
@@ -324,11 +373,24 @@ def write_report(archive, run, indices, clock):
         ),
         "transfers": (
             lambda: transfers(run, indices),
-            "event_id device dispatch_id command timestamp noc kind bytes issuer proc source destinations vc src_addr dst_addr",
+            "event_id device dispatch_id command timestamp noc kind bytes issuer proc source destinations vc src_addr dst_addr distance_hops route_hops byte_hops",
+        ),
+        "flows": (
+            lambda: flows(run, indices),
+            "event_id device dispatch_id noc source destinations direction commands bytes route_hops",
         ),
         "links": (
             lambda: (link for i in indices for link in run.stats.links(i)),
-            "event_id device dispatch_id noc from to wrap bytes bytes_per_tick commands flows shared",
+            f"event_id device dispatch_id noc from to wrap {metrics}",
+        ),
+        "endpoint_pairs": (
+            lambda: map_rows(run, indices, "pairs"),
+            f"event_id device dispatch_id noc from to {metrics}",
+        ),
+        "tiles": (
+            lambda: map_rows(run, indices, "tiles"),
+            "event_id device dispatch_id xy kind peak_link peak_pair noc_link noc_pair noc_tile "
+            + " ".join(TILE_METRICS),
         ),
         "memory": (
             lambda: memory(run, indices),

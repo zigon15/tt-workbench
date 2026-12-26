@@ -15,15 +15,25 @@ from tt_explorer import command as cli
 from tt_explorer.chip import rate_text
 from tt_explorer.data import Document, Run
 from tt_explorer.export import export_run
-from tt_explorer.links import hit_link, lane_segments
+from tt_explorer.flows import Routes, group_flows
+from tt_explorer.heatmap import BORDER, PITCH, compare_field, heat_field
+from tt_explorer.links import hit_link, lane_segments, pulse_position
+from tt_explorer.map_controls import ARROWS, HEAT, MapControls
+from tt_explorer.map_metrics import (
+    METRICS,
+    NOC_TILE_METRICS,
+    TILE_METRICS,
+    distance,
+    measure,
+)
 from tt_explorer.metrics import compute_ops
 from tt_explorer.op_path import PathCard, path_rows
-from tt_explorer.style import NETWORKS
-from tt_explorer.window import Viewer
+from tt_explorer.style import AMBER, ERROR, NETWORKS, SUB, TEAL
+from tt_explorer.window import Viewer, combo
 from tt_memory import Tensor, allocations, tensor_rows
 from tt_topology import Link, payload_route
 from tt_trace.cycles import KernelSpan
-from tt_trace.noc import Transfer, link_loads, summarize
+from tt_trace.noc import Traffic, Transfer, link_loads, summarize
 
 
 @pytest.fixture(scope="module")
@@ -238,16 +248,6 @@ def test_rate_is_payload_per_dispatch_window(trace):
     assert partial["networks"][1] == {"bytes": 32, "bytes_per_tick": None}
 
 
-@pytest.fixture
-def viewer(trace, app):
-    w = Viewer(trace.parents[1], trace, view="chip")
-    w.resize(1450, 1000)
-    w.show()
-    app.processEvents()
-    yield w
-    w.close()
-
-
 @pytest.mark.parametrize("filters", [{}, {"query": "matmul"}, {"step": 1}])
 def test_profile_comparison_exports(trace, tmp_path, filters):
     from tt_explorer.comparison import compare_runs, export_comparison
@@ -274,6 +274,16 @@ def test_profile_comparison_exports(trace, tmp_path, filters):
         assert rows["pressure_pct"]["candidate"] == peak
         assert rows["pressure_pct"]["delta"] == (0 if peak is not None else None)
         assert rows["pressure_pct"]["candidate_covered"] == int(0 in indices)
+
+
+@pytest.fixture
+def viewer(trace, app):
+    w = Viewer(trace.parents[1], trace, view="chip")
+    w.resize(1450, 1000)
+    w.show()
+    app.processEvents()
+    yield w
+    w.close()
 
 
 @pytest.fixture
@@ -649,6 +659,8 @@ def test_export_from_cli(trace, profile, tmp_path, monkeypatch):
                 "forward",
                 "--clock-mhz",
                 "500",
+                "--link-capacity",
+                "8",
             ]
         )
         == 0
@@ -666,6 +678,8 @@ def test_export_from_cli(trace, profile, tmp_path, monkeypatch):
         assert report["transfers"][0]["source"] == [0, 0]
         assert report["transfers"][0]["destinations"] == [[1, 1]]
         assert report["links"] and report["noc"][0]["ticks"] == 20
+        assert report["link_capacity_bpt"] == 8
+        assert report["links"][0]["pressure_pct"] == 20
         flow = json.loads(archive.read("dataflow.json"))
         assert flow == report["dataflow"]
         assert flow["associations"][0]["node_id"] == "tt_forward:mm"
@@ -686,6 +700,8 @@ def test_export_from_cli(trace, profile, tmp_path, monkeypatch):
         assert "1 of 2 calls selected" in archive.read("summary.md").decode()
     with pytest.raises(SystemExit):
         cli.main([str(trace), "--export", str(destination), "--module", "missing"])
+    with pytest.raises(SystemExit):
+        cli.main([str(trace), "--link-capacity", "nan"])
     with pytest.raises(ValueError, match="zip"):
         export_run(Run(trace), trace / "manifest.json")
 
@@ -964,8 +980,17 @@ def test_pane_switching_and_persistence(trace, app, tmp_path):
     assert w.tabs.views == ["chip", "chip"]
     left, right = w.tabs.visible("chip")
     assert left.chip_map.zoom == 1 and right.chip_map.zoom == 2
+    left.map_controls.heat_mode.setCurrentIndex(left.map_controls.heat_mode.findData("dual"))
+    assert left.chip_map.heat_mode == "dual" and right.chip_map.heat_mode == "combined"
     left.network.setCurrentIndex(1)
     right.network.setCurrentIndex(2)
+    opts = left.map_controls
+    opts.arrow.setCurrentIndex(opts.arrow.findData("byte_hops"))
+    opts.heat.setCurrentIndex(opts.heat.findData("dram_bytes"))
+    opts.show_arrows.setChecked(False)
+    saved = opts.settings()
+    assert left.chip_map.heat_max == 32 and right.chip_map.heat_key == "pressure_pct"
+    assert not left.chip_map.show_arrows and right.chip_map.show_arrows
     assert [c.noc for c in left.commands] == [0]
     assert [c.noc for c in right.commands] == [1]
     w.tabs.rows[0].moveSplitter(380, 1)
@@ -987,6 +1012,10 @@ def test_pane_switching_and_persistence(trace, app, tmp_path):
         left, right = restored.tabs.visible("chip")
         assert left.chip_map.zoom == 1 and right.chip_map.zoom == 2
         assert left.network.currentData() == 0 and right.network.currentData() == 1
+        assert left.map_controls.settings() == saved
+        assert left.chip_map.heat_mode == "combined"
+        left.network.setCurrentIndex(0)
+        assert left.chip_map.heat_mode == "dual" and right.chip_map.heat_mode == "combined"
         assert restored.tabs.rows[0].sizes() == original
         restored.tabs.arrange("rows")
         assert restored.tabs.views == ["source", "chip"]
@@ -1002,6 +1031,33 @@ def test_pane_switching_and_persistence(trace, app, tmp_path):
         assert not restored.indices and not restored.tabs.panes[0].code.toPlainText()
     finally:
         restored.close()
+
+
+def test_restore_chip_without_direction_filter(trace, app, tmp_path):
+    file = next((trace / "traces/noc").glob("noc_trace*.json"))
+    rows = json.loads(file.read_text())
+    # A write and the existing read return payload along the same physical route.
+    rows.insert(1, dict(rows[1], noc="NOC_0", sx=0, sy=0, dx=1, dy=1, num_bytes=64))
+    file.write_text(json.dumps(rows))
+    settings = QSettings(str(tmp_path / "old.ini"), QSettings.Format.IniFormat)
+    settings.setValue("workspace", {"layout": "single"})
+    settings.setValue(
+        "pane0", {"map": 0, "direction": 2, "link": [0, 0, 0, 1, 0], "chip_run": str(trace)}
+    )
+    w = Viewer(trace.parents[1], trace, view="chip", settings=settings)
+    try:
+        pane = w.active_chip
+        assert pane.chip_map.selected_link == Link(0, (0, 0), (1, 0))
+        assert pane.link_history[0] == 96
+        assert len(pane.commands) == 2 and "Read/write" in pane.flow.text()
+        pane.pick_core(None)
+        assert len(pane.commands) == 3 and {t.read for t in pane.commands} == {True, False}
+        assert "Transfer direction" not in {
+            field.accessibleName() for field in pane.chip_page.findChildren(QComboBox)
+        }
+    finally:
+        w.close()
+    assert "direction" not in settings.value("pane0")
 
 
 def test_duplicate_panes_and_context_help(viewer, app):
@@ -1080,11 +1136,24 @@ def test_duplicate_panes_and_context_help(viewer, app):
     assert left.chip_map.selected == (0, 0) and left.chip_map.zoom == 2
     assert right.chip_map.selected is None and right.chip_map.zoom == 1
     right.map_mode.setCurrentIndex(right.map_mode.findData("shared"))
-    routes = help_text(left, "NoC")
-    assert "Link load" in routes and "pin the link" in routes
+    controls = left.map_controls
+    for field in (left.map_mode, left.network, controls.arrow, controls.heat, controls.heat_mode):
+        check_options(field)
+    assert [left.map_mode.itemText(i) for i in range(3)] == [
+        "Physical routes",
+        "Shared routes",
+        "Direct connections",
+    ]
+    assert "Physical routes" in left.map_mode.toolTip()
+    assert "multiple flows" in right.map_mode.toolTip()
+    assert "skipping intermediate routers" in hover_option(left.map_mode, 2)
+    assert "distinct route hops" in hover_option(controls.arrow, 1)
+    assert "DRAM tile" in hover_option(controls.heat, 2)
+    assert [b.accessibleName() for b in left.chip_page.findChildren(QToolButton, "help")] == [
+        "Chip help"
+    ]
     chip = help_text(left, "Chip")
     assert "Tensix" in chip and "DRAM" in chip and "click an arrow" in chip
-    assert "Shared links" in help_text(right, "NoC")
     assert left.chip_map.selected == (0, 0)
 
 
@@ -1184,6 +1253,92 @@ def test_torus_routes_and_wrap_picking():
     assert not payload_route(4, 3, 0, (1, 0), ((4, 1),))
 
 
+def test_flow_branches_and_wrap_pulses(trace):
+    chip = Run(trace).chip
+    multicast = Transfer((2, 0), ((0, 1), (1, 1)), 0, "WRITE_", 32, 10, "BRISC", 0)
+    routes = Routes(group_flows(chip, [multicast, multicast]))
+    assert len(routes.flows) == 1 and routes.flows[0].size == 64
+    assert routes.sources == {((2, 0), 0)}
+    assert routes.receivers == {((0, 1), 0), ((1, 1), 0)}
+    assert routes.last_hops == {Link(0, (0, 0), (0, 1)), Link(0, (1, 0), (1, 1))}
+    wrap = Link(0, (2, 0), (0, 0))
+    assert list(routes.moving(0)) == [(wrap, 0)]
+    assert dict(routes.moving(0.5)) == {
+        Link(0, (0, 0), (0, 1)): 0.5,
+        Link(0, (0, 0), (1, 0)): 0.5,
+    }
+    grid = (0, 0, 40)
+    segments = lane_segments(wrap, grid, continuous=True)
+    assert pulse_position(segments, 0.25).x() > 100
+    assert pulse_position(segments, 0.85).x() < 20
+    turn = lane_segments(Link(0, (0, 0), (0, 1)), grid, continuous=True)
+    assert segments[-1][-1] == turn[0][0]
+
+
+def test_flow_hover_pin_and_reset(viewer, app):
+    pane = viewer.active_chip
+    chip = pane.chip_map
+    chip.repaint()
+    x, y, pitch = chip.layout_grid()
+    QTest.mouseMove(chip, QPoint(round(x + pitch * 1.5), round(y + pitch * 1.5)))
+    assert len(chip.preview.flows) == 2 and "2 flows" in pane.flow.text()
+    hop = Link(0, (0, 0), (1, 0))
+    a, b = chip.geometry_by_link[hop][0]
+    pos = ((a + b) / 2).toPoint()
+    QTest.mouseMove(chip, pos)
+    assert chip.preview.links == {hop, Link(0, (1, 0), (1, 1))}
+    assert "DRAM D0 (0, 0) → Tensix (1, 1)" in pane.flow.text()
+    assert "32 B · 2 hops · NoC 0 · Read" in pane.flow.text()
+    assert len(chip.transfers) == 2
+    QTest.mouseClick(chip, Qt.MouseButton.LeftButton, pos=pos)
+    assert chip.selected_link == hop and len(chip.transfers) == 1
+    QTest.keyClick(chip, Qt.Key.Key_Escape)
+    assert not chip.inspecting and len(chip.transfers) == 2
+    pane.map_mode.setCurrentIndex(pane.map_mode.findData("endpoints"))
+    app.processEvents()
+    chip.repaint()
+    edge = (1, 1), (0, 1), 1
+    pos = chip.curves[edge].pointAtPercent(0.5).toPoint()
+    QTest.mouseMove(chip, pos)
+    assert chip.hover_pair == edge and "NoC 1 · Write" in pane.flow.text()
+    QTest.mouseClick(chip, Qt.MouseButton.LeftButton, pos=pos)
+    assert chip.selected_pair == edge and len(chip.transfers) == 1
+    assert "PINNED PAIR" in viewer.core_info.toPlainText()
+    pane.clear_core.click()
+    assert not chip.inspecting and len(chip.transfers) == 2
+
+
+def test_pin_aggregated_flow(trace, viewer, tmp_path):
+    file = next((trace / "traces/noc").glob("noc_trace*.json"))
+    rows = json.loads(file.read_text())
+    rows[1:1] = [dict(rows[2], dx=2, dy=0, timestamp=t) for t in (12, 14)]
+    file.write_text(json.dumps(rows))
+    viewer.refresh(trace)
+    pane = viewer.active_chip
+    chip = pane.chip_map
+    hop = Link(0, (1, 0), (1, 1))
+    chip.set_hover(link=hop)
+    assert chip.preview.sources == {((2, 0), 0)}
+    assert "64 B · 3 hops" in pane.flow.text()
+    pane.pick_link(hop)
+    assert len(chip.transfers) == 2 and len(chip.overview.flows) == 1
+    assert chip.map_data.links[hop]["bytes"] == 64 and chip.loads[hop].size == 96
+    pane.tx_next.click()
+    assert "32 B · 3 hops" in pane.flow.text()
+    path = tmp_path / "flows.zip"
+    export_run(viewer.run, path)
+    with ZipFile(path) as z:
+        flows = json.loads(z.read("report.json"))["flows"]
+        assert len(flows) == 3
+        row = next(f for f in flows if f["source"] == [2, 0])
+        assert row["commands"] == 2 and row["bytes"] == 64 and row["route_hops"] == 3
+    pane.pick_core((0, 0))
+    chip.set_hover(link=hop)
+    pane.pick_link(hop)
+    assert len(chip.choices) == 2 and chip.flow_index == 1
+    assert chip.transfers[0].source == (0, 0)
+
+
 def test_link_sharing_is_per_flow_and_fabric(trace):
     chip = Run(trace).chip
 
@@ -1204,6 +1359,340 @@ def test_link_sharing_is_per_flow_and_fabric(trace):
     assert loads[first].shared and len(loads[first].flows) == 2
     assert loads[first].commands == [broadcast, horizontal]
     assert loads[Link(1, (1, 0), (0, 0))].commands == [opposite]
+
+
+def test_map_metrics_multicast_and_missing_data(trace):
+    chip = Run(trace).chip
+    broadcast = Transfer((0, 0), ((1, 1), (2, 1)), 0, "WRITE_", 32, 10, "BRISC", 0)
+    short = Transfer((0, 0), ((1, 0),), 0, "WRITE_", 64, 12, "BRISC", 0)
+    unknown = Transfer((1, 1), (), 0, "READ", 20, 15, "BRISC", 0)
+    local = Transfer((2, 1), ((2, 1),), 1, "WRITE_", 16, 18, "BRISC", 0)
+    commands = [broadcast, broadcast, short, unknown, local]
+    assert distance(chip, broadcast) == (2.5, 4)
+    assert distance(chip, unknown) == (None, None)
+    assert distance(chip, local) == (0, 0)
+    group = Traffic(transfers=commands, ticks=8)
+    data = measure(chip, group, commands, capacity=10)
+    hop = Link(0, (0, 0), (1, 0))
+    row = data.links[hop]
+    assert row["bytes"] == 128 and row["commands"] == 3
+    assert row["bytes_per_tick"] == 16 and row["pressure_pct"] == 160
+    assert row["flows"] == row["shared_flows"] == 2 and row["shared"]
+    assert row["sources"] == 1 and row["destinations"] == 3
+    assert row["distance_hops"] == (64 * 2.5 + 64) / 128
+    assert row["byte_hops"] == 64 * 4 + 64
+    assert data.links[Link(0, (1, 0), (1, 1))]["distance_hops"] == 2
+    assert data.links[Link(0, (1, 0), (2, 0))]["shared_flows"] == 0
+    pair = data.pairs[(0, 0), (2, 1), 0]
+    assert pair["distance_hops"] == 3 and pair["byte_hops"] == 192
+    assert pair["pressure_pct"] == 160 and pair["shared_flows"] == 2
+    assert data.pairs[(2, 1), (2, 1), 1]["pressure_pct"] is None
+    assert data.tiles[0, 0]["dram_bytes"] == 128
+    assert data.tiles[1, 1]["received_bytes"] == 84 and data.tiles[1, 1]["active"] is None
+    assert data.tiles[2, 1]["io_bytes"] == 96 and data.tiles[2, 1]["dram_bytes"] is None
+    group.ticks = None
+    partial = measure(chip, group, commands)
+    assert partial.links[hop]["bytes_per_tick"] is None
+    assert partial.links[hop]["pressure_pct"] is None
+    assert partial.pairs[(0, 0), (2, 1), 0]["pressure_pct"] is None
+    assert ("links", "pressure_pct") not in partial.maxima()
+
+
+def test_network_comparison_measures_raw_differences(trace):
+    chip = Run(trace).chip
+    origin = (1, 1)
+    commands = [
+        Transfer(origin, ((2, 1),), 0, "WRITE_", 60, 10, "BRISC", 0),
+        Transfer(origin, ((0, 1),), 0, "WRITE_", 40, 11, "BRISC", 0),
+        Transfer(origin, ((0, 1),), 1, "WRITE_", 80, 12, "BRISC", 0),
+    ]
+    data = measure(chip, Traffic(ticks=10), commands, capacity=8)
+    assert data.peak_pressure() == (125, 100)
+    assert data.compare("links", "pressure_pct")[origin] == (125, 100, 25)
+    assert data.compare("links", "flows")[origin] == (2, 1, 1)
+    assert data.compare("links", "distance_hops")[origin] == pytest.approx((1.4, 1, 0.4))
+    assert data.compare("pairs", "bytes")[origin] == (60, 80, -20)
+    assert data.compare("links", "injected_bytes")[origin] == (100, 80, 20)
+    assert data.compare("links", "transit_bytes")[2, 1] == (40, 0, 40)
+    assert data.compare("links", "dram_bytes")[0, 1] == (40, 80, -40)
+    assert data.compare("links", "dram_bytes")[origin] == (None, None, None)
+    assert data.compare("links", "distance_hops")[2, 1] == (2, None, None)
+    assert data.maxima()["noc_tiles", "injected_bytes"] == 100
+    assert data.maxima()["tiles", "injected_bytes"] == 180
+    partial = measure(chip, Traffic(), commands)
+    assert partial.peak_pressure() == (None, None)
+    for key in ("bytes_per_tick", "pressure_pct"):
+        assert partial.compare("links", key)[origin] == (None, None, None)
+    assert partial.compare("links", "bytes")[origin] == (100, 80, 20)
+
+
+def test_comparison_colours_and_balance(trace):
+    chip = Run(trace).chip
+    samples = {
+        (0, 0): (100, 0, 100),
+        (1, 0): (0, 100, -100),
+        (2, 0): (100, 100, 0),
+        (0, 1): (0, 0, 0),
+        (1, 1): (60, 20, 40),
+        (2, 1): (20, 60, -40),
+    }
+
+    def colors(mode):
+        image = compare_field(chip, samples, {}, 100, False, 0.45, 0, mode)
+        return [
+            image.pixelColor(int(PITCH * (x + BORDER + 0.5)), int(PITCH * (y + BORDER + 0.5)))
+            for x, y in samples
+        ]
+
+    cyan, purple, white, cold, a, b = colors("dual")
+    assert cyan.green() > cyan.red() and purple.red() > purple.green()
+    assert white.red() == white.green() == white.blue() == 255 and cold.red() < 30
+    assert a.green() > a.red() and b.red() > b.green()
+    assert a.green() < cyan.green() and b.red() < purple.red()
+    assert colors("imbalance")[:4] == [cyan, purple, cold, cold]
+    assert compare_field(chip, samples, {}, None, False, 1, 1, "dual") is None
+
+
+def test_comparison_controls_hover_and_filters(viewer, app):
+    pane = viewer.active_chip
+    chip, opts = pane.chip_map, pane.map_controls
+    assert chip.heat_mode == "combined" and opts.peaks.isHidden()
+    opts.heat.setCurrentIndex(opts.heat.findData("pressure_pct"))
+    opts.heat_mode.setCurrentIndex(opts.heat_mode.findData("dual"))
+    app.processEvents()
+    peak = 100 * 1.6 / viewer.run.link_capacity
+    assert chip.heat_max == 100 and opts.peaks.isVisible()
+    assert opts.peaks.peaks == pytest.approx((peak, peak))
+    assert chip.comparison[1, 1] == pytest.approx((0, peak, -peak))
+    tip = chip.network_tooltip((1, 1), "router")
+    assert "NoC 0" in tip and "NoC 1" in tip and "1.6 B/tick" in tip and "2.63 %" in tip
+    dual = chip.field
+    opts.heat_mode.setCurrentIndex(opts.heat_mode.findData("imbalance"))
+    assert chip.field != dual and "−2.63 pp" in chip.network_tooltip((1, 1), "router")
+    assert "±" in opts.legend.toolTip()
+    assert chip.heat_max == 100
+    pane.tx_next.click()
+    assert opts.peaks.peaks == pytest.approx((peak, 0))
+    opts.heat_mode.setCurrentIndex(opts.heat_mode.findData("dual"))
+    assert pane.transfer.value() == 1
+    pane.network.setCurrentIndex(2)
+    assert chip.heat_mode == "combined" and opts.peaks.isHidden()
+    pane.network.setCurrentIndex(0)
+    assert chip.heat_mode == "dual" and opts.peaks.isVisible()
+    assert opts.peaks.peaks == pytest.approx((peak, peak))
+    opts.heat.setCurrentIndex(opts.heat.findData("off"))
+    assert chip.heat_mode == "combined" and not opts.heat_mode.isEnabled()
+    opts.heat.setCurrentIndex(opts.heat.findData("dram_bytes"))
+    assert chip.heat_mode == "dual" and chip.comparison[0, 1] == (0, 32, -32)
+    viewer.seek(1)
+    assert chip.field is None and opts.peaks.isHidden()
+
+
+def test_chip_metrics_export_full_and_filtered(trace, viewer, tmp_path):
+    # Make the second dispatch the busiest, with incomplete timing.
+    folder = trace / "traces/noc"
+    rows = json.loads(next(folder.glob("noc_trace*.json")).read_text())
+    rows.insert(1, dict(rows[2], dx=2, dy=0, timestamp=15))
+    next(folder.glob("noc_trace*.json")).write_text(json.dumps(rows))
+    second = dict(rows[1], run_host_id=12, num_bytes=256)
+    (folder / "noc_trace_dev0_Copy_ID12.json").write_text(json.dumps([second]))
+    (trace / "traces/allocations.csv").write_text(
+        "pool,address,bytes,alloc_ns,free_ns,device,core_x,core_y\nDevice 0 L1,12,128,20,30,0,1,1\n"
+    )
+    viewer.refresh(trace)
+    pane = viewer.active_chip
+    chip, opts = pane.chip_map, pane.map_controls
+    assert chip.arrow_key == "bytes" and chip.heat_key == "pressure_pct"
+    assert chip.arrow_max == 256 and chip.heat_max == pytest.approx(
+        100 * 3.2 / viewer.run.link_capacity
+    )
+    assert chip.map_data.tiles[1, 1]["l1_bytes"] == 128
+    assert chip.map_data.tiles[2, 1]["l1_bytes"] is None
+    assert chip.map_data.tiles[0, 0]["transit_bytes"] == 32
+
+    def verify(name, filtered):
+        path = tmp_path / f"{name}.zip"
+        export_run(viewer.run, path, viewer.indices if filtered else None)
+        with ZipFile(path) as z:
+            report = json.loads(z.read("report.json"))
+            operations = list(csv.DictReader(StringIO(z.read("operations.csv").decode())))
+            assert report["totals"]["event_ids"] == (["e0"] if filtered else ["e0", "e1"])
+            for table in ("links", "endpoint_pairs", "tiles", "transfers", "flows"):
+                records = list(csv.DictReader(StringIO(z.read(f"{table}.csv").decode())))
+                assert len(records) == len(report[table])
+                for csv_row, row in zip(records, report[table], strict=True):
+                    assert csv_row.keys() == row.keys()
+                    for key, value in row.items():
+                        if isinstance(value, (list, dict)):
+                            assert json.loads(csv_row[key]) == value
+                        else:
+                            assert csv_row[key] == ("" if value is None else str(value))
+        for pos in range(len(viewer.indices)):
+            viewer.seek(pos)
+            event = viewer.run.events[viewer.indices[pos]]["id"]
+            opts.heat_mode.setCurrentIndex(opts.heat_mode.findData("dual"))
+            assert opts.peaks.isVisible()
+            if pos == 1:
+                assert opts.peaks.peaks == (None, None)
+                assert chip.heat_key == opts.heat.currentData() == "shared_flows"
+                assert opts.settings()["heat"] == "pressure_pct"
+                assert "timing" in opts.heat.toolTip()
+            else:
+                assert chip.heat_key == "pressure_pct"
+            for noc, value in enumerate(opts.peaks.peaks):
+                key = f"noc{noc}_peak_pressure_pct"
+                assert report["operations"][pos][key] == value
+                assert operations[pos][key] == ("" if value is None else str(value))
+
+            def selected(table, event=event):
+                return [r for r in report[table] if r["event_id"] == event]
+
+            for f, row in zip(chip.overview.flows, selected("flows"), strict=True):
+                assert row["source"] == list(f.source)
+                assert row["destinations"] == list(map(list, f.targets))
+                assert row["noc"] == f.noc and row["direction"] == f.direction
+                assert row["commands"] == len(f.commands) and row["bytes"] == f.size
+                assert row["route_hops"] == f.route_hops
+            for t, row in zip(chip.transfers, selected("transfers"), strict=True):
+                hops, tree = distance(chip.chip, t)
+                assert (row["distance_hops"], row["route_hops"], row["byte_hops"]) == (
+                    hops,
+                    tree,
+                    t.size * tree,
+                )
+            for mode, table, peak in (
+                ("links", "links", "peak_link"),
+                ("endpoints", "endpoint_pairs", "peak_pair"),
+            ):
+                pane.map_mode.setCurrentIndex(pane.map_mode.findData(mode))
+                edges = {}
+                for row in selected(table):
+                    src, dst, noc = tuple(row["from"]), tuple(row["to"]), row["noc"]
+                    edges[Link(noc, src, dst) if mode == "links" else (src, dst, noc)] = row
+                data = chip.map_data
+                domain = "links" if mode == "links" else "pairs"
+                for key in ("uniform", *METRICS):
+                    values = {edge: r[key] for edge, r in edges.items()}
+                    assert {edge: r[key] for edge, r in getattr(data, domain).items()} == values
+                    if key in ARROWS:
+                        opts.arrow.setCurrentIndex(opts.arrow.findData(key))
+                        assert chip.arrow_values == values
+                    if key == "uniform":
+                        continue
+                    heat = data.outgoing(domain, key)
+                    comparison = data.compare(domain, key)
+                    if key in HEAT and (key != "pressure_pct" or data.timed):
+                        opts.heat.setCurrentIndex(opts.heat.findData(key))
+                        if mode == "links":
+                            assert chip.link_heat == values
+                        assert chip.tile_heat == heat and chip.comparison == comparison
+                    for tile in selected("tiles"):
+                        assert heat.get(tuple(tile["xy"])) == tile[peak][key]
+                        assert (
+                            list(comparison[tuple(tile["xy"])])
+                            == tile[peak.replace("peak", "noc")][key]
+                        )
+                for key in TILE_METRICS:
+                    heat = data.outgoing(domain, key)
+                    assert heat == {tuple(t["xy"]): t[key] for t in selected("tiles")}
+                    if key in NOC_TILE_METRICS:
+                        comparison = data.compare(domain, key)
+                        for tile in selected("tiles"):
+                            assert list(comparison[tuple(tile["xy"])]) == tile["noc_tile"][key]
+                        if key in HEAT:
+                            opts.heat.setCurrentIndex(opts.heat.findData(key))
+                            assert chip.tile_heat == heat and chip.comparison == comparison
+            opts.heat.setCurrentIndex(opts.heat.findData("pressure_pct"))
+        viewer.seek(0)
+        assert chip.heat_key == "pressure_pct"
+        pane.map_mode.setCurrentIndex(0)
+        opts.arrow.setCurrentIndex(opts.arrow.findData("bytes"))
+        opts.heat_mode.setCurrentIndex(0)
+
+    verify("full", False)
+    viewer.search.setText("Matmul")
+    assert chip.arrow_max == 64
+    verify("filtered", True)
+    pane.tx_next.click()
+    assert chip.arrow_max == 64  # Filtered dispatch scale stays stable.
+
+
+def test_map_control_migration(app):
+    legacy = {
+        "arrow": "distance_hops",
+        "heat": "active",
+        "fixed": {"heat:active": 1},
+        "scope": "fixed",
+        "opacity": 0,
+        "palette": "Viridis",
+        "heat_mode": "dual",
+    }
+    controls = MapControls(combo, legacy)
+    assert controls.settings() == {
+        "arrow": "bytes",
+        "heat": "pressure_pct",
+        "heat_mode": "dual",
+        "show_arrows": True,
+    }
+    assert tuple(controls.arrow.itemData(i) for i in range(controls.arrow.count())) == (
+        "bytes",
+        "byte_hops",
+        "pressure_pct",
+    )
+    assert tuple(controls.heat.itemData(i) for i in range(controls.heat.count())) == (
+        "pressure_pct",
+        "shared_flows",
+        "dram_bytes",
+        "byte_hops",
+        "off",
+    )
+
+
+def test_continuous_overlay_and_controls(viewer, app):
+    pane = viewer.active_chip
+    chip, opts = pane.chip_map, pane.map_controls
+    assert opts.y() == pane.map_mode.parentWidget().y()
+    assert chip.y() < 80
+    link = Link(0, (0, 0), (1, 0))
+    assert chip.arrow_fraction(link) == 1
+    opts.show_arrows.setChecked(False)
+    assert not chip.show_arrows and not opts.arrow.isEnabled()
+    app.processEvents()
+    field = chip.field
+    assert field and len(opts.legend.entries) == 1
+    x, y, s = chip.layout_grid()
+    # The gap between two tiles is covered even with the arrows turned off.
+    pos = QPoint(round(x + s), round(y + 0.62 * s))
+
+    def pixel():
+        image = chip.grab().toImage()
+        return image.pixelColor(pos * image.devicePixelRatio())
+
+    hot = pixel()
+    chip.zoom_at(1.2)
+    assert chip.field is field
+    chip.fit()
+    opts.heat.setCurrentIndex(opts.heat.findData("off"))
+    assert chip.field is None and pixel() != hot
+    opts.show_arrows.setChecked(True)
+    assert len(opts.legend.entries) == 1
+    viewer.tabs.arrange("columns")
+    app.processEvents()
+    split = viewer.active_chip
+    assert split.chip_map.y() < 110
+    assert split.map_controls.y() > split.map_mode.parentWidget().y()
+    assert split.map_controls.options.isVisible()
+
+
+def test_heat_wrap_stubs(trace):
+    chip = Run(trace).chip
+    wrap = Link(0, (2, 0), (0, 0))
+    field = heat_field(chip, {}, {wrap: 32}, 32, False, 0.5, 1, "Monochrome")
+    mid = field.width() // 2
+    assert (
+        field.pixelColor(3, 12).red() > 180 and field.pixelColor(field.width() - 4, 12).red() > 180
+    )
+    assert field.pixelColor(mid, 12).red() < 30
 
 
 def click_inspector_link(view, text):
@@ -1304,16 +1793,31 @@ def test_pin_shared_link(trace, app):
         a, b = m.geometry_by_link[shared][0]
         QTest.mouseClick(m, Qt.MouseButton.LeftButton, pos=((a + b) / 2).toPoint())
         assert m.selected_link == shared
-        assert len(pane.commands) == 2 and w.timeline.values == [3.2, None]
+        assert len(pane.commands) == 1 and w.timeline.values == [3.2, None]
         assert w.series.currentData() == "noc-link"
         assert w.series.keys == ["noc-link", "noc", "compute", "transfer"]
         assert "FLOWS" in w.core_info.toPlainText()
+        assert len(m.choices) == 2 and m.flow_index == 0
+        click_inspector_link(w.core_info, "External (2, 0) → Tensix")
+        assert m.flow_index == 1 and m.transfers[0].source == (2, 0)
+        assert w.timeline.values == [3.2, None]
+        click_inspector_link(w.core_info, "Show all flows")
+        assert len(m.transfers) == 2 and m.flow_index is None
         pane.tx_next.click()
         assert len(m.transfers) == 1 and m.loads[shared].size == 64
+        controls = pane.map_controls
+        controls.arrow.setCurrentIndex(controls.arrow.findData("byte_hops"))
+        controls.heat.setCurrentIndex(controls.heat.findData("pressure_pct"))
+        controls.show_arrows.setChecked(False)
+        assert pane.transfer.value() == 1 and m.selected_link == shared
+        assert m.arrow_values[shared] == 64
+        assert m.link_heat[shared] == pytest.approx(100 * 1.6 / w.run.link_capacity)
+        assert w.timeline.values == [3.2, None]
         w.next.click()
         assert m.selected_link == shared and not pane.commands
+        assert m.field is None and m.heat_max is None
         w.prev.click()
-        assert len(pane.commands) == 2
+        assert len(pane.commands) == 1 and len(m.choices) == 2
         pane.clear_core.click()
         assert m.selected_link is None and len(pane.commands) == 3
         assert w.series.currentData() == "noc"

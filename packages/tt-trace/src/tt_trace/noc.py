@@ -214,6 +214,10 @@ def summarize(run, events):
         if not group:
             continue
         summary = group.summary()
+        summary["total_cores"] = sum(kind == "Tensix" for kind in chip.tiles.values())
+        summary["active_cores"] = (
+            sum(chip.tiles.get(p) == "Tensix" for p in group.cores) if group.cores else None
+        )
         loads = link_loads(chip, group.transfers)
         summary["modeled_links"] = [
             {

@@ -52,12 +52,16 @@ from .data import (
 )
 from .graph import Diagram
 from .help import (
+    FABRICS,
+    MAP_VIEWS,
     PATH_SCOPES,
     PATH_VIEWS,
     STAGE_HELP,
     explain_options,
     help_button,
 )
+from .map_controls import MapControls
+from .map_metrics import DEFAULT_CAPACITY, MapMetrics
 from .op_path import OperationPath
 from .panes import Pane, Workspace
 from .path_data import COMPILER_STAGES, MODES
@@ -112,6 +116,16 @@ def button(symbol, hint, callback=None):
 
 
 class Selector(QComboBox):
+    short_names = None
+
+    def initStyleOption(self, option):
+        super().initStyleOption(option)
+        if (
+            self.short_names
+            and self.fontMetrics().horizontalAdvance(option.currentText) > self.width() - 42
+        ):
+            option.currentText = self.short_names.get(self.currentData(), option.currentText)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         p = QPainter(self)
@@ -258,19 +272,19 @@ def split(orientation, items, sizes, stretch):
 class ChipControls(QWidget):
     """Wrap the chip controls as the user drags the workspace splitters."""
 
-    def __init__(self, filters, actions):
+    def __init__(self, filters, metrics):
         super().__init__()
         row = QHBoxLayout(self)
-        row.setContentsMargins(8, 8, 8, 8)
-        row.setSpacing(6)
-        row.addWidget(filters, 1)
-        row.addWidget(actions)
+        row.setContentsMargins(6, 4, 6, 2)
+        row.setSpacing(4)
+        row.addWidget(filters, 4)
+        row.addWidget(metrics, 5)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         direction = QBoxLayout.Direction
         self.layout().setDirection(
-            direction.TopToBottom if self.width() < 655 else direction.LeftToRight
+            direction.TopToBottom if self.width() < 700 else direction.LeftToRight
         )
 
 
@@ -286,6 +300,7 @@ class WindowFrame(QMainWindow):
         clock=None,
         link=None,
         settings=None,
+        link_capacity=DEFAULT_CAPACITY,
     ):
         super().__init__()
         self.setWindowTitle("Trace Explorer")
@@ -301,6 +316,7 @@ class WindowFrame(QMainWindow):
         self.initial_view = view or ("chip" if link is not None else None)
         self.layout_mode = None
         self.clock = clock
+        self.link_capacity = link_capacity
         self.run = None
         self.export_job = None
         self.indices = []
@@ -659,6 +675,7 @@ class PaneWidgets(Pane):
         self.host = host
         self.slot = slot
         self.config = host.settings.value(f"pane{slot}", {}) if host.settings is not None else {}
+        self.config.pop("direction", None)  # Older layouts could hide reads or writes.
         self.docs = []
         self.link_history = {}
         self.commands = []
@@ -746,39 +763,42 @@ class PaneWidgets(Pane):
 
     def chip_view(self):
         self.chip_page, layout = box(True)
-        filters, row = box(spacing=6)
+        filters, row = box(spacing=4)
         self.map_mode = combo("Map view")
-        self.map_mode.addItem("Link load", "links")
-        self.map_mode.addItem("Shared links", "shared")
-        self.map_mode.addItem("Endpoints", "endpoints")
-        row.addWidget(self.map_mode, 1)
+        self.map_mode.addItem("Physical routes", "links")
+        self.map_mode.addItem("Shared routes", "shared")
+        self.map_mode.addItem("Direct connections", "endpoints")
+        self.map_mode.short_names = {"links": "Physical", "shared": "Shared", "endpoints": "Direct"}
+        self.map_mode.view().setMinimumWidth(184)
+        explain_options(self.map_mode, MAP_VIEWS)
+        row.addWidget(self.map_mode, 3)
         self.network = combo("NoC fabric")
         self.network.addItem("Both NoCs", None)
         self.network.addItem("NoC 0", 0)
         self.network.addItem("NoC 1", 1)
-        self.direction = combo("Transfer direction")
-        self.direction.addItems(["Reads + writes", "Reads", "Writes"])
-        for key, item in (
-            ("map", self.map_mode),
-            ("network", self.network),
-            ("direction", self.direction),
-        ):
+        explain_options(self.network, FABRICS)
+        for key, item in (("map", self.map_mode), ("network", self.network)):
             item.setCurrentIndex(self.config.get(key, 0))
             item.currentIndexChanged.connect(self.change_map)
-        row.addWidget(self.network, 1)
-        row.addWidget(self.direction, 1)
-        row.addWidget(help_button(self.map_mode.currentData, "NoC"))
-        actions, row = box(spacing=6)
-        row.addStretch()
+        row.addWidget(self.network, 2)
+        self.map_controls = MapControls(
+            combo, self.config.get("metrics", {}), self.host.link_capacity
+        )
+        self.map_controls.changed.connect(self.change_metrics)
+        layout.addWidget(ChipControls(filters, self.map_controls))
+        actions, row = box(spacing=5)
+        row.setContentsMargins(6, 0, 6, 2)
+        self.chip_title = MetricLabel()
+        self.chip_title.setObjectName("heading")
+        row.addWidget(self.chip_title, 1)
+        row.addWidget(self.map_controls.legend, 2)
         self.clear_core = QPushButton("Reset")
         self.clear_core.setToolTip("Clear pinned link or tile")
         self.clear_core.clicked.connect(lambda: self.pick_core(None))
-        row.addWidget(self.clear_core)
         self.source_only = QPushButton("Source only")
         self.source_only.setCheckable(True)
         self.source_only.setToolTip("Outgoing transfers")
         self.source_only.toggled.connect(self.change_map)
-        row.addWidget(self.source_only)
         self.chip_map = ChipMap()
         self.zoom_label = label("100%")
         self.zoom_label.setToolTip("Chip zoom")
@@ -786,21 +806,20 @@ class PaneWidgets(Pane):
         row.addWidget(self.zoom_label)
         row.addWidget(button("fit", "Fit chip  F", self.chip_map.fit))
         row.addWidget(help_button("chip", "Chip"))
-        row.addStretch()
-        layout.addWidget(ChipControls(filters, actions))
-        self.chip_title = label("", "heading")
-        self.chip_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.chip_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.chip_title)
+        layout.addWidget(actions)
         self.chip_map.picked.connect(self.pick_core)
         self.chip_map.link_picked.connect(self.pick_link)
+        self.chip_map.pair_picked.connect(self.pick_pair)
         self.chip_map.focused.connect(self.activate_chip)
         layout.addWidget(self.chip_map, 1)
         self.flow = label("")
         self.flow.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.flow.setWordWrap(True)
+        self.flow_detail = self.flow_rates = ""
+        self.chip_map.preview_changed.connect(self.display_flow)
         layout.addWidget(self.flow)
-        bar, row = box(margin=8, spacing=7)
+        layout.addWidget(self.map_controls.peaks)
+        bar, row = box(margin=4, spacing=5)
         self.tx_prev = button(
             "prev", "Previous transfer", lambda: self.transfer.setValue(self.transfer.value() - 1)
         )
@@ -815,6 +834,8 @@ class PaneWidgets(Pane):
         self.tx_all.clicked.connect(lambda: self.transfer.setValue(0))
         for item in (self.tx_prev, self.tx_next, self.transfer, self.tx_position, self.tx_all):
             row.addWidget(item)
+        row.addWidget(self.source_only)
+        row.addWidget(self.clear_core)
         layout.addWidget(bar)
         return self.chip_page
 
@@ -1026,7 +1047,7 @@ class Viewer(WindowFrame):
         self.run = None
         if path:
             try:
-                self.run = Run(path)
+                self.run = Run(path, link_capacity=self.link_capacity)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 self.empty(f"Cannot load run: {exc}")
                 return
@@ -1369,7 +1390,13 @@ class Viewer(WindowFrame):
     def animate_traffic(self):
         for pane in self.tabs.visible("chip"):
             chip = pane.chip_map
-            if chip.transfers and chip.isVisible():
+            routes = chip.preview or chip.overview
+            if (
+                chip.show_arrows
+                and routes.pulses
+                and chip.isVisible()
+                and (chip.inspecting or not chip.dense)
+            ):
                 chip.progress = (chip.progress + 0.033) % 1
                 chip.update()
 
@@ -1424,15 +1451,17 @@ class TracePane(PaneWidgets):
         if "chip" in self.rendered:
             chip = self.chip_map
             link = chip.selected_link
+            pair = chip.selected_pair
             self.config.update(
                 map=self.map_mode.currentIndex(),
+                metrics=self.map_controls.settings(),
                 network=self.network.currentIndex(),
-                direction=self.direction.currentIndex(),
                 zoom=chip.zoom,
                 offset=chip.offset,
                 tile=list(chip.selected) if chip.selected else [],
                 source_only=self.source_only.isChecked(),
                 link=[link.noc, *link.start, *link.end] if link else [],
+                pair=[*pair[0], *pair[1], pair[2]] if pair else [],
                 chip_run=str(self.rendered["chip"][0].path),
             )
         return self.config
@@ -1446,7 +1475,7 @@ class TracePane(PaneWidgets):
         chip.zoom = max(1, min(8, self.config.get("zoom", 1)))
         chip.pan(self.config.get("offset", QPointF()))
         self.zoom_label.setText(f"{chip.zoom:.0%}")
-        chip.selected = chip.selected_link = None
+        chip.selected = chip.selected_link = chip.selected_pair = None
         self.link_history = {}
         if self.config.get("chip_run") == str(self.run.path):
             tile = tuple(self.config.get("tile", []))
@@ -1456,8 +1485,10 @@ class TracePane(PaneWidgets):
                 noc, x, y, dx, dy = self.config["link"]
                 chip.selected_link = Link(noc, (x, y), (dx, dy))
                 device = self.run.events[self.indices[self.ops.currentRow()]]["device"]
-                read = [None, True, False][self.direction.currentIndex()]
-                self.link_history = self.run.link_history(device, chip.selected_link, read)
+                self.link_history = self.run.link_history(device, chip.selected_link)
+            elif self.config.get("pair") and chip.mode == "endpoints":
+                x, y, dx, dy, noc = self.config["pair"]
+                chip.selected_pair = (x, y), (dx, dy), noc
         with QSignalBlocker(self.source_only):
             self.source_only.setChecked(bool(chip.selected and self.config.get("source_only")))
 
@@ -1580,15 +1611,18 @@ class TracePane(PaneWidgets):
     def inspect_traffic(self, url):
         action = url.scheme()
         if action == "clear":
-            self.pick_link(None)
+            self.pick_core(None)
         elif action == "shared":
             self.chip_map.expand_shared = not self.chip_map.expand_shared
             update_in_place(self.host.core_info, self.chip_map.description())
         elif action == "link":
             noc, x, y, dx, dy = map(int, url.path().split(","))
             self.pick_link(Link(noc, (x, y), (dx, dy)))
-        elif action == "tx":
-            self.transfer.setValue(int(url.path()))
+        elif action == "flow":
+            bar = self.host.core_info.verticalScrollBar()
+            offset = bar.value()
+            self.select_flow(None if url.path() == "all" else int(url.path()))
+            bar.setValue(offset)
         elif action == "op":
             self.host.seek(int(url.path()))
         else:
@@ -1602,11 +1636,23 @@ class TracePane(PaneWidgets):
 
     def unpin(self):
         self.chip_map.selected_link = None
+        self.chip_map.selected_pair = None
         self.link_history = {}
         if self.host.active_chip is self:
             self.host.follow_chip(self)
 
+    def pick_pair(self, pair):
+        preview = self.chip_map.preview if pair and pair == self.chip_map.hover_pair else None
+        self.unpin()
+        self.chip_map.selected = None
+        self.chip_map.selected_pair = pair
+        with QSignalBlocker(self.source_only):
+            self.source_only.setChecked(False)
+        self.filter_traffic(preview=preview)
+        self.activate_chip()
+
     def pick_link(self, link):
+        preview = self.chip_map.preview if link and link == self.chip_map.hover_link else None
         self.unpin()
         if link is not None and self.indices:
             self.chip_map.selected = None
@@ -1614,30 +1660,26 @@ class TracePane(PaneWidgets):
             with QSignalBlocker(self.source_only):
                 self.source_only.setChecked(False)
             device = self.run.events[self.indices[self.ops.currentRow()]]["device"]
-            read = [None, True, False][self.direction.currentIndex()]
-            self.link_history = self.run.link_history(device, link, read)
-        self.filter_traffic()
+            self.link_history = self.run.link_history(device, link)
+        self.filter_traffic(preview=preview)
         self.host.follow_chip(self)
         self.activate_chip()
 
-    def filter_traffic(self, *_):
+    def filter_traffic(self, *_, preview=None):
         chip = self.chip_map
         chip.network = self.network.currentData()
-        self.clear_core.setEnabled(chip.selected is not None or chip.selected_link is not None)
-        self.source_only.setEnabled(chip.selected is not None)
-        self.commands = []
+        self.source_only.setVisible(chip.selected is not None)
+        commands = []
         if chip.group:
             for t in chip.group.transfers:
                 if chip.network is not None and t.noc != chip.network:
-                    continue
-                if self.direction.currentIndex() not in (0, 1 if t.read else 2):
                     continue
                 if chip.selected and chip.selected != t.issuer and chip.selected not in t.peers:
                     continue
                 if self.source_only.isChecked() and t.source != chip.selected:
                     continue
-                self.commands.append(t)
-        self.commands = chip.load_commands(self.commands)
+                commands.append(t)
+        self.all_commands = chip.load_commands(commands)
         chip.history = []
         if chip.selected_link:
             for pos, i in enumerate(self.indices):
@@ -1648,10 +1690,40 @@ class TracePane(PaneWidgets):
                     title = f"#{event['dispatch_id']} · {layer} · {event['step']} {event['phase']}"
                     chip.history.append((pos, title, volume))
             chip.history.sort(key=lambda item: -item[2])
+        # Removing a tile pin can reveal larger flows on the same link. Keep
+        # the route the user actually hovered when they clicked it.
+        index = 0 if chip.choices else None
+        if preview:
+            flow = preview.flows[0]
+            for i, choice in enumerate(chip.choices):
+                if (choice.source, choice.targets) == (flow.source, flow.targets):
+                    index = i
+                    break
+        self.select_flow(index)
+
+    def select_flow(self, index):
+        """Keep the pinned link's history while isolating all commands of a flow."""
+        chip = self.chip_map
+        chip.flow_index = index
+        self.commands = self.all_commands if index is None else chip.choices[index].commands
         with QSignalBlocker(self.transfer):
             self.transfer.setRange(0, len(self.commands))
             self.transfer.setValue(0)
         self.show_transfer(0)
+
+    def change_metrics(self):
+        """Style changes preserve the selected transfer, pin, camera and call filters."""
+        previous = self.chip_map.heat_mode
+        self.apply_metrics(self.chip_map.map_data)
+        if self.chip_map.heat_mode != previous:
+            self.refresh_flow()
+        self.activate_chip()
+
+    def apply_metrics(self, data):
+        controls = self.map_controls
+        chip = self.chip_map
+        peaks = self.run.stats.map_maxima(self.indices) if data.tiles else {}
+        chip.configure_metrics(data, controls, peaks)
 
     def show_transfer(self, pos):
         chip = self.chip_map
@@ -1661,20 +1733,39 @@ class TracePane(PaneWidgets):
         self.tx_next.setEnabled(pos < count)
         self.transfer.setEnabled(count > 0)
         self.tx_all.setEnabled(pos > 0)
-        chip.set_transfers(self.commands[pos - 1 : pos] if pos else self.commands)
+        chip.set_transfers(self.commands[pos - 1 : pos] if pos else self.commands, single=bool(pos))
+        self.clear_core.setVisible(chip.pinned or bool(pos))
+        data = MapMetrics()
+        if self.run and self.ops.currentRow() >= 0 and (chip.group or self.run.core_pools):
+            index = self.indices[self.ops.currentRow()]
+            subset = (
+                chip.transfers
+                if chip.group and len(chip.transfers) != len(chip.group.transfers)
+                else None
+            )
+            data = self.run.stats.chip_metrics(index, subset)
+        self.apply_metrics(data)
         if self.host.active_chip is self:
             self.host.core_info.setHtml(chip.description())
+        self.refresh_flow()
+
+    def refresh_flow(self):
+        chip = self.chip_map
+        peaks = self.map_controls.peaks
+        self.flow_detail = self.flow_rates = ""
+        if chip.heat_mode == "combined" or not chip.group:
+            peaks.hide()
         if not chip.chip or not self.indices or self.ops.currentRow() < 0:
-            self.chip_title.clear()
-            self.chip_title.setToolTip("")
+            self.chip_title.display("")
             self.flow.clear()
             return
         i = self.indices[self.ops.currentRow()]
         event = self.run.events[i]
-        self.chip_title.setText(
-            f"{short_op(event['operation'])}    ·    #{event.get('dispatch_id', '—')}"
-        )
-        self.chip_title.setToolTip(f"{chip.chip.arch} / {self.chip_title.text()}")
+        dispatch = f"#{event.get('dispatch_id', '—')}"
+        operation = short_op(event["operation"])
+        title = f"{operation}  ·  {dispatch}"
+        self.chip_title.display(title, f"{dispatch}  {operation}")
+        self.chip_title.setToolTip(f"{chip.chip.arch} / {title}")
         self.flow.setTextFormat(Qt.TextFormat.RichText)
         if chip.group:
             reads = sum(t.size for t in chip.transfers if t.read)
@@ -1692,14 +1783,24 @@ class TracePane(PaneWidgets):
                 mode = "Core I/O (KiB)" if chip.dense else "Source → destination"
             detail = (
                 f"{len(chip.group.cores)} recorded cores   ·   {size_text(reads)} read   ·   "
-                f"{size_text(writes)} written   ·   {mode}<br>"
-                f"<span style='color:{NETWORKS[0]}'>● NoC 0 &nbsp; {rates[0]}</span>  &nbsp; "
-                f"<span style='color:{NETWORKS[1]}'>● NoC 1 &nbsp; {rates[1]}</span>"
+                f"{size_text(writes)} written   ·   {mode}"
             )
+            if chip.heat_mode == "combined":
+                self.flow_rates = (
+                    f"<br><span style='color:{NETWORKS[0]}'>● NoC 0 &nbsp; {rates[0]}</span>  &nbsp; "
+                    f"<span style='color:{NETWORKS[1]}'>● NoC 1 &nbsp; {rates[1]}</span>"
+                )
+            else:
+                peaks.display(chip.map_data.peak_pressure(), rates)
         else:
             source = "Saved" if chip.chip.captured else "Local reference"
             detail = f"{source} topology · No matching traffic"
-        self.flow.setText(detail)
+        self.flow_detail = detail
+        self.display_flow()
+
+    def display_flow(self):
+        summary = self.chip_map.flow_summary()
+        self.flow.setText((summary or self.flow_detail) + self.flow_rates)
 
     def draw_graph(self, *_):
         if not self.indices or not self.files.currentData() or self.ops.currentRow() < 0:

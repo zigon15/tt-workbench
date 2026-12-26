@@ -2,9 +2,8 @@
 
 from collections import defaultdict
 
-from tt_trace.noc import link_loads
-
 from .data import kernels, short_op, size_text
+from .map_metrics import TILE_METRICS, measure
 from .metrics import compute_ops, core_usage, transfer_bytes
 
 
@@ -79,7 +78,8 @@ def aggregate(rows, total_cycles=None):
 class Statistics:
     def __init__(self, run):
         self.run = run
-        self._links = {}
+        self._maps = {}
+        self._peaks = {}
         self.rows = []
         previous = {}
         for i, event in enumerate(run.events):
@@ -150,30 +150,51 @@ class Statistics:
                 }
             )
 
+    def chip_metrics(self, i, transfers=None):
+        """Cache complete dispatches only; pane-local selections are independent."""
+        if transfers is None and i in self._maps:
+            return self._maps[i]
+        row = self.rows[i]
+        group = self.run.traffic.get((row["device"], row["dispatch_id"]))
+        commands = transfers if transfers is not None else group.transfers if group else ()
+        data = measure(self.run.chip, group, commands, self.run.link_capacity)
+        if self.run.chip:
+            for (device, point), pool in self.run.core_pools.items():
+                if row["device"] == device and self.run.chip.tiles.get(point) == "Tensix":
+                    # An allocation trace can be present without NoC instrumentation.
+                    if point not in data.tiles:
+                        data.tiles[point] = dict.fromkeys(TILE_METRICS)
+                    data.tiles[point]["l1_bytes"] = pool.live(row["tracy_ns"])
+        if transfers is None:
+            self._maps[i] = data
+        return data
+
+    def map_maxima(self, indices):
+        """Use whole dispatches for stable scales across scrubbing and chip filters."""
+        peaks = {}
+        for i in indices:
+            if i not in self._peaks:
+                self._peaks[i] = self.chip_metrics(i).maxima()
+            for key, value in self._peaks[i].items():
+                peaks[key] = max(peaks.get(key, 0), value)
+        return peaks
+
     def links(self, i):
-        """Delay routing until a performance view, link chart or export needs it."""
-        if i not in self._links:
-            row = self.rows[i]
-            group = self.run.traffic.get((row["device"], row["dispatch_id"]))
-            loads = link_loads(self.run.chip, group.transfers) if group else {}
-            self._links[i] = [
-                {
-                    "event_id": row["event_id"],
-                    "device": row["device"],
-                    "dispatch_id": row["dispatch_id"],
-                    "noc": hop.noc,
-                    "from": hop.start,
-                    "to": hop.end,
-                    "wrap": hop.wraps,
-                    "bytes": use.size,
-                    "bytes_per_tick": ratio(use.size, group.ticks),
-                    "commands": len(use.commands),
-                    "flows": len(use.flows),
-                    "shared": use.shared,
-                }
-                for hop, use in sorted(loads.items(), key=lambda pair: -pair[1].size)
-            ]
-        return self._links[i]
+        row = self.rows[i]
+        loads = self.chip_metrics(i).links
+        return [
+            {
+                "event_id": row["event_id"],
+                "device": row["device"],
+                "dispatch_id": row["dispatch_id"],
+                "noc": hop.noc,
+                "from": hop.start,
+                "to": hop.end,
+                "wrap": hop.wraps,
+                **values,
+            }
+            for hop, values in sorted(loads.items(), key=lambda pair: -pair[1]["bytes"])
+        ]
 
     def totals(self, indices):
         """Summarize matching calls without routing links or building performance groups."""
@@ -186,6 +207,7 @@ class Statistics:
         for i in indices:
             r = self.rows[i]
             links = self.links(i)
+            pressure = self.chip_metrics(i).peak_pressure()
             rows.append(
                 {
                     **r,
@@ -194,6 +216,8 @@ class Statistics:
                     else None,
                     "busiest_link_bpt": links[0]["bytes_per_tick"] if links else None,
                     "shared_links": sum(link["shared"] for link in links) if links else None,
+                    "noc0_peak_pressure_pct": pressure[0],
+                    "noc1_peak_pressure_pct": pressure[1],
                 }
             )
 

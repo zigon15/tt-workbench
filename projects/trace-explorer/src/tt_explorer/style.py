@@ -25,8 +25,15 @@ PURPLE = "#bda1f2"
 BLUE = "#7db7f9"
 AMBER = "#efbd70"
 NETWORKS = ("#6bcee3", PURPLE)
+NOC_HEAT = ("#1cdfff", "#bb65ff")
 SHARED = "#ff995c"
 ERROR = "#e58f8f"
+HEAT_PALETTES = {
+    "Thermal": ("#0c1945", "#5534b8", "#c42a74", "#f4402e", "#ff9224", "#fff475"),
+    "Inferno": ("#000004", "#420a68", "#932667", "#dd513a", "#fca50a", "#fcffa4"),
+    "Viridis": ("#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725"),
+    "Monochrome": ("#141414", "#ffffff"),
+}
 ACTIVE_TENSIX = TEAL
 TILES = {
     "DRAM": AMBER,
@@ -150,6 +157,17 @@ def icon(name, color=SUB):
         p.drawArc(4, 4, 16, 16, 32 * 16, 303 * 16)
     if name == "search":
         p.drawEllipse(4, 4, 13, 13)
+    if name == "dot":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(color))
+        p.drawEllipse(4, 4, 16, 16)
+    if name == "settings":
+        p.translate(12, 12)
+        p.drawEllipse(QPointF(), 3, 3)
+        p.drawEllipse(QPointF(), 7, 7)
+        for _ in range(8):
+            p.drawLine(0, 7, 0, 10)
+            p.rotate(45)
     if name in ("operations", "inspector", "timeline"):
         p.drawRoundedRect(2, 4, 20, 16, 2, 2)
         x, y, width, height = {
@@ -197,7 +215,8 @@ QToolButton {{ padding:3px; }}
 QToolButton#help {{
     padding:0; border-radius:10px; color:{SUB}; font-weight:600;
 }}
-QToolButton#stages::menu-indicator {{ image:none; }}
+QToolButton#stages::menu-indicator, QToolButton#settings::menu-indicator,
+QToolButton#fileMenu::menu-indicator {{ image:none; }}
 QMenu {{ background:{CONTROL}; border:1px solid {BORDER}; }}
 QMenu::item:selected {{ background:{SELECTED}; }}
 QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background:{HOVER}; border-color:{DIM}; }}

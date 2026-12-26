@@ -18,6 +18,8 @@ from tt_trace.traces import (
     tracy_messages,
 )
 
+from .map_metrics import DEFAULT_CAPACITY, core_pools
+
 DIALECTS = {"stablehlo": "StableHLO", "ttir": "TTIR", "ttnn": "TT-NN"}
 
 
@@ -173,8 +175,9 @@ def runtime_operations(path, records):
 
 
 class Run:
-    def __init__(self, path):
+    def __init__(self, path, *, link_capacity=DEFAULT_CAPACITY):
         self.path = path.resolve()
+        self.link_capacity = link_capacity
         self.meta = load(self.path / "manifest.json")
         if self.meta.get("format") != 1:
             raise ValueError("Unsupported run format")
@@ -209,6 +212,7 @@ class Run:
         self.pools = allocations(memory)
         mock_prefixes = tuple(f"Device {mesh} " for mesh in self.meta.get("mock_meshes", []))
         self.pools = {k: v for k, v in self.pools.items() if not k.startswith(mock_prefixes)}
+        self.core_pools = core_pools(memory, mock_prefixes)
         self.chip = None if self.cpu else topology_for_run(self.path)
         self.traffic = read_traffic(self.path, self.chip)
         self.clock = clock_mhz(self.path)
@@ -274,7 +278,7 @@ class Run:
         sizes = [t.size(padded) for t in self.tensors[i]]
         return sum(sizes) if sizes and None not in sizes else None
 
-    def link_history(self, device, link, read=None):
+    def link_history(self, device, link):
         """Bytes on one directed link across dispatches, including repeated routes."""
         history = {}
         for i, event in enumerate(self.events):
@@ -285,9 +289,7 @@ class Run:
                 history[i] = sum(
                     t.size
                     for t in group.transfers
-                    if t.noc == link.noc
-                    and (read is None or t.read == read)
-                    and link in route(self.chip, t)
+                    if t.noc == link.noc and link in route(self.chip, t)
                 )
         return history
 

@@ -20,10 +20,6 @@ ROUTE_KEY = (
     f"{swatch(NETWORKS[1], 'NoC 1')} north → west<br>"
     f"{swatch(SHARED, 'Orange')} shared by multiple flows"
 )
-PIN_LINK = (
-    "Hover an arrow for payload and rate. Click it to pin the link, inspect its flows "
-    "and chart its use across dispatches. <b>Esc</b> clears the pin."
-)
 CHART_CONTROLS = (
     "Click a blue step label to jump to its first visible operation.<br><br>"
     "<b>Steps</b> gives each operation equal width. <b>Cycles</b> shows kernel spans "
@@ -57,6 +53,47 @@ STAGE_HELP = {
     "TTIR": "Show tensor operations in the Tenstorrent intermediate representation.",
     "TT-NN IR": "Show how the compiler maps tensor operations to TT-NN operations.",
     "Kernels": "Show the compute and data movement kernels for each device dispatch.",
+}
+MAP_VIEWS = {
+    "links": (
+        "Follow modeled paths through individual routers to find busy links. "
+        "Stubs at opposite edges connect across the chip."
+    ),
+    "shared": (
+        "Show only links used by multiple flows in this dispatch. "
+        "Sharing can suggest contention, but the flows may run at different times."
+    ),
+    "endpoints": (
+        "Connect each payload source directly to its receivers, skipping intermediate routers. "
+        "Hover a tile to reveal connections on dense maps."
+    ),
+}
+FABRICS = {
+    None: "Show both networks. Use Heat mode in settings to compare them.",
+    0: "Isolate NoC 0 traffic. Cyan routes travel east, then south.",
+    1: "Isolate NoC 1 traffic. Purple routes travel north, then west.",
+}
+MAP_METRICS = {
+    "bytes": "Payload bytes carried by each link or delivered to each receiver.",
+    "byte_hops": "Payload bytes × distinct route hops. Highlights large transfers over long paths.",
+    "pressure_pct": (
+        "Average payload rate as a percentage of assumed link capacity. "
+        "Requires complete timing. High demand alone cannot establish stalls."
+    ),
+    "shared_flows": "Count distinct flows on each shared link. Links with only one flow score zero.",
+    "dram_bytes": "Bytes sent and received at each DRAM tile. Look for uneven memory traffic.",
+    "off": "Hide the heat overlay to see the underlying routes and tiles.",
+}
+HEAT_MODES = {
+    "combined": "Show traffic on one colour scale. Hover for the original values.",
+    "dual": (
+        "Compare NoC 0 (cyan) and NoC 1 (purple) on the same scale. "
+        "White marks high values on both networks."
+    ),
+    "imbalance": (
+        "Subtract NoC 1 from NoC 0 at each coordinate. Cyan favours NoC 0, "
+        "purple favours NoC 1 and dark means balanced."
+    ),
 }
 
 
@@ -98,9 +135,12 @@ TOPICS = {
     "chip": (
         "Chip / NoC",
         (
-            f"{TILE_KEY}<br>Dots mark routers. White outlines mark the hovered or selected tile."
-            "<br><br>Click a tile for its transfers. <b>Source only</b> isolates outgoing data."
-            "<br><br>In Link load or Shared links, click an arrow to see its flows and rate history."
+            f"{TILE_KEY}<br><br>{ROUTE_KEY}<br><br>Follow the coloured circle at the source to the arrowhead "
+            "at each receiver. A read returns data to the issuing core. Pulses show direction."
+            "<br><br>Hover a tile for incoming and outgoing paths. Click to pin them. "
+            "<b>Source only</b> isolates outgoing data. Hover a lane for its largest flow, "
+            "then click an arrow to choose a flow in the inspector. "
+            "<b>Reset</b> or <b>Esc</b> clears the pin."
             "<br><br>Wheel: zoom · Middle drag: pan · <b>F</b>: fit"
         ),
     ),
@@ -112,21 +152,6 @@ TOPICS = {
             "arrow to see its flows across dispatches."
         ),
     ),
-    "links": (
-        "Link load",
-        (
-            f"{TILE_KEY}<br><br>{ROUTE_KEY}<br><br>Arrows trace modeled hops on the on-chip networks. "
-            f"Thicker arrows carry more bytes. Edge stubs wrap around.<br><br>{PIN_LINK}"
-        ),
-    ),
-    "shared": (
-        "Shared links",
-        f"{ROUTE_KEY}<br><br>These flows use the same hop in one dispatch, possibly at different times.<br><br>{PIN_LINK}",
-    ),
-    "endpoints": (
-        "Endpoints",
-        f"{TILE_KEY}<br><br>Arrows connect sources to destinations. Brighter tiles have more traffic. Hover a tile to reveal paths, or click it to filter transfers.",
-    ),
     "noc": (
         "NoC rate",
         (
@@ -136,7 +161,7 @@ TOPICS = {
     ),
     "noc-link": (
         "Pinned link",
-        "Bytes crossing the selected hop per dispatch tick. Click a flow to show its first transfer, or a dispatch to jump to it. Esc clears the link.",
+        "Bytes crossing the selected hop per dispatch tick. Click a flow to isolate its commands, or a dispatch to jump to it. Esc clears the link.",
     ),
     "performance": (
         "Performance",

@@ -1,9 +1,11 @@
 """Shared viewer options and standalone desktop entry point."""
 
 import argparse
+import math
 import re
 from pathlib import Path
 
+from tt_explorer.map_metrics import DEFAULT_CAPACITY
 from tt_topology import Link
 from tt_trace.artifacts import DEFAULT_RUNS, resolve_run
 
@@ -12,6 +14,13 @@ def positive(value):
     if int(value) < 1:
         raise argparse.ArgumentTypeError("must be positive")
     return int(value)
+
+
+def capacity(value):
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("link capacity must be finite and positive")
+    return number
 
 
 def link_arg(value):
@@ -31,6 +40,13 @@ def add_arguments(view):
         "--view", choices=["path", "chip", "graph", "source", "checks", "performance"]
     )
     view.add_argument("--clock-mhz", type=positive, help="assumed MHz for estimating NoC GB/s")
+    view.add_argument(
+        "--link-capacity",
+        type=capacity,
+        default=DEFAULT_CAPACITY,
+        metavar="B/TICK",
+        help="modeled capacity per directed NoC link (default: %(default)s B/tick)",
+    )
     view.add_argument(
         "--link",
         type=link_arg,
@@ -56,7 +72,7 @@ def open_run(args):
             path = next((p for p, _ in run_choices(args.output)), None)
         if not path:
             raise ValueError("No runs found")
-        run = Run(path)
+        run = Run(path, link_capacity=args.link_capacity)
         indices = run.matching(args.step, args.phase, args.module)
         if not indices and (args.step is not None or args.phase or args.module):
             raise ValueError("No matching operations to export")
@@ -74,6 +90,7 @@ def open_run(args):
         module=args.module,
         view=args.view,
         clock=args.clock_mhz,
+        link_capacity=args.link_capacity,
         link=args.link,
         screenshot=args.screenshot,
     )
