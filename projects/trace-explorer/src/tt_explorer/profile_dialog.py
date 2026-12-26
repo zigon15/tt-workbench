@@ -165,9 +165,10 @@ class ProfileDialog(QDialog):
         self.form.addRow(self.picker)
         self.choice("experiment", "Model")
         model_box = self.fields["experiment"]
-        internal = model_box.findData("single_conv")
-        if internal >= 0 and catalog.get("benchmarks"):
-            model_box.view().setRowHidden(internal, True)
+        for name, spec in catalog["models"].items():
+            row = model_box.findData(name)
+            model_box.setItemText(row, spec["title"])
+            model_box.view().setRowHidden(row, name not in catalog["benchmarks"])
         self.choice("reference", "CPU reference", [])
         self.choice("size", "Image size", [])
         self.text("seed", "Seed")
@@ -433,23 +434,11 @@ class ProfileDialog(QDialog):
                 seconds = model.get("tt_training_timeout", seconds)
             timeout.setText(str(seconds))
         warning = ""
-        if tt and self.value("backward") == "native" and self.value("experiment") == "resnet18":
-            warning = (
-                "ResNet-18 backward is experimental on TT-Sim. The pinned runtime can exceed "
-                "a kernel buffer limit. Use CPU to validate gradients or select Inference only."
-            )
-        elif (
-            tt
-            and self.value("backward") == "native"
-            and self.value("experiment") in ("tiny_cnn", "single_conv")
-        ):
-            warning = (
-                "Native 1×1 backward can fail on TT-Sim. Choose matmul to decompose the "
-                "gradients, or inference only to skip backward."
-            )
+        if tt and self.value("backward") == "native":
+            warning = self.catalog["models"][self.value("experiment")]["training_warning"]
         if self.multi.isChecked():
             warning = (
-                "Training on TT-Sim is experimental. Only Tiny CNN supports matmul backward."
+                "Training on TT-Sim is experimental. Available paths depend on the model."
                 if tt
                 else ""
             )

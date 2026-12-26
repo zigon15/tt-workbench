@@ -25,8 +25,11 @@ from .style import AMBER, BLUE, CONTROL, ERROR, SUB, TEAL, font
 
 def failure_detail(error, profile):
     if "Reader indices buffer page size" in error and profile.get("backward") == "native":
-        if profile.get("experiment") == "resnet18":
-            return f"{error}\nUse the CPU backend to capture ResNet-18 gradients."
+        from profiler.config import catalog
+
+        spec = catalog()["models"].get(profile.get("experiment"), {})
+        if "matmul" not in spec.get("backward_paths", ()):
+            return f"{error}\nUse the CPU backend to capture gradients."
         return f"{error}\nTry File → Duplicate and edit → Backward path → matmul."
     if "noc_at_len_be=0" in error and profile.get("noc"):
         return (

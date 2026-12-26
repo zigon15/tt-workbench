@@ -31,22 +31,16 @@ def set_guidance(field, label, *paragraphs, reason="", status=""):
 def guidance(catalog, experiment, backend, precision, backward, reference):
     """Explain capture behavior that isn't apparent from the controls."""
     precision_name = PRECISIONS.get(precision, precision)
-    paths = "Native: one convolution backward operation computes both input and weight gradients."
-    if experiment == "resnet18":
-        paths = (
-            "Native: trains with two images per batch so BatchNorm can use 1×1 feature maps. "
-            "Records input and parameter gradients."
-        )
-    elif experiment in ("tiny_cnn", "single_conv"):
-        if backend == "ttsim":
-            paths += " On TT-Sim the 1×1 kernel can exceed its circular buffer limit."
+    model = catalog["models"][experiment]
+    paths = "Native: " + model["training_help"]
+    if backend == "ttsim" and model["training_warning"]:
+        paths += " " + model["training_warning"]
+    if "matmul" in model["backward_paths"]:
         paths += (
             "\nMatmul: replaces the native backward operation with two matrix multiplications "
             "for supported 1×1 convolutions. The forward pass stays unchanged. "
             "BF16 gradients can round differently."
         )
-    else:
-        paths = "Native: record input and parameter gradients through the original model."
     if not reference:
         paths += "\nInference only: runs the model in evaluation mode with gradients disabled."
     elif reference.get("backward") != "none":
@@ -56,8 +50,10 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
         steps += " Each step clears gradients. The profiler never updates the weights."
     noc = "Core activity and per-link traffic require device instrumentation, which adds overhead."
     buffer = "An undersized program buffer can drop NoC records from later layers."
-    if experiment == "resnet18":
-        buffer += " Automatic sizing requests 8,000 programs unless the environment overrides it."
+    if count := model["noc_program_count"]:
+        buffer += (
+            f" Automatic sizing requests {count:,} programs unless the environment overrides it."
+        )
     tips = {
         "description": "Explain the change being evaluated. Saved with this run.",
         "warmup": "Additional passes before measurement. Traces and numerical checks include them.",

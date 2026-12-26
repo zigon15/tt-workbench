@@ -25,7 +25,6 @@ from tt_trace.artifacts import load
 from tt_trace.benchmarks import METRICS, compare_metric, metric
 
 from .history import catalogue, export_history, read_entry
-from .model_picker import TITLES
 from .run_menu import model_menu, remove_runs, run_menu
 from .style import AMBER, BG, BLUE, ERROR, SUB, TEAL, font
 
@@ -437,7 +436,7 @@ class RunsPage(QScrollArea):
             item = QTreeWidgetItem(
                 self.results,
                 [
-                    TITLES.get(name, name),
+                    meta.get("model_title", name),
                     f"{shape} · {mode} · {meta.get('precision', '')}",
                     checks,
                     value(row["baseline"]),
@@ -472,7 +471,7 @@ class RunsPage(QScrollArea):
             bool(path and base and base != self.selected and base.models.get(name, (None,))[0])
         )
         self.trend_title.setText(
-            f"{TITLES.get(name, name)} · {self.measure.currentText()} · oldest first"
+            f"{self.results.currentItem().text(0)} · {self.measure.currentText()} · oldest first"
             if name
             else ""
         )

@@ -96,8 +96,8 @@ def parser():
     mode = run.add_mutually_exclusive_group()
     mode.add_argument(
         "--backward",
-        choices=["native", "matmul"],
-        help="capture gradients (default: native); resnet18 uses a batch of two",
+        choices=[p for p in CHOICES["backward"] if p != "none"],
+        help="capture gradients (default: model's first supported path)",
     )
     mode.add_argument(
         "--forward-only",

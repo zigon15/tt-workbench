@@ -8,11 +8,12 @@ from tt_experiments.resnet18 import BasicBlock, ResNet18
 
 
 def test_resnet18_architecture():
-    model = MODELS["resnet18"]()
+    spec = MODELS["resnet18"]
+    model = spec.create(32)
     assert isinstance(model, ResNet18)
-    assert model.backward_paths == ("native", "none")
-    assert model.input_channels == 3
-    assert model.sizes == (32, 64, 224)
+    assert spec.backward_paths == ("native", "none")
+    assert spec.input_shape(32, True) == (2, 3, 32, 32)
+    assert spec.sizes == (32, 64, 224)
     assert sum(p.numel() for p in model.parameters()) == 11_689_512
     for i, channels in enumerate((64, 128, 256, 512), start=1):
         stage = getattr(model, f"layer{i}")
@@ -23,11 +24,11 @@ def test_resnet18_architecture():
         assert stage[1].downsample is None
 
 
-@pytest.mark.parametrize("size", ResNet18.sizes)
+@pytest.mark.parametrize("size", MODELS["resnet18"].sizes)
 @torch.no_grad()
 def test_resnet18_inference(size):
     model = ResNet18().eval()
-    x = torch.randn(1, model.input_channels, size, size)
+    x = torch.randn(*MODELS["resnet18"].input_shape(size, False))
     logits = model(x)
     assert logits.shape == (1, 1000)
     assert torch.isfinite(logits).all()

@@ -1,20 +1,97 @@
-"""Fixed-shape training and inference experiments."""
+"""Lightweight experiment catalogue. Import model code only inside workers."""
 
-from .cnn import SingleConv, TinyCNN
-from .resnet18 import ResNet18
-from .simple import AlexNet, EncoderDecoderCNN, ResidualCNN, TinyMLP
+from dataclasses import dataclass
+from importlib import import_module
+from pathlib import Path
 
-BENCHMARKS = {
-    "tiny_cnn": TinyCNN,
-    "tiny_mlp": TinyMLP,
-    "alexnet": AlexNet,
-    "resnet18": ResNet18,
-    "residual_cnn": ResidualCNN,
-    "encoder_decoder_cnn": EncoderDecoderCNN,
+
+@dataclass(frozen=True)
+class CapturePolicy:
+    memory_gib: int = 3
+    training_timeout: int | None = None
+    noc_program_count: int | None = None
+    training_warning: str = ""
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    title: str
+    module: str
+    class_name: str
+    sizes: tuple[int, ...]
+    channels: int | None = None  # None denotes a vector of `size` features.
+    training_batch_size: int = 1
+    backward_paths: tuple[str, ...] = ("native", "none")
+    benchmark: bool = True
+    training_help: str = "Record input and parameter gradients through the original model."
+    policy: CapturePolicy = CapturePolicy()
+
+    @property
+    def source(self):
+        return Path(__file__).with_name(self.module + ".py")
+
+    def input_shape(self, size, training):
+        batch = self.training_batch_size if training else 1
+        return (batch, size) if self.channels is None else (batch, self.channels, size, size)
+
+    def create(self, size):
+        cls = getattr(import_module(f".{self.module}", __name__), self.class_name)
+        return cls(size) if self.channels is None else cls()
+
+
+def pointwise(title, cls, *, benchmark=True):
+    return ModelSpec(
+        title,
+        "cnn",
+        cls,
+        (8, 16, 32),
+        channels=32,
+        benchmark=benchmark,
+        backward_paths=("native", "matmul", "none"),
+        training_help="One convolution backward operation computes both input and weight gradients.",
+        policy=CapturePolicy(
+            training_warning=(
+                "Native 1×1 backward can exceed the TT-Sim circular buffer limit. "
+                "Choose matmul to decompose gradients or inference only to skip backward."
+            )
+        ),
+    )
+
+
+MODELS = {
+    "tiny_cnn": pointwise("Tiny CNN", "TinyCNN"),
+    "tiny_mlp": ModelSpec("Tiny MLP", "tiny_mlp", "TinyMLP", (128, 32, 64)),
+    "alexnet": ModelSpec(
+        "AlexNet", "alexnet", "AlexNet", (224,), channels=3, policy=CapturePolicy(9, 3600, 8000)
+    ),
+    "resnet18": ModelSpec(
+        "ResNet-18",
+        "resnet18",
+        "ResNet18",
+        (32, 64, 224),
+        channels=3,
+        training_batch_size=2,
+        training_help="Train with two images per batch so BatchNorm can use 1×1 feature maps.",
+        policy=CapturePolicy(
+            6,
+            3600,
+            8000,
+            (
+                "ResNet-18 backward is experimental on TT-Sim. The pinned runtime can exceed "
+                "a kernel buffer limit. Use CPU to validate gradients or select Inference only."
+            ),
+        ),
+    ),
+    "residual_cnn": ModelSpec(
+        "Residual CNN", "residual_cnn", "ResidualCNN", (16, 8, 32), channels=32
+    ),
+    "encoder_decoder_cnn": ModelSpec(
+        "Encoder-decoder CNN", "encoder_decoder_cnn", "EncoderDecoderCNN", (32, 16, 64), channels=3
+    ),
+    "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
 }
-MODELS = {**BENCHMARKS, "single_conv": SingleConv}
+BENCHMARKS = {name: spec for name, spec in MODELS.items() if spec.benchmark}
 
 
 def make_model(name, size):
-    cls = MODELS[name]
-    return cls(size) if getattr(cls, "vector", False) else cls()
+    return MODELS[name].create(size)

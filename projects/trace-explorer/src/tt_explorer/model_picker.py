@@ -12,15 +12,6 @@ from PySide6.QtWidgets import (
 
 from tt_trace.artifacts import load
 
-TITLES = {
-    "tiny_cnn": "Tiny CNN",
-    "tiny_mlp": "Tiny MLP",
-    "resnet18": "ResNet-18",
-    "alexnet": "AlexNet",
-    "residual_cnn": "Residual CNN",
-    "encoder_decoder_cnn": "Encoder-decoder CNN",
-}
-
 
 class ModelPicker(QWidget):
     def __init__(self, catalog, output):
@@ -33,7 +24,7 @@ class ModelPicker(QWidget):
             grid.addWidget(QLabel(title), 0, col)
         for i, name in enumerate(catalog.get("benchmarks", []), 1):
             spec = catalog["models"][name]
-            check = QCheckBox(TITLES.get(name, name))
+            check = QCheckBox(spec["title"])
             size, mode = QComboBox(), QComboBox()
             steps = QSpinBox()
             steps.setRange(1, 100000)

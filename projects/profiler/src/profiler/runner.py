@@ -1,7 +1,6 @@
 """Generate common CPU inputs and coordinate the compiler, simulator and trace tools."""
 
 import hashlib
-import inspect
 import os
 import re
 import shutil
@@ -45,9 +44,7 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, forward_onl
             raise ValueError("Reference inputs have changed since capture")
         model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     else:
-        batch = 1 if forward_only else model.training_batch_size
-        shape = (size,) if getattr(model, "vector", False) else (model.input_channels, size, size)
-        x = torch.randn(batch, *shape)
+        x = torch.randn(*model_type.input_shape(size, not forward_only))
         # Preserve the original BatchNorm buffers across eager reference execution.
         fixture = {**model.state_dict(), "x": x}
         if not forward_only:
@@ -87,6 +84,7 @@ def prepare(output, profile, *, run=None, provenance=None):
         "run_id": run_id(run),
         "provenance": provenance or {},
         "experiment": experiment,
+        "model_title": MODELS[experiment].title,
         "backend": backend,
         "steps": profile.steps + profile.warmup,
         "measured_steps": profile.steps,
@@ -109,18 +107,13 @@ def prepare(output, profile, *, run=None, provenance=None):
     }
     if (ROOT / "revisions.lock").exists():
         shutil.copyfile(ROOT / "revisions.lock", run / "inputs/revisions.lock")
-    source = Path(inspect.getfile(MODELS[experiment]))
+    source = MODELS[experiment].source
     shutil.copyfile(source, run / "inputs" / source.name)
     cfg["model_source"] = source.name
     cfg["model_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
     if backend == "ttsim":
         if profile.profiler_program_support_count:
             cfg["profiler_program_support_count"] = profile.profiler_program_support_count
-        elif profile.noc and experiment in ("resnet18", "alexnet"):
-            # The default 1000-program buffer drops NoC markers in the later blocks.
-            cfg["profiler_program_support_count"] = int(
-                os.environ.get("TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT", "8000")
-            )
         library = Path(os.environ.get("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so"))
         if library.is_file():
             cfg["simulator_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()

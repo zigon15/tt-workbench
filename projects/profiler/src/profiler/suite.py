@@ -80,7 +80,7 @@ def memory_budget():
 
 def reservation(profile):
     # Conservative GiB estimates for dispatch tracing, compilation and tensor copies.
-    base = {"resnet18": 6, "alexnet": 9}.get(profile.experiment, 3)
+    base = BENCHMARKS[profile.experiment].policy.memory_gib
     return base if profile.backend == "ttsim" else max(1, base // 2)
 
 

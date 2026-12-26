@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -7,6 +9,22 @@ from profiler.config import resolve
 from profiler.optimizations import compiler_options
 from profiler.report import failure
 from profiler.runner import wait_worker
+
+
+def test_catalog_has_no_heavy_imports():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+from profiler.cli import main
+import sys
+assert main(["options"]) == 0
+assert not {"torch", "PySide6"} & sys.modules.keys()
+""",
+        ],
+        check=True,
+    )
 
 
 def test_backend_defaults(tmp_path):

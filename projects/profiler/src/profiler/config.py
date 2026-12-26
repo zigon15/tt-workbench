@@ -1,6 +1,8 @@
 """Resolve a capture request once, independently of terminal and desktop prompts."""
 
 import math
+import os
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -15,12 +17,11 @@ TOLERANCES = {
 }
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULTS = {"seed": 7, "steps": 2, "timeout": 600, "tt_mode": "metadata"}
-TT_TRAINING_TIMEOUT = {"resnet18": 3600, "alexnet": 3600}
 CHOICES = {
     "experiment": list(MODELS),
     "backend": list(PRECISION),
     "precision": list(TOLERANCES),
-    "backward": ["native", "matmul", "none"],
+    "backward": list(dict.fromkeys(p for m in MODELS.values() for p in m.backward_paths)),
     "tt_mode": ["metadata", "default"],
     "noc": [True, False],
     **{k: option.choices for k, option in OPTIONS.items()},
@@ -28,25 +29,31 @@ CHOICES = {
 
 
 def catalog():
-    return {
-        "version": 1,
-        "benchmarks": list(BENCHMARKS),
-        "models": {
-            k: {
-                "sizes": m.sizes,
-                "vector": getattr(m, "vector", False),
-                "forward_only": m.backward_paths == ("none",),
-                "backward_paths": m.backward_paths,
-                "tt_training_timeout": TT_TRAINING_TIMEOUT.get(k, DEFAULTS["timeout"]),
-            }
-            for k, m in MODELS.items()
-        },
-        "defaults": DEFAULTS,
-        "precision": PRECISION,
-        "tolerances": TOLERANCES,
-        "choices": CHOICES,
-        "optimizations": {k: asdict(v) for k, v in OPTIONS.items()},
-    }
+    return deepcopy(
+        {
+            "version": 1,
+            "benchmarks": list(BENCHMARKS),
+            "models": {
+                k: {
+                    "sizes": m.sizes,
+                    "title": m.title,
+                    "vector": m.channels is None,
+                    "forward_only": m.backward_paths == ("none",),
+                    "backward_paths": m.backward_paths,
+                    "tt_training_timeout": m.policy.training_timeout or DEFAULTS["timeout"],
+                    "training_help": m.training_help,
+                    "training_warning": m.policy.training_warning,
+                    "noc_program_count": m.policy.noc_program_count,
+                }
+                for k, m in MODELS.items()
+            },
+            "defaults": DEFAULTS,
+            "precision": PRECISION,
+            "tolerances": TOLERANCES,
+            "choices": CHOICES,
+            "optimizations": {k: asdict(v) for k, v in OPTIONS.items()},
+        }
+    )
 
 
 def preset(data):
@@ -142,9 +149,17 @@ def resolve(output, options):
     precision = values.get("precision", PRECISION[backend])
     tt = backend == "ttsim"
     if tt and backward != "none" and "timeout" not in request:
-        values["timeout"] = TT_TRAINING_TIMEOUT.get(experiment, DEFAULTS["timeout"])
+        values["timeout"] = model.policy.training_timeout or DEFAULTS["timeout"]
     overrides = {k: request[k] for k in OPTIONS if k in request}
     count = values.get("profiler_program_support_count")
+    if tt and values.get("noc") and count is None:
+        default = os.environ.get(
+            "TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT", model.policy.noc_program_count
+        )
+        if default is not None:
+            count = int(default)
+            if count < 1:
+                raise ValueError("NoC program count must be positive")
     if not tt and ("tt_mode" in request or values.get("noc") or overrides):
         raise ValueError("TT-specific options require --backend ttsim")
     if count is not None and not values.get("noc"):
