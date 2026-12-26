@@ -1,11 +1,22 @@
 """End-to-end suite IPC, offline history and chart/export parity."""
+
+import csv
 import json
 import shlex
+from io import StringIO
+from zipfile import ZipFile
 
+from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from profiler.config import catalog
+from tt_explorer.data import Run
+from tt_explorer.export import export_run
+from tt_explorer.history import export_history
 from tt_explorer.profile_dialog import ProfileDialog, select
+from tt_explorer.window import Viewer
+from tt_trace.artifacts import load
+from tt_trace.benchmarks import METRICS, compare_metric
 
 
 def test_suite_editor(tmp_path):
@@ -39,3 +50,123 @@ def test_suite_editor(tmp_path):
     assert dialog.configuration() == config
     assert not dialog.allow_dirty.isChecked() and "allow_dirty" not in config
     dialog.close()
+
+
+def test_desktop_suite(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    w = Viewer(tmp_path)
+    w.show()
+    app.processEvents()
+    page = w.runs_page
+    assert page.isVisible()
+    profiles = [
+        {"version": 1, "experiment": k, "steps": 2, "warmup": 1} for k in ("tiny_cnn", "tiny_mlp")
+    ]
+    loop = QEventLoop()
+    QTimer.singleShot(60000, loop.quit)
+    results = []
+
+    def done(code):
+        results.append(code)
+        loop.quit()
+
+    w.profile.completed.connect(done)
+    w.profile.capture({"version": 1, "profiles": profiles, "workers": 2}, allow_dirty=True)
+    loop.exec()
+    assert results == [0], w.profile.progress.logs.toPlainText()
+    assert w.profile.progress.queue.topLevelItemCount() == 2
+    assert page.isVisible() and page.results.topLevelItemCount() == 2
+    folder = w.profile.suite
+    meta = load(folder / "suite.json")
+    assert meta["status"] == "completed"
+    assert len(meta["provenance"]["repositories"]["workbench"]["commit"]) == 40
+    assert page.measure.currentData() == "host_ns"
+    for i in range(2):
+        page.results.setCurrentItem(page.results.topLevelItem(i))
+        name = page.current_model()
+        run = Run(folder / "models" / name)
+        assert run.meta["steps"] == 3
+        samples = run.meta["benchmark"]["samples"]
+        assert {s["step"] for s in samples} == {1, 2}
+        times = [s["host_ns"] for s in samples if s["phase"] == "step"]
+        assert page.trend.points[0][1] == sum(times) / 2
+        for indices in (None, run.matching(step=1, phase="forward")):
+            archive = tmp_path / "trace.zip"
+            export_run(run, archive, indices)
+            with ZipFile(archive) as zipfile:
+                report = json.loads(zipfile.read("report.json"))
+                rows = list(csv.DictReader(StringIO(zipfile.read("benchmarks.csv").decode())))
+                assert report["run_id"] == meta["models"][name]["run_id"]
+                assert len(rows) == len(report["benchmarks"]) == 3 * len(METRICS)
+                for a, b in zip(rows, report["benchmarks"]):
+                    assert a["metric"] == b["metric"]
+                    assert (float(a["candidate"]) if a["candidate"] else None) == b["candidate"]
+    page.pin.click()
+    assert page.baseline_entry() == page.selected
+    page.search.setText("not-in-the-run-store")
+    assert not page.visible and not page.open.isEnabled()
+    page.search.setText("tiny_cnn")
+    assert page.selected.path == folder
+    page.open.click()
+    app.processEvents()
+    assert w.run is not None and w.run.meta["warmup"] == 1
+    assert "warm-up" in w.step.itemText(1)
+    w.show_runs()
+    assert page.isVisible() and w.run is None
+    w.close()
+
+
+def test_filtered_history_and_thresholds(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    for k, cycles in [("first", 100), ("second", 110)]:
+        folder = tmp_path / "single" / k
+        folder.mkdir(parents=True)
+        data = {
+            "format": 1,
+            "experiment": "tiny_cnn",
+            "backend": "ttsim",
+            "run_id": k,
+            "status": "completed",
+            "numeric_pass": True,
+            "fixture_sha256": "abc",
+            "benchmark": {
+                "summary": {
+                    "step": {
+                        "cycles": {
+                            "median": cycles,
+                            "min": cycles,
+                            "max": cycles,
+                            "covered": 1,
+                            "steps": 1,
+                        }
+                    }
+                }
+            },
+        }
+        (folder / "manifest.json").write_text(json.dumps(data))
+    w = Viewer(tmp_path)
+    w.show()
+    app.processEvents()
+    page = w.runs_page
+    page.baseline.setCurrentIndex(page.baseline.findData("first"))
+    assert page.results.topLevelItem(0).text(6) == "+10.00%"
+    for query, values in (("", [100, 110]), ("second", [110])):
+        page.search.setText(query)
+        assert [p[1] for p in page.trend.points] == values
+        dest = tmp_path / "history.zip"
+        export_history(page.visible, dest, page.baseline_entry())
+        with ZipFile(dest) as archive:
+            report = json.loads(archive.read("history.json"))
+            csv_rows = list(csv.DictReader(StringIO(archive.read("history.csv").decode())))
+            for rows in (csv_rows, report["metrics"]):
+                measured = [r for r in rows if r["phase"] == "step" and r["metric"] == "cycles"]
+                assert [float(r["candidate"]) for r in reversed(measured)] == values
+                assert float(measured[0]["change_pct"]) == 10
+                assert str(measured[0]["regression"]) == "True"
+                assert len(rows) == len(values) * len(METRICS) * 3
+    before, after = page.baseline_entry().meta, page.selected.meta
+    assert not compare_metric(before, after, "step", "cycles", 10)["regression"]
+    for change in ({"numeric_pass": False}, {"fixture_sha256": "def"}, {"source_changed": True}):
+        row = compare_metric(before, {**after, **change}, "step", "cycles", 5)
+        assert row["warnings"] and row["regression"] is None and row["delta"] is None
+    w.close()

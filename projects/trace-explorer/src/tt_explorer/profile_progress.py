@@ -1,36 +1,61 @@
-"""Persistent capture status, independent of the trace currently being inspected."""
+"""Full-window progress and live logs for one profile capture."""
+
+import re
 
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QSyntaxHighlighter
 from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from .style import AMBER, BLUE, CONTROL, ERROR, SUB, TEAL
+from .style import AMBER, BLUE, CONTROL, ERROR, SUB, TEAL, font
 
 
 def failure_detail(error, profile):
     if "Reader indices buffer page size" in error and profile.get("backward") == "native":
-        return f"{error}\nTry New profile → Duplicate and edit → Backward path → matmul."
+        if profile.get("experiment") == "resnet18":
+            return f"{error}\nUse the CPU backend to capture ResNet-18 gradients."
+        return f"{error}\nTry File → Duplicate and edit → Backward path → matmul."
     if "noc_at_len_be=0" in error and profile.get("noc"):
-        return f"{error}\nTry duplicating the profile with Capture NoC traffic turned off."
+        return (
+            f"{error}\nNoC records may be incomplete. Check manifest.json for noc_firmware "
+            "and verify the pinned TT-Sim and PJRT installation."
+        )
     return error
 
 
+class LogHighlight(QSyntaxHighlighter):
+    error = re.compile(
+        r"\b(?:TT_FATAL|fatal|critical|error|exception|traceback|\w+Error)\b", re.IGNORECASE
+    )
+    warning = re.compile(r"\bwarn(?:ing)?\b", re.IGNORECASE)
+
+    def highlightBlock(self, text):
+        if self.error.search(text):
+            self.setFormat(0, len(text), QColor(ERROR))
+        elif self.warning.search(text):
+            self.setFormat(0, len(text), QColor(AMBER))
+
+
 class CaptureProgress(QWidget):
-    def __init__(self, logs, cancel):
+    def __init__(self, cancel, open_partial):
         super().__init__()
         self.hide()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(4)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
         track = QGridLayout()
         layout.addLayout(track)
         self.bar = QProgressBar()
@@ -63,18 +88,135 @@ class CaptureProgress(QWidget):
         self.summary.setObjectName("sub")
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.summary, 1)
-        self.logs = QPushButton("Logs")
-        self.logs.clicked.connect(logs)
-        row.addWidget(self.logs)
-        self.cancel = QPushButton("Cancel")
+        self.cancel = QPushButton("Cancel capture")
         self.cancel.clicked.connect(cancel)
         row.addWidget(self.cancel)
-        self.dismiss = QPushButton("Dismiss")
-        self.dismiss.clicked.connect(self.hide)
-        row.addWidget(self.dismiss)
+        self.partial = QPushButton("Open partial trace")
+        self.partial.clicked.connect(open_partial)
+        row.addWidget(self.partial)
+        self.queue = QTreeWidget()
+        self.queue.setHeaderLabels(["Model", "Status", "Progress", ""])
+        self.queue.setRootIsDecorated(False)
+        self.queue.setAlternatingRowColors(True)
+        self.queue.setMaximumHeight(260)
+        self.queue.hide()
+        layout.addWidget(self.queue)
+        self.models = {}
+
+        tools = QHBoxLayout()
+        layout.addLayout(tools)
+        title = QLabel("Logs")
+        title.setObjectName("heading")
+        tools.addWidget(title)
+        tools.addStretch()
+        self.follow = QCheckBox("Auto-scroll")
+        self.follow.toggled.connect(self.scroll_to_end)
+        tools.addWidget(self.follow)
+        self.copy = QPushButton("Copy")
+        self.copy.setToolTip("Copy the selection or all displayed logs")
+        self.copy.clicked.connect(self.copy_logs)
+        tools.addWidget(self.copy)
+        self.clear = QPushButton("Clear")
+        self.clear.setToolTip("Clear displayed logs. Saved files are unchanged.")
+        tools.addWidget(self.clear)
+        self.logs = QPlainTextEdit()
+        self.logs.setAccessibleName("Capture logs")
+        self.logs.setReadOnly(True)
+        self.logs.setFont(font(12, mono=True))
+        self.logs.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.logs.setMaximumBlockCount(5000)
+        self.logs.verticalScrollBar().rangeChanged.connect(self.scroll_to_end)
+        self.highlighter = LogHighlight(self.logs.document())
+        self.clear.clicked.connect(self.logs.clear)
+        layout.addWidget(self.logs, 1)
+        self.offsets = {}
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.timer.timeout.connect(self.read_logs)
+
+    def copy_logs(self):
+        if self.logs.textCursor().hasSelection():
+            self.logs.copy()
+        else:
+            QApplication.clipboard().setText(self.logs.toPlainText())
+
+    def scroll_to_end(self):
+        if self.follow.isChecked():
+            bar = self.logs.verticalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def append(self, text):
+        bar = self.logs.verticalScrollBar()
+        previous = bar.value()
+        self.logs.appendPlainText(text.rstrip())
+        if self.follow.isChecked():
+            self.scroll_to_end()
+        else:
+            bar.setValue(previous)
+
+    def begin(self, path):
+        self.append(str(path))
+        self.offsets.update({path / "logs" / name: 0 for name in ("worker.log", "tracy.log")})
+        self.read_logs()
+
+    def watch_build(self, path):
+        self.offsets[path / "logs/build.log"] = 0
+
+    def start_suite(self, event, cancel):
+        for name in event["models"]:
+            row = QTreeWidgetItem(self.queue, [name, "queued", ""])
+            button = QPushButton("Cancel")
+            button.clicked.connect(lambda _, key=name: cancel(key))
+            self.queue.setItemWidget(row, 3, button)
+            self.models[name] = row
+        self.queue.setColumnWidth(0, 200)
+        self.queue.setColumnWidth(2, 260)
+        self.queue.show()
+        self.summary.setText(f"{len(self.models)} models · up to {event['workers']} workers")
+
+    def model_event(self, data):
+        row = self.models[data["model"]]
+        if data["event"] == "progress":
+            row.setText(2, data["message"])
+            return
+        status = data["status"]
+        row.setText(1, status)
+        row.setText(
+            2, data.get("error") or (f"{data['elapsed_s']:.1f} s" if "elapsed_s" in data else "")
+        )
+        row.setToolTip(2, row.text(2))
+        self.queue.itemWidget(row, 3).setEnabled(status in ("running", "queued"))
+        done = sum(r.text(1) not in ("running", "queued") for r in self.models.values())
+        self.bar.setRange(0, len(self.models))
+        self.bar.setValue(done)
+        self.caption(f"{done} / {len(self.models)} models finished")
+
+    def read_logs(self, final=False):
+        # Keep UI work bounded even when the compiler emits megabytes at once.
+        for path, offset in self.offsets.items():
+            try:
+                with path.open("rb") as stream:
+                    size = path.stat().st_size
+                    if size < offset:
+                        offset = 0
+                    start = max(offset, size - 65536)
+                    stream.seek(start)
+                    chunk = stream.read(65536)
+            except OSError:
+                continue
+            if not chunk:
+                continue
+            if start > offset:
+                self.append(f"{path.name}: skipped {start - offset:,} bytes · full log on disk")
+            # Leave a partial line for the next tick unless the buffer is full.
+            end = chunk.rfind(b"\n") + 1
+            if not final and len(chunk) < 65536:
+                chunk = chunk[:end]
+            self.offsets[path] = start + len(chunk)
+            if chunk:
+                prefix = f"{path.parents[1].name} / " if self.models else ""
+                self.append(f"{prefix}{path.name}: {chunk.decode(errors='replace')}")
 
     def tick(self):
         minutes, seconds = divmod(self.clock.elapsed() // 1000, 60)
@@ -92,8 +234,14 @@ class CaptureProgress(QWidget):
         )
 
     def start(self, profile):
+        self.queue.clear()
+        self.queue.hide()
+        self.models.clear()
+        self.offsets.clear()
+        self.logs.clear()
+        self.follow.setChecked(True)
         self.profile = profile
-        self.name = profile.get("name") or profile["experiment"]
+        self.name = profile.get("name") or profile.get("experiment", "Suite")
         self.summary.setText(self.name)
         self.summary.setToolTip(self.name)
         self.last_phase = ""
@@ -103,11 +251,11 @@ class CaptureProgress(QWidget):
         self.caption("Starting profiler…")
         self.cancel.setEnabled(True)
         self.cancel.show()
-        self.dismiss.hide()
+        self.partial.hide()
         self.clock.start()
         self.tick()
         self.timer.start(500)
-        self.show()
+        self.logs.setFocus()
 
     def advance(self, event):
         text = event["message"]
@@ -130,11 +278,12 @@ class CaptureProgress(QWidget):
         self.cancel.setEnabled(False)
         self.caption("Cancelling capture…")
 
-    def finish(self, code, error=""):
+    def finish(self, code, error="", *, has_trace=False):
         self.timer.stop()
+        self.read_logs(final=True)
         self.tick()
         self.cancel.hide()
-        self.dismiss.show()
+        self.partial.setVisible(has_trace and code not in (0, 2))
         if code in (0, 2):
             self.bar.setRange(0, 1)
             self.bar.setValue(1)
@@ -155,3 +304,4 @@ class CaptureProgress(QWidget):
             self.detail.show()
         self.color(accent)
         self.caption(title)
+        self.append(title)

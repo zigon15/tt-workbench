@@ -9,12 +9,9 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog,
-    QHBoxLayout,
-    QLabel,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QToolButton,
     QVBoxLayout,
 )
@@ -30,74 +27,8 @@ def profiler_command():
     return [executable] if executable else []
 
 
-class CaptureLog(QDialog):
-    def __init__(self, parent, stop):
-        super().__init__(parent)
-        self.setWindowTitle("Capture log")
-        self.resize(560, 300)
-        layout = QVBoxLayout(self)
-        self.title = QLabel("Starting profiler…")
-        self.title.setObjectName("heading")
-        self.title.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.title)
-        self.logs = QPlainTextEdit()
-        self.logs.setReadOnly(True)
-        self.logs.setMaximumBlockCount(1500)
-        layout.addWidget(self.logs)
-        row = QHBoxLayout()
-        row.addStretch()
-        self.cancel = QPushButton("Cancel capture")
-        self.cancel.clicked.connect(stop)
-        self.dismiss = QPushButton("Hide")
-        self.dismiss.clicked.connect(self.hide)
-        row.addWidget(self.cancel)
-        row.addWidget(self.dismiss)
-        layout.addLayout(row)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.read_logs)
-        self.offsets = {}
-        self.running = True
-
-    def begin(self, path):
-        self.logs.appendPlainText(str(path))
-        self.offsets = {path / "logs" / name: 0 for name in ("worker.log", "tracy.log")}
-        if self.isVisible():
-            self.timer.start(400)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.read_logs()
-        if self.running:
-            self.timer.start(400)
-
-    def hideEvent(self, event):
-        self.timer.stop()
-        super().hideEvent(event)
-
-    def read_logs(self):
-        for path, offset in self.offsets.items():
-            try:
-                with path.open("rb") as stream:
-                    stream.seek(max(offset, path.stat().st_size - 32768))
-                    chunk = stream.read(32768)
-                    self.offsets[path] = stream.tell()
-            except OSError:
-                continue
-            if chunk:
-                self.logs.appendPlainText(f"{path.name}: {chunk.decode(errors='replace').rstrip()}")
-
-    def finish(self, message):
-        self.running = False
-        self.timer.stop()
-        if self.isVisible():
-            self.read_logs()
-        self.title.setText(message)
-        self.cancel.hide()
-        self.dismiss.setText("Close")
-
-
 class ProfileButton(QToolButton):
-    """One job per window. Keep the existing trace usable during capture."""
+    """One job per window, with an inline capture page."""
 
     completed = Signal(int)
 
@@ -110,44 +41,56 @@ class ProfileButton(QToolButton):
         self.process.readyReadStandardError.connect(self.read_errors)
         self.process.finished.connect(self.finished)
         self.process.errorOccurred.connect(self.process_error)
-        self.catalog = self.progress = self.action = self.path = None
-        self.footer = CaptureProgress(self.show_progress, self.cancel)
+        self.catalog = self.action = self.path = None
+        self.progress = CaptureProgress(self.cancel, self.open_partial)
         self.closing = self.cancelled = False
-        self.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        self.setAccessibleName("New profile and run actions")
+        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.setObjectName("fileMenu")
+        self.setText(" File ▾ ")
+        self.setAccessibleName("File")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.clicked.connect(self.primary)
         menu = QMenu(self)
-        menu.aboutToShow.connect(self.actions)
+        self.saved = QMenu("Saved runs", menu)
+        self.saved.aboutToShow.connect(self.populate_runs)
+        menu.aboutToShow.connect(self.populate_menu)
         self.setMenu(menu)
-        self.compact = False
-        self.caption()
 
-    def caption(self):
-        title = {"options": "Loading…", "capture": "Profiling…"}.get(self.action, "New profile")
-        self.setText(("…" if self.action else "＋") if self.compact else f"  {title}     ")
-        self.setToolTip("Show capture log" if self.action == "capture" else "New profile · Ctrl+N")
+    def populate_runs(self):
+        self.saved.clear()
+        for path, title in self.host.saved_runs.items():
+            entry = self.saved.addAction(title.replace("&", "&&"))
+            entry.setCheckable(True)
+            entry.setChecked(self.host.run is not None and path == self.host.run.path)
+            entry.triggered.connect(lambda _, folder=path: self.host.select_run(folder))
 
-    def actions(self):
+    def populate_menu(self):
         menu = self.menu()
         menu.clear()
+        if self.action == "capture":
+            menu.addAction("Cancel capture", self.cancel).setEnabled(not self.cancelled)
+            return
+        menu.addAction("Runs", self.host.show_runs)
         for title, action in [
-            ("New profile…", "new"),
+            ("New profile…\tCtrl+N", "new"),
             ("Duplicate and edit…", "duplicate"),
             ("Run again", "again"),
         ]:
             entry = menu.addAction(title)
             entry.setEnabled(not self.action and (action == "new" or bool(self.host.run)))
             entry.triggered.connect(lambda _, key=action: self.configure(key))
+        menu.addSeparator()
+        menu.addAction("Open run folder…\tCtrl+O", self.host.open_folder)
+        self.saved.setEnabled(bool(self.host.saved_runs))
+        menu.addMenu(self.saved)
+        menu.addAction("Reload runs", lambda: self.host.refresh(self.host.selected_path))
+        menu.addSeparator()
         menu.addAction("View configuration…", self.inspect).setEnabled(bool(self.host.run))
         menu.addAction("Compare with…", self.compare).setEnabled(bool(self.host.run))
-        if self.progress:
-            menu.addAction("Capture log…", self.show_progress)
 
-    def compare(self):
+    def compare(self, baseline=None):
         from .compare_dialog import CompareDialog
 
-        dialog = CompareDialog(self.host)
+        dialog = CompareDialog(self.host, baseline if isinstance(baseline, Path) else None)
         dialog.exec()
         dialog.deleteLater()
 
@@ -163,12 +106,12 @@ class ProfileButton(QToolButton):
         dialog.deleteLater()
 
     def primary(self):
-        if self.action == "capture":
-            self.show_progress()
-        elif not self.action:
+        if not self.action:
             self.configure("new")
 
-    def configure(self, mode):
+    def configure(self, mode, source=None):
+        if self.action:
+            return
         if not self.command:
             QMessageBox.information(
                 self.host,
@@ -177,52 +120,60 @@ class ProfileButton(QToolButton):
             )
             return
         self.mode = mode
-        self.source = self.host.run.meta if mode != "new" else None
-        if self.catalog:
-            self.edit()
-        else:
-            self.start("options", ["options"])
+        self.setText(" Loading… ")
+        self.source = source or (self.host.run.meta if mode != "new" and self.host.run else None)
+        # Fetch Git and build state on every launch, including Run again.
+        self.start("options", ["options", "--output", str(self.host.output.resolve())])
 
     def edit(self):
         try:
-            values = saved_profile(self.source) if self.source else None
+            values = self.source
+            if values and "profiles" not in values:
+                values = saved_profile(values)
             dialog = ProfileDialog(self.host, self.catalog, self.host.output, values)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             QMessageBox.warning(self.host, "Cannot load profile", str(exc))
             return
-        if self.mode == "again":
+        if self.mode == "again" and dialog.submit_button.isEnabled():
             dialog.submit()
             accepted = dialog.result()
         else:
             accepted = dialog.exec()
         if accepted:
-            self.capture(dialog.configuration())
+            self.capture(dialog.configuration(), allow_dirty=dialog.allow_dirty.isChecked())
         elif self.mode == "again" and dialog.message.text():
             QMessageBox.warning(self.host, "Cannot run profile", dialog.message.text())
         dialog.deleteLater()
 
-    def capture(self, values):
-        if self.progress:
-            self.progress.deleteLater()
-        self.progress = CaptureLog(self.host, self.cancel)
+    def capture(self, values, *, allow_dirty=False):
+        if self.action:
+            return
         self.path = None
+        self.suite = None
         self.cancelled = False
         self.report = None
         self.failure = ""
-        self.footer.start(values)
-        self.start("capture", [*arguments(values, self.host.output), "--json"])
+        self.host.show_capture(values)
+        args = [*arguments(values, self.host.output), "--json"]
+        if allow_dirty:
+            args.append("--allow-dirty")
+        if "profiles" in values:
+            args.append("--control-stdin")
+        self.start("capture", args)
+        if "profiles" in values:
+            self.process.write((json.dumps(values) + "\n").encode())
 
     def start(self, action, args):
         self.action = action
         self.buffer = b""
         self.errors = ""
-        self.caption()
         self.process.start(self.command[0], [*self.command[1:], *args])
 
-    def show_progress(self):
-        self.progress.show()
-        self.progress.raise_()
-        self.progress.activateWindow()
+    def open_partial(self):
+        if self.suite and not self.action:
+            self.host.show_runs(self.suite)
+        elif self.path and not self.action:
+            self.host.refresh(self.path)
 
     def read_output(self):
         self.buffer += bytes(self.process.readAllStandardOutput())
@@ -233,31 +184,46 @@ class ProfileButton(QToolButton):
             try:
                 data = json.loads(line)
             except ValueError:
-                self.progress.logs.appendPlainText(line.decode(errors="replace"))
+                self.progress.append(line.decode(errors="replace"))
                 continue
             event = data.get("event")
-            if event == "run":
-                self.path = Path(data["path"])
-                self.progress.begin(self.path)
+            model = data.get("model")
+            if event == "suite":
+                self.suite = Path(data["path"])
+                self.progress.watch_build(self.suite)
+                self.progress.start_suite(
+                    data, lambda name: self.process.write((name + "\n").encode())
+                )
+            elif event == "preparing":
+                self.progress.watch_build(Path(data["path"]))
+            elif event == "model":
+                self.progress.model_event(data)
+            elif event == "suite_report":
+                self.report = data
+            elif event == "run":
+                if not model:
+                    self.path = Path(data["path"])
+                self.progress.begin(Path(data["path"]))
             elif event == "report":
                 self.report = data
-                self.progress.logs.appendPlainText(data["path"])
+                self.progress.append(data["path"])
             elif event == "error":
                 self.failure = self.failure or data["message"]
-                self.progress.logs.appendPlainText(data["message"])
+                self.progress.append(f"{model}: {data['message']}" if model else data["message"])
             elif event == "progress":
                 # The raw log already contains the worker's step markers.
                 if "phase" not in data:
-                    self.progress.logs.appendPlainText(data["message"])
-                if not self.cancelled:
-                    self.footer.advance(data)
-                    self.progress.title.setText(self.footer.phase.text())
+                    self.progress.append(data["message"])
+                if model:
+                    self.progress.model_event(data)
+                elif not self.cancelled:
+                    self.progress.advance(data)
 
     def read_errors(self):
         text = bytes(self.process.readAllStandardError()).decode(errors="replace")
         self.errors = (self.errors + text)[-4096:]
         if self.action == "capture" and text:
-            self.progress.logs.appendPlainText(text.rstrip())
+            self.progress.append(text)
 
     def process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
@@ -268,10 +234,8 @@ class ProfileButton(QToolButton):
         if not self.action:
             return
         self.cancelled = True
-        if self.progress and self.action == "capture":
-            self.footer.cancelling()
-            self.progress.cancel.setEnabled(False)
-            self.progress.title.setText(self.footer.phase.text())
+        if self.action == "capture":
+            self.progress.cancelling()
         self.process.terminate()
 
     def allow_close(self):
@@ -297,11 +261,11 @@ class ProfileButton(QToolButton):
         self.read_output()
         self.read_errors()
         action, self.action = self.action, None
-        self.caption()
         if self.closing:
             QTimer.singleShot(0, self.host.close)
             return
         if action == "options":
+            self.setText(" File ▾ ")
             try:
                 schema = json.loads(self.buffer)
                 if code or schema.get("version") != 1:
@@ -312,14 +276,21 @@ class ProfileButton(QToolButton):
             self.catalog = schema
             self.edit()
             return
-        if status != QProcess.ExitStatus.NormalExit or not self.report or not self.path:
+        if self.buffer:
+            self.progress.append(self.buffer.decode(errors="replace"))
+            self.buffer = b""
+        has_trace = (
+            bool(self.suite) or self.path is not None and (self.path / "manifest.json").is_file()
+        )
+        if status != QProcess.ExitStatus.NormalExit or not self.report or not has_trace:
             code = 1
         if self.cancelled:
             code = 130
-        self.footer.finish(code, self.failure or self.errors.strip())
-        self.progress.finish(self.footer.phase.text())
-        if self.path and not self.cancelled:
+        self.progress.finish(code, self.failure or self.errors.strip(), has_trace=has_trace)
+        if self.suite:
+            self.host.show_runs(self.suite)
+        elif code in (0, 2):
             self.host.refresh(self.path)
-            if code and self.host.run:
+            if code == 2 and self.host.run:
                 self.host.tabs.open_view("checks")
         self.completed.emit(code)

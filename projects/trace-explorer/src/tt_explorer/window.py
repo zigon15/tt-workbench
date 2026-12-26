@@ -37,9 +37,10 @@ from PySide6.QtWidgets import (
 )
 
 from tt_topology import Link
-from tt_trace.artifacts import load
+from tt_trace.artifacts import load, run_id
 
 from .chip import ChipMap, link_name, rate_text
+from .dashboard import RunsPage
 from .data import (
     Document,
     Run,
@@ -68,7 +69,7 @@ from .path_data import COMPILER_STAGES, MODES
 from .performance import ExportJob, Performance, TimelineSummary
 from .profile_job import ProfileButton
 from .style import ERROR, NETWORKS, SELECTED, SHARED, STYLE, SUB, TEXT, font, icon, palette
-from .widgets import STACKS, EventDelegate, Inspector, Timeline, browser, update_in_place
+from .widgets import STACKS, EventDelegate, Inspector, RunStatus, Timeline, browser, update_in_place
 
 CHARTS = {
     "cycles": "Duration",
@@ -359,7 +360,9 @@ class WindowFrame(QMainWindow):
         self.status = label("", "status")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         root.addWidget(self.status)
-        root.addWidget(self.profile.footer)
+        root.addWidget(self.profile.progress, 1)
+        self.runs_page = RunsPage(self)
+        root.addWidget(self.runs_page, 1)
         self.setMinimumSize(520, 560)
         geometry = settings.value("geometry") if settings is not None else None
         if not geometry or not self.restoreGeometry(geometry):
@@ -376,8 +379,12 @@ class WindowFrame(QMainWindow):
             ("Home", lambda: self.seek(0)),
             ("End", lambda: self.seek(len(self.indices) - 1)),
         ]:
-            QShortcut(QKeySequence(key), self, activated=fn)
-        self.refresh(path, step, phase, module)
+            parent = self if key in ("Ctrl+N", "Ctrl+O") else self.vertical
+            QShortcut(QKeySequence(key), parent, activated=fn)
+        if path is None and step is None and not (view or link or phase or module):
+            self.show_runs()
+        else:
+            self.refresh(path, step, phase, module)
         if link is not None:
             if view and view != "chip":
                 raise ValueError("--link requires the chip view")
@@ -511,7 +518,7 @@ class WindowFrame(QMainWindow):
             self.active_chip.pick_core(None)
 
     def keyPressEvent(self, event):
-        if "chip" in self.tabs.views and not self.tabs.isHidden():
+        if self.run and "chip" in self.tabs.views and not self.tabs.isHidden():
             if event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
                 self.active_chip.chip_map.zoom_at(
                     1 / 1.2 if event.key() == Qt.Key.Key_Minus else 1.2
@@ -538,19 +545,22 @@ class WindowFrame(QMainWindow):
         self.run_controls, row = box(spacing=6)
         self.logo = QLabel()
         self.logo.setPixmap(icon("logo").pixmap(29, 29))
+        self.logo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         row.addWidget(self.logo)
         self.brand = label("Trace Explorer", "brand")
         row.addWidget(self.brand)
         self.profile = ProfileButton(self)
         row.addWidget(self.profile)
-        self.runs = combo("Saved run")
-        self.runs.setMaximumWidth(520)
-        self.runs.currentIndexChanged.connect(lambda: self.select_run(self.runs.currentData()))
-        row.addWidget(self.runs, 1)
-        row.addWidget(button("folder", "Open run folder  Ctrl+O", self.open_folder))
-        row.addWidget(
-            button("refresh", "Reload runs", lambda: self.refresh(self.runs.currentData()))
-        )
+        self.project = MetricLabel()
+        row.addWidget(self.project, 1)
+        self.badge = label("Offline", "tag")
+        self.badge.setFixedHeight(30)
+        row.addWidget(self.badge)
+        self.check_button = RunStatus()
+        self.check_button.setFixedHeight(self.badge.height())
+        self.check_button.clicked.connect(lambda: self.tabs.open_view("checks"))
+        row.addWidget(self.check_button)
+        row.addStretch()
         self.top.addWidget(self.run_controls, 1)
         self.navigation, row = box(spacing=5)
         self.prev = button("prev", "Previous operation  ←", lambda: self.move_by(-1))
@@ -566,11 +576,6 @@ class WindowFrame(QMainWindow):
         self.top.addWidget(self.filters, 1)
 
         self.view_controls, row = box(spacing=6)
-        self.badge = label("Offline", "tag")
-        row.addWidget(self.badge)
-        self.check_button = QPushButton("Checks")
-        self.check_button.clicked.connect(lambda: self.tabs.open_view("checks"))
-        row.addWidget(self.check_button)
         self.layout_picker = combo("Workspace layout", 136)
         row.addWidget(self.layout_picker)
         self.panel_buttons = {}
@@ -582,7 +587,7 @@ class WindowFrame(QMainWindow):
                 lambda checked, name=name: self.toggle_panel(name, checked),
             )
             toggle.setCheckable(True)
-            QShortcut(QKeySequence(key), self, activated=toggle.click)
+            QShortcut(QKeySequence(key), self.view_controls, activated=toggle.click)
             self.panel_buttons[name] = toggle
             row.addWidget(toggle)
         self.top.addWidget(self.view_controls)
@@ -618,16 +623,17 @@ class WindowFrame(QMainWindow):
         return w
 
     def wrap_header(self, width):
+        capture = not self.profile.progress.isHidden()
+        dashboard = hasattr(self, "runs_page") and not self.runs_page.isHidden()
         # Keep the filters and search together. At the smallest widths the
-        # steppers stay beside the run selector to keep the header to two rows.
+        # steppers stay beside the project to keep the header to two rows.
         self.logo.setVisible(width >= 640)
         self.position.setVisible(width >= 600)
-        self.badge.setVisible(width >= 760)
-        self.check_button.setVisible(width >= 760)
+        self.badge.setVisible(not dashboard and (capture or width >= 760))
+        self.check_button.setVisible(not dashboard and not capture and width >= 760)
         self.brand.setVisible(width >= 1650)
-        self.profile.compact = width < 1050
-        self.profile.caption()
-        self.runs.setMinimumWidth(165 if width >= 900 else 80)
+        if capture or dashboard:
+            return
         groups = (self.run_controls, self.navigation, self.filters, self.view_controls)
         required = sum(group.minimumSizeHint().width() for group in groups)
         required += 16 + 3 * self.top.spacing()
@@ -985,6 +991,8 @@ class Viewer(WindowFrame):
             chart.set_axis(spans if active else [])
 
     def open_folder(self):
+        if self.profile.action == "capture":
+            return
         folder = QFileDialog.getExistingDirectory(
             self, "Open run containing manifest.json", str(self.output)
         )
@@ -1000,18 +1008,25 @@ class Viewer(WindowFrame):
         if filtered and not self.indices:
             self.status.setText("No matching calls to export")
             return
-        scope = "filtered" if filtered else "full"
+        self.export_capture(self.run, self.indices.copy() if filtered else None)
+
+    def export_capture(self, capture, indices=None):
+        if self.export_job:
+            return
+        scope = "filtered" if indices is not None else "full"
+        folder = capture if isinstance(capture, Path) else capture.path
         path, _ = QFileDialog.getSaveFileName(
             self,
             f"Export {scope} optimization report",
-            f"{self.run.path.name}-{scope}.zip",
+            f"{run_id(folder)}-{scope}.zip",
             "Optimization report (*.zip)",
         )
         if not path:
             return
-        job = ExportJob(self.run, path, self.indices.copy() if filtered else None, self.clock)
+        job = ExportJob(capture, path, indices, self.clock, self.link_capacity)
         self.export_job = job
         self.status.setText(f"Exporting {path}…")
+        self.status.show()
         job.finished.connect(self.export_finished)
         job.start()
 
@@ -1027,23 +1042,99 @@ class Viewer(WindowFrame):
         job.deleteLater()
 
     def refresh(self, path=None, step=None, phase=None, module=None):
+        if path and (Path(path) / "suite.json").is_file():
+            self.show_runs(Path(path).resolve())
+            return
+        if not path and not self.runs_page.isHidden():
+            self.show_runs()
+            return
         choices = dict(run_choices(self.output))
         if path:
             path = Path(path).resolve()
             if path not in choices:
                 choices[path] = load(path / "manifest.json")
-        with QSignalBlocker(self.runs):
-            self.runs.clear()
-            for folder, meta in choices.items():
-                name = meta.get("profile", {}).get("name") or meta["experiment"]
-                self.runs.addItem(
-                    f"{name}   /   {folder.name}   ·   {meta['status']}", folder
-                )
-            if path:
-                self.runs.setCurrentIndex(list(choices).index(path))
-        self.select_run(self.runs.currentData(), step, phase, module)
+        self.saved_runs = {
+            folder: f"{self.project_name(folder, meta)}   ·   {meta['status']}"
+            for folder, meta in choices.items()
+        }
+        self.select_run(path or next(iter(choices), None), step, phase, module)
+
+    @staticmethod
+    def project_name(folder, meta):
+        name = meta.get("name") or meta.get("profile", {}).get("name") or meta["experiment"]
+        suffix = " · dirty" if meta.get("provenance", {}).get("dirty") else ""
+        return f"{name} / {run_id(folder)}{suffix}"
+
+    def show_project(self, title):
+        self.project.display(title)
+        self.project.setMinimumWidth(min(80, self.project.full_width))
+        self.project.setMaximumWidth(self.project.full_width)
+
+    def show_runs(self, path=None):
+        if self.profile.action == "capture":
+            return
+        self.release_capture()
+        self.setWindowTitle("Runs · Trace Explorer")
+        self.show_project("Trace Explorer  /  Profiling")
+        self.runs_page.reload(path if isinstance(path, Path) else None)
+        self.set_capture_visible(False, dashboard=True)
+
+    def update_run_list(self):
+        self.saved_runs = {
+            folder: f"{self.project_name(folder, meta)}   ·   {meta['status']}"
+            for folder, meta in run_choices(self.output)
+        }
+        self.status.setText("No runs found" if not self.runs_page.entries else "")
+        self.status.setVisible(not self.runs_page.entries)
+
+    def set_capture_visible(self, visible, dashboard=False):
+        for group in (self.navigation, self.filters, self.view_controls, self.vertical):
+            group.setVisible(not visible and not dashboard)
+        self.runs_page.setVisible(dashboard)
+        self.profile.progress.setVisible(visible)
+        self.wrap_header(self.width())
+
+    def release_capture(self):
+        """Release the previous selection, including cached views in hidden panes."""
+        self.animate.stop()
+        self.status.hide()
+        self.run = self.selected_path = self.active_chip = None
+        self.indices = []
+        self.documents = []
+        self.vertices = {}
+        self.graph_files = []
+        with QSignalBlocker(self.ops):
+            self.ops.clear()
+        self.op_delegate.cycles = None
+        self.inspector.display(None, None)
+        self.core_info.clear()
+        self.check_button.display(None)
+        for chart, _ in self.charts:
+            chart.configure(None, [], chart.series)
+            chart.set_axis([])
+            chart.link_history = {}
+        for pane in self.tabs.panes:
+            pane.release_run()
+
+    def show_capture(self, values):
+        self.set_capture_visible(True)
+        self.release_capture()
+        name = values.get("name") or values.get("experiment", "Suite")
+        self.setWindowTitle(f"{name}  ·  Profile capture  —  Trace Explorer")
+        self.show_project(name)
+        config = values.get("profiles", [values])[0]
+        backend = "TT-Sim" if config.get("backend") == "ttsim" else "CPU"
+        precision = {"float32": "FP32", "bfloat16": "BF16"}.get(config.get("precision"))
+        self.badge.setText(f"{backend}   ·   {precision}" if precision else backend)
+        self.badge.setToolTip("")
+        self.profile.progress.start(values)
 
     def select_run(self, path, step=None, phase=None, module=None):
+        if self.profile.action == "capture":
+            return
+        if not self.profile.progress.isHidden() or not self.runs_page.isHidden():
+            self.set_capture_visible(False)
+        self.selected_path = path
         self.run = None
         if path:
             try:
@@ -1056,9 +1147,16 @@ class Viewer(WindowFrame):
             return
         r = self.run
         meta = r.meta
-        self.setWindowTitle(f"{meta['experiment']}  ·  {r.path.name}  —  Trace Explorer")
+        self.show_project(self.project_name(r.path, meta))
+        self.setWindowTitle(f"{meta['experiment']}  ·  {run_id(r.path)}  —  Trace Explorer")
         dtype = {"float32": "FP32", "bfloat16": "BF16"}.get(meta.get("precision"), "")
-        self.badge.setText(f"{'CPU' if r.cpu else 'TT-Sim'}   ·   {dtype}")
+        backend = "CPU" if r.cpu else "TT-Sim"
+        self.badge.setText(f"{backend}   ·   {dtype}" if dtype else backend)
+        excluded = meta.get("mock_dispatches")
+        self.badge.setToolTip(
+            f"Excluded {excluded} compiler mock dispatches from this run." if excluded else ""
+        )
+        self.check_button.display(r)
         self.status.hide()
         with (
             QSignalBlocker(self.step),
@@ -1071,7 +1169,9 @@ class Viewer(WindowFrame):
             self.step.clear()
             self.step.addItem("All steps", None)
             for n in range(meta["steps"]):
-                self.step.addItem(f"Step {n}", n)
+                self.step.addItem(
+                    f"Step {n}" + (" · warm-up" if n < meta.get("warmup", 0) else ""), n
+                )
             self.layer.clear()
             self.layer.addItem("All layers", None)
             for name in r.layers:
@@ -1120,7 +1220,6 @@ class Viewer(WindowFrame):
                 self.graph_files.append((names.get(file.stem, file.stem), f"graphs/{file.name}"))
             for file in sorted({op["file"] for op in r.ir}):
                 self.graph_files.append((Path(file).name, file))
-        self.show_checks()
         self.vertices = {}
         self.active_chip = None
         self.timeline.link_history = {}
@@ -1146,23 +1245,15 @@ class Viewer(WindowFrame):
             elif not self.run.events:
                 self.tabs.open_view("checks")
 
-    def show_checks(self):
-        rows = self.run.checks
-        good = sum(bool(r["pass"]) for r in rows)
-        failed = self.run.meta["status"] == "failed"
-        text = f"{good}/{len(rows)} checks passed" if rows else "No checks"
-        self.check_button.setText("Run failed" if failed else text)
-        self.check_button.setObjectName("failed" if failed or good < len(rows) else "check")
-        self.check_button.style().polish(self.check_button)
-
     def empty(self, text):
+        self.setWindowTitle("Trace Explorer")
+        self.show_project("No run open")
         self.status.setText(text)
         self.status.setToolTip(text)
         self.status.show()
         self.badge.setText("Offline")
-        self.check_button.setText("No checks")
-        self.check_button.setObjectName("check")
-        self.check_button.style().polish(self.check_button)
+        self.badge.setToolTip("")
+        self.check_button.display(None)
         self.configure_workspace("path")
         self.active_chip = None
         self.filter_events()
@@ -1430,6 +1521,24 @@ class TracePane(PaneWidgets):
     @property
     def ops(self):
         return self.host.ops
+
+    def release_run(self):
+        self.save_controls()
+        if "path" in self.rendered:
+            self.pipeline.clear()
+        if "graph" in self.rendered:
+            self.graph.clear()
+        if "chip" in self.rendered:
+            self.chip_map.group = None
+            self.link_history = {}
+            self.filter_traffic()
+        if "performance" in self.rendered:
+            self.performance.display(None, [], -1, True)
+        if "checks" in self.rendered:
+            self.show_checks()
+        if "source" in self.rendered:
+            self.follow_source()
+        self.rendered.clear()
 
     def save_controls(self):
         if "path" in self.rendered:

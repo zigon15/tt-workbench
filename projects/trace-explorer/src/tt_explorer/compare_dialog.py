@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from tt_trace.artifacts import run_id
+
 from .comparison import compare_runs, export_comparison
 from .data import Run, run_choices
 from .performance import number
@@ -65,7 +67,7 @@ def metric_item(parent, row):
 
 
 class CompareDialog(QDialog):
-    def __init__(self, host):
+    def __init__(self, host, baseline=None):
         super().__init__(host)
         self.setWindowTitle("Compare profiles")
         self.resize(880, 610)
@@ -78,7 +80,7 @@ class CompareDialog(QDialog):
         }
         self.job = self.report = None
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"Candidate   ·   {host.run.path.name}"))
+        layout.addWidget(QLabel(f"Candidate   ·   {run_id(host.run.path)}"))
         row = QHBoxLayout()
         layout.addLayout(row)
         row.addWidget(QLabel("Baseline"))
@@ -93,7 +95,8 @@ class CompareDialog(QDialog):
             runs, key=lambda pair: pair[1].get("experiment") != host.run.meta["experiment"]
         ):
             self.choice.addItem(
-                f"{meta.get('profile', {}).get('name') or meta['experiment']} · {path.name}", path
+                f"{meta.get('name') or meta.get('profile', {}).get('name') or meta['experiment']} · {run_id(path)}",
+                path,
             )
         browse = QPushButton("Browse…")
         browse.clicked.connect(self.browse)
@@ -125,6 +128,12 @@ class CompareDialog(QDialog):
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
         footer.addWidget(close)
+        if baseline:
+            index = self.choice.findData(baseline)
+            if index < 0:
+                self.choice.addItem(str(baseline), baseline)
+                index = self.choice.count() - 1
+            self.choice.setCurrentIndex(index)
         self.choice.currentIndexChanged.connect(self.refresh)
         self.filtered.toggled.connect(self.refresh)
         self.refresh()

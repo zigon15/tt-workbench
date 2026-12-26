@@ -1,6 +1,7 @@
 """Filter-aware performance groups linked to the workspace selection."""
 
 from html import escape
+from pathlib import Path
 from typing import ClassVar
 
 from PySide6.QtCore import Qt, QThread, Signal
@@ -16,23 +17,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .data import short_op, size_text
+from .data import Run, short_op, size_text
 from .export import export_run
 from .help import help_button
+from .map_metrics import DEFAULT_CAPACITY
 from .style import AMBER, BLUE, BRIGHT, SUB, TEAL
 from .widgets import browser
 
 
 class ExportJob(QThread):
-    def __init__(self, run, destination, indices, clock):
+    def __init__(self, run, destination, indices, clock, link_capacity=DEFAULT_CAPACITY):
         super().__init__()
         self.capture, self.destination = run, destination
         self.indices, self.clock = indices, clock
+        self.link_capacity = link_capacity
         self.error = None
 
     def run(self):
         try:
-            export_run(self.capture, self.destination, self.indices, self.clock)
+            capture = self.capture
+            if isinstance(capture, Path):
+                capture = Run(capture, link_capacity=self.link_capacity)
+            export_run(capture, self.destination, self.indices, self.clock)
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError) as exc:
             self.error = str(exc)
 

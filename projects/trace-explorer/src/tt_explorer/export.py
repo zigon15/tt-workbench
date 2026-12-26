@@ -9,6 +9,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from tt_trace.artifacts import run_id
+from tt_trace.benchmarks import host_times
+
 from .data import dependency_graph, short_op
 from .flows import group_flows
 from .map_metrics import METRICS, TILE_METRICS, distance
@@ -245,15 +248,7 @@ def write_report(archive, run, indices, clock):
     report = run.stats.selection(indices)
     tables = ("operations", "steps", "phases", "layers", "by_operation", "hotspots", "kernels")
     selected = {(r["step"], r["phase"]) for r in report["operations"]}
-    phases = run.path / "traces/phases.jsonl"
-    host = {}
-    if phases.is_file():
-        for line in phases.read_text().splitlines():
-            try:
-                phase = json.loads(line)
-                host[phase["step"], phase["phase"]] = phase["synchronised_host_ns"]
-            except (ValueError, KeyError, TypeError):
-                continue
+    host = host_times(run.path)
     for row in report["phases"]:
         row["whole_phase_host_ns"] = host.get((row["step"], row["phase"]))
     for row in report["operations"]:
@@ -287,7 +282,7 @@ def write_report(archive, run, indices, clock):
             )
     report.update(
         format_version=1,
-        run_id=run.path.name,
+        run_id=run_id(run.path),
         manifest=run.meta,
         run_calls=len(run.events),
         clock_mhz=clock,
@@ -315,6 +310,17 @@ def write_report(archive, run, indices, clock):
     )
     archive.writestr("summary.md", summary(report))
     archive.writestr("dataflow.json", encode(report["dataflow"]))
+    if run.meta.get("benchmark"):
+        # The benchmark is whole-run context, independent of operation filtering.
+        from .history import Entry, history_rows
+
+        entry = Entry(run.path, run.meta, {run.meta["experiment"]: (run.path, run.meta)})
+        rows = list(history_rows([entry]))
+        report["benchmarks"] = rows
+        write_csv(archive, "benchmarks", rows, rows[0].keys())
+        samples = run.meta["benchmark"]["samples"]
+        if samples:
+            write_csv(archive, "samples", samples, samples[0].keys())
     totals = {"run_calls": report["run_calls"], **report["totals"]}
     write_csv(archive, "totals", [totals], totals.keys())
     for name in tables:

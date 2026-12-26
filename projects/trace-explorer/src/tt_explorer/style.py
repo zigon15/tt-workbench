@@ -224,7 +224,7 @@ QPushButton:checked, QToolButton:checked {{ background:{SELECTED}; color:{BRIGHT
 QPushButton:disabled, QToolButton:disabled, QComboBox:disabled {{ background:{PANEL}; color:{MUTED}; border-color:{EDGE}; }}
 QLineEdit {{ background:{BG}; border-color:{EDGE}; }}
 QLineEdit:focus, QComboBox:focus, QPushButton:focus, QToolButton:focus {{ border-color:{MUTED}; }}
-QPushButton#failed {{ color:{ERROR}; }}
+QPushButton#runStatus {{ border-radius:4px; font-weight:600; }}
 QPushButton#steps {{ border-top-right-radius:0; border-bottom-right-radius:0; }}
 QPushButton#cycles {{ border-top-left-radius:0; border-bottom-left-radius:0; }}
 QTabWidget::pane {{ border:0; border-top:1px solid {EDGE}; background:{PANEL}; }}
@@ -236,6 +236,7 @@ QTabBar {{ qproperty-drawBase:false; }}
 QListWidget, QGraphicsView, QTextBrowser, QPlainTextEdit, QTableWidget, QTreeWidget {{
     outline:none; border:none; selection-background-color:{SELECTED}; selection-color:{BRIGHT}; }}
 QTreeWidget::item {{ padding:4px 6px; }}
+QTreeWidget {{ background:{BG}; alternate-background-color:{PANEL}; }}
 QTreeWidget::item:hover {{ background:{HOVER}; }}
 QPlainTextEdit {{ background:{BG}; color:{TEXT}; padding:10px; }}
 QHeaderView::section {{ background:{CONTROL}; color:{SUB}; border:0; padding:6px; }}

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tt_explorer.map_metrics import DEFAULT_CAPACITY
 from tt_topology import Link
-from tt_trace.artifacts import DEFAULT_RUNS, resolve_run
+from tt_trace.artifacts import DEFAULT_RUNS, resolve_run, resolve_suite
 
 
 def positive(value):
@@ -32,7 +32,9 @@ def link_arg(value):
 
 
 def add_arguments(view):
-    view.add_argument("run_id", nargs="?", help="run ID or directory (default: latest)")
+    view.add_argument(
+        "run_id", nargs="?", help="run or suite ID or directory (default: Runs dashboard)"
+    )
     view.add_argument("--step", type=int, help="initial training step, starting at zero")
     view.add_argument("--phase", choices=["forward", "backward"])
     view.add_argument("--module", help="initial layer, e.g. conv1")
@@ -61,7 +63,30 @@ def add_arguments(view):
 
 
 def open_run(args):
-    path = resolve_run(args.output, args.run_id) if args.run_id else None
+    path = None
+    if args.run_id:
+        if (Path(args.run_id) / "suite.json").is_file() or (
+            args.output / "suites" / args.run_id / "suite.json"
+        ).is_file():
+            path = resolve_suite(args.output, args.run_id)
+            if args.view or args.link or args.step is not None or args.phase or args.module:
+                raise ValueError("Choose an individual capture for trace filters")
+            if args.export:
+                from .history import export_history, read_entry
+
+                entry = read_entry(path)
+                base = entry.meta.get("baseline")
+                baseline = None
+                # A moved archive can outlive its original baseline. Only follow
+                # sibling IDs in the store, never paths supplied by a manifest.
+                if isinstance(base, str) and base and Path(base).name == base and base != "..":
+                    sibling = path.parent / base
+                    if (sibling / "suite.json").is_file():
+                        baseline = read_entry(sibling)
+                export_history([entry], args.export, baseline)
+                return 0
+        else:
+            path = resolve_run(args.output, args.run_id)
     if args.export:
         from tt_explorer.data import Run, run_choices
         from tt_explorer.export import export_run

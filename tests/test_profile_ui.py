@@ -12,6 +12,7 @@ from profiler.cli import parser
 from profiler.config import catalog, resolve
 from tt_explorer.compare_dialog import CompareDialog
 from tt_explorer.profile_dialog import ProfileDialog, arguments, select
+from tt_explorer.profile_progress import failure_detail
 from tt_explorer.style import AMBER, ERROR, TEAL
 from tt_explorer.window import Viewer
 
@@ -353,27 +354,49 @@ def run_job(button, launch):
 
 def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     window = Viewer(tmp_path)
+    window.show()
     button = window.profile
     assert window.run is None
-    assert button.footer.isHidden()
-    monkeypatch.setattr(ProfileDialog, "exec", lambda dialog: 1)
+    assert button.progress.isHidden()
+
+    def choose_cpu(dialog):
+        select(dialog.fields["backend"], "cpu")
+        dialog.allow_dirty.setChecked(True)
+        return 1
+
+    monkeypatch.setattr(ProfileDialog, "exec", choose_cpu)
     assert run_job(button, button.primary) == 0
     first = window.run
     assert first.meta["numeric_pass"] and first.events
     assert first.path == button.path
     assert button.progress.isHidden()
-    assert TEAL in button.footer.bar.styleSheet()
-    assert not button.footer.timer.isActive()
-    assert button.footer.phase.text() == "Capture completed"
-    assert "4 / 4 phases complete" in button.footer.summary.text()
-    button.footer.logs.click()
-    assert button.progress.isVisible()
+    assert TEAL in button.progress.bar.styleSheet()
+    assert not button.progress.timer.isActive()
+    assert button.progress.phase.text() == "Capture completed"
+    assert "4 / 4 phases complete" in button.progress.summary.text()
     assert button.progress.logs.toPlainText().count("step=0 phase=forward") == 1
-    button.progress.hide()
-    button.footer.dismiss.click()
-    assert button.footer.isHidden()
+    monkeypatch.setattr(ProfileDialog, "exec", lambda _: 0)
+    button.primary()
+    assert button.process.waitForFinished(15000)
+    assert window.run is first and button.progress.isHidden()
+
+    def running():
+        if button.action != "capture":
+            return
+        assert button.progress.isVisible() and window.vertical.isHidden()
+        assert window.run is None and not window.indices
+        assert all(not pane.rendered for pane in window.tabs.panes)
+        assert window.timeline.run is None
+        assert first.path.is_dir()
+        window.select_run(first.path)
+        assert window.run is None
+
+    button.process.started.connect(running)
+    monkeypatch.setattr(ProfileDialog, "exec", choose_cpu)
     assert run_job(button, lambda: button.configure("again")) == 0
-    assert not button.footer.isHidden()
+    button.process.started.disconnect(running)
+    assert button.progress.isHidden() and window.vertical.isVisible()
+    assert button.progress.logs.toPlainText().count("step=0 phase=forward") == 1
     assert first.path != window.run.path
     assert first.meta["fixture_sha256"] == window.run.meta["fixture_sha256"]
     assert first.meta["profile"] == window.run.meta["profile"]
@@ -389,8 +412,33 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     window.close()
 
 
-def test_cancellation_preserves_earlier_run(tmp_path, app):
+def test_failed_capture_keeps_logs_and_partial_trace(tmp_path, app):
     window = Viewer(tmp_path)
+    window.show()
+    button = window.profile
+    values = {
+        "experiment": "single_conv",
+        "backend": "ttsim",
+        "tt_python": str(tmp_path / "missing"),
+    }
+    assert run_job(button, lambda: button.capture(values, allow_dirty=True)) == 1
+    page = button.progress
+    assert window.run is None and page.logs.isVisible()
+    assert page.detail.text() and page.detail.text() in page.logs.toPlainText()
+    assert page.partial.isVisible() and page.cancel.isHidden()
+    page.partial.click()
+    assert window.run.meta["status"] == "failed"
+    assert page.isHidden()
+    button.command = [str(tmp_path / "missing-profiler")]
+    assert run_job(button, lambda: button.capture(values)) == 1
+    assert page.detail.isVisible() and page.partial.isHidden()
+    assert not page.timer.isActive()
+    window.close()
+
+
+def test_cancelled_capture_keeps_logs_and_partial_trace(tmp_path, app):
+    window = Viewer(tmp_path)
+    window.show()
     button = window.profile
     timer = QTimer()
     timer.setInterval(50)
@@ -398,32 +446,39 @@ def test_cancellation_preserves_earlier_run(tmp_path, app):
     def cancel():
         if button.path and (button.path / "logs/worker.log").exists():
             timer.stop()
-            button.footer.cancel.click()
+            button.progress.cancel.click()
 
     timer.timeout.connect(cancel)
     timer.start()
     assert (
-        run_job(button, lambda: button.capture({"experiment": "single_conv", "steps": 500})) == 130
+        run_job(
+            button,
+            lambda: button.capture({"experiment": "single_conv", "steps": 500}, allow_dirty=True),
+        )
+        == 130
     )
     assert json.loads((button.path / "manifest.json").read_text())["cancelled"]
-    assert button.footer.phase.text() == "Capture cancelled"
-    assert not button.footer.timer.isActive()
-    assert button.progress.isHidden()
+    assert button.progress.phase.text() == "Capture cancelled"
+    assert not button.progress.timer.isActive()
+    assert button.progress.isVisible() and button.progress.partial.isVisible()
     assert window.run is None
+    button.progress.partial.click()
+    assert window.run.path == button.path
+    assert button.progress.isHidden() and window.vertical.isVisible()
     window.close()
 
 
-def test_capture_footer_phases_and_failure(tmp_path, app):
+def test_capture_page_phases_and_failure(tmp_path, app):
     window = Viewer(tmp_path)
     window.resize(520, 600)
     window.show()
-    footer = window.profile.footer
+    page = window.profile.progress
     profile = {"experiment": "tiny_cnn", "backward": "native"}
-    footer.start(profile)
-    assert footer.bar.maximum() == 0 and footer.timer.isActive()
-    footer.advance({"message": "Starting worker"})
-    assert footer.phase.text() == "Starting worker"
-    footer.advance(
+    window.show_capture(profile)
+    assert page.bar.maximum() == 0 and page.timer.isActive()
+    page.advance({"message": "Starting worker"})
+    assert page.phase.text() == "Starting worker"
+    page.advance(
         {
             "message": "step=0 phase=backward",
             "phase": "backward",
@@ -434,23 +489,67 @@ def test_capture_footer_phases_and_failure(tmp_path, app):
         }
     )
     app.processEvents()
-    assert footer.isVisible()
-    assert footer.geometry().bottom() == window.centralWidget().rect().bottom()
-    assert footer.phase.alignment() == Qt.AlignmentFlag.AlignCenter
-    assert footer.phase.text() == "Step 1 / 2 · Backward"
-    assert (footer.bar.value(), footer.bar.maximum()) == (1, 4)
-    footer.advance({"message": "Checking tensors and building reports"})
+    assert page.isVisible() and page.logs.isVisible()
+    assert page.bar.y() < page.logs.y() and page.logs.height() > page.height() / 2
+    assert page.bar.width() == page.logs.width()
+    assert window.filters.isHidden() and window.view_controls.isHidden()
+    assert page.phase.alignment() == Qt.AlignmentFlag.AlignCenter
+    assert page.phase.text() == "Step 1 / 2 · Backward"
+    assert (page.bar.value(), page.bar.maximum()) == (1, 4)
+    page.advance({"message": "Checking tensors and building reports"})
     error = "TT_FATAL: Reader indices buffer page size 132 exceeds worst-case CB size 64"
-    footer.finish(1, error)
-    assert ERROR in footer.bar.styleSheet()
-    assert "Backward" in footer.phase.text()
-    assert footer.detail.isVisible()
-    assert error in footer.detail.text() and "matmul" in footer.detail.text()
-    assert (footer.bar.value(), footer.bar.maximum()) == (1, 4)
-    footer.start(profile)
-    assert footer.detail.isHidden() and footer.cancel.isEnabled()
-    footer.finish(2)
-    assert AMBER in footer.bar.styleSheet()
-    assert "Numerical mismatch" in footer.phase.text()
-    assert footer.bar.value() == footer.bar.maximum()
+    page.finish(1, error)
+    assert ERROR in page.bar.styleSheet()
+    assert "Backward" in page.phase.text()
+    assert page.detail.isVisible() and page.partial.isHidden()
+    assert error in page.detail.text() and "matmul" in page.detail.text()
+    assert (page.bar.value(), page.bar.maximum()) == (1, 4)
+    page.start({**profile, "experiment": "resnet18"})
+    page.finish(1, error)
+    assert "CPU" in page.detail.text() and "matmul" not in page.detail.text()
+    page.start(profile)
+    assert page.detail.isHidden() and page.cancel.isEnabled()
+    page.finish(2)
+    assert AMBER in page.bar.styleSheet()
+    assert "Numerical mismatch" in page.phase.text()
+    assert page.bar.value() == page.bar.maximum()
+    window.close()
+
+
+def test_capture_live_logs(tmp_path, app):
+    window = Viewer(tmp_path)
+    window.show()
+    window.show_capture({"experiment": "tiny_cnn"})
+    page = window.profile.progress
+    page.begin(tmp_path)
+    app.processEvents()
+    (tmp_path / "logs").mkdir()
+    worker = tmp_path / "logs/worker.log"
+    tracy = tmp_path / "logs/tracy.log"
+    worker.write_text("init\n" * 150 + "warn")
+    tracy.write_text("Connected\n")
+    page.read_logs()
+    assert "tracy.log: Connected" in page.logs.toPlainText()
+    assert "warn" not in page.logs.toPlainText()
+    bar = page.logs.verticalScrollBar()
+    assert bar.value() == bar.maximum() > 0
+    page.follow.click()
+    bar.setValue(2)
+    with worker.open("a") as stream:
+        stream.write("ing: incomplete\nTT_FATAL: failure\nlast line")
+    page.read_logs()
+    assert bar.value() == 2
+    for text, color in [("warning: incomplete", AMBER), ("TT_FATAL: failure", ERROR)]:
+        line = page.logs.document().find(text).block()
+        assert line.layout().formats()[0].format.foreground().color().name() == color
+    page.follow.click()
+    assert bar.value() == bar.maximum()
+    page.finish(1, "failure")
+    assert page.logs.toPlainText().count("last line") == 1
+    page.copy.click()
+    assert app.clipboard().text() == page.logs.toPlainText()
+    page.clear.click()
+    page.read_logs()
+    assert not page.logs.toPlainText()
+    assert worker.read_text().endswith("last line")
     window.close()

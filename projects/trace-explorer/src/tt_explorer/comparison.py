@@ -4,6 +4,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from tt_trace.artifacts import run_id
+
 from .export import encode, write_csv
 from .statistics import aggregate
 
@@ -66,13 +68,24 @@ def settings(run):
             "simulator_sha256",
             "tracy_capture",
             "model_source",
+            "model_sha256",
+            "warmup",
+            "source_changed",
             "op_model",
+            "noc_firmware",
         )
     }
+    values["batch_size"] = meta.get("batch_size", 1)
     values.update(meta.get("tolerances", {}))
     values.update(meta.get("optimizations", {"fp32_acc": True} if meta.get("fp32_acc") else {}))
     values.update(meta.get("profile", {}))
     values.update({f"runtime.{k}": v for k, v in meta.get("versions", {}).items()})
+    provenance = meta.get("provenance", {})
+    for key in ("runtime", "workers", "build_id", "dirty"):
+        values[f"runtime.{key}"] = provenance.get(key)
+    for repo, info in provenance.get("repositories", {}).items():
+        for key in ("commit", "dirty", "patch_sha256", "untracked"):
+            values[f"source.{repo}.{key}"] = info.get(key)
     values.pop("version", None)
     return values
 
@@ -112,11 +125,15 @@ def compare_runs(baseline, candidate, filters):
         "backend",
         "fixture_sha256",
         "steps",
+        "warmup",
+        "model_sha256",
         "size",
+        "batch_size",
         "precision",
         "noc",
         "backward",
         "profiler_program_support_count",
+        "noc_firmware",
         "simulator_sha256",
         "tt_mode",
         "tracy_capture",
@@ -125,7 +142,7 @@ def compare_runs(baseline, candidate, filters):
     changed = [
         c["setting"]
         for c in changes
-        if c["setting"] in sensitive or c["setting"].startswith("runtime.")
+        if c["setting"] in sensitive or c["setting"].startswith(("runtime.", "source."))
     ]
     if changed:
         warnings.append(f"Check differences in {', '.join(changed)}.")
@@ -137,13 +154,15 @@ def compare_runs(baseline, candidate, filters):
     runs = []
     for name, run, count in zip(("Baseline", "Candidate"), (baseline, candidate), counts):
         passed = run.meta.get("numeric_pass")
+        if run.meta.get("source_changed"):
+            warnings.append(f"{name}: source changed during capture.")
         if run.meta["status"] != "completed" or passed is not True:
             warnings.append(f"{name}: execution or numerical checks failed or unavailable.")
         if not count:
             warnings.append(f"{name}: no matching calls.")
         runs.append(
             {
-                "run_id": run.path.name,
+                "run_id": run_id(run.path),
                 "numeric_pass": passed,
                 "status": run.meta["status"],
                 "run_calls": len(run.events),

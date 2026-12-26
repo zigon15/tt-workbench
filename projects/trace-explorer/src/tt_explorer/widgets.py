@@ -8,6 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QPlainTextEdit,
+    QPushButton,
     QStyle,
     QStyledItemDelegate,
     QTabWidget,
@@ -23,6 +24,7 @@ from .style import (
     BLUE,
     BRIGHT,
     EDGE,
+    ERROR,
     HOVER,
     MUTED,
     NETWORKS,
@@ -31,6 +33,7 @@ from .style import (
     TEAL,
     TEXT,
     font,
+    icon,
     phase_color,
     tint,
 )
@@ -41,6 +44,56 @@ STACKS = {
     "noc": (("NoC 0", "NoC 1"), NETWORKS),
     "transfer": (("Read", "Write"), (TEAL, AMBER)),
 }
+
+
+class RunStatus(QPushButton):
+    """Summarize the open run independently of any capture in progress."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("runStatus")
+        self.setIconSize(QSize(12, 12))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def display(self, run):
+        text, color, detail = self.summary(run)
+        self.setEnabled(run is not None)
+        self.setText(text)
+        self.setIcon(icon("dot", color))
+        self.setStyleSheet(f"color: {color}")
+        self.setAccessibleDescription(detail)
+        hint = escape(detail).replace("\n", "<br>")
+        if run is not None:
+            hint += "<br><br>Open Checks"
+        self.setToolTip(f"<qt>{hint}</qt>")
+
+    @staticmethod
+    def summary(run):
+        if run is None:
+            return "No checks", SUB, "No run selected."
+        meta = run.meta
+        if meta.get("cancelled") or meta["status"] == "cancelled":
+            return "Cancelled", SUB, "Capture cancelled. Results may be incomplete."
+        if meta["status"] == "failed":
+            return "Run failed", ERROR, meta.get("error") or "No failure reason recorded."
+        if not run.checks:
+            return "No checks", SUB, "No tensor checks were recorded for this run."
+
+        total = len(run.checks)
+        failed = [row for row in run.checks if not row["pass"]]
+        text = f"{total - len(failed)}/{total} checks passed"
+        if not failed:
+            return text, TEAL, "All tensor checks passed against the CPU reference."
+
+        first = failed[0]
+        detail = f"First mismatch: step {first['step']} · {first['tensor']}"
+        if first.get("reason"):
+            detail += f"\n{first['reason']}"
+        else:
+            for key, label in (("max_abs", "Max absolute error"), ("relative_l2", "Relative L2")):
+                if key in first:
+                    detail += f"\n{label}: {first[key]:.4g}"
+        return text, AMBER, detail
 
 
 class EventDelegate(QStyledItemDelegate):

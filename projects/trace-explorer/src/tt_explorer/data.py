@@ -7,7 +7,7 @@ from functools import cached_property
 from pathlib import Path
 
 from tt_memory import allocations, tensor_rows
-from tt_trace.artifacts import METAL, load
+from tt_trace.artifacts import METAL, load, run_files, sort_key
 from tt_trace.cycles import read_kernel_cycles
 from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
 from tt_trace.traces import (
@@ -52,7 +52,7 @@ def ir_priority(site):
 
 
 def run_choices(output):
-    for file in sorted(output.glob("*/*/manifest.json"), key=lambda p: p.parent.name, reverse=True):
+    for file in sorted(run_files(output), key=lambda p: sort_key(p.parent), reverse=True):
         try:
             meta = load(file)
             if meta.get("format") == 1:
