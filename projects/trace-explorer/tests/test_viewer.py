@@ -2,6 +2,7 @@ import csv
 import json
 from io import StringIO
 from itertools import pairwise
+from shutil import copytree
 from zipfile import ZipFile
 
 import pytest
@@ -137,6 +138,45 @@ dram_bank_size: 4278190080
         ],
     )
     return path
+
+
+def test_older_mock_dispatches_excluded_from_view_and_exports(trace, tmp_path):
+    (trace / "logs").mkdir()
+    (trace / "logs/worker.log").write_text(
+        "Skipping host-side CQ initialization for mock devices\n"
+        "Disabling and clearing program cache on MeshDevice 9\n"
+        "Skipping fabric teardown for mock/emule devices\n"
+        "critical | TT_FATAL: terminal error\n"
+    )
+    manifest = trace / "manifest.json"
+    meta = json.loads(manifest.read_text())
+    meta.update(status="failed", error="TT_FATAL: early error", events=3)
+    manifest.write_text(json.dumps(meta))
+    path = trace / "reports/events.json"
+    events = json.loads(path.read_text())
+    mock = dict(events[0], id="mock", dispatch_id=1)
+    mock["input_tensors"] = [{"storage_type": {"device_id": 9}}]
+    path.write_text(json.dumps([mock, *events]))
+    with (trace / "traces/allocations.csv").open("a") as stream:
+        stream.write("Device 9 L1,4,1000,1,-1\n")
+    run = Run(trace)
+    assert run.meta["error"] == "TT_FATAL: terminal error"
+    assert run.meta["events"] == 2 and run.meta["mock_dispatches"] == 1
+    assert [e["id"] for e in run.events] == ["e0", "e1"]
+    assert "Device 9 L1" not in run.pools
+    assert json.loads(manifest.read_text()) == meta
+    assert len(json.loads(path.read_text())) == 3
+    for indices, ids in [(None, ["e0", "e1"]), (run.matching(layer="conv1"), ["e0"])]:
+        export_run(run, tmp_path / "test.zip", indices)
+        with ZipFile(tmp_path / "test.zip") as archive:
+            report = json.loads(archive.read("report.json"))
+            assert report["run_calls"] == 2
+            assert report["totals"]["event_ids"] == ids
+            assert report["manifest"]["mock_dispatches"] == 1
+            rows = csv.DictReader(StringIO(archive.read("operations.csv").decode()))
+            assert [row["event_id"] for row in rows] == ids
+            assert b"Device 9 L1" not in archive.read("memory.csv")
+            assert b"terminal error" in archive.read("summary.md")
 
 
 def test_replay_memory_and_legacy_tensor_metadata(trace):

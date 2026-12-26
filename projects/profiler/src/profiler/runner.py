@@ -228,6 +228,7 @@ def execute(run, timeout, tt_python, notify, cancelled):
                 missing = cfg["optimizations"].keys() - supported(python)
                 if missing:
                     raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
+            env["TT_METAL_LOGGER_LEVEL"] = "INFO"
             if cfg.get("noc"):
                 folder = run / "traces/noc"
                 folder.mkdir(exist_ok=True)

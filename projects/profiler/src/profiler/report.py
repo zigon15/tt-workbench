@@ -5,24 +5,18 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from tt_memory import allocations, tensor_rows
 from tt_trace.artifacts import load, save
+from tt_trace.benchmarks import measurements
 from tt_trace.noc import summarize
 from tt_trace.traces import lowering, read_trace
+from tt_trace.worker_log import read_worker_log
 
 from .compare import compare, comparison_table
 
 
 def failure(run):
-    path = run / "logs/worker.log"
-    if not path.is_file():
-        return None
-    lines = path.read_text(errors="replace").splitlines()
-    for line in lines:
-        if "TT_FATAL:" in line:
-            return line[line.index("TT_FATAL:") :]
-        if line.startswith("LLVM ERROR:") or re.match(r"^\[\d+\] ERROR:", line):
-            return line
-    return next((line for line in reversed(lines) if "Error:" in line), None)
+    return read_worker_log(run).error
 
 
 def callsite(node):
@@ -86,7 +80,8 @@ def report(run):
     out.mkdir(exist_ok=True)
     result = compare(run)
     save(out / "comparison.json", result)
-    events, runtime, links, nodes = read_trace(run, cfg)
+    mock = []
+    events, runtime, links, nodes = read_trace(run, cfg, mock_events=mock)
     save(out / "events.json", events)
     save(out / "associations.json", links)
     save(out / "runtime.json", runtime)
@@ -99,6 +94,8 @@ def report(run):
     groups = breakdown(events, by_event)
     save(out / "groups.json", groups)
     cpu = cfg["backend"] == "cpu"
+    traffic = []
+    shape = "×".join(map(str, cfg.get("input_shape", [cfg["size"], cfg["size"]])))
     label = "AOT node invocations" if cpu else "TT device dispatch records"
     lines = [
         f"# {cfg['experiment']} · {cfg['backend']} · {cfg['run_id']}",
@@ -118,6 +115,17 @@ def report(run):
     if cfg.get("error"):
         lines.extend([f"Failure: {cfg['error']}", ""])
     if not cpu:
+        save(out / "mock_dispatches.json", mock)
+        if mock:
+            lines.extend(
+                [
+                    (
+                        f"Excluded {len(mock)} [compiler mock dispatches](mock_dispatches.json) "
+                        "from execution counts and performance metrics."
+                    ),
+                    "",
+                ]
+            )
         if cfg.get("noc") or (run / "traces/noc").is_dir():
             traffic = summarize(run, events)
             save(out / "noc.json", traffic)
@@ -147,8 +155,8 @@ def report(run):
         lines.extend(
             [
                 (
-                    f"TT-XLA mode: `{cfg['tt_mode']}`. Simulator timings describe host execution "
-                    "only. Hardware counters and device durations are unavailable."
+                    f"TT-XLA mode: `{cfg['tt_mode']}`. Phase times measure host execution. "
+                    "Recorded kernel spans use simulator cycles."
                 ),
                 "",
             ]
@@ -268,4 +276,25 @@ def report(run):
         lines.extend(["", "No execution records were captured. Attribution is unavailable."])
     lines.append("")
     (out / "summary.md").write_text("\n".join(lines))
-    return {"events": len(events), "attribution": dict(counts), "numeric_pass": result["pass"]}
+    summary = {"events": len(events), "attribution": dict(counts), "numeric_pass": result["pass"]}
+    if not cpu:
+        summary["mock_dispatches"] = len(mock)
+    pools = allocations(run / "traces/allocations.csv")
+    prefixes = tuple(f"Device {mesh} " for mesh in cfg.get("mock_meshes", []))
+    pools = {name: pool for name, pool in pools.items() if not name.startswith(prefixes)}
+
+    def sizes(event):
+        tensors = [
+            t
+            for key in ("input", "optional_input", "output")
+            for t in tensor_rows(key, event.get(f"{key}_tensors"))
+        ]
+        if tensors and all(t.size() is not None and t.size(True) is not None for t in tensors):
+            return sum(t.size() for t in tensors), sum(t.size(True) for t in tensors)
+
+    cfg["benchmark"] = measurements(run, cfg, events, traffic, pools, sizes)
+    fallbacks = run / "traces/fallbacks.json"
+    cfg["fallbacks"] = load(fallbacks) if fallbacks.is_file() else None
+    cfg.update(summary)
+    save(run / "manifest.json", cfg)
+    return summary

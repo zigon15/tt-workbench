@@ -336,6 +336,7 @@ dependencies = [
     { name = "questionary" },
     { name = "torch" },
     { name = "tt-experiments" },
+    { name = "tt-memory" },
     { name = "tt-trace" },
 ]
 
@@ -345,6 +346,7 @@ requires-dist = [
     { name = "questionary", specifier = "==2.1.1" },
     { name = "torch", url = "https://download.pytorch.org/whl/cpu/torch-2.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl" },
     { name = "tt-experiments", editable = "experiments" },
+    { name = "tt-memory", editable = "packages/tt-memory" },
     { name = "tt-trace", editable = "packages/tt-trace" },
 ]
 

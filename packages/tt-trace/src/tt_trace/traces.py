@@ -3,8 +3,10 @@
 import csv
 import json
 import re
+from collections import Counter
 
 from .artifacts import load
+from .worker_log import read_worker_log, refresh_failure
 
 
 def markers(location):
@@ -189,7 +191,43 @@ def associate(run_id, events, nodes):
     return links
 
 
-def read_trace(run, cfg):
+def _mock_dispatch(event, meshes):
+    # Short records can inherit another mesh's tensors via the program cache.
+    if event.get("cached_metadata"):
+        return False
+    ids = set()
+    for key in ("input_tensors", "optional_input_tensors", "output_tensors"):
+        for tensor in event.get(key) or ():
+            storage = tensor.get("storage_type") if isinstance(tensor, dict) else None
+            if isinstance(storage, dict) and "device_id" in storage:
+                ids.add(storage["device_id"])
+    return bool(ids) and ids <= meshes
+
+
+def separate_mock_dispatches(run, cfg, events, links):
+    """Keep raw event IDs stable when reading both old reports and new captures."""
+    if cfg["backend"] != "ttsim":
+        return []
+    log = read_worker_log(run)
+    refresh_failure(cfg, log)
+    meshes = log.mock_meshes or set(cfg.get("mock_meshes", []))
+    if not meshes:
+        return []
+    cfg["mock_meshes"] = sorted(meshes)
+    mock = [e for e in events if _mock_dispatch(e, meshes)]
+    if mock:
+        excluded = {e["id"] for e in mock}
+        events[:] = [e for e in events if e["id"] not in excluded]
+        links[:] = [a for a in links if a["event_id"] not in excluded]
+        cfg.update(
+            mock_dispatches=len(mock),
+            events=len(events),
+            attribution=dict(Counter(e["attribution"] for e in events)),
+        )
+    return mock
+
+
+def read_trace(run, cfg, *, mock_events=None):
     if cfg.get("format") != 1:
         raise ValueError("Unsupported run format")
     events, runtime = [], []
@@ -204,4 +242,7 @@ def read_trace(run, cfg):
         events, runtime = tracy_messages(run / "traces/messages.csv")
     nodes = graph_nodes(run)
     links = associate(cfg["run_id"], events, nodes)
+    mock = separate_mock_dispatches(run, cfg, events, links)
+    if mock_events is not None:
+        mock_events.extend(mock)
     return events, runtime, links, nodes

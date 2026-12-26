@@ -10,7 +10,13 @@ from tt_memory import allocations, tensor_rows
 from tt_trace.artifacts import METAL, load
 from tt_trace.cycles import read_kernel_cycles
 from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
-from tt_trace.traces import graph_nodes, lowering, read_trace, tracy_messages
+from tt_trace.traces import (
+    graph_nodes,
+    lowering,
+    read_trace,
+    separate_mock_dispatches,
+    tracy_messages,
+)
 
 DIALECTS = {"stablehlo": "StableHLO", "ttir": "TTIR", "ttnn": "TT-NN"}
 
@@ -178,6 +184,8 @@ class Run:
         if (reports / "events.json").exists() and (reports / "associations.json").exists():
             self.events = load(reports / "events.json")
             links = load(reports / "associations.json")
+            self._recover_tensors()
+            separate_mock_dispatches(self.path, self.meta, self.events, links)
             self.nodes = graph_nodes(self.path)
             if (reports / "runtime.json").is_file():
                 runtime = load(reports / "runtime.json")
@@ -197,7 +205,10 @@ class Run:
             self.links[link["event_id"]].append(link)
         check = reports / "comparison.json"
         self.checks = load(check)["tensors"] if check.exists() else []
-        self.pools = allocations(self.path / "traces/allocations.csv")
+        memory = self.path / "traces/allocations.csv"
+        self.pools = allocations(memory)
+        mock_prefixes = tuple(f"Device {mesh} " for mesh in self.meta.get("mock_meshes", []))
+        self.pools = {k: v for k, v in self.pools.items() if not k.startswith(mock_prefixes)}
         self.chip = None if self.cpu else topology_for_run(self.path)
         self.traffic = read_traffic(self.path, self.chip)
         self.clock = clock_mhz(self.path)
@@ -211,7 +222,6 @@ class Run:
             if group:
                 event["recorded_cores"] = len(group.cores)
                 event["noc_transfers"] = len(group.transfers)
-        self._recover_tensors()
         self.tensors = [list(self._tensors(e)) for e in self.events]
         self.modules = [
             list(dict.fromkeys(a["module"] for a in self.links[e["id"]] if a.get("module")))

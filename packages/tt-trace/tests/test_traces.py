@@ -1,6 +1,43 @@
+import json
+
 import pytest
 
-from tt_trace.traces import associate, lowering, tracy_messages
+from tt_trace.traces import associate, lowering, read_trace, tracy_messages
+
+
+def test_exclude_only_confirmed_mock_mesh_dispatches(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "traces").mkdir()
+    log = tmp_path / "logs/worker.log"
+    log.write_text(
+        "Enabling program cache on MeshDevice 1\n"
+        "Skipping host-side CQ initialization for mock devices\n"
+        "Disabling and clearing program cache on MeshDevice 42\n"
+        "Skipping fabric teardown for mock/emule devices\n"
+        "Disabling and clearing program cache on MeshDevice 1\n"
+    )
+    raw = tmp_path / "traces/messages.csv"
+    rows = ["MessageName;total_ns", "TTP_STEP:0:forward;10"]
+    for call, meshes in enumerate([(42,), (1,), (1, 42), ()], 1):
+        data = {
+            "global_call_count": call,
+            "op_hash": call,
+            "device_id": 0,
+            "output_tensors": [{"storage_type": {"device_id": m}} for m in meshes],
+        }
+        rows.append(f'`TT_DNN_DEVICE_OP: "Op", {call}, 0, false, {call} ->\n{json.dumps(data)}`;12')
+    rows.append('`TT_DNN_DEVICE_OP: "Op", 1, 0, true, 5`;15')
+    raw.write_text("\n".join(rows))
+    cfg = {"backend": "ttsim", "run_id": "test", "format": 1}
+    mock = []
+    events, _, _, _ = read_trace(tmp_path, cfg, mock_events=mock)
+    assert [e["id"] for e in mock] == ["test:0"]
+    assert [e["dispatch_id"] for e in events] == [2, 3, 4, 5]
+    assert cfg["mock_dispatches"] == 1 and cfg["events"] == 4
+    assert cfg["attribution"] == {"unresolved": 4}
+    log.unlink()
+    events, _, _, _ = read_trace(tmp_path, {"backend": "ttsim", "run_id": "test", "format": 1})
+    assert len(events) == 5
 
 
 def test_real_message_format_and_uncertainty(tmp_path):

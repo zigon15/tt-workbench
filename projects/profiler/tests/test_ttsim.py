@@ -41,6 +41,13 @@ def test_compiler_levels(tmp_path, level):
     meta = load(run / "manifest.json")
     assert meta["numeric_pass"] and meta["events"]
     assert meta["profile"]["optimization_level"] == level
+    mock = load(run / "reports/mock_dispatches.json")
+    events = load(run / "reports/events.json")
+    assert len(mock) == meta["mock_dispatches"]
+    assert len(events) == meta["events"]
+    assert not {e["id"] for e in mock}.intersection(e["id"] for e in events)
+    raw = (run / "traces/messages.csv").read_text()
+    assert len(mock) + len(events) == raw.count("`TT_DNN_DEVICE_OP:")
     if "op_model" in meta:
         assert level > 0
         assert "harvest_mask: 64" in (run / "inputs/blackhole_P150.yaml").read_text()

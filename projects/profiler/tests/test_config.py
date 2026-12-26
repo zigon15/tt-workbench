@@ -35,6 +35,26 @@ def test_native_failure_is_reported_without_waiting_for_timeout(tmp_path):
     assert "UnsupportedFunctionality" in failure(tmp_path)
 
 
+def test_terminal_failure_ignores_recovered_compiler_errors(tmp_path):
+    log = tmp_path / "logs/worker.log"
+    log.parent.mkdir()
+    log.write_text(
+        "Skipping host-side CQ initialization for mock devices\n"
+        "critical | TT_FATAL: Physical shard shape (8, 32)\n"
+        "Skipping fabric teardown for mock/emule devices\n"
+    )
+    assert failure(tmp_path) is None
+    log.write_text(
+        log.read_text()
+        + "critical | TT_FATAL: previous diagnostic\n"
+        + "critical | TT_FATAL: Physical shard shape (1, 64)\n"
+        + "RuntimeError: Bad StatusOr access: INTERNAL: Error code: 13\n"
+    )
+    assert failure(tmp_path) == "TT_FATAL: Physical shard shape (1, 64)"
+    log.write_text(log.read_text() + "ValueError: specific Python failure\n")
+    assert failure(tmp_path) == "ValueError: specific Python failure"
+
+
 @pytest.mark.parametrize("training, code", [(True, 0), (False, 0), (True, 1)])
 def test_progress_counts_only_finished_phases(tmp_path, training, code):
     class Worker:

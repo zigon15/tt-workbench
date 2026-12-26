@@ -109,6 +109,12 @@ def summary(report):
         "",
         f"Execution: {meta['status']} · Run comparison passed: {meta.get('numeric_pass', 'unavailable')}",
         "",
+        *([f"Failure: {meta['error']}", ""] if meta.get("error") else []),
+        *(
+            [f"Excluded {meta['mock_dispatches']} compiler mock dispatches.", ""]
+            if meta.get("mock_dispatches")
+            else []
+        ),
         f"{totals['calls']} of {report['run_calls']} calls selected.",
         "",
         "| Metric | Total | Calls measured |",

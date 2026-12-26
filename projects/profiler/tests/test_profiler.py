@@ -125,6 +125,56 @@ def test_failed_worker_keeps_evidence(tmp_path):
     assert "Failure:" in (run / "reports/summary.md").read_text()
 
 
+def test_replay_corrects_failure_and_separates_mock_dispatches(tmp_path):
+    for name in ("logs", "traces", "inputs"):
+        (tmp_path / name).mkdir()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "experiment": "resnet18",
+                "run_id": "partial",
+                "backend": "ttsim",
+                "tt_mode": "metadata",
+                "steps": 1,
+                "size": 32,
+                "seed": 7,
+                "precision": "bfloat16",
+                "tolerances": TOLERANCES["bfloat16"],
+                "backward": "none",
+                "status": "failed",
+                "error": "TT_FATAL: compiler probe",
+                "events": 2,
+            }
+        )
+    )
+    torch.save({"y": torch.zeros(1)}, tmp_path / "inputs/eager.pt")
+    (tmp_path / "logs/worker.log").write_text(
+        "Skipping host-side CQ initialization for mock devices\n"
+        "Disabling and clearing program cache on MeshDevice 5\n"
+        "TT_FATAL: compiler probe\n"
+        "Skipping fabric teardown for mock/emule devices\n"
+        "TT_FATAL: invalid runtime shard\n"
+        "RuntimeError: Bad StatusOr access: INTERNAL: Error code: 13\n"
+    )
+    (tmp_path / "traces/messages.csv").write_text(
+        "MessageName;total_ns\nTTP_STEP:0:forward;1\n"
+        '`TT_DNN_DEVICE_OP: "Op", 3, 0, false, 10 ->\n'
+        '{"device_id":0,"op_hash":3,"global_call_count":10,'
+        '"output_tensors":[{"storage_type":{"device_id":5}}]}`;2\n'
+        '`TT_DNN_DEVICE_OP: "Copy", 4, 0, false, 11`;3\n'
+    )
+    for _ in range(2):
+        result = report(tmp_path)
+        assert result["events"] == result["mock_dispatches"] == 1
+        assert load(manifest)["error"] == "TT_FATAL: invalid runtime shard"
+        assert load(tmp_path / "reports/mock_dispatches.json")[0]["id"] == "partial:0"
+        assert load(tmp_path / "reports/events.json")[0]["id"] == "partial:1"
+        summary = (tmp_path / "reports/summary.md").read_text()
+        assert "invalid runtime shard" in summary and "compiler probe" not in summary
+
+
 def test_tensor_checks():
     limits = TOLERANCES["float32"]
     x = torch.zeros(3)
