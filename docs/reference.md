@@ -513,21 +513,33 @@ locked commit before bootstrapping again. Untracked files are ignored.
 upstream code, commit them in the relevant checkout and make the new commits
 available before updating the lock.
 
-### TT-MLIR scatter fix
+### Local compiler and convolution fixes
 
-The pinned TT-MLIR revision `c282803f8` mixes channels in the backward pass of
-nearest-neighbor upsampling. To reproduce the local fix on a fresh checkout,
-apply the [compiler patch and tests](../scripts/tt-mlir-scatter.patch) once
-after bootstrap. The next TT-Sim capture rebuilds the compiler automatically.
+For a fresh checkout at the locked revisions, apply these patches once after
+bootstrap. Skip patches already present on a local branch. The next TT-Sim
+capture rebuilds the stack automatically.
+
+- The [scatter patch](../scripts/tt-mlir-scatter.patch) keeps channels aligned
+  in the backward pass of nearest-neighbor upsampling.
+- The [convolution patch](../scripts/tt-mlir-conv-fp32.patch) enables L1
+  packer accumulation for BF16 convolutions with FP32 destination registers.
+  Eligible kernels keep partial sums in FP32 between blocks. An explicit
+  packer setting takes precedence.
+- [Reader buffer sizing](../scripts/tt-metal-conv-reader.patch) accounts for
+  each block header and start/end pair in the compressed reader indices.
+  This matters for narrow convolutions that compute weight gradients.
 
 ```bash
 git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-scatter.patch"
-uv run tt-profile run encoder_decoder_cnn --backend ttsim --allow-dirty
+git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-conv-fp32.patch"
+git -C output/upstream/tt-metal apply "$PWD/scripts/tt-metal-conv-reader.patch"
+uv run tt-profile suite --models tiny_cnn residual_cnn encoder_decoder_cnn \
+  --backend ttsim --backward native --noc --allow-dirty
 ```
 
-The patch leaves local changes in TT-MLIR. `bootstrap.py --check` expects
-the clean pinned revision. The fix corrects the ordering of scatter updates.
-The full model can still exceed the BF16 gradient tolerances when CPU and
+The patches leave local changes in TT-MLIR and TT-Metal. `bootstrap.py --check`
+expects the clean pinned revisions.
+Models can still exceed the BF16 gradient tolerances when CPU and
 TT-Sim round near-zero activations to opposite sides of a ReLU threshold.
 
 ## Experiment outputs

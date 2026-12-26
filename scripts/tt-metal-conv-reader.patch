@@ -1,0 +1,95 @@
+diff --git a/tests/ttnn/unit_tests/operations/conv/test_conv2d.py b/tests/ttnn/unit_tests/operations/conv/test_conv2d.py
+index 43394f1a..bd569cd2 100644
+--- a/tests/ttnn/unit_tests/operations/conv/test_conv2d.py
++++ b/tests/ttnn/unit_tests/operations/conv/test_conv2d.py
+@@ -173,6 +173,35 @@ def test_conv_dram_config(
+     )
+
+
++@pytest.mark.parametrize("output_width", [1, 2])
++def test_conv_discontinuous_reader_indices(device, torch_tensor_map, output_width):
++    # With one output per image the 32 indices are all discontinuous: a 4-byte
++    # header and 32 pairs require 132 bytes for just one tile of output.
++    run_conv(
++        device,
++        torch_tensor_map,
++        math_fidelity=ttnn.MathFidelity.HiFi4,
++        output_dtype=ttnn.bfloat16,
++        weights_dtype=ttnn.bfloat16,
++        batch_size=32,
++        output_channels=32,
++        input_channels=1,
++        input_height=8,
++        input_width=7 + output_width,
++        filter_height=8,
++        filter_width=8,
++        stride_h=1,
++        stride_w=1,
++        padding=0,
++        config_override={"act_block_h": 32},
++        shard_layout=HS,
++        has_bias=False,
++        config_tensors_in_dram=True,
++        fp32_accum=True,
++        run_twice=True,
++    )
++
++
+ SliceHeight = ttnn.Conv2dDRAMSliceHeight
+ SliceWidth = ttnn.Conv2dDRAMSliceWidth
+
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
+index a4c71c0f..8df2b0a9 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
+@@ -316,13 +316,15 @@ std::vector<CBInfo> get_cb_info(
+         .is_globally_allocated = true,
+         .data_format = output_df});
+
+-    // Reader indices CB
+-    // Worst case is 1 uint16 index per output row (segment headers and discontinuity markers
+-    // empirically stay below this bound for supported configs). When the factory has the real
+-    // DRAM config buffer it passes its actual per-core page size so the predicted CB footprint
+-    // matches the CB the factory creates; auto-shard estimation passes std::nullopt.
+-    const uint32_t reader_indices_worst_case_page_size =
+-        pconfig.per_core_out_matrix_height_ntile * tt::constants::TILE_HEIGHT * sizeof(uint16_t);
++    // generate_sliding_window_op_config emits a two-word header per reader block and
++    // a start/end pair per segment. Even a split reader consumes at least a tile per block.
++    // A new segment can start at each block or image-row boundary. A shard can start
++    // mid-row, and for a one-pixel-wide output every datum can be its own segment.
++    const uint32_t max_headers = per_core_out_matrix_height_ntiles;
++    const uint32_t datums = per_core_out_matrix_height_ntiles * tt::constants::TILE_HEIGHT;
++    const uint32_t row_boundaries = tt::div_up(datums, std::max(output_image_width, 1u));
++    const uint32_t max_segments = std::min(datums, max_headers + row_boundaries);
++    const uint32_t reader_indices_worst_case_page_size = (max_headers + max_segments) * 2 * sizeof(uint16_t);
+     if (reader_indices_actual_page_size.has_value()) {
+         // Sanity: the worst-case formula is also what auto-shard L1 estimation uses, so if it ever
+         // underestimates the real config tensor we want to catch it here rather than silently
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.hpp b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.hpp
+index 354eddaf..58732b3a 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.hpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.hpp
+@@ -62,7 +62,7 @@ struct CBInfo {
+ // CBInfo::index won't be valid until emit_cb_descriptors() is called.
+ // When the program factory has the real reader indices DRAM buffer, it can pass its actual page
+ // size so the predicted READER_INDICES CB footprint matches the CB the factory creates. Auto-shard
+-// L1 estimation passes std::nullopt and falls back to the worst case (1 uint16 index per output row).
++// L1 estimation passes std::nullopt and budgets for reader block headers and segment pairs.
+ std::vector<CBInfo> get_cb_info(
+     const DeviceComputeKernelConfig& compute_kernel_config,
+     const Conv2dBlockConfig& block_config,
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/device/conv2d_device_operation.hpp b/ttnn/cpp/ttnn/operations/conv/conv2d/device/conv2d_device_operation.hpp
+index 1e885034..c8f30e03 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/device/conv2d_device_operation.hpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/device/conv2d_device_operation.hpp
+@@ -52,8 +52,8 @@ bool determine_packer_l1_acc(bool packer_l1_acc, bool enable_bias, uint32_t in0_
+
+ // L1 allocation is either for the output tensor or for Circular Buffers.
+ // reader_indices_actual_page_size lets the program factory communicate the in-DRAM config tensor's
+-// true per-core page size; auto-shard estimation passes std::nullopt and falls back to the worst
+-// case (1 uint16 index per output row).
++// true per-core page size; auto-shard estimation passes std::nullopt to use a bound on the
++// encoded block headers and segment pairs.
+ conv_op_l1_usage calculate_L1_usage(
+     const DeviceComputeKernelConfig& compute_kernel_config,
+     const Conv2dBlockConfig& block_config,

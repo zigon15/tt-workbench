@@ -1,0 +1,115 @@
+diff --git a/include/ttmlir/Dialect/TTNN/Transforms/Passes.td b/include/ttmlir/Dialect/TTNN/Transforms/Passes.td
+index cdf023d70..1ea402d13 100644
+--- a/include/ttmlir/Dialect/TTNN/Transforms/Passes.td
++++ b/include/ttmlir/Dialect/TTNN/Transforms/Passes.td
+@@ -671,6 +671,10 @@ def TTNNSetComputeKernelConfig: Pass<"ttnn-set-compute-kernel-config", "::mlir::
+       applied to ops that do not already set that parameter. This makes true / false /
+       unset a genuine tri-state for the bool options.
+
++    For bf16-output `ttnn.conv2d` and `ttnn.conv_transpose2d` with FP32 destination
++    accumulation, an unspecified `packer_l1_acc` defaults to true so eligible kernels
++    can keep partial sums in FP32 across blocks. Explicit packer settings take priority.
++
+     Large-inner-dimension bf16 matmul/linear correctness fix (tenstorrent/tt-metal#46101):
+     For `ttnn.matmul` and `ttnn.linear` with inner dimension > 50000 and bf16 output,
+     always sets `fp32_dest_acc_en = true` and `packer_l1_acc = true`, even when those
+diff --git a/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp b/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
+index c4be522be..5dbb2746f 100644
+--- a/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
++++ b/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
+@@ -157,6 +157,19 @@ public:
+         }
+       }
+
++      // The convolution kernel otherwise spills partial sums in the output
++      // dtype between blocks, even when the destination registers are FP32.
++      // Leave explicit packer settings intact. TTNN selects eligible blocks.
++      auto fp32Dest = config.getFp32DestAccEn();
++      if (isa<Conv2dOp, ConvTranspose2dOp>(op) && fp32Dest &&
++          fp32Dest.getValue() && !config.getPackerL1Acc()) {
++        auto outputType = cast<RankedTensorType>(op->getResult(0).getType());
++        if (ttcore::elementTypeToDataType(outputType.getElementType()) ==
++            ttcore::DataType::BFloat16) {
++          config = config.withPackerL1Acc(true);
++        }
++      }
++
+       // This fix is required for correctness of large matmuls/linears.
+       if (auto matmulOp = dyn_cast<MatmulOp>(op)) {
+         applyLargeInnerDimBf16MatmulConfig(matmulOp, config);
+diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_packer_l1_acc_tristate.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_packer_l1_acc_tristate.mlir
+index ea967288c..a36236132 100644
+--- a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_packer_l1_acc_tristate.mlir
++++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_packer_l1_acc_tristate.mlir
+@@ -7,6 +7,8 @@
+ // RUN: ttmlir-opt --ttnn-set-compute-kernel-config="math-fidelity=undefined fp32-dest-acc-en=unset packer-l1-acc=true" %s | FileCheck %s --check-prefix=TRUE
+ // RUN: ttmlir-opt --ttnn-set-compute-kernel-config="math-fidelity=undefined fp32-dest-acc-en=unset packer-l1-acc=false" %s | FileCheck %s --check-prefix=FALSE
+ // RUN: ttmlir-opt --ttnn-set-compute-kernel-config="math-fidelity=undefined fp32-dest-acc-en=unset packer-l1-acc=unset" %s | FileCheck %s --check-prefix=UNSET
++// RUN: ttmlir-opt --ttnn-set-compute-kernel-config="fp32-dest-acc-en=true" %s | FileCheck %s --check-prefix=FP32
++// RUN: ttmlir-opt --ttnn-set-compute-kernel-config="fp32-dest-acc-en=true packer-l1-acc=false" %s | FileCheck %s --check-prefix=DISABLED
+
+ // TRUE-LABEL: func @test_packer_l1_acc_tristate
+ // FALSE-LABEL: func @test_packer_l1_acc_tristate
+@@ -21,6 +23,10 @@ func.func @test_packer_l1_acc_tristate(%arg0: tensor<1x1x1024x64xbf16>, %arg1: t
+   // UNSET: ttnn.conv2d
+   // UNSET-NOT: compute_config
+   // UNSET-NOT: device_compute_kernel_config
++  // FP32: ttnn.conv2d
++  // FP32-SAME: fp32_dest_acc_en = true, packer_l1_acc = true>
++  // DISABLED: ttnn.conv2d
++  // DISABLED-SAME: fp32_dest_acc_en = true, packer_l1_acc = false>
+   %result = "ttnn.conv2d"(%arg0, %arg1, %device) {
+     in_channels = 64: i32,
+     out_channels = 64: i32,
+diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_partial_override.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_partial_override.mlir
+index 6b0bee27b..6fef5336d 100644
+--- a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_partial_override.mlir
++++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_partial_override.mlir
+@@ -5,7 +5,7 @@
+ // CHECK-LABEL: func @test_partial_override
+ func.func @test_partial_override(%arg0: tensor<1x1x1024x64xbf16>, %arg1: tensor<64x64x3x3xbf16>, %device: !ttnn.device) -> tensor<1x1x900x64xbf16> {
+   // CHECK: ttnn.conv2d
+-  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi2, fp32_dest_acc_en = true>
++  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi2, fp32_dest_acc_en = true, packer_l1_acc = true>
+   // CHECK-NOT: hifi4
+   %result = "ttnn.conv2d"(%arg0, %arg1, %device) {
+     in_channels = 64: i32,
+diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_preserve_existing.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_preserve_existing.mlir
+index d4cceaeb4..54735af17 100644
+--- a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_preserve_existing.mlir
++++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_preserve_existing.mlir
+@@ -4,7 +4,7 @@
+ // CHECK-LABEL: func @test_preserve_math_fidelity
+ func.func @test_preserve_math_fidelity(%arg0: tensor<1x1x1024x64xbf16>, %arg1: tensor<64x64x3x3xbf16>, %device: !ttnn.device) -> tensor<1x1x900x64xbf16> {
+   // CHECK: ttnn.conv2d
+-  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = lofi, fp32_dest_acc_en = true>
++  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = lofi, fp32_dest_acc_en = true, packer_l1_acc = true>
+   // CHECK-NOT: hifi4
+   %result = "ttnn.conv2d"(%arg0, %arg1, %device) {
+     in_channels = 64: i32,
+diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_math_fidelity.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_math_fidelity.mlir
+index 5b55d63b1..2768088bf 100644
+--- a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_math_fidelity.mlir
++++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_math_fidelity.mlir
+@@ -3,7 +3,7 @@
+ // CHECK-LABEL: func @test_conv2d_without_compute_config
+ func.func @test_conv2d_without_compute_config(%arg0: tensor<1x1x1024x64xbf16>, %arg1: tensor<64x64x3x3xbf16>, %device: !ttnn.device) -> tensor<1x1x900x64xbf16> {
+   // CHECK: ttnn.conv2d
+-  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<{{.*}}math_fidelity = hifi2, fp32_dest_acc_en = true>
++  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<{{.*}}math_fidelity = hifi2, fp32_dest_acc_en = true, packer_l1_acc = true>
+   %result = "ttnn.conv2d"(%arg0, %arg1, %device) {
+     in_channels = 64: i32,
+     out_channels = 64: i32,
+diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_multiple_params.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_multiple_params.mlir
+index eec9174e4..d35c5f05b 100644
+--- a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_multiple_params.mlir
++++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/conv2d_set_multiple_params.mlir
+@@ -4,7 +4,7 @@
+ // CHECK-LABEL: func @test_set_multiple_params
+ func.func @test_set_multiple_params(%arg0: tensor<1x1x1024x64xbf16>, %arg1: tensor<64x64x3x3xbf16>, %device: !ttnn.device) -> tensor<1x1x900x64xbf16> {
+   // CHECK: ttnn.conv2d
+-  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = lofi, fp32_dest_acc_en = true>
++  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = lofi, fp32_dest_acc_en = true, packer_l1_acc = true>
+   %result = "ttnn.conv2d"(%arg0, %arg1, %device) {
+     in_channels = 64: i32,
+     out_channels = 64: i32,
