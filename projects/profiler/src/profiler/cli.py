@@ -17,7 +17,7 @@ from tt_trace.artifacts import DEFAULT_RUNS, load, resolve_run, save
 
 from .capture import capture
 from .compare import compare, comparison_table
-from .config import catalog, preset, resolve, tt_interpreter
+from .config import CHOICES, catalog, preset, resolve, tt_interpreter
 from .optimizations import OPTIONS
 from .report import report
 from .runner import ROOT, simulator_env
@@ -72,7 +72,7 @@ def parser():
     run.add_argument("--name", help="display name for this capture")
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("experiment", choices=MODELS, nargs="?")
-    run.add_argument("--backend", choices=["cpu", "ttsim"])
+    run.add_argument("--backend", choices=CHOICES["backend"])
     run.add_argument(
         "--noc",
         action=argparse.BooleanOptionalAction,
@@ -84,7 +84,7 @@ def parser():
     )
     run.add_argument("--seed", type=int)
     run.add_argument("--steps", type=positive)
-    run.add_argument("--precision", choices=["float32", "bfloat16"])
+    run.add_argument("--precision", choices=CHOICES["precision"])
     mode = run.add_mutually_exclusive_group()
     mode.add_argument("--backward", choices=["native", "matmul"])
     mode.add_argument(
@@ -96,7 +96,7 @@ def parser():
     )
     run.add_argument(
         "--tt-mode",
-        choices=["metadata", "default"],
+        choices=CHOICES["tt_mode"],
         help="tagged TT-XLA legacy path or unmodified default executor",
     )
     run.add_argument(
@@ -186,56 +186,55 @@ def terminal(event, **data):
 
 
 def prompts(args):
-    if args.interactive:
-        args.backend = args.backend or choose("Backend", ["cpu", "ttsim"])
-        if not args.reference and args.backend == "ttsim":
-            choices = []
-            for path in sorted(args.output.glob("*/*/manifest.json"), reverse=True):
-                meta = load(path)
-                if (
-                    meta["backend"] == "cpu"
-                    and meta["status"] == "completed"
-                    and args.experiment in (None, meta["experiment"])
-                ):
-                    choices.append(
-                        questionary.Choice(
-                            f"{meta['experiment']} · {path.parent.name}", value=str(path.parent)
-                        )
+    args.backend = args.backend or choose("Backend", CHOICES["backend"])
+    if not args.reference and args.backend == "ttsim":
+        choices = []
+        for path in sorted(args.output.glob("*/*/manifest.json"), reverse=True):
+            meta = load(path)
+            if (
+                meta["backend"] == "cpu"
+                and meta["status"] == "completed"
+                and args.experiment in (None, meta["experiment"])
+            ):
+                choices.append(
+                    questionary.Choice(
+                        f"{meta['experiment']} · {path.parent.name}", value=str(path.parent)
                     )
-            if choices and args.seed is None and args.size is None:
-                selected = choose("Reference inputs", ["Generate new", *choices])
-                if selected != "Generate new":
-                    args.reference = selected
+                )
+        if choices and args.seed is None and args.size is None:
+            selected = choose("Reference inputs", ["Generate new", *choices])
+            if selected != "Generate new":
+                args.reference = selected
     reference = resolve_run(args.output, args.reference) if args.reference else None
     if reference:
         meta = load(reference / "manifest.json")
         args.experiment = args.experiment or meta["experiment"]
         if meta.get("backward") == "none" and args.backward is None:
             args.backward = "none"
-        if args.size is not None or args.seed is not None:
-            raise ValueError("--reference already supplies --size and --seed")
     if not args.experiment:
-        args.experiment = choose("Experiment", list(MODELS)) if args.interactive else "tiny_cnn"
+        args.experiment = choose("Experiment", list(MODELS))
     model = MODELS[args.experiment]
     if model.forward_only and args.backward is None:
         args.backward = "none"
-    if args.interactive:
-        if not reference:
-            args.size = args.size or int(choose("Spatial size", [str(s) for s in model.sizes]))
-        dtypes = ["float32", "bfloat16"] if args.backend == "cpu" else ["bfloat16", "float32"]
-        args.precision = args.precision or choose("Precision", dtypes)
-        if args.backward is None:
-            modes = ["native", "matmul"] if reference else ["native", "matmul", "none"]
-            args.backward = choose("Backward", modes)
-        if args.backend == "ttsim":
-            args.tt_mode = args.tt_mode or choose("TT-XLA path", ["metadata", "default"])
-            if args.noc is None:
-                args.noc = choose("NoC transfer capture", ["Off", "On"]) == "On"
-            if (
-                args.fp32_acc is None
-                and choose("Destination accumulation", ["compiler default", "fp32"]) == "fp32"
-            ):
-                args.fp32_acc = True
+    if not reference:
+        args.size = args.size or int(choose("Spatial size", [str(s) for s in model.sizes]))
+    dtypes = CHOICES["precision"]
+    args.precision = args.precision or choose(
+        "Precision", dtypes if args.backend == "cpu" else dtypes[::-1]
+    )
+    if args.backward is None:
+        args.backward = choose(
+            "Backward", ["native", "matmul"] if reference else CHOICES["backward"]
+        )
+    if args.backend == "ttsim":
+        args.tt_mode = args.tt_mode or choose("TT-XLA path", CHOICES["tt_mode"])
+        if args.noc is None:
+            args.noc = choose("NoC transfer capture", ["Off", "On"]) == "On"
+        if (
+            args.fp32_acc is None
+            and choose("Destination accumulation", ["compiler default", "fp32"]) == "fp32"
+        ):
+            args.fp32_acc = True
 
 
 def run_experiment(args):

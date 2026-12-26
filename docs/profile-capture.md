@@ -79,8 +79,9 @@ uv run tt-profile run tiny_cnn --backend ttsim --reference CPU_RUN_ID \
   --steps 2 --backward matmul --noc
 ```
 
-`--reference` reuses the fixture, seed and size. Omit `--seed` and `--size`
-on that command. Match the step count and training/inference mode. The CPU
+`--reference` reuses the fixture, seed and size and defaults to the reference
+step count. Omit `--seed` and `--size` on that command. Match the step count
+and training/inference mode for comparisons. The CPU
 defaults to FP32 and TT-Sim to BF16. `--noc` records transfers and core
 activity and adds instrumentation overhead. Keep this setting consistent
 across performance comparisons.
@@ -104,6 +105,11 @@ For `tt-profile run`, exit **0** means the checks passed, **1** indicates an
 execution failure or missing events, and **2** means a numerical mismatch.
 The TinyCNN BF16 example can exit 2. Preserve the run for diagnosis and
 report the failed checks before drawing performance conclusions.
+
+On the pinned TT-Sim installation, `single_conv --forward-only --steps 1 --noc`
+can exit 1 with `noc_at_len_be=0` after producing valid tensors. TT-Sim rejects
+a zero-length NoC write. Inspect the partial capture or omit `--noc` to run
+inference without transfer instrumentation.
 
 - Inspect `logs/worker.log` for execution errors and `logs/tracy.log` for
   missing device records. See the [run directory layout](reference.md#experiment-outputs).

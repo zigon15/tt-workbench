@@ -122,6 +122,8 @@ def resolve(output, options):
         reference = resolve_run(output, values["reference"])
         meta = load(reference / "manifest.json")
         values.setdefault("experiment", meta["experiment"])
+        if "steps" not in request:
+            values["steps"] = meta["steps"]
         values.update(seed=meta["seed"], size=meta["size"])
         if meta.get("backward") == "none":
             values.setdefault("backward", "none")

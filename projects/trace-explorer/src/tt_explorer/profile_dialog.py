@@ -107,10 +107,7 @@ class ProfileDialog(QDialog):
             [False, True],
             "Records transfers and core activity. Adds instrumentation overhead.",
         )
-        self.warning = QLabel(
-            "Native 1×1 backward can fail on TT-Sim. Choose matmul to decompose the gradients, "
-            "or inference only to skip backward."
-        )
+        self.warning = QLabel()
         self.warning.setWordWrap(True)
         self.warning.setObjectName("sub")
         self.form.addRow(self.warning)
@@ -164,7 +161,7 @@ class ProfileDialog(QDialog):
         self.fields["experiment"].currentIndexChanged.connect(self.model_changed)
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
-        for key in ("noc", "precision", "const_eval", "backward"):
+        for key in ("experiment", "noc", "precision", "const_eval", "backward"):
             self.fields[key].currentIndexChanged.connect(self.update_options)
         self.fields["tt_python"].textChanged.connect(self.update_options)
         self.populate(profile or {"version": 1})
@@ -260,7 +257,24 @@ class ProfileDialog(QDialog):
 
     def update_options(self):
         tt = self.value("backend") == "ttsim"
-        self.warning.setVisible(tt and self.value("backward") == "native")
+        warning = ""
+        if tt and self.value("backward") == "native":
+            warning = (
+                "Native 1×1 backward can fail on TT-Sim. Choose matmul to decompose the "
+                "gradients, or inference only to skip backward."
+            )
+        elif (
+            tt
+            and self.value("experiment") == "single_conv"
+            and self.value("backward") == "none"
+            and self.value("noc")
+        ):
+            warning = (
+                "The pinned simulator can reject a zero-length NoC write during single_conv "
+                "inference. Turn off NoC capture to avoid this error."
+            )
+        self.warning.setText(warning)
+        self.warning.setVisible(bool(warning))
         self.tabs.setTabEnabled(1, tt)
         for key in ("noc", "tt_python", "tt_mode"):
             self.fields[key].setEnabled(tt)

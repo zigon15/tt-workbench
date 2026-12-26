@@ -29,6 +29,10 @@ def test_dialog_cli_parity(tmp_path, app):
     assert resolve(tmp_path, dialog.configuration()) == resolve(tmp_path, {})
     select(fields["backend"], "ttsim")
     assert not dialog.warning.isHidden()
+    select(fields["experiment"], "single_conv")
+    select(fields["backward"], "none")
+    select(fields["noc"], True)
+    assert "zero-length" in dialog.warning.text()
     select(fields["experiment"], "resnet18")
     assert dialog.warning.isHidden()
     assert not fields["backward"].isEnabled()
@@ -72,6 +76,7 @@ def test_reference_fields(tmp_path, app):
     assert "seed" not in values and "size" not in values
     assert values["steps"] == 3 and values["backward"] == "none"
     assert resolve(tmp_path, values).size == 16
+    assert resolve(tmp_path, {"reference": str(path)}) == resolve(tmp_path, values)
     dialog.populate(values)
     assert values == dialog.configuration()
     with pytest.raises(ValueError, match="training or inference"):
