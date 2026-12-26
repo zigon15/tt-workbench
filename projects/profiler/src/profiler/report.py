@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from tt_memory import allocations, tensor_rows
-from tt_trace.artifacts import load, save
+from tt_trace.artifacts import load, save, step_counts
 from tt_trace.benchmarks import measurements
 from tt_trace.noc import summarize
 from tt_trace.traces import lowering, read_trace
@@ -80,6 +80,7 @@ def report(run):
         raise ValueError(f"Capture stopped during setup: {cfg['error']}")
     out = run / "reports"
     out.mkdir(exist_ok=True)
+    warmup, measured, _ = step_counts(cfg)
     result = compare(run)
     save(out / "comparison.json", result)
     mock = []
@@ -120,7 +121,7 @@ def report(run):
     lines.extend(
         [
             "",
-            f"Warm-up: {cfg.get('warmup', 0)} · measured steps: {cfg.get('measured_steps', cfg['steps'])}",
+            f"Warm-up: {warmup} · measured steps: {measured}",
             "",
         ]
     )
@@ -310,3 +311,9 @@ def report(run):
     cfg.update(summary)
     save(run / "manifest.json", cfg)
     return summary
+
+
+if __name__ == "__main__":
+    import sys
+
+    report(Path(sys.argv[1]))

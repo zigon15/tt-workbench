@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+from dataclasses import asdict
 from pathlib import Path
 
 from tt_experiments import BENCHMARKS, MODELS
@@ -19,11 +20,14 @@ from tt_trace.artifacts import (
     resolve_suite,
     run_id,
     save,
+    saved_profile,
+    suite_profile,
 )
 
-from .config import CHOICES, catalog, preset, resolve
+from .api import PROFILE_KEYS, Cancellation, catalog, run_profile
+from .build import build_lock
+from .config import CHOICES, preset
 from .optimizations import OPTIONS
-from .provenance import build_lock
 
 HAS_VIEWER = importlib.util.find_spec("tt_explorer") is not None
 
@@ -56,9 +60,7 @@ def parser():
     )
     cli.add_argument("--allow-dirty", action="store_true", help="accept uncommitted changes once")
     subs = cli.add_subparsers(dest="command")
-    options = subs.add_parser(
-        "options", help="describe profile controls and installed TT options as JSON"
-    )
+    options = subs.add_parser("options", help="describe available profile settings as JSON")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS)
     smoke = subs.add_parser("smoke", help="run a TT-XLA addition using the simulator")
@@ -66,7 +68,7 @@ def parser():
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     run = argparse.ArgumentParser(add_help=False)
     run.add_argument(
-        "--config", type=Path, help="read a version 1 profile preset (flags override fields)"
+        "--config", type=Path, help="read a preset or run manifest (flags override fields)"
     )
     run.add_argument("--name", help="display name for this capture")
     run.add_argument("--description", help="purpose of the experiment")
@@ -132,7 +134,6 @@ def parser():
     suite.add_argument("--fail-fast", action=argparse.BooleanOptionalAction, default=None)
     suite.add_argument("--retry", help="retry unfinished or failed models from a suite")
     suite.add_argument("--baseline", help="suite ID for comparison in Explorer")
-    suite.add_argument("--control-stdin", action="store_true", help=argparse.SUPPRESS)
     run = subs.add_parser("run", parents=[run], help="capture a training or inference experiment")
     run.add_argument("experiment", choices=MODELS, nargs="?")
     run.add_argument("--reference", help="reuse a CPU run's fixture, seed and shape")
@@ -153,125 +154,74 @@ def parser():
     return cli
 
 
-def terminal(event, **data):
-    if event in ("suite", "suite_report"):
-        print(f"Suite: {data['path']} {data.get('status', '')}", flush=True)
-    elif event == "model":
-        print(f"{data['model']}: {data['status']}", flush=True)
-    elif event == "progress" and "phase" not in data:
-        print(data["message"], flush=True)
-    elif event == "run":
-        print(f"Run: {data['path']}", flush=True)
-    elif event == "error":
-        print(data["message"], file=sys.stderr)
-    elif event == "report":
-        print(f"Report: {data['path']}")
-        print(f"Events: {data['events']} {data['attribution']}")
-        print("CPU comparison:", "pass" if data["numeric_pass"] else "failed")
+def terminal(update):
+    match update.event:
+        case "suite" | "suite_report":
+            print(f"Suite: {update.path} {getattr(update, 'status', '')}", flush=True)
+        case "model":
+            print(f"{update.model}: {update.status}", flush=True)
+        case "progress" if not update.phase:
+            print(update.message, flush=True)
+        case "run":
+            print(f"Run: {update.path}", flush=True)
+        case "error":
+            print(update.message, file=sys.stderr)
+        case "report":
+            print(f"Report: {update.path}")
+            print(f"Events: {update.events} {update.attribution}")
+            print("CPU comparison:", "pass" if update.numeric_pass else "failed")
 
 
-def suite_request(args, config):
+def request_from_args(args):
+    values = {k: v for k, v in vars(args).items() if k in PROFILE_KEYS and v is not None}
+    data = {"version": 1}
+    if args.config:
+        data = json.load(sys.stdin) if str(args.config) == "-" else load(args.config)
+    if args.command == "run":
+        if isinstance(data, dict) and "format" in data and "run_id" in data:
+            data = saved_profile(data)
+        return {"version": 1, **preset(data), **values}
     if sum(map(bool, (args.models, args.retry, args.config))) != 1:
         raise ValueError("Specify one of --models, --config or --retry")
     if args.retry:
-        path = resolve_suite(args.output, args.retry)
-        config = load(path / "configuration.json")
-        jobs = load(path / "suite.json")["models"]
-        config["profiles"] = [
-            p for p in config["profiles"] if jobs[p["experiment"]]["status"] != "passed"
-        ]
-        config["retry_of"] = path.name
-    if args.models:
-        config = {"version": 1, "profiles": [{"version": 1, "experiment": m} for m in args.models]}
-    if not isinstance(config, dict) or not isinstance(config.get("profiles"), list):
+        data = suite_profile(resolve_suite(args.output, args.retry), retry=True)
+    elif args.models:
+        data["profiles"] = [{"version": 1, "experiment": m} for m in args.models]
+    if not isinstance(data, dict) or not isinstance(data.get("profiles"), list):
         raise TypeError("Expected a suite with profiles")
-    overrides = {
-        k: v
-        for k, v in vars(args).items()
-        if v is not None
-        and k
-        in {
-            "size",
-            "steps",
-            "seed",
-            "warmup",
-            "precision",
-            "backend",
-            "backward",
-            "tt_mode",
-            "noc",
-            "profiler_program_support_count",
-            "timeout",
-            "atol",
-            "rtol",
-            "relative_l2",
-            *OPTIONS,
-        }
-    }
-    for profile in config["profiles"]:
-        preset(profile)
-        profile.update(overrides)
     for key in ("name", "description", "workers", "fail_fast", "baseline"):
         value = getattr(args, key)
+        values.pop(key, None)
         if value is not None:
-            config[key] = int(value) if key == "workers" and value != "auto" else value
-    return config
+            data[key] = int(value) if key == "workers" and value != "auto" else value
+    data["profiles"] = [{"version": 1, **preset(p), **values} for p in data["profiles"]]
+    return data
 
 
 def run_experiment(args):
-    from .suite import resolve_suite_config, run_job
-
-    config = None
-    if args.config:
-        if str(args.config) != "-":
-            config = load(args.config)
-        elif getattr(args, "control_stdin", False):
-            config = json.loads(sys.stdin.readline())
-        else:
-            config = json.load(sys.stdin)
-    suite = None
-    if args.command == "suite":
-        suite = suite_request(args, config)
-        profiles = resolve_suite_config(args.output, suite)
-    else:
-        if args.config:
-            for key, value in preset(config).items():
-                if getattr(args, key) is None:
-                    setattr(args, key, value)
-        if args.warmup is not None and args.warmup < 0:
-            raise ValueError("Warm-up steps must be nonnegative")
-        profiles = [resolve(args.output, vars(args))]
-
+    request = request_from_args(args)
     lock = threading.Lock()
+    cancelled = Cancellation()
 
-    def emit(event, **data):
+    def emit(update):
         with lock:
             if args.json:
-                print(json.dumps({"event": event, **data}), flush=True)
+                data = {k: v for k, v in asdict(update).items() if v is not None}
+                print(json.dumps({"event": update.event, **data}, default=str), flush=True)
             else:
-                terminal(event, **data)
+                terminal(update)
 
-    cancelled = set()
-
-    def cancel(*_):
-        cancelled.add(None)
-
-    def controls():
-        for line in sys.stdin:
-            cancelled.add(line.strip())
-
-    if suite and args.control_stdin:
-        threading.Thread(target=controls, daemon=True).start()
-    previous = {s: signal.signal(s, cancel) for s in (signal.SIGINT, signal.SIGTERM)}
+    previous = {
+        s: signal.signal(s, lambda *_: cancelled.cancel()) for s in (signal.SIGINT, signal.SIGTERM)
+    }
     try:
-        return run_job(
-            args.output,
-            profiles,
-            emit,
-            lambda name=None: name in cancelled,
-            suite=suite,
+        return run_profile(
+            request,
+            output=args.output,
+            on_progress=emit,
+            cancelled=cancelled,
             allow_dirty=args.allow_dirty,
-        )
+        ).code
     finally:
         for s, handler in previous.items():
             signal.signal(s, handler)
@@ -292,7 +242,7 @@ def main(argv=None):
             with build_lock(target in ("stack", "llvm", "simulator", "tracy")):
                 return subprocess.run(BUILDS[target], cwd=WORKSPACE, check=False).returncode
         if args.command == "smoke":
-            from .suite import smoke_test
+            from .build import smoke_test
 
             return smoke_test(args.output, args.allow_dirty, terminal)
         if args.command in ("run", "suite"):

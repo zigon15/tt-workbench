@@ -72,7 +72,7 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
         dy = fixture["dy"].to(dtype).to(device)
     compiled = torch.compile(model, backend=backend, fullgraph=True, dynamic=False)
     sync()
-    for step in range(cfg["steps"]):
+    for step in range(cfg["total_steps"]):
         graphs.step = step
         if training:
             model.zero_grad(set_to_none=True)

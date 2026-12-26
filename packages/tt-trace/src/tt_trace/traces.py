@@ -228,7 +228,9 @@ def separate_mock_dispatches(run, cfg, events, links):
 
 
 def read_trace(run, cfg, *, mock_events=None):
-    if cfg.get("format") != 1:
+    from .artifacts import READABLE_FORMATS
+
+    if cfg.get("format") not in READABLE_FORMATS:
         raise ValueError("Unsupported run format")
     events, runtime = [], []
     if cfg["backend"] == "cpu":

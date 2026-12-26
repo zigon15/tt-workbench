@@ -1,0 +1,101 @@
+"""Python entry points for desktop and headless profiling."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+from tt_trace.artifacts import DEFAULT_RUNS, READABLE_FORMATS, saved_profile
+
+from .config import Profile, catalog, preset, resolve, resolve_suite_config
+from .events import Cancellation, Event, Progress, Result
+from .optimizations import OPTIONS
+from .provenance import DirtySources
+
+__all__ = [
+    "Cancellation",
+    "DirtySources",
+    "Event",
+    "Job",
+    "ProfileRequest",
+    "Progress",
+    "Result",
+    "catalog",
+    "resolve_job",
+    "run_profile",
+]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProfileRequest:
+    experiment: str | None = None
+    backend: str | None = None
+    name: str | None = None
+    description: str | None = None
+    size: int | None = None
+    seed: int | None = None
+    steps: int | None = None
+    warmup: int | None = None
+    backward: str | None = None
+    precision: str | None = None
+    reference: str | Path | None = None
+    timeout: int | None = None
+    tt_mode: str | None = None
+    noc: bool | None = None
+    profiler_program_support_count: int | None = None
+    atol: float | None = None
+    rtol: float | None = None
+    relative_l2: float | None = None
+    optimizations: dict = field(default_factory=dict)
+
+    def preset(self):
+        values = {k: v for k, v in asdict(self).items() if v is not None}
+        overrides = values.pop("optimizations")
+        if overrides.keys() - OPTIONS.keys():
+            raise ValueError("Unknown compiler optimization")
+        if isinstance(self.reference, Path):
+            values["reference"] = str(self.reference)
+        return {"version": 1, **values, **overrides}
+
+
+PROFILE_KEYS = {f.name for f in fields(ProfileRequest)} - {"optimizations"} | OPTIONS.keys()
+
+
+@dataclass(frozen=True)
+class Job:
+    profiles: tuple[Profile, ...]
+    suite: dict | None = None
+
+
+def resolve_job(request: ProfileRequest | Mapping, output=DEFAULT_RUNS) -> Job:
+    if isinstance(request, ProfileRequest):
+        request = request.preset()
+    if not isinstance(request, Mapping):
+        raise TypeError("Expected a profile or suite")
+    if request.get("format") in READABLE_FORMATS and "run_id" in request:
+        request = saved_profile(request)
+    if "profiles" in request:
+        profiles = resolve_suite_config(output, request)
+        return Job(tuple(profiles), {k: v for k, v in request.items() if k != "profiles"})
+    return Job((resolve(output, preset(request)),))
+
+
+def run_profile(
+    request: ProfileRequest | Mapping,
+    *,
+    output: Path = DEFAULT_RUNS,
+    on_progress: Callable[[Event], None] = lambda event: None,
+    cancelled: Cancellation | None = None,
+    allow_dirty: bool = False,
+) -> Result:
+    """Run synchronously. Suite callbacks may originate on parallel worker threads."""
+    from .jobs import run_job
+
+    job = resolve_job(request, output)
+    return run_job(
+        output,
+        job.profiles,
+        on_progress,
+        cancelled or Cancellation(),
+        suite=job.suite,
+        allow_dirty=allow_dirty,
+    )

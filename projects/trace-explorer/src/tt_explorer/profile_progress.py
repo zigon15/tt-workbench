@@ -160,14 +160,19 @@ class CaptureProgress(QWidget):
 
     def begin(self, path):
         self.append(str(path))
-        self.offsets.update({path / "logs" / name: 0 for name in ("worker.log", "tracy.log")})
+        self.offsets.update(
+            {
+                path / "logs" / name: 0
+                for name in ("fixtures.log", "worker.log", "tracy.log", "report.log")
+            }
+        )
         self.read_logs()
 
     def watch_build(self, path):
         self.offsets[path / "logs/build.log"] = 0
 
     def start_suite(self, event, cancel):
-        for name in event["models"]:
+        for name in event.models:
             row = QTreeWidgetItem(self.queue, [name, "queued", ""])
             button = QPushButton("Cancel")
             button.clicked.connect(lambda _, key=name: cancel(key))
@@ -176,17 +181,17 @@ class CaptureProgress(QWidget):
         self.queue.setColumnWidth(0, 200)
         self.queue.setColumnWidth(2, 260)
         self.queue.show()
-        self.summary.setText(f"{len(self.models)} models · up to {event['workers']} workers")
+        self.summary.setText(f"{len(self.models)} models · up to {event.workers} workers")
 
     def model_event(self, data):
-        row = self.models[data["model"]]
-        if data["event"] == "progress":
-            row.setText(2, data["message"])
+        row = self.models[data.model]
+        if data.event == "progress":
+            row.setText(2, data.message)
             return
-        status = data["status"]
+        status = data.status
         row.setText(1, status)
         row.setText(
-            2, data.get("error") or (f"{data['elapsed_s']:.1f} s" if "elapsed_s" in data else "")
+            2, data.error or (f"{data.elapsed_s:.1f} s" if data.elapsed_s is not None else "")
         )
         row.setToolTip(2, row.text(2))
         self.queue.itemWidget(row, 3).setEnabled(status in ("running", "queued"))
@@ -261,14 +266,12 @@ class CaptureProgress(QWidget):
         self.logs.setFocus()
 
     def advance(self, event):
-        text = event["message"]
-        if "phase" in event:
-            self.last_phase = (
-                f"Step {event['step'] + 1} / {event['steps']} · {event['phase'].capitalize()}"
-            )
+        text = event.message
+        if event.phase:
+            self.last_phase = f"Step {event.step + 1} / {event.steps} · {event.phase.capitalize()}"
             text = self.last_phase
-        if "completed" in event:
-            done, total = event["completed"], event["total"]
+        if event.completed is not None:
+            done, total = event.completed, event.total
             self.summary.setText(f"{self.name}   ·   {done} / {total} phases complete")
             # The first call includes lazy compilation. Animate while no phase
             # has finished, then advance only at synchronized phase boundaries.

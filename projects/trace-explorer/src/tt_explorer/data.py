@@ -7,7 +7,7 @@ from functools import cached_property
 from pathlib import Path
 
 from tt_memory import allocations, tensor_rows
-from tt_trace.artifacts import METAL, load, run_files, sort_key
+from tt_trace.artifacts import METAL, READABLE_FORMATS, load, run_files, sort_key
 from tt_trace.cycles import read_kernel_cycles
 from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
 from tt_trace.traces import (
@@ -55,7 +55,7 @@ def run_choices(output):
     for file in sorted(run_files(output), key=lambda p: sort_key(p.parent), reverse=True):
         try:
             meta = load(file)
-            if meta.get("format") == 1:
+            if meta.get("format") in READABLE_FORMATS:
                 yield file.parent.resolve(), meta
         except (OSError, ValueError, AttributeError):
             continue  # another process may be writing a new manifest
@@ -179,7 +179,7 @@ class Run:
         self.path = path.resolve()
         self.link_capacity = link_capacity
         self.meta = load(self.path / "manifest.json")
-        if self.meta.get("format") != 1:
+        if self.meta.get("format") not in READABLE_FORMATS:
             raise ValueError("Unsupported run format")
         self.cpu = self.meta["backend"] == "cpu"
         reports = self.path / "reports"

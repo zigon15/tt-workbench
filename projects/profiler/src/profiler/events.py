@@ -1,0 +1,99 @@
+"""Values shared by the Python API, CLI and desktop capture thread."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from threading import RLock
+from typing import ClassVar
+
+STATUS = {0: "completed", 1: "failed", 2: "mismatch", 130: "cancelled"}
+
+
+@dataclass(frozen=True)
+class Result:
+    path: Path
+    code: int
+
+    @property
+    def status(self):
+        return STATUS[self.code]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Event:
+    event: ClassVar[str]
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class Progress(Event):
+    event = "progress"
+    message: str
+    phase: str | None = None
+    step: int | None = None
+    steps: int | None = None
+    completed: int | None = None
+    total: int | None = None
+
+
+@dataclass(frozen=True)
+class Failure(Event):
+    event = "error"
+    message: str
+
+
+@dataclass(frozen=True)
+class Preparing(Event):
+    event = "preparing"
+    path: Path
+
+
+@dataclass(frozen=True)
+class RunStarted(Preparing):
+    event = "run"
+
+
+@dataclass(frozen=True)
+class SuiteStarted(Preparing):
+    event = "suite"
+    workers: int
+    models: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ModelStatus(Event):
+    event = "model"
+    status: str
+    run_id: str | None = None
+    elapsed_s: float | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class Report(Preparing):
+    event = "report"
+    events: int
+    attribution: dict
+    numeric_pass: bool
+    mock_dispatches: int | None = None
+
+
+@dataclass(frozen=True)
+class SuiteReport(Preparing):
+    event = "suite_report"
+    status: str
+
+
+class Cancellation:
+    """Request cancellation of a job or specific models, including queued ones."""
+
+    def __init__(self):
+        self._lock = RLock()
+        self._names = set()
+
+    def cancel(self, model=None):
+        with self._lock:
+            self._names.add(model)
+
+    def __call__(self, model=None):
+        with self._lock:
+            return None in self._names or model in self._names

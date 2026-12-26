@@ -6,8 +6,9 @@ import shlex
 import pytest
 from PySide6.QtCore import QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtGui import QHelpEvent
-from PySide6.QtWidgets import QApplication, QToolButton, QToolTip
+from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton, QToolTip
 
+from profiler.api import Progress
 from profiler.cli import parser
 from profiler.config import catalog, resolve
 from tt_explorer.compare_dialog import CompareDialog
@@ -15,6 +16,7 @@ from tt_explorer.profile_dialog import ProfileDialog, arguments, select
 from tt_explorer.profile_progress import failure_detail
 from tt_explorer.style import AMBER, ERROR, TEAL
 from tt_explorer.window import Viewer
+from tt_trace.artifacts import saved_profile
 
 
 @pytest.fixture(scope="module")
@@ -371,7 +373,6 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     assert button.progress.logs.toPlainText().count("step=0 phase=forward") == 1
     monkeypatch.setattr(ProfileDialog, "exec", lambda _: 0)
     button.primary()
-    assert button.process.waitForFinished(15000)
     assert window.run is first and button.progress.isHidden()
 
     def running():
@@ -385,15 +386,16 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
         window.select_run(first.path)
         assert window.run is None
 
-    button.process.started.connect(running)
-    monkeypatch.setattr(ProfileDialog, "exec", choose_cpu)
+    button.started.connect(running)
+    monkeypatch.setattr(ProfileDialog, "__init__", lambda *a: pytest.fail("rerun opened editor"))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
     assert run_job(button, lambda: button.configure("again")) == 0
-    button.process.started.disconnect(running)
+    button.started.disconnect(running)
     assert button.progress.isHidden() and window.vertical.isVisible()
     assert button.progress.logs.toPlainText().count("step=0 phase=forward") == 1
     assert first.path != window.run.path
     assert first.meta["fixture_sha256"] == window.run.meta["fixture_sha256"]
-    assert first.meta["profile"] == window.run.meta["profile"]
+    assert saved_profile(first.meta) == saved_profile(window.run.meta)
     window.step.setCurrentIndex(1)
     comparison = CompareDialog(window)
     assert comparison.job.wait(10000)
@@ -406,14 +408,16 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     window.close()
 
 
-def test_failed_capture_keeps_logs_and_partial_trace(tmp_path, app):
+def test_failed_capture_keeps_logs_and_partial_trace(tmp_path, app, monkeypatch):
+    from profiler import provenance
+
+    monkeypatch.setattr(provenance, "UPSTREAM", tmp_path / "missing")
     window = Viewer(tmp_path)
     window.show()
     button = window.profile
     values = {
         "experiment": "single_conv",
         "backend": "ttsim",
-        "tt_python": str(tmp_path / "missing"),
     }
     assert run_job(button, lambda: button.capture(values, allow_dirty=True)) == 1
     page = button.progress
@@ -423,8 +427,7 @@ def test_failed_capture_keeps_logs_and_partial_trace(tmp_path, app):
     page.partial.click()
     assert window.run.meta["status"] == "failed"
     assert page.isHidden()
-    button.command = [str(tmp_path / "missing-profiler")]
-    assert run_job(button, lambda: button.capture(values)) == 1
+    assert run_job(button, lambda: button.capture({**values, "steps": 0})) == 1
     assert page.detail.isVisible() and page.partial.isHidden()
     assert not page.timer.isActive()
     window.close()
@@ -470,17 +473,10 @@ def test_capture_page_phases_and_failure(tmp_path, app):
     profile = {"experiment": "tiny_cnn", "backward": "native"}
     window.show_capture(profile)
     assert page.bar.maximum() == 0 and page.timer.isActive()
-    page.advance({"message": "Starting worker"})
+    page.advance(Progress("Starting worker"))
     assert page.phase.text() == "Starting worker"
     page.advance(
-        {
-            "message": "step=0 phase=backward",
-            "phase": "backward",
-            "step": 0,
-            "steps": 2,
-            "completed": 1,
-            "total": 4,
-        }
+        Progress("step=0 phase=backward", phase="backward", step=0, steps=2, completed=1, total=4)
     )
     app.processEvents()
     assert page.isVisible() and page.logs.isVisible()
@@ -490,7 +486,7 @@ def test_capture_page_phases_and_failure(tmp_path, app):
     assert page.phase.alignment() == Qt.AlignmentFlag.AlignCenter
     assert page.phase.text() == "Step 1 / 2 · Backward"
     assert (page.bar.value(), page.bar.maximum()) == (1, 4)
-    page.advance({"message": "Checking tensors and building reports"})
+    page.advance(Progress("Checking tensors and building reports"))
     error = "TT_FATAL: Reader indices buffer page size 132 exceeds worst-case CB size 64"
     page.finish(1, error)
     assert ERROR in page.bar.styleSheet()

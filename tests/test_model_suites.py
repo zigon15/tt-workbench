@@ -1,4 +1,4 @@
-"""End-to-end suite IPC, offline history and chart/export parity."""
+"""End-to-end threaded capture, offline history and chart/export parity."""
 
 import csv
 import json
@@ -22,17 +22,11 @@ from tt_trace.benchmarks import METRICS, compare_metric
 def test_suite_editor(tmp_path):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     schema = catalog()
-    schema["source"] = {
-        "repositories": {
-            "workbench": {"commit": "a" * 40, "dirty": True, "subject": "test", "branch": "main"}
-        },
-        "build": "Build required",
-    }
     dialog = ProfileDialog(None, schema, tmp_path)
     dialog.multi.setChecked(True)
     dialog.picker.choose(True)
     assert len(dialog.picker.rows) == 6 and "single_conv" not in dialog.picker.rows
-    assert not dialog.submit_button.isEnabled()
+    assert dialog.submit_button.isEnabled()
     dialog.allow_dirty.setChecked(True)
     assert dialog.submit_button.isEnabled()
     dialog.fields["warmup"].setText("1")
@@ -49,6 +43,14 @@ def test_suite_editor(tmp_path):
     dialog.populate(config)
     assert dialog.configuration() == config
     assert not dialog.allow_dirty.isChecked() and "allow_dirty" not in config
+    config["profiles"][1]["precision"] = "float32"
+    config["profiles"][1]["optimization_level"] = 0
+    dialog.populate(config)
+    assert dialog.configuration() == config
+    dialog.fields["seed"].setText("13")
+    edited = dialog.configuration()["profiles"]
+    assert all(p["seed"] == 13 for p in edited)
+    assert edited[1]["precision"] == "float32" and edited[1]["optimization_level"] == 0
     dialog.close()
 
 
@@ -85,7 +87,7 @@ def test_desktop_suite(tmp_path):
         page.results.setCurrentItem(page.results.topLevelItem(i))
         name = page.current_model()
         run = Run(folder / "models" / name)
-        assert run.meta["steps"] == 3
+        assert run.meta["total_steps"] == 3
         samples = run.meta["benchmark"]["samples"]
         assert {s["step"] for s in samples} == {1, 2}
         times = [s["host_ns"] for s in samples if s["phase"] == "step"]
@@ -109,7 +111,7 @@ def test_desktop_suite(tmp_path):
     assert page.selected.path == folder
     page.open.click()
     app.processEvents()
-    assert w.run is not None and w.run.meta["warmup"] == 1
+    assert w.run is not None and w.run.meta["warmup_steps"] == 1
     assert "warm-up" in w.step.itemText(1)
     w.show_runs()
     assert page.isVisible() and w.run is None

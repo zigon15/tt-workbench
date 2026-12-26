@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tt_trace.artifacts import load
+from tt_trace.artifacts import suite_profile
 from tt_trace.benchmarks import METRICS, compare_metric, metric
 
 from .history import catalogue, export_history, read_entry
@@ -490,22 +490,12 @@ class RunsPage(QScrollArea):
         base = self.baseline_entry() if self.compare.isEnabled() else None
         self.host.refresh(self.selected.models[name][0])
         if compare and self.host.run:
-            self.host.profile.compare(base.models[name][0] if base else None)
+            self.host.file_menu.compare(base.models[name][0] if base else None)
 
     def configure(self, mode):
         entry = self.selected
         try:
-            values = load(entry.path / "configuration.json") if entry.suite else entry.meta
-            if entry.suite:
-                for key in ("name", "description"):
-                    if key in entry.meta:
-                        values[key] = entry.meta[key]
-            if mode == "retry":
-                jobs = entry.meta["models"]
-                values["profiles"] = [
-                    p for p in values["profiles"] if jobs[p["experiment"]]["status"] != "passed"
-                ]
-                values["retry_of"] = entry.path.name
+            values = suite_profile(entry.path, retry=mode == "retry") if entry.suite else entry.meta
             self.host.profile.configure(mode, values)
         except (OSError, KeyError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Cannot load settings", str(exc))

@@ -98,14 +98,14 @@ def test_progress_counts_only_finished_phases(tmp_path, training, code):
         Worker(),
         tmp_path,
         1,
-        lambda event, **data: events.append(data),
+        events.append,
         lambda: False,
         steps=2,
         training=training,
     )
-    assert [e["completed"] for e in events] == list(range(len(lines) + int(code == 0)))
-    assert all(e["total"] == len(lines) for e in events)
-    assert [(e["step"], e["phase"]) for e in events if "step" in e] == [
+    assert [e.completed for e in events] == list(range(len(lines) + int(code == 0)))
+    assert all(e.total == len(lines) for e in events)
+    assert [(e.step, e.phase) for e in events if e.phase] == [
         (step, phase) for step in range(2) for phase in phases
     ]
 
@@ -184,15 +184,18 @@ def test_json_capture_and_preset(tmp_path, capsys):
     assert {"event": "run", "path": str(run)} in messages
     assert messages[-1]["event"] == "report" and messages[-1]["numeric_pass"]
     assert any(m.get("message") == "step=0 phase=forward" for m in messages)
-    saved = json.loads((run / "inputs/profile.json").read_text())
-    assert saved["name"] == "test" and saved["steps"] == 1
+    saved = json.loads((run / "manifest.json").read_text())
+    assert saved["name"] == "test" and saved["measured_steps"] == 1
+    assert "profile" not in saved and "steps" not in saved
+    assert not (run / "inputs/profile.json").exists()
+    assert not (run / "provenance.json").exists()
     assert (
         main(
             [
                 "run",
                 "--allow-dirty",
                 "--config",
-                str(run / "inputs/profile.json"),
+                str(run / "manifest.json"),
                 "--output",
                 str(tmp_path),
             ]

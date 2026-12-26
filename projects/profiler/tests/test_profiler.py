@@ -6,10 +6,10 @@ import torch
 
 from profiler import cli
 from profiler.compare import compare, tensor_error
-from profiler.config import resolve
+from profiler.config import TOLERANCES, resolve
+from profiler.fixtures import fixture_and_reference
 from profiler.graphs import Graphs, module_path, pointwise_backward
 from profiler.report import report
-from profiler.runner import TOLERANCES, fixture_and_reference
 from profiler.tensors import fingerprint, read_tensors
 from tt_trace.artifacts import load
 
@@ -27,7 +27,7 @@ def cpu(tmp_path_factory):
 def test_cpu_attribution_and_replay(cpu):
     manifest = load(cpu / "manifest.json")
     assert manifest["numeric_pass"]
-    assert manifest["steps"] == 2
+    assert manifest["total_steps"] == 2
     assert manifest["seed"] == 7
     events = load(cpu / "reports/events.json")
     links = load(cpu / "reports/associations.json")

@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from tt_topology import Link
-from tt_trace.artifacts import load, run_id
+from tt_trace.artifacts import load, run_id, step_counts
 
 from .chip import ChipMap, link_name, rate_text
 from .dashboard import RunsPage
@@ -51,6 +51,7 @@ from .data import (
     short_op,
     size_text,
 )
+from .file_menu import FileMenu
 from .graph import Diagram
 from .help import (
     FABRICS,
@@ -67,7 +68,7 @@ from .op_path import OperationPath
 from .panes import Pane, Workspace
 from .path_data import COMPILER_STAGES, MODES
 from .performance import ExportJob, Performance, TimelineSummary
-from .profile_job import ProfileButton
+from .profile_job import CaptureController
 from .style import ERROR, NETWORKS, SELECTED, SHARED, STYLE, SUB, TEXT, font, icon, palette
 from .widgets import STACKS, EventDelegate, Inspector, RunStatus, Timeline, browser, update_in_place
 
@@ -549,8 +550,9 @@ class WindowFrame(QMainWindow):
         row.addWidget(self.logo)
         self.brand = label("Trace Explorer", "brand")
         row.addWidget(self.brand)
-        self.profile = ProfileButton(self)
-        row.addWidget(self.profile)
+        self.profile = CaptureController(self)
+        self.file_menu = FileMenu(self, self.profile)
+        row.addWidget(self.file_menu)
         self.project = MetricLabel()
         row.addWidget(self.project, 1)
         self.badge = label("Offline", "tag")
@@ -1168,10 +1170,9 @@ class Viewer(WindowFrame):
             self.search.clear()
             self.step.clear()
             self.step.addItem("All steps", None)
-            for n in range(meta["steps"]):
-                self.step.addItem(
-                    f"Step {n}" + (" · warm-up" if n < meta.get("warmup", 0) else ""), n
-                )
+            warmup, _, total_steps = step_counts(meta)
+            for n in range(total_steps):
+                self.step.addItem(f"Step {n}" + (" · warm-up" if n < warmup else ""), n)
             self.layer.clear()
             self.layer.addItem("All layers", None)
             for name in r.layers:

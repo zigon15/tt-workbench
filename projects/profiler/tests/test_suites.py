@@ -7,10 +7,10 @@ import threading
 import pytest
 import torch
 
-from profiler import provenance, suite
+from profiler import build, config, jobs, provenance, scheduler
 from profiler.cli import main
 from profiler.config import resolve
-from profiler.runner import fixture_and_reference
+from profiler.fixtures import fixture_and_reference
 from tt_experiments import BENCHMARKS
 from tt_trace.artifacts import load, resolve_run, save
 
@@ -58,25 +58,25 @@ def test_build_cache(monkeypatch, tmp_path):
     }
     files = {"soc_descriptor.yaml": "soc", "libttsim.so": "sim", "libtt_metal.so": "lib"}
     cached = {"inputs": inputs, "artifacts": files}
-    monkeypatch.setattr(provenance, "previous_build", lambda: cached)
-    monkeypatch.setattr(provenance, "build_inputs", lambda repos: repos)
-    monkeypatch.setattr(provenance, "artifacts", lambda: files.copy())
-    monkeypatch.setattr(provenance, "digest", lambda _: "soc")
+    monkeypatch.setattr(build, "previous_build", lambda: cached)
+    monkeypatch.setattr(build, "build_inputs", lambda repos: repos)
+    monkeypatch.setattr(build, "artifacts", lambda: files.copy())
+    monkeypatch.setattr(build, "digest", lambda _: "soc")
     calls = []
-    monkeypatch.setattr(provenance, "run_stage", lambda _, command, *args: calls.append(command))
+    monkeypatch.setattr(build, "run_stage", lambda _, command, *args: calls.append(command))
 
-    def build(key):
-        provenance.ensure_stack(tmp_path, key, None, None)
+    def check(key):
+        build.ensure_stack(tmp_path, key, None, None)
 
-    build(inputs)
+    check(inputs)
     assert not calls
     for key in ("commit", "patch_sha256", "index_sha256", "untracked"):
         changed = json.loads(json.dumps(inputs))
         changed["sources"]["tt-metal"][key] = "different"
-        build(changed)
+        check(changed)
         assert calls.pop()[-1] == "refresh"
     cached["artifacts"] = {**files, "libtt_metal.so": "tampered"}
-    build(inputs)
+    check(inputs)
     assert calls.pop()[-1] == "refresh"
     assert not calls
 
@@ -86,14 +86,14 @@ def test_options_never_probe_runtime(monkeypatch, capsys):
         pytest.fail("options must be static")
 
     monkeypatch.setattr(provenance, "inspect_sources", unexpected)
-    monkeypatch.setattr(provenance, "artifacts", unexpected)
-    monkeypatch.setattr(suite, "supported", unexpected)
+    monkeypatch.setattr(build, "artifacts", unexpected)
+    monkeypatch.setattr(build, "supported", unexpected)
     assert main(["options"]) == 0
     schema = json.loads(capsys.readouterr().out)
     assert "source" not in schema and "tt_python" not in schema
     assert "supported" not in schema["optimizations"]["fx_fusion"]
     with pytest.raises(ValueError, match="Remove tt_python"):
-        suite.preset({"version": 1, "tt_python": "/custom/python"})
+        config.preset({"version": 1, "tt_python": "/custom/python"})
 
 
 def test_source_change_invalidates_capture(tmp_path, monkeypatch):
@@ -102,9 +102,10 @@ def test_source_change_invalidates_capture(tmp_path, monkeypatch):
         return 0
 
     states = iter(("first", "second"))
-    monkeypatch.setattr(suite, "capture", fake)
+    monkeypatch.setattr(jobs, "capture", fake)
+    monkeypatch.setattr(scheduler, "capture", fake)
     monkeypatch.setattr(
-        suite,
+        jobs,
         "inspect_sources",
         lambda *a, **kw: ({"workbench": {"commit": next(states), "dirty": False}}, {}),
     )
@@ -124,7 +125,7 @@ def test_suite_validation(tmp_path):
         {"profiles": [{"version": 1, "experiment": "tiny_mlp", "size": 8}]},
     ):
         with pytest.raises(ValueError):
-            suite.resolve_suite_config(tmp_path, {**data, **change})
+            config.resolve_suite_config(tmp_path, {**data, **change})
     assert (
         main(
             [
@@ -158,8 +159,9 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
         return code
 
     retrying = False
-    monkeypatch.setattr(suite, "capture", fake)
-    monkeypatch.setattr(suite, "memory_budget", lambda: 32)
+    monkeypatch.setattr(jobs, "capture", fake)
+    monkeypatch.setattr(scheduler, "capture", fake)
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 32)
     args = ["suite", "--output", str(tmp_path), "--workers", "2", "--allow-dirty"]
     assert main([*args, "--models", "tiny_cnn", "tiny_mlp"]) == 2
     path = next((tmp_path / "suites").iterdir())
@@ -173,7 +175,8 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
     assert main([*args, "--retry", path.name]) == 0
     retry = next(p for p in (tmp_path / "suites").iterdir() if p != path)
     assert load(retry / "suite.json")["retry_of"] == path.name
-    assert list(load(retry / "results.json")) == ["tiny_mlp"]
+    assert list(load(retry / "suite.json")["models"]) == ["tiny_mlp"]
+    assert not (retry / "results.json").exists()
     assert load(path / "suite.json") == state
 
 
@@ -182,23 +185,24 @@ def test_stop_and_cancel(tmp_path, monkeypatch):
         save(run / "manifest.json", {"status": "failed"})
         return 1
 
-    monkeypatch.setattr(suite, "capture", fake)
+    monkeypatch.setattr(jobs, "capture", fake)
+    monkeypatch.setattr(scheduler, "capture", fake)
     profiles = [resolve(tmp_path, {"experiment": name}) for name in ("tiny_mlp", "tiny_cnn")]
     for cancelled, code, expected in ((False, 1, "skipped"), (True, 130, "cancelled")):
         output = tmp_path / str(code)
         assert (
-            suite.run_job(
+            jobs.run_job(
                 output,
                 profiles,
                 lambda *a, **k: None,
                 lambda name=None, flag=cancelled: flag,
                 allow_dirty=True,
                 suite={"workers": 1, "fail_fast": True},
-            )
+            ).code
             == code
         )
         path = next((output / "suites").iterdir())
-        assert load(path / "results.json")["tiny_cnn"]["status"] == expected
+        assert load(path / "suite.json")["models"]["tiny_cnn"]["status"] == expected
 
 
 @pytest.mark.parametrize("model", BENCHMARKS)

@@ -65,7 +65,13 @@ def references(entries, targets):
             continue
         links = [other.meta.get("baseline"), other.meta.get("retry_of")]
         for _, meta in other.models.values():
-            links.extend((meta.get("reference"), meta.get("profile", {}).get("reference")))
+            links.extend(
+                (
+                    meta.get("reference"),
+                    meta.get("reference_id"),
+                    meta.get("profile", {}).get("reference"),
+                )
+            )
         if other.suite and (other.path / "configuration.json").is_file():
             config = load(other.path / "configuration.json")
             links.extend(p.get("reference") for p in config.get("profiles", []))

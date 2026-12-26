@@ -1,292 +1,197 @@
-"""Asynchronous bridge to the optional tt-profile executable."""
+"""Run the optional Python profiler off the Qt event loop."""
 
-import importlib.util
-import json
-import shutil
-import sys
-from pathlib import Path
+from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
+from PySide6.QtWidgets import QMessageBox
 
-from PySide6.QtCore import QProcess, Qt, QTimer, Signal
-from PySide6.QtWidgets import (
-    QDialog,
-    QMenu,
-    QMessageBox,
-    QPlainTextEdit,
-    QToolButton,
-    QVBoxLayout,
-)
+from tt_trace.artifacts import saved_profile
 
-from .profile_dialog import ProfileDialog, arguments, saved_profile
+from .profile_dialog import ProfileDialog
 from .profile_progress import CaptureProgress
 
 
-def profiler_command():
-    if not getattr(sys, "frozen", False) and importlib.util.find_spec("profiler") is not None:
-        return [sys.executable, "-m", "profiler"]
-    executable = shutil.which("tt-profile")
-    return [executable] if executable else []
+class CaptureThread(QThread):
+    update = Signal(object)
+
+    def __init__(self, output, request, allow_dirty):
+        super().__init__()
+        from profiler.api import Cancellation
+
+        self.output, self.request = output, request
+        self.allow_dirty = allow_dirty
+        self.cancelled = Cancellation()
+        self.code = 1
+        self.error = None
+
+    def run(self):
+        from profiler.api import run_profile
+
+        try:
+            result = run_profile(
+                self.request,
+                output=self.output,
+                on_progress=self.update.emit,
+                cancelled=self.cancelled,
+                allow_dirty=self.allow_dirty,
+            )
+            self.code = result.code
+        except Exception as exc:  # noqa: BLE001
+            # Exceptions cannot propagate across a QThread boundary.
+            self.error = exc
 
 
-class ProfileButton(QToolButton):
-    """One job per window, with an inline capture page."""
-
+class CaptureController(QObject):
+    started = Signal()
     completed = Signal(int)
 
     def __init__(self, host):
         super().__init__(host)
         self.host = host
-        self.command = profiler_command()
-        self.process = QProcess(self)
-        self.process.readyReadStandardOutput.connect(self.read_output)
-        self.process.readyReadStandardError.connect(self.read_errors)
-        self.process.finished.connect(self.finished)
-        self.process.errorOccurred.connect(self.process_error)
-        self.catalog = self.action = self.path = None
+        self.thread_job = self.path = self.suite = None
         self.progress = CaptureProgress(self.cancel, self.open_partial)
-        self.closing = self.cancelled = False
-        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.setObjectName("fileMenu")
-        self.setText(" File ▾ ")
-        self.setAccessibleName("File")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        menu = QMenu(self)
-        self.saved = QMenu("Saved runs", menu)
-        self.saved.aboutToShow.connect(self.populate_runs)
-        menu.aboutToShow.connect(self.populate_menu)
-        self.setMenu(menu)
+        self.closing = False
 
-    def populate_runs(self):
-        self.saved.clear()
-        for path, title in self.host.saved_runs.items():
-            entry = self.saved.addAction(title.replace("&", "&&"))
-            entry.setCheckable(True)
-            entry.setChecked(self.host.run is not None and path == self.host.run.path)
-            entry.triggered.connect(lambda _, folder=path: self.host.select_run(folder))
+    @property
+    def action(self):
+        return "capture" if self.thread_job else None
 
-    def populate_menu(self):
-        menu = self.menu()
-        menu.clear()
-        if self.action == "capture":
-            menu.addAction("Cancel capture", self.cancel).setEnabled(not self.cancelled)
-            return
-        menu.addAction("Runs", self.host.show_runs)
-        for title, action in [
-            ("New profile…\tCtrl+N", "new"),
-            ("Duplicate and edit…", "duplicate"),
-            ("Run again", "again"),
-        ]:
-            entry = menu.addAction(title)
-            entry.setEnabled(not self.action and (action == "new" or bool(self.host.run)))
-            entry.triggered.connect(lambda _, key=action: self.configure(key))
-        menu.addSeparator()
-        menu.addAction("Open run folder…\tCtrl+O", self.host.open_folder)
-        self.saved.setEnabled(bool(self.host.saved_runs))
-        menu.addMenu(self.saved)
-        menu.addAction("Reload runs", lambda: self.host.refresh(self.host.selected_path))
-        menu.addSeparator()
-        menu.addAction("View configuration…", self.inspect).setEnabled(bool(self.host.run))
-        menu.addAction("Compare with…", self.compare).setEnabled(bool(self.host.run))
-
-    def compare(self, baseline=None):
-        from .compare_dialog import CompareDialog
-
-        dialog = CompareDialog(self.host, baseline if isinstance(baseline, Path) else None)
-        dialog.exec()
-        dialog.deleteLater()
-
-    def inspect(self):
-        dialog = QDialog(self.host)
-        dialog.setWindowTitle("Run configuration")
-        dialog.resize(540, 500)
-        layout = QVBoxLayout(dialog)
-        text = QPlainTextEdit(json.dumps(self.host.run.meta, indent=2))
-        text.setReadOnly(True)
-        layout.addWidget(text)
-        dialog.exec()
-        dialog.deleteLater()
+    @property
+    def cancelled(self):
+        return self.thread_job is not None and self.thread_job.cancelled()
 
     def primary(self):
-        if not self.action:
-            self.configure("new")
+        self.configure("new")
 
     def configure(self, mode, source=None):
-        if self.action:
+        if self.thread_job:
             return
-        if not self.command:
+        try:
+            from profiler.api import catalog
+        except ImportError:
             QMessageBox.information(
                 self.host,
                 "Profiler unavailable",
-                "Install tt-profiler in the workspace or put tt-profile on PATH. Saved runs remain available.",
+                "Install tt-profiler in the same Python environment to capture runs. "
+                "You can still browse and export saved runs.",
             )
             return
-        self.mode = mode
-        self.setText(" Loading… ")
-        self.source = source or (self.host.run.meta if mode != "new" and self.host.run else None)
-        # Fetch Git and build state on every launch, including Run again.
-        self.start("options", ["options", "--output", str(self.host.output.resolve())])
-
-    def edit(self):
         try:
-            values = self.source
-            if values and "profiles" not in values:
-                values = saved_profile(values)
-            dialog = ProfileDialog(self.host, self.catalog, self.host.output, values)
+            if mode != "new" and source is None:
+                source = self.host.run.meta
+            if source and "profiles" not in source:
+                source = saved_profile(source)
+            if mode == "again":
+                self.capture(source)
+                return
+            dialog = ProfileDialog(self.host, catalog(), self.host.output, source)
+            try:
+                if dialog.exec():
+                    self.capture(dialog.configuration(), allow_dirty=dialog.allow_dirty.isChecked())
+            finally:
+                dialog.deleteLater()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             QMessageBox.warning(self.host, "Cannot load profile", str(exc))
-            return
-        if self.mode == "again" and dialog.submit_button.isEnabled():
-            dialog.submit()
-            accepted = dialog.result()
-        else:
-            accepted = dialog.exec()
-        if accepted:
-            self.capture(dialog.configuration(), allow_dirty=dialog.allow_dirty.isChecked())
-        elif self.mode == "again" and dialog.message.text():
-            QMessageBox.warning(self.host, "Cannot run profile", dialog.message.text())
-        dialog.deleteLater()
 
     def capture(self, values, *, allow_dirty=False):
-        if self.action:
+        if self.thread_job:
             return
-        self.path = None
-        self.suite = None
-        self.cancelled = False
-        self.report = None
+        self.path = self.suite = None
         self.failure = ""
+        job = CaptureThread(self.host.output, {"version": 1, **values}, allow_dirty)
+        self.thread_job = job
+        job.update.connect(self.receive)
+        job.finished.connect(self.finished)
         self.host.show_capture(values)
-        args = [*arguments(values, self.host.output), "--json"]
-        if allow_dirty:
-            args.append("--allow-dirty")
-        if "profiles" in values:
-            args.append("--control-stdin")
-        self.start("capture", args)
-        if "profiles" in values:
-            self.process.write((json.dumps(values) + "\n").encode())
+        self.started.emit()
+        job.start()
 
-    def start(self, action, args):
-        self.action = action
-        self.buffer = b""
-        self.errors = ""
-        self.process.start(self.command[0], [*self.command[1:], *args])
+    @Slot(object)
+    def receive(self, update):
+        if update.event == "suite":
+            self.suite = update.path
+            self.progress.watch_build(update.path)
+            self.progress.start_suite(update, self.thread_job.cancelled.cancel)
+        elif update.event == "preparing":
+            self.progress.watch_build(update.path)
+        elif update.event == "model":
+            self.progress.model_event(update)
+        elif update.event == "run":
+            if not update.model:
+                self.path = update.path
+            self.progress.begin(update.path)
+        elif update.event == "report":
+            self.progress.append(str(update.path))
+        elif update.event == "error":
+            self.failure = self.failure or update.message
+            prefix = f"{update.model}: " if update.model else ""
+            self.progress.append(prefix + update.message)
+        elif update.event == "progress":
+            if not update.phase:
+                self.progress.append(update.message)
+            if update.model:
+                self.progress.model_event(update)
+            elif not self.cancelled:
+                self.progress.advance(update)
 
     def open_partial(self):
-        if self.suite and not self.action:
+        if self.suite and not self.thread_job:
             self.host.show_runs(self.suite)
-        elif self.path and not self.action:
+        elif self.path and not self.thread_job:
             self.host.refresh(self.path)
 
-    def read_output(self):
-        self.buffer += bytes(self.process.readAllStandardOutput())
-        if self.action != "capture":
-            return
-        while b"\n" in self.buffer:
-            line, _, self.buffer = self.buffer.partition(b"\n")
-            try:
-                data = json.loads(line)
-            except ValueError:
-                self.progress.append(line.decode(errors="replace"))
-                continue
-            event = data.get("event")
-            model = data.get("model")
-            if event == "suite":
-                self.suite = Path(data["path"])
-                self.progress.watch_build(self.suite)
-                self.progress.start_suite(
-                    data, lambda name: self.process.write((name + "\n").encode())
-                )
-            elif event == "preparing":
-                self.progress.watch_build(Path(data["path"]))
-            elif event == "model":
-                self.progress.model_event(data)
-            elif event == "suite_report":
-                self.report = data
-            elif event == "run":
-                if not model:
-                    self.path = Path(data["path"])
-                self.progress.begin(Path(data["path"]))
-            elif event == "report":
-                self.report = data
-                self.progress.append(data["path"])
-            elif event == "error":
-                self.failure = self.failure or data["message"]
-                self.progress.append(f"{model}: {data['message']}" if model else data["message"])
-            elif event == "progress":
-                # The raw log already contains the worker's step markers.
-                if "phase" not in data:
-                    self.progress.append(data["message"])
-                if model:
-                    self.progress.model_event(data)
-                elif not self.cancelled:
-                    self.progress.advance(data)
-
-    def read_errors(self):
-        text = bytes(self.process.readAllStandardError()).decode(errors="replace")
-        self.errors = (self.errors + text)[-4096:]
-        if self.action == "capture" and text:
-            self.progress.append(text)
-
-    def process_error(self, error):
-        if error == QProcess.ProcessError.FailedToStart:
-            self.errors = self.process.errorString()
-            self.finished(1, QProcess.ExitStatus.CrashExit)
-
     def cancel(self):
-        if not self.action:
-            return
-        self.cancelled = True
-        if self.action == "capture":
+        if self.thread_job:
+            self.thread_job.cancelled.cancel()
             self.progress.cancelling()
-        self.process.terminate()
 
     def allow_close(self):
-        if not self.action:
+        if not self.thread_job:
             return True
         if (
-            self.action == "capture"
-            and not self.cancelled
+            not self.cancelled
             and QMessageBox.question(
                 self.host, "Capture in progress", "Cancel the capture and close Trace Explorer?"
             )
             != QMessageBox.StandardButton.Yes
         ):
             return False
-        # The job may have finished while the confirmation was open.
-        if not self.action:
+        if not self.thread_job:
             return True
         self.closing = True
         self.cancel()
         return False
 
-    def finished(self, code, status):
-        self.read_output()
-        self.read_errors()
-        action, self.action = self.action, None
+    @Slot()
+    def finished(self):
+        from profiler.api import DirtySources
+
+        job = self.thread_job
+        job.wait()
+        job.deleteLater()
         if self.closing:
+            self.thread_job = None
+            self.progress.timer.stop()
             QTimer.singleShot(0, self.host.close)
             return
-        if action == "options":
-            self.setText(" File ▾ ")
-            try:
-                schema = json.loads(self.buffer)
-                if code or schema.get("version") != 1:
-                    raise ValueError("Unsupported profiler version")
-            except (ValueError, AttributeError) as exc:
-                QMessageBox.warning(self.host, "Cannot query profiler", self.errors or str(exc))
+        code = job.code
+        if isinstance(job.error, DirtySources) and not job.allow_dirty and not job.cancelled():
+            answer = QMessageBox.question(
+                self.host,
+                "Uncommitted changes",
+                f"{job.error}\nRecord tracked diffs and untracked fingerprints for this run?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes and not self.closing:
+                self.thread_job = None
+                self.capture(job.request, allow_dirty=True)
                 return
-            self.catalog = schema
-            self.edit()
-            return
-        if self.buffer:
-            self.progress.append(self.buffer.decode(errors="replace"))
-            self.buffer = b""
-        has_trace = (
-            bool(self.suite) or self.path is not None and (self.path / "manifest.json").is_file()
-        )
-        if status != QProcess.ExitStatus.NormalExit or not self.report or not has_trace:
-            code = 1
-        if self.cancelled:
             code = 130
-        self.progress.finish(code, self.failure or self.errors.strip(), has_trace=has_trace)
+        elif job.error:
+            self.failure = str(job.error)
+            self.progress.append(self.failure)
+        self.thread_job = None
+        has_trace = bool(self.suite or (self.path and (self.path / "manifest.json").is_file()))
+        self.progress.finish(code, self.failure, has_trace=has_trace)
         if self.suite:
             self.host.show_runs(self.suite)
         elif code in (0, 2):

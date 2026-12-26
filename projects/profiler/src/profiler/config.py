@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from tt_experiments import BENCHMARKS, MODELS
-from tt_trace.artifacts import load, resolve_run
+from tt_trace.artifacts import load, resolve_run, step_counts
 
 from .optimizations import OPTIONS
 
@@ -128,7 +128,7 @@ def resolve(output, options):
         meta = load(reference / "manifest.json")
         values.setdefault("experiment", meta["experiment"])
         if "steps" not in request:
-            values["steps"] = meta.get("measured_steps", meta["steps"])
+            values["steps"] = step_counts(meta)[1]
         values.update(seed=meta["seed"], size=meta["size"])
         values.setdefault("backward", "none" if meta.get("backward") == "none" else "native")
     experiment = values.get("experiment", next(iter(MODELS)))
@@ -145,7 +145,9 @@ def resolve(output, options):
     if reference and (meta.get("backward") == "none") != (backward == "none"):
         raise ValueError("Reference and candidate must use the same training or inference mode")
     if backward not in model.backward_paths:
-        raise ValueError(f"{experiment} supports backward paths: {', '.join(model.backward_paths)}")
+        raise ValueError(
+            f"Unsupported backward path for {experiment}. Choose {', '.join(model.backward_paths)}"
+        )
     precision = values.get("precision", PRECISION[backend])
     tt = backend == "ttsim"
     if tt and backward != "none" and "timeout" not in request:
@@ -185,3 +187,37 @@ def resolve(output, options):
         warmup=values.get("warmup", 0),
         description=values.get("description"),
     )
+
+
+def resolve_suite_config(output, data):
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
+        raise ValueError("Expected a version 1 suite")
+    unknown = data.keys() - {
+        "version",
+        "profiles",
+        "workers",
+        "fail_fast",
+        "name",
+        "description",
+        "baseline",
+        "retry_of",
+    }
+    if unknown:
+        raise ValueError(f"Unknown suite fields: {', '.join(sorted(unknown))}")
+    if not isinstance(data.get("profiles"), list) or not data["profiles"]:
+        raise ValueError("Select at least one model")
+    for key in ("name", "description", "baseline", "retry_of"):
+        if key in data and not isinstance(data[key], str):
+            raise ValueError(f"Invalid suite {key}")
+    if type(data.get("fail_fast", False)) is not bool:
+        raise ValueError("Invalid fail_fast")
+    n = data.get("workers", "auto")
+    if n != "auto" and (type(n) is not int or n < 1):
+        raise ValueError("Workers must be auto or a positive integer")
+    profiles = [resolve(output, preset(item)) for item in data["profiles"]]
+    names = {p.experiment for p in profiles}
+    if len(profiles) != len(names) or names - BENCHMARKS.keys():
+        raise ValueError("Choose each benchmark model at most once")
+    if len({p.backend for p in profiles}) != 1:
+        raise ValueError("Suite models must share the same backend")
+    return profiles

@@ -118,7 +118,7 @@ def supported():
     The plugin has no option enumeration API. Check for literal option keys in
     the parser binary and backend source; execution still validates the graph.
     """
-    from .provenance import PLUGIN, UPSTREAM
+    from .build import PLUGIN, UPSTREAM
 
     fx = (UPSTREAM / "tt-xla/python_package/tt_torch/backend/backend.py").read_bytes()
     plugin = PLUGIN.read_bytes()

@@ -49,7 +49,7 @@ def test_compiler_levels(tmp_path, level):
     run = next((tmp_path / "single").iterdir())
     meta = load(run / "manifest.json")
     assert meta["numeric_pass"] and meta["events"]
-    assert meta["profile"]["optimization_level"] == level
+    assert meta["optimizations"]["optimization_level"] == level
     mock = load(run / "reports/mock_dispatches.json")
     events = load(run / "reports/events.json")
     assert len(mock) == meta["mock_dispatches"]
@@ -109,7 +109,7 @@ def test_resnet18_core_activity(tmp_path):
 
 def test_two_step_attribution(tmp_path):
     # Exercise the trace independently of the separate numerical gate. The
-    # release wheel can exceed the BF16 limits at the ReLU boundary.
+    # compiler can exceed the BF16 limits at the ReLU boundary.
     status = main(
         [
             "run",

@@ -3,6 +3,7 @@
 import json
 from statistics import median
 
+from .artifacts import step_counts
 from .cycles import read_kernel_cycles
 
 METRICS = {
@@ -38,7 +39,8 @@ def measurements(run, cfg, events, noc, pools, tensor_sizes):
     traffic = {row["event_id"]: row for row in noc}
     passes = ["forward"] if cfg.get("backward") == "none" else ["forward", "backward"]
     samples = []
-    for step in range(cfg.get("warmup", 0), cfg["steps"]):
+    warmup, _, total = step_counts(cfg)
+    for step in range(warmup, total):
         for phase in ("step", *passes):
             phases = passes if phase == "step" else [phase]
             rows = [e for e in events if e["step"] == step and e["phase"] in phases]
@@ -120,13 +122,13 @@ def compare_metric(before, after, phase, key, threshold):
     a = metric(before, phase, key).get("median")
     b = metric(after, phase, key).get("median")
     reasons = []
+    if step_counts(before) != step_counts(after):
+        reasons.append("step counts")
     for field in (
         "experiment",
         "backend",
         "fixture_sha256",
         "model_sha256",
-        "steps",
-        "warmup",
         "precision",
         "backward",
         "batch_size",

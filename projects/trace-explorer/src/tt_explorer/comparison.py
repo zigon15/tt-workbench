@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from tt_trace.artifacts import run_id
+from tt_trace.artifacts import run_id, step_counts
 
 from .export import encode, write_csv
 from .statistics import aggregate
@@ -57,7 +57,6 @@ def settings(run):
             "backend",
             "size",
             "seed",
-            "steps",
             "fixture_sha256",
             "precision",
             "backward",
@@ -69,7 +68,6 @@ def settings(run):
             "tracy_capture",
             "model_source",
             "model_sha256",
-            "warmup",
             "source_changed",
             "op_model",
             "noc_firmware",
@@ -78,7 +76,8 @@ def settings(run):
     values["batch_size"] = meta.get("batch_size", 1)
     values.update(meta.get("tolerances", {}))
     values.update(meta.get("optimizations", {"fp32_acc": True} if meta.get("fp32_acc") else {}))
-    values.update(meta.get("profile", {}))
+    values["warmup_steps"], values["measured_steps"], values["total_steps"] = step_counts(meta)
+    values["timeout"] = meta.get("timeout", meta.get("profile", {}).get("timeout"))
     values.update({f"runtime.{k}": v for k, v in meta.get("versions", {}).items()})
     provenance = meta.get("provenance", {})
     for key in ("runtime", "workers", "build_id", "dirty"):
@@ -124,8 +123,8 @@ def compare_runs(baseline, candidate, filters):
         "experiment",
         "backend",
         "fixture_sha256",
-        "steps",
-        "warmup",
+        "measured_steps",
+        "warmup_steps",
         "model_sha256",
         "size",
         "batch_size",

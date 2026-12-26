@@ -1,4 +1,4 @@
-"""Select suite workloads using only the profiler's JSON catalogue."""
+"""Select workloads and preserve per-model settings when editing a suite."""
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -77,60 +77,48 @@ class ModelPicker(QWidget):
         grid.addWidget(QLabel("Compare against"), bottom + 2, 0)
         grid.addWidget(self.baseline, bottom + 2, 1, 1, 3)
         self.overrides = {}
+        self.initial = {}
         self.retry_of = None
 
     def choose(self, checked):
         for check, *_ in self.rows.values():
             check.setChecked(checked)
 
-    def populate(self, suite):
+    def populate(self, suite, resolved):
         from .profile_dialog import select
 
         profiles = suite["profiles"]
-        if not isinstance(profiles, list) or not profiles or not self.rows:
-            raise ValueError("Choose a supported suite with at least one model")
         self.choose(False)
         self.retry_of = suite.get("retry_of")
         self.overrides = {}
-        for p in profiles:
-            if not isinstance(p, dict) or p.get("version") != 1:
-                raise ValueError("Invalid profile in suite")
-            name = p["experiment"]
-            if name not in self.rows or name in self.overrides or "reference" in p:
-                raise ValueError("Suite editor needs distinct models with generated fixtures")
+        self.mixed = sorted(
+            key
+            for key in set().union(*profiles) - {"experiment", "size", "steps", "backward"}
+            if any(p.get(key) != profiles[0].get(key) for p in profiles)
+        )
+        for p, spec in zip(profiles, resolved, strict=True):
+            name = spec.experiment
             check, size, mode, steps = self.rows[name]
             check.setChecked(True)
-            spec = self.catalog["models"][name]
-            select(size, p.get("size", spec["sizes"][0]))
-            select(mode, p.get("backward", spec["backward_paths"][0]))
-            count = p.get("steps", self.catalog["defaults"]["steps"])
+            select(size, spec.size)
+            select(mode, spec.backward)
+            size.setEnabled(spec.reference is None)
+            mode.setEnabled(spec.reference is None)
+            count = spec.steps
             if type(count) is not int or not steps.minimum() <= count <= steps.maximum():
                 raise ValueError(f"Invalid step count for {name}")
             steps.setValue(count)
-            self.overrides[name] = {
-                k: p[k] for k in ("timeout", "profiler_program_support_count") if k in p
-            }
-            shared = set(p) | set(profiles[0])
-            for k in shared - {
-                "experiment",
-                "size",
-                "backward",
-                "steps",
-                "timeout",
-                "profiler_program_support_count",
-                "name",
-                "description",
-            }:
-                if profiles[0].get(k) != p.get(k):
-                    raise ValueError(f"Suite editor requires a shared {k} setting")
+            self.overrides[name] = p.copy()
         workers = suite.get("workers", "auto")
         if type(workers) is int and workers > len(self.rows):
             workers = len(self.rows)
         select(self.workers, workers)
         self.continue_on_error.setChecked(not suite.get("fail_fast", False))
+        if (baseline := suite.get("baseline")) and self.baseline.findData(baseline) < 0:
+            self.baseline.addItem(baseline, baseline)
         self.baseline.setCurrentIndex(max(0, self.baseline.findData(suite.get("baseline"))))
         base = dict(profiles[0])
-        for k in ("timeout", "profiler_program_support_count"):
+        for k in ("timeout", "profiler_program_support_count", "reference", "name", "description"):
             base.pop(k, None)
         for key in ("name", "description"):
             if suite.get(key):
@@ -139,24 +127,33 @@ class ModelPicker(QWidget):
 
     def configuration(self, base):
         profiles = []
-        for name, (check, size, mode, steps) in self.rows.items():
+        changed = {
+            k for k in self.initial.keys() | base.keys() if self.initial.get(k) != base.get(k)
+        }
+        order = dict.fromkeys((*self.overrides, *self.rows))
+        for name in order:
+            check, size, mode, steps = self.rows[name]
             if check.isChecked():
-                overrides = self.overrides.get(name, {}).copy()
-                if not base.get("noc"):
-                    overrides.pop("profiler_program_support_count", None)
-                profiles.append(
-                    {
-                        **overrides,
-                        **base,
-                        "experiment": name,
-                        "size": size.currentData(),
-                        "backward": mode.currentData(),
-                        "steps": steps.value(),
-                    }
-                )
+                p = self.overrides.get(name, base).copy()
+                for key in changed:
+                    if key in base:
+                        p[key] = base[key]
+                    else:
+                        p.pop(key, None)
+                if p.get("backend") != "ttsim":
+                    for key in ("noc", "tt_mode", *self.catalog["optimizations"]):
+                        p.pop(key, None)
+                if not p.get("noc"):
+                    p.pop("profiler_program_support_count", None)
+                if "reference" in p:
+                    p.pop("seed", None)
+                else:
+                    p["size"] = size.currentData()
+                p.update(experiment=name, backward=mode.currentData(), steps=steps.value())
+                profiles.append(p)
         if not profiles:
             raise ValueError("Choose at least one model")
-        if len(profiles) == 1 and not self.retry_of:
+        if len(profiles) == 1 and not self.overrides:
             return profiles[0]
         result = {
             "version": 1,

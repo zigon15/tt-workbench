@@ -1,4 +1,4 @@
-"""Generate common CPU inputs and coordinate the compiler, simulator and trace tools."""
+"""Manage isolated execution, cancellation and Tracy collection."""
 
 import hashlib
 import os
@@ -13,107 +13,23 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 
-import torch
-
-from tt_experiments import MODELS, make_model
-from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, run_id, save
+from tt_experiments import MODELS
+from tt_trace.artifacts import SIMULATOR, TOOLCHAINS, load, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
-from .config import TOLERANCES  # noqa: F401 - existing public import
+from .build import STACK_SCRIPT, tool
+from .events import Progress
 from .op_model import prepare_runtime, runtime_root
-from .provenance import STACK_SCRIPT
-from .tensors import fingerprint, read_tensors
 
 
-def fixture_and_reference(experiment, seed, size, reference=None, *, forward_only=None):
-    model_type = MODELS[experiment]
-    if size not in model_type.sizes:
-        raise ValueError(f"{experiment} supports --size {model_type.sizes}")
-    meta = load(reference / "manifest.json") if reference else None
-    if forward_only is None:
-        forward_only = (meta.get("backward") if meta else model_type.backward_paths[0]) == "none"
-    torch.manual_seed(seed)
-    model = make_model(experiment, size).train(not forward_only)
-    if reference:
-        if meta["backend"] != "cpu" or meta["experiment"] != experiment:
-            raise ValueError("Reference must be a CPU run of the selected experiment")
-        if (meta.get("backward") == "none") != forward_only:
-            raise ValueError("Reference and candidate must use the same training or inference mode")
-        fixture = read_tensors(reference / "inputs/fixture.pt")
-        if fingerprint(fixture) != meta["fixture_sha256"]:
-            raise ValueError("Reference inputs have changed since capture")
-        model.load_state_dict({k: fixture[k] for k in model.state_dict()})
-    else:
-        x = torch.randn(*model_type.input_shape(size, not forward_only))
-        # Preserve the original BatchNorm buffers across eager reference execution.
-        fixture = {**model.state_dict(), "x": x}
-        if not forward_only:
-            fixture.update({k: v.clone() for k, v in model.named_buffers()})
-    if forward_only:
-        with torch.no_grad():
-            return fixture, {"y": model(fixture["x"])}
-    # Match the isolated worker's reduction order. Small BatchNorm differences
-    # at batch two can grow substantially through the residual blocks.
-    threads = torch.get_num_threads()
-    try:
-        torch.set_num_threads(1)
-        x = fixture["x"].clone().requires_grad_()
-        y = model(x)
-        if not reference:
-            fixture["dy"] = torch.randn_like(y)
-        y.backward(fixture["dy"])
-    finally:
-        torch.set_num_threads(threads)
-    expected = {"y": y.detach(), "x.grad": x.grad}
-    expected.update({f"{k}.grad": v.grad for k, v in model.named_parameters()})
-    return fixture, expected
-
-
-def prepare(output, profile, *, run=None, provenance=None):
-    experiment, backend = profile.experiment, profile.backend
-    reference, seed, size = profile.reference, profile.seed, profile.size
-    fixture, expected = fixture_and_reference(
-        experiment, seed, size, reference, forward_only=profile.backward == "none"
-    )
-    run = run or new_run(output, experiment, backend)
-    torch.save(fixture, run / "inputs/fixture.pt")
-    torch.save(expected, run / "inputs/eager.pt")
-    cfg = {
-        "format": 1,
-        "profile": profile.preset(),
-        "run_id": run_id(run),
-        "provenance": provenance or {},
-        "experiment": experiment,
-        "model_title": MODELS[experiment].title,
-        "backend": backend,
-        "steps": profile.steps + profile.warmup,
-        "measured_steps": profile.steps,
-        "warmup": profile.warmup,
-        "input_shape": list(fixture["x"].shape),
-        "seed": seed,
-        "size": size,
-        "batch_size": fixture["x"].shape[0],
-        "precision": profile.precision,
-        "tolerances": profile.tolerances,
-        "fixture_sha256": fingerprint(fixture),
-        "reference": run_id(reference) if reference else None,
-        "reference_torch": torch.__version__,
-        "tt_mode": profile.tt_mode,
-        "status": "running",
-        "backward": profile.backward,
-        "fp32_acc": profile.optimizations.get("fp32_acc", False),
-        "optimizations": profile.optimizations,
-        "noc": profile.noc,
-    }
+def prepare(run, cfg):
     if (ROOT / "revisions.lock").exists():
         shutil.copyfile(ROOT / "revisions.lock", run / "inputs/revisions.lock")
-    source = MODELS[experiment].source
+    source = MODELS[cfg["experiment"]].source
     shutil.copyfile(source, run / "inputs" / source.name)
     cfg["model_source"] = source.name
     cfg["model_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
-    if backend == "ttsim":
-        if profile.profiler_program_support_count:
-            cfg["profiler_program_support_count"] = profile.profiler_program_support_count
+    if cfg["backend"] == "ttsim":
         library = Path(os.environ.get("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so"))
         if library.is_file():
             cfg["simulator_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
@@ -126,22 +42,7 @@ def prepare(output, profile, *, run=None, provenance=None):
                 [tool("capture"), "--help"], check=False, capture_output=True, text=True
             ).stdout.partition("\n")[0]
             cfg["tracy_capture"] = version
-    if "profiler_program_support_count" in cfg:
-        cfg["profile"]["profiler_program_support_count"] = cfg["profiler_program_support_count"]
-    save(run / "inputs/profile.json", cfg["profile"])
     save(run / "manifest.json", cfg)
-    return run
-
-
-def tool(name):
-    for folder in (
-        METAL / "build/tools/profiler/bin",
-        TOOLCHAINS / "tracy",
-    ):
-        path = folder / f"tracy-{name}"
-        if path.is_file():
-            return path
-    return shutil.which(f"tracy-{name}")
 
 
 def simulator_env(env, run):
@@ -178,13 +79,14 @@ def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
                     step, phase = int(match[1]), match[2]
                     # A new phase starts only after the previous sync and tensor save.
                     notify(
-                        "progress",
-                        message=line.strip(),
-                        step=step,
-                        steps=steps,
-                        phase=phase,
-                        completed=step * phases + int(phase == "backward"),
-                        total=total,
+                        Progress(
+                            message=line.strip(),
+                            step=step,
+                            steps=steps,
+                            phase=phase,
+                            completed=step * phases + int(phase == "backward"),
+                            total=total,
+                        )
                     )
                 elif line.startswith("LLVM ERROR:"):
                     # LLVM has aborted compilation. Native teardown can hang with
@@ -192,7 +94,7 @@ def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
                     raise RuntimeError(line.strip())
             if proc.returncode is not None:
                 if proc.returncode == 0:
-                    notify("progress", message="Finalizing traces", completed=total, total=total)
+                    notify(Progress("Finalizing traces", completed=total, total=total))
                 return proc.returncode
 
 
@@ -284,7 +186,7 @@ def execute(run, timeout, notify, cancelled):
                         timeout,
                         notify,
                         cancelled,
-                        steps=cfg["steps"],
+                        steps=cfg["total_steps"],
                         training=cfg["backward"] != "none",
                     )
                 except BaseException:
@@ -312,7 +214,7 @@ def execute(run, timeout, notify, cancelled):
                     capture.kill()
                     capture.wait()
                 if capture.returncode == 0 and trace.is_file() and not cancelled():
-                    notify("progress", message="Processing Tracy records")
+                    notify(Progress("Processing Tracy records"))
                     with (run / "traces/messages.csv").open("w") as stream:
                         subprocess.run(
                             [tool("csvexport"), "-m", "-s", ";", trace],

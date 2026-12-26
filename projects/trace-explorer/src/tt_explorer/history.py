@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from tt_trace.artifacts import load, sort_key
+from tt_trace.artifacts import READABLE_FORMATS, load, sort_key
 from tt_trace.benchmarks import METRICS, compare_metric, metric
 
 from .export import encode, write_csv
@@ -117,7 +117,7 @@ def read_entry(path):
                 models[name] = (None, {**job, "experiment": name})
         return Entry(path, suite, models)
     meta = load(path / "manifest.json")
-    if meta.get("format") != 1:
+    if meta.get("format") not in READABLE_FORMATS:
         raise ValueError("Unsupported run format")
     return Entry(path, meta, {meta["experiment"]: (path, meta)})
 

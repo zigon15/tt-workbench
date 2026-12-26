@@ -1988,7 +1988,7 @@ def test_run_status_tracks_open_capture_and_links_to_checks(viewer, trace, app):
 
 def test_file_menu_switches_and_reloads_saved_runs(viewer, trace, app, monkeypatch):
     w = viewer
-    menu = w.profile.menu()
+    menu = w.file_menu.menu()
     menu.aboutToShow.emit()
     actions = {a.text().split("\t")[0]: a for a in menu.actions()}
     modes = []
@@ -2038,7 +2038,7 @@ def test_header_wraps_without_resetting_filters(viewer, app):
             assert gap == w.run_controls.layout().spacing()
             assert w.check_button.y() == w.badge.y()
         positions = [control.mapTo(w, QPoint()) for control in (w.prev, w.next, *fields)]
-        first = w.profile.mapTo(w, QPoint()).y()
+        first = w.file_menu.mapTo(w, QPoint()).y()
         assert len({p.y() for p in positions[2:]}) == 1
         assert positions[0].y() == positions[1].y()
         if width >= 1510:

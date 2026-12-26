@@ -2,7 +2,7 @@
 
 import torch
 
-from tt_trace.artifacts import load
+from tt_trace.artifacts import load, step_counts
 
 from .tensors import read_tensors
 
@@ -39,14 +39,16 @@ def compare(run, reference=None):
     reference_id = "eager_float32"
     if reference:
         meta = load(reference / "manifest.json")
-        for key in ("experiment", "steps", "fixture_sha256"):
+        if step_counts(meta)[2] != step_counts(cfg)[2]:
+            raise ValueError("Incompatible runs: total steps differ")
+        for key in ("experiment", "fixture_sha256"):
             if meta[key] != cfg[key]:
                 raise ValueError(f"Incompatible runs: {key} differs")
         reference_id = meta["run_id"]
     eager = read_tensors(run / "inputs/eager.pt")
     rows = []
     phases = ("forward",) if cfg.get("backward") == "none" else ("forward", "backward")
-    for step in range(cfg["steps"]):
+    for step in range(step_counts(cfg)[2]):
         for phase in phases:
             path = f"tensors/{step}_{phase}.pt"
             actual = read_tensors(run / path) if (run / path).exists() else {}

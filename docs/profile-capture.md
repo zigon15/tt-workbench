@@ -59,10 +59,13 @@ result. Cancel one model in the queue or cancel the whole suite. **Retry
 unfinished** creates a fresh suite for failed, mismatched or interrupted work.
 
 Under `output/runs/suites/<suite-id>/`, `suite.json` tracks progress,
-`configuration.json` holds the resolved workload, `results.json` summarizes
-the final outcomes and `models/<experiment>/` holds each complete capture.
-Use `SUITE_ID:tiny_cnn` as a model capture ID. Source state is recorded in
-`provenance.json`; `build.json` records TT build inputs and binary hashes.
+`configuration.json` holds the resolved workload, including queued models, and
+`models/<experiment>/manifest.json` holds each capture's results and provenance.
+Use `SUITE_ID:tiny_cnn` as a model capture ID. The suite records shared provenance
+in `suite.json`; `build.json` records TT build inputs and binary hashes.
+Scripts reading older suites should use `suite.json` → `models` for statuses
+and each model manifest for benchmarks. New captures omit the redundant
+`results.json` and `provenance.json` files.
 If source state changes during capture, the results are flagged and excluded
 from regression decisions.
 
@@ -111,18 +114,23 @@ The **File** menu offers
 **View configuration**, **Run again**, **Duplicate and edit** and
 **Compare with…**. Reruns use the currently installed model code and runtime.
 
-The viewer requires the profiler in its Python environment or `tt-profile`
-on `PATH` for captures. Offline viewing, export and comparison work without it.
+Captures require `tt-profiler` in the viewer's Python environment. The standalone
+viewer supports offline viewing, export and comparison. Opening the editor
+loads static options; source and build checks begin when you submit. If the
+checkout is dirty, you can approve saving local changes for this run only.
 `--output DIR` selects the run store for both browsing and new captures.
 
 ## Reuse a preset in the CLI
 
-Each new run stores its configuration in `manifest.json` → `profile` and
-`inputs/profile.json`. Remove `tt_python` from older presets to use the local source
-build. Reference paths may need updating after a move.
+Pass `manifest.json` directly to `--config` or use **Save preset** in the editor.
+Version 2 manifests store resolved settings once, with `warmup_steps`, `measured_steps`
+and `total_steps`. The preset and CLI still use `steps` for measured steps and
+`warmup` for extra steps. Version 1 manifests and presets remain readable.
+Remove `tt_python` from older presets to use the local source build.
+Reference paths may need updating after a move.
 
 ```bash
-uv run tt-profile run --config /path/to/run/inputs/profile.json --steps 3
+uv run tt-profile run --config /path/to/run/manifest.json --steps 3
 uv run tt-profile run single_conv --backend ttsim --forward-only --steps 1 \
   --optimization-level 0 --math-fidelity hifi4 --no-fx-fusion
 ```

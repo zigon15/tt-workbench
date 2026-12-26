@@ -1,11 +1,9 @@
-"""Edit a profiler-supplied configuration without importing torch or the profiler."""
+"""Edit capture settings using the optional profiler's lightweight catalogue."""
 
 import json
-import math
 import shlex
 from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -23,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tt_trace.artifacts import load, resolve_run, save
+from tt_trace.artifacts import load, resolve_run, save, saved_profile, step_counts
 
 from .data import run_choices
 from .model_picker import ModelPicker
@@ -32,7 +30,7 @@ from .style import AMBER
 
 
 def arguments(profile, output):
-    """Produce the same argument vector for QProcess and Copy CLI."""
+    """Render a human-readable invocation for Copy CLI only."""
     if "profiles" in profile:
         return ["suite", "--config", "-", "--output", str(output.resolve())]
     args = ["run", profile["experiment"], "--output", str(output.resolve())]
@@ -47,32 +45,6 @@ def arguments(profile, output):
         else:
             args.append(f"--{flag}={value}")
     return args
-
-
-def saved_profile(meta):
-    labels = {k: meta[k] for k in ("name", "description") if k in meta}
-    if "profile" in meta:
-        return {**meta["profile"], **labels}
-    # Older manifests used false for both omitted and default accumulation.
-    keys = (
-        "experiment",
-        "backend",
-        "precision",
-        "steps",
-        "backward",
-        "tt_mode",
-        "noc",
-        "profiler_program_support_count",
-    )
-    result = {"version": 1, **{k: meta[k] for k in keys if meta.get(k) is not None}}
-    result.update(meta.get("tolerances", {}))
-    if meta.get("fp32_acc"):
-        result["fp32_acc"] = True
-    if meta.get("reference"):
-        result["reference"] = meta["reference"]
-    else:
-        result.update(seed=meta["seed"], size=meta["size"])
-    return {**result, **labels}
 
 
 def select(box, value):
@@ -222,11 +194,6 @@ class ProfileDialog(QDialog):
         self.directory = QLabel(str(output.resolve()))
         self.directory.setWordWrap(True)
         self.add_row("output", "Output", self.directory)
-        self.source = QLabel()
-        self.source.setTextFormat(Qt.TextFormat.PlainText)
-        self.source.setWordWrap(True)
-        self.source.setObjectName("sub")
-        root.addWidget(self.source)
         self.allow_dirty = QCheckBox("Allow dirty working trees for this run")
         self.allow_dirty.setToolTip(
             "Saves tracked diffs and fingerprints of untracked files. Check patches before sharing."
@@ -253,7 +220,6 @@ class ProfileDialog(QDialog):
         button.setDefault(True)
         self.submit_button = button
         self.multi.toggled.connect(self.mode_changed)
-        self.allow_dirty.toggled.connect(self.update_source)
         self.fields["experiment"].currentIndexChanged.connect(self.model_changed)
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
@@ -271,35 +237,6 @@ class ProfileDialog(QDialog):
         if multi:
             select(self.fields["reference"], None)
         self.update_options()
-
-    def update_source(self):
-        tt = self.value("backend") == "ttsim"
-        source = self.catalog.get("source", {})
-        labels, details, dirty, missing = [], [], [], []
-        for name, info in source.get("repositories", {}).items():
-            if not tt and name != "workbench":
-                continue
-            if "error" in info:
-                missing.append(name)
-                details.append(info["error"])
-                continue
-            if info["dirty"]:
-                dirty.append(name)
-            labels.append(f"{name} {info['commit'][:8]}{' *' if info['dirty'] else ''}")
-            details.append(
-                f"{name} · {info['branch'] or 'detached'} · {info['commit']} · {info['subject']}"
-            )
-        if missing:
-            labels.append(f"Missing checkout: {', '.join(missing)}")
-        if tt and source:
-            labels.append(source["build"])
-        self.source.setText("   ·   ".join(labels))
-        self.source.setToolTip("\n".join(details))
-        self.allow_dirty.setVisible(not source or bool(dirty))
-        self.submit_button.setEnabled(not missing and (not dirty or self.allow_dirty.isChecked()))
-        self.submit_button.setText(
-            "Build and run" if tt and source.get("build", "").startswith("Build") else "Run profile"
-        )
 
     def page(self, name):
         area = QScrollArea()
@@ -403,7 +340,7 @@ class ProfileDialog(QDialog):
         if meta:
             select(self.fields["size"], meta["size"])
             self.fields["seed"].setText(str(meta["seed"]))
-            self.fields["steps"].setText(str(meta.get("measured_steps", meta["steps"])))
+            self.fields["steps"].setText(str(step_counts(meta)[1]))
         model = self.catalog["models"][self.value("experiment")]
         paths = model.get("backward_paths", self.catalog["choices"]["backward"])
         default = paths[0]
@@ -422,7 +359,6 @@ class ProfileDialog(QDialog):
         self.update_options()
 
     def update_options(self):
-        self.update_source()
         tt = self.value("backend") == "ttsim"
         if tt:
             self.tt_noc = self.value("noc")
@@ -483,30 +419,26 @@ class ProfileDialog(QDialog):
             set_guidance(field, self.labels[key], description, reason=reason)
 
     def populate(self, profile):
-        if not isinstance(profile, dict) or profile.get("version") != 1:
-            raise ValueError("Expected a version 1 profile preset")
+        from profiler.api import resolve_job
+
+        if isinstance(profile, dict) and "run_id" in profile:
+            profile = saved_profile(profile)
+        job = resolve_job(profile, self.output)
         self.allow_dirty.setChecked(False)
         multi = "profiles" in profile
         if multi:
-            profile = self.picker.populate(profile)
+            profile = self.picker.populate(profile, job.profiles)
         else:
             self.picker.overrides.clear()
             self.picker.retry_of = None
-        unknown = profile.keys() - self.fields.keys() - {"version"}
-        if unknown:
-            raise ValueError(f"Unknown settings: {', '.join(sorted(unknown))}")
         values = {**self.catalog["defaults"], **profile}
         self.explicit_timeout = "timeout" in profile
         if profile.get("reference"):
             path = resolve_run(self.output, profile["reference"])
             meta = load(path / "manifest.json")
-            if meta.get("backend") != "cpu" or meta.get("status") != "completed":
-                raise ValueError("Choose a completed CPU reference")
             self.references[str(path)] = meta
             values["reference"] = str(path)
             values.setdefault("experiment", self.references[str(path)]["experiment"])
-            if "size" in profile or "seed" in profile:
-                raise ValueError("A reference already supplies size and seed")
         for key, field in self.fields.items():
             if isinstance(field, QLineEdit):
                 field.setText(str(values.get(key, "")))
@@ -531,23 +463,17 @@ class ProfileDialog(QDialog):
                 and not (key == "noc" and not profile[key])
             ):
                 raise ValueError(f"Setting unavailable for this configuration: {key}")
-        model = self.catalog["models"][self.value("experiment")]
-        if model["forward_only"] and self.value("backward") != "none":
-            raise ValueError("This model supports inference only")
-        if self.value("backward") not in model.get(
-            "backward_paths", self.catalog["choices"]["backward"]
-        ):
-            raise ValueError("Unsupported backward path for this model")
-        reference = self.references.get(self.value("reference"))
-        if reference and (reference.get("backward") == "none") != (
-            self.value("backward") == "none"
-        ):
-            raise ValueError("Reference and candidate must use the same training or inference mode")
         self.message.clear()
         self.multi.setChecked(multi)
         self.mode_changed()
+        if multi:
+            self.picker.initial = self.form_values()
+            if self.picker.mixed:
+                self.message.setText(
+                    "Per-model values retained until edited: " + ", ".join(self.picker.mixed)
+                )
 
-    def configuration(self):
+    def form_values(self):
         result = {"version": 1}
         for key, field in self.fields.items():
             if self.multi.isChecked() and (
@@ -568,23 +494,23 @@ class ProfileDialog(QDialog):
             if key in ("name", "description"):
                 result[key] = text
             elif key in ("atol", "rtol", "relative_l2"):
-                value = float(text)
-                if not math.isfinite(value) or value < 0:
-                    raise ValueError(f"{key} must be finite and nonnegative")
-                result[key] = value
+                result[key] = float(text)
             else:
-                value = int(text)
-                if key == "warmup" and value < 0:
-                    raise ValueError("Warm-up steps must be nonnegative")
-                if key not in ("seed", "warmup") and value < 1:
-                    raise ValueError(f"{key} must be positive")
-                result[key] = value
+                result[key] = int(text)
+        return result
+
+    def configuration(self):
+        result = self.form_values()
         return self.picker.configuration(result) if self.multi.isChecked() else result
 
     def validated(self):
+        from profiler.api import resolve_job
+
         try:
-            return self.configuration()
-        except ValueError as exc:
+            settings = self.configuration()
+            resolve_job(settings, self.output)
+            return settings
+        except (ValueError, KeyError, OSError, TypeError) as exc:
             self.message.setText(str(exc))
             return None
 
@@ -623,8 +549,5 @@ class ProfileDialog(QDialog):
             self.message.setText("Command copied")
 
     def submit(self):
-        if not self.submit_button.isEnabled():
-            self.message.setText("Check source status and confirm any uncommitted changes.")
-            return
         if self.validated():
             self.accept()

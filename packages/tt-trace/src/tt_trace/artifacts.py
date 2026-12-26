@@ -19,6 +19,60 @@ TOOLCHAINS = OUTPUT / "toolchains"
 SIMULATOR = TOOLCHAINS / "ttsim/blackhole"
 # The run store follows the launch directory, including for installed CLIs.
 DEFAULT_RUNS = Path("output/runs")
+RUN_FORMAT = 2
+READABLE_FORMATS = (1, RUN_FORMAT)
+
+
+def step_counts(meta):
+    """Return warm-up, measured and total counts for both manifest formats."""
+    warmup = meta.get("warmup_steps", meta.get("warmup", 0))
+    total = meta.get("total_steps", meta.get("steps", 0))
+    return warmup, meta.get("measured_steps", total - warmup), total
+
+
+def saved_profile(meta):
+    """Extract a version 1 preset without carrying over consent or execution results."""
+    labels = {k: meta[k] for k in ("name", "description") if meta.get(k)}
+    if "profile" in meta:
+        preset = {**meta["profile"], **labels}
+        return {k: v for k, v in preset.items() if v != "" or k != "description"}
+    keys = (
+        "experiment",
+        "backend",
+        "precision",
+        "backward",
+        "tt_mode",
+        "noc",
+        "profiler_program_support_count",
+        "timeout",
+    )
+    values = {k: meta[k] for k in keys if meta.get(k) is not None}
+    warmup, measured, _ = step_counts(meta)
+    values.update(version=1, steps=measured, warmup=warmup)
+    values.update(meta.get("tolerances", {}))
+    values.update(meta.get("optimizations", {"fp32_acc": True} if meta.get("fp32_acc") else {}))
+    if meta.get("reference"):
+        values["reference"] = meta["reference"]
+    else:
+        values.update(seed=meta["seed"], size=meta["size"])
+    return {**values, **labels}
+
+
+def suite_profile(path, *, retry=False):
+    state = load(path / "suite.json")
+    values = load(path / "configuration.json")
+    for key in ("name", "description"):
+        if key in state:
+            if state[key]:
+                values[key] = state[key]
+            else:
+                values.pop(key, None)
+    if retry:
+        values["profiles"] = [
+            p for p in values["profiles"] if state["models"][p["experiment"]]["status"] != "passed"
+        ]
+        values["retry_of"] = path.name
+    return values
 
 
 def save(path, data):
