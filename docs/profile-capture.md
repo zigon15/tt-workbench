@@ -58,6 +58,14 @@ Use underscore keys for hyphenated flags and `"backward":"none"` for
 inference. Omit `seed` and `size` when supplying `reference`.
 See [compiler settings](reference.md#compiler-settings) for the available controls.
 
+On the pinned Blackhole wheel, levels 1 and 2 use a compiler mock board.
+Its default 12-column grid conflicts with the simulator's 13-column system
+descriptor. For the verified wheel and simulator pair the profiler gives the
+compiler a private copy of `blackhole_P150.yaml` with one column harvested.
+The simulator, installed files and level 0 are unchanged. The run records
+`op_model` in the manifest and the descriptor under `inputs/`. Other builds
+and explicit runtime root overrides use their own descriptors.
+
 ## Capture a reproducible pair
 
 First generate a CPU reference. Each invocation prints `Run:` followed by a

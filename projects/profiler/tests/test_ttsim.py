@@ -20,6 +20,33 @@ def test_single_conv_training(tmp_path):
     assert len(load(run / "reports/comparison.json")["tensors"]) == 6
 
 
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_compiler_levels(tmp_path, level):
+    args = [
+        "--output",
+        str(tmp_path),
+        "--backend",
+        "ttsim",
+        "--steps",
+        "1",
+        "--forward-only",
+        "--optimization-level",
+        str(level),
+        "--math-fidelity",
+        "hifi4",
+        "--no-fx-fusion",
+    ]
+    assert main(["run", "single_conv", *args]) == 0
+    run = next((tmp_path / "single_conv").iterdir())
+    meta = load(run / "manifest.json")
+    assert meta["numeric_pass"] and meta["events"]
+    assert meta["profile"]["optimization_level"] == level
+    if "op_model" in meta:
+        assert level > 0
+        assert "harvest_mask: 64" in (run / "inputs/blackhole_P150.yaml").read_text()
+        assert not any(p.is_symlink() for p in (run / "logs").rglob("*"))
+
+
 def test_resnet18_core_activity(tmp_path):
     options = ["--output", str(tmp_path), "--backend", "ttsim", "--steps", "1", "--noc"]
     assert main(["run", "resnet18", *options]) == 0

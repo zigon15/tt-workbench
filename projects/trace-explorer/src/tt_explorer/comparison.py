@@ -66,6 +66,7 @@ def settings(run):
             "simulator_sha256",
             "tracy_capture",
             "model_source",
+            "op_model",
         )
     }
     values.update(meta.get("tolerances", {}))

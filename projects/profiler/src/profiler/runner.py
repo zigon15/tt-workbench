@@ -18,6 +18,7 @@ from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
 from .config import TOLERANCES  # noqa: F401 - existing public import
+from .op_model import prepare_grid, runtime_root
 from .optimizations import supported
 from .tensors import fingerprint, read_tensors
 
@@ -107,6 +108,7 @@ def prepare(output, profile):
         descriptor = library.parent / "soc_descriptor.yaml"
         if descriptor.is_file():
             shutil.copyfile(descriptor, run / "inputs/soc_descriptor.yaml")
+        prepare_grid(run, cfg, profile.tt_python)
         if tool("capture"):
             version = subprocess.run(
                 [tool("capture"), "--help"], check=False, capture_output=True, text=True
@@ -199,7 +201,11 @@ def execute(run, timeout, tt_python, notify, cancelled):
     python = sys.executable
     capture = None
     trace = run / "traces/metal.tracy"
-    with (run / "logs/worker.log").open("w") as log, (run / "logs/tracy.log").open("w") as tlog:
+    with (
+        runtime_root(run, cfg, env),
+        (run / "logs/worker.log").open("w") as log,
+        (run / "logs/tracy.log").open("w") as tlog,
+    ):
         if cfg["backend"] == "ttsim":
             python = str(tt_python.absolute()) if tt_python else sys.executable
             simulator_env(env, run, python)
