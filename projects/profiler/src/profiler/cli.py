@@ -16,6 +16,7 @@ from tt_trace.artifacts import DEFAULT_RUNS, load, resolve_run, save
 from .capture import capture
 from .compare import compare, comparison_table
 from .config import resolve, tt_interpreter
+from .optimizations import OPTIONS
 from .report import report
 from .runner import ROOT, simulator_env
 
@@ -88,11 +89,16 @@ def parser():
         help="tagged TT-XLA legacy path or unmodified default executor",
     )
     run.add_argument(
-        "--fp32-acc",
-        action="store_true",
-        default=None,
-        help="request TT FP32 destination accumulation",
+        "--profiler-program-support-count", type=positive, help="NoC buffer program count"
     )
+    for name, option in OPTIONS.items():
+        flag = "--" + name.replace("_", "-")
+        if type(option.choices[0]) is bool:
+            run.add_argument(flag, action=argparse.BooleanOptionalAction, help=option.help)
+        else:
+            run.add_argument(
+                flag, type=type(option.choices[0]), choices=option.choices, help=option.help
+            )
     for flag in ("atol", "rtol", "relative-l2"):
         run.add_argument(f"--{flag}", type=tolerance, help="override the limit before running")
     run.add_argument(

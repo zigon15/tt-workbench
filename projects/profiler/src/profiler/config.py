@@ -8,6 +8,8 @@ from pathlib import Path
 from tt_experiments import MODELS
 from tt_trace.artifacts import TOOLCHAINS, load, resolve_run
 
+from .optimizations import OPTIONS
+
 TOLERANCES = {
     "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
     "bfloat16": {"atol": 0.125, "rtol": 0.05, "relative_l2": 0.04},
@@ -38,7 +40,8 @@ class Profile:
     timeout: int
     tt_python: Path | None
     tt_mode: str | None
-    fp32_acc: bool | None
+    optimizations: dict
+    profiler_program_support_count: int | None
     noc: bool
 
 
@@ -60,8 +63,14 @@ def resolve(output, options):
     model = MODELS[experiment]
     precision = values.get("precision", PRECISION[backend])
     tt = backend == "ttsim"
-    if not tt and ({"tt_python", "tt_mode", "fp32_acc"} & request.keys() or values.get("noc")):
+    overrides = {k: request[k] for k in OPTIONS if k in request}
+    count = values.get("profiler_program_support_count")
+    if not tt and ({"tt_python", "tt_mode"} & request.keys() or values.get("noc") or overrides):
         raise ValueError("TT-specific options require --backend ttsim")
+    if count is not None and not values.get("noc"):
+        raise ValueError("--profiler-program-support-count requires --noc")
+    if overrides.get("const_eval") is False and "const_eval_cpu" in overrides:
+        raise ValueError("CPU constant evaluation requires constant evaluation")
     return Profile(
         experiment=experiment,
         backend=backend,
@@ -75,6 +84,7 @@ def resolve(output, options):
         timeout=values["timeout"],
         tt_python=tt_interpreter(values.get("tt_python")) if tt else None,
         tt_mode=values["tt_mode"] if tt else None,
-        fp32_acc=values.get("fp32_acc"),
+        optimizations=overrides,
+        profiler_program_support_count=count,
         noc=values.get("noc", False),
     )

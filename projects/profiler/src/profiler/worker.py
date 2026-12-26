@@ -17,6 +17,7 @@ from tt_experiments import MODELS
 from tt_trace.artifacts import append, load, save
 
 from .graphs import Graphs, pointwise_backward
+from .optimizations import compiler_options
 from .tensors import read_tensors
 
 
@@ -122,17 +123,17 @@ def simulate(run, cfg, graphs):
         raise RuntimeError(f"Unexpected device: {device} / {xr.device_type()}")
     backend = importlib.import_module("tt_torch.backend.backend")
     tagged = cfg["tt_mode"] == "metadata"
+    fx, pjrt = compiler_options(cfg.get("optimizations", {}))
     options = {
+        **pjrt,
         "export_path": str(run / "graphs"),
         "export_model_name": cfg["experiment"],
     }
-    if cfg.get("fp32_acc"):
-        options["fp32_dest_acc_en"] = True
     torch_xla.set_custom_compile_options(options)
 
     def compile_fx(gm, inputs):
         graphs.capture(gm, "fx")
-        return backend.tt_backend(gm, inputs, options={"tt_legacy_compile": tagged})
+        return backend.tt_backend(gm, inputs, options={"tt_legacy_compile": tagged, **fx})
 
     compiler = graphs.tt_compiler(backend.fw_compiler, tagged)
     decompose = nullcontext()

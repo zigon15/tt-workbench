@@ -17,6 +17,7 @@ from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
 from .config import TOLERANCES as TOLERANCES
+from .optimizations import supported
 from .tensors import fingerprint, read_tensors
 
 
@@ -81,7 +82,8 @@ def prepare(output, profile):
         "tt_mode": profile.tt_mode,
         "status": "running",
         "backward": profile.backward,
-        "fp32_acc": bool(profile.fp32_acc),
+        "fp32_acc": profile.optimizations.get("fp32_acc", False),
+        "optimizations": profile.optimizations,
         "noc": profile.noc,
     }
     if (ROOT / "revisions.lock").exists():
@@ -90,7 +92,9 @@ def prepare(output, profile):
     shutil.copyfile(source, run / "inputs" / source.name)
     cfg["model_source"] = source.name
     if backend == "ttsim":
-        if profile.noc and experiment == "resnet18":
+        if profile.profiler_program_support_count:
+            cfg["profiler_program_support_count"] = profile.profiler_program_support_count
+        elif profile.noc and experiment == "resnet18":
             # The default 1000-program buffer drops NoC markers in the later blocks.
             cfg["profiler_program_support_count"] = int(
                 os.environ.get("TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT", "8000")
@@ -170,6 +174,10 @@ def execute(run, timeout, tt_python=None):
         if cfg["backend"] == "ttsim":
             python = str(tt_python.absolute()) if tt_python else sys.executable
             simulator_env(env, run, python)
+            if cfg.get("optimizations"):
+                missing = cfg["optimizations"].keys() - supported(python)
+                if missing:
+                    raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
             if cfg.get("noc"):
                 folder = run / "traces/noc"
                 folder.mkdir(exist_ok=True)
