@@ -2,6 +2,7 @@ import pytest
 import torch
 
 from tt_experiments import MODELS, benchmark_names
+from tt_experiments.transformers import EncoderBlock
 
 
 @pytest.mark.parametrize(
@@ -14,6 +15,9 @@ def test_transformer_training(name, size, shape, output):
     assert name in benchmark_names()
     assert spec.input_shape(size, True) == spec.input_shape(size, False) == shape
     model = spec.create(size).bfloat16()
+    blocks = [module for module in model.modules() if isinstance(module, EncoderBlock)]
+    assert len(blocks) == (2 if name == "vit" else 1)
+    assert all(block.key.bias is None for block in blocks)
     x = torch.randn(shape, dtype=torch.bfloat16, requires_grad=True)
     y = model(x)
     assert y.shape == output

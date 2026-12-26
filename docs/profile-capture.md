@@ -21,6 +21,11 @@ and verify it with `uv run tt-profile smoke`.
 | `simple_transformer` | 64, 32, 128 features per token | One pre-norm encoder block with two attention heads over 32 tokens |
 | `vit` | 32 | RGB classifier with 4×4 patch embeddings, two encoder blocks, mean pooling and ten logits |
 
+Both transformers use learned positions, explicit self-attention and a GELU
+feed-forward network without dropout. The key projection omits its bias:
+it would add the same constant to each score in a softmax row. The simple
+encoder consumes continuous token features and returns one vector per token.
+
 For inference on any model, select **Inference only** or pass `--forward-only`.
 
 The [registry](../experiments/src/tt_experiments/__init__.py) also retains

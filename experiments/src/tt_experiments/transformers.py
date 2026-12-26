@@ -11,7 +11,9 @@ class EncoderBlock(nn.Module):
         self.scale = (width // heads) ** -0.5
         self.norm1 = nn.LayerNorm(width)
         self.query = nn.Linear(width, width)
-        self.key = nn.Linear(width, width)
+        # A shared key bias shifts every score in a row by the same amount.
+        # Softmax cancels it, leaving an identically zero gradient in exact arithmetic.
+        self.key = nn.Linear(width, width, bias=False)
         self.value = nn.Linear(width, width)
         self.projection = nn.Linear(width, width)
         self.norm2 = nn.LayerNorm(width)
