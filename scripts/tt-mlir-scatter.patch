@@ -1,0 +1,127 @@
+diff --git a/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp b/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp
+index fdbc0a963..e242d1e8b 100644
+--- a/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp
++++ b/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp
+@@ -7019,13 +7019,27 @@ public:
+     Value updateTensor = srcOp.getUpdates()[0];
+     ArrayRef<int64_t> inputShape =
+         mlir::cast<RankedTensorType>(inputTensor.getType()).getShape();
+-    ArrayRef<int64_t> updateShape =
+-        mlir::cast<RankedTensorType>(updateTensor.getType()).getShape();
++    auto updateType = mlir::cast<RankedTensorType>(updateTensor.getType());
++    ArrayRef<int64_t> updateShape = updateType.getShape();
+
+     Value flattenedIndices =
+         flattenMultiDimScatterIndices(srcOp, inputShape, updateShape, rewriter);
+     Value flattenedInput = ttir::utils::flattenTensor(
+         rewriter, srcOp.getLoc(), inputTensor, "_input_flatten");
++
++    // The expanded indices enumerate a whole window at each scatter position.
++    // Put the updates in that same order before flattening, even when window
++    // dimensions precede or are interleaved with scatter dimensions.
++    auto permutation = getUpdateScatterDims(srcOp);
++    llvm::append_range(
++        permutation, srcOp.getScatterDimensionNumbers().getUpdateWindowDims());
++    if (!llvm::is_sorted(permutation)) {
++      auto shape = ttmlir::utils::applyPermutation(updateShape, permutation);
++      updateTensor = rewriter.create<ttir::PermuteOp>(
++          ttmlir::utils::appendLocationSuffix(srcOp.getLoc(),
++                                              "_update_permute"),
++          updateType.clone(shape), updateTensor, permutation);
++    }
+     Value flattenedUpdate = ttir::utils::flattenTensor(
+         rewriter, srcOp.getLoc(), updateTensor, "_update_flatten");
+
+@@ -7046,6 +7060,18 @@ public:
+   }
+
+ private:
++  // Non-window update dimensions correspond in order to the index tensor's
++  // dimensions other than index_vector_dim.
++  static llvm::SmallVector<int64_t>
++  getUpdateScatterDims(mlir::stablehlo::ScatterOp op) {
++    auto windowDims = op.getScatterDimensionNumbers().getUpdateWindowDims();
++    auto rank =
++        mlir::cast<RankedTensorType>(op.getUpdates()[0].getType()).getRank();
++    return llvm::filter_to_vector(llvm::seq<int64_t>(rank), [&](int64_t dim) {
++      return !llvm::is_contained(windowDims, dim);
++    });
++  }
++
+   // Where each operand dimension draws its extent and its written position
+   // from: how a StableHLO scatter lines up with the operand's dimensions.
+   struct OperandDimSources {
+@@ -7164,8 +7190,6 @@ private:
+
+     int64_t rank =
+         mlir::cast<RankedTensorType>(srcOp.getInputs()[0].getType()).getRank();
+-    int64_t updateRank =
+-        mlir::cast<RankedTensorType>(srcOp.getUpdates()[0].getType()).getRank();
+     int64_t indexRank = srcOp.getScatterIndices().getType().getRank();
+
+     OperandDimSources sources;
+@@ -7198,13 +7222,7 @@ private:
+       sources.scatterDim = scatterDimsToOperandDims[0];
+     }
+
+-    // Whatever update dimensions are not window dimensions are its scatter
+-    // dimensions, matching one for one - and in order - the index tensor's
+-    // dimensions other than index_vector_dim.
+-    llvm::SmallVector<int64_t> updateScatterDims = llvm::filter_to_vector(
+-        llvm::seq<int64_t>(updateRank), [&](int64_t dim) {
+-          return !llvm::is_contained(updateWindowDims, dim);
+-        });
++    auto updateScatterDims = getUpdateScatterDims(srcOp);
+     llvm::SmallVector<int64_t> indexBatchDims =
+         llvm::filter_to_vector(llvm::seq<int64_t>(indexRank), [&](int64_t dim) {
+           return dim != indexVectorDim;
+diff --git a/test/ttmlir/Conversion/StableHLOToTTIR/scatter_op.mlir b/test/ttmlir/Conversion/StableHLOToTTIR/scatter_op.mlir
+index 57eb75ade..ab6ca1fee 100644
+--- a/test/ttmlir/Conversion/StableHLOToTTIR/scatter_op.mlir
++++ b/test/ttmlir/Conversion/StableHLOToTTIR/scatter_op.mlir
+@@ -60,6 +60,45 @@ module @jit_scatter attributes {} {
+         return %result : tensor<1x18xf32>
+     }
+
++    // Nearest-neighbour upsampling backward scatters a whole N,C window at
++    // each spatial position. The repeated indices vary fastest over channels.
++    func.func @leading_window(%operand: tensor<1x3x2x3xf32>, %indices: tensor<4x6x2xi64>, %updates: tensor<1x3x4x6xf32>) -> tensor<1x3x2x3xf32> {
++        // CHECK-LABEL: @leading_window
++        // CHECK: [[ORDERED:%[0-9]+]] = "ttir.permute"(%arg2) <{permutation = array<i64: 2, 3, 0, 1>}>
++        // CHECK: [[FLAT:%[0-9]+]] = "ttir.reshape"([[ORDERED]])
++        // CHECK: "ttir.scatter"({{.*}}, [[FLAT]]) <{dim = 0 : i32, scatter_reduce_type = #ttcore.reduce_type<sum>}>
++        %result = "stablehlo.scatter"(%operand, %indices, %updates) <{scatter_dimension_numbers = #stablehlo.scatter<update_window_dims = [0, 1], inserted_window_dims = [2, 3], scatter_dims_to_operand_dims = [2, 3], index_vector_dim = 2>}> ({
++        ^bb0(%a: tensor<f32>, %b: tensor<f32>):
++            %sum = stablehlo.add %a, %b : tensor<f32>
++            stablehlo.return %sum : tensor<f32>
++        }) : (tensor<1x3x2x3xf32>, tensor<4x6x2xi64>, tensor<1x3x4x6xf32>) -> tensor<1x3x2x3xf32>
++        return %result : tensor<1x3x2x3xf32>
++    }
++
++    func.func @interleaved_window(%operand: tensor<2x3x7x8xf32>, %indices: tensor<4x6x2xi64>, %updates: tensor<4x2x6x3xf32>) -> tensor<2x3x7x8xf32> {
++        // CHECK-LABEL: @interleaved_window
++        // CHECK: [[ORDERED:%[0-9]+]] = "ttir.permute"(%arg2) <{permutation = array<i64: 0, 2, 1, 3>}>
++        // CHECK: [[FLAT:%[0-9]+]] = "ttir.reshape"([[ORDERED]])
++        // CHECK: "ttir.scatter"({{.*}}, [[FLAT]])
++        %result = "stablehlo.scatter"(%operand, %indices, %updates) <{scatter_dimension_numbers = #stablehlo.scatter<update_window_dims = [1, 3], inserted_window_dims = [2, 3], scatter_dims_to_operand_dims = [2, 3], index_vector_dim = 2>}> ({
++        ^bb0(%a: tensor<f32>, %b: tensor<f32>):
++            stablehlo.return %b : tensor<f32>
++        }) : (tensor<2x3x7x8xf32>, tensor<4x6x2xi64>, tensor<4x2x6x3xf32>) -> tensor<2x3x7x8xf32>
++        return %result : tensor<2x3x7x8xf32>
++    }
++
++    func.func @trailing_window(%operand: tensor<2x3x7x8xf32>, %indices: tensor<4x6x2xi64>, %updates: tensor<4x6x2x3xf32>) -> tensor<2x3x7x8xf32> {
++        // CHECK-LABEL: @trailing_window
++        // CHECK-NOT: "ttir.permute"
++        // CHECK: [[FLAT:%[0-9]+]] = "ttir.reshape"(%arg2)
++        // CHECK: "ttir.scatter"({{.*}}, [[FLAT]])
++        %result = "stablehlo.scatter"(%operand, %indices, %updates) <{scatter_dimension_numbers = #stablehlo.scatter<update_window_dims = [2, 3], inserted_window_dims = [2, 3], scatter_dims_to_operand_dims = [2, 3], index_vector_dim = 2>}> ({
++        ^bb0(%a: tensor<f32>, %b: tensor<f32>):
++            stablehlo.return %b : tensor<f32>
++        }) : (tensor<2x3x7x8xf32>, tensor<4x6x2xi64>, tensor<4x6x2x3xf32>) -> tensor<2x3x7x8xf32>
++        return %result : tensor<2x3x7x8xf32>
++    }
++
+     func.func @test_multidim_scatter_with_window(%updates: tensor<1x2xbf16>) -> tensor<1x7x2xbf16> {
+         // CHECK: "ttir.scatter"
+         // CHECK-SAME: <{dim = 0 : i32, scatter_reduce_type = #ttcore.reduce_type<sum>}>

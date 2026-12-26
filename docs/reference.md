@@ -513,6 +513,23 @@ locked commit before bootstrapping again. Untracked files are ignored.
 upstream code, commit them in the relevant checkout and make the new commits
 available before updating the lock.
 
+### TT-MLIR scatter fix
+
+The pinned TT-MLIR revision `c282803f8` mixes channels in the backward pass of
+nearest-neighbor upsampling. To reproduce the local fix on a fresh checkout,
+apply the [compiler patch and tests](../scripts/tt-mlir-scatter.patch) once
+after bootstrap. The next TT-Sim capture rebuilds the compiler automatically.
+
+```bash
+git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-scatter.patch"
+uv run tt-profile run encoder_decoder_cnn --backend ttsim --allow-dirty
+```
+
+The patch leaves local changes in TT-MLIR. `bootstrap.py --check` expects
+the clean pinned revision. The fix corrects the ordering of scatter updates.
+The full model can still exceed the BF16 gradient tolerances when CPU and
+TT-Sim round near-zero activations to opposite sides of a ReLU threshold.
+
 ## Experiment outputs
 
 Keep application code in `projects/` and version-controlled experiment definitions
