@@ -142,8 +142,7 @@ class ChipPane(QWidget):
         if new_run:
             self.capture_path = str(self.selection.run.path)
             self.load_chip()
-        row = self.selection.row
-        event = self.selection.run.events[self.selection.indices[row]] if row >= 0 else {}
+        event = self.selection.event or {}
         self.chip_map.group = self.selection.run.traffic.get(
             (event.get("device"), event.get("dispatch_id"))
         )
@@ -164,14 +163,11 @@ class ChipPane(QWidget):
             tile = tuple(self.config.get("tile", []))
             if tile in chip.chip.tiles:
                 chip.selected = tile
-            if self.config.get("link") and self.selection.indices:
+            if self.config.get("link") and self.selection.event is not None:
                 noc, x, y, dx, dy = self.config["link"]
                 chip.selected_link = Link(noc, (x, y), (dx, dy))
-                device = self.selection.run.events[self.selection.indices[self.selection.row]][
-                    "device"
-                ]
                 self.link_history = self.selection.run.stats.link_history(
-                    device, chip.selected_link
+                    self.selection.event["device"], chip.selected_link
                 )
             elif self.config.get("pair") and chip.mode == "endpoints":
                 x, y, dx, dy, noc = self.config["pair"]
@@ -236,12 +232,12 @@ class ChipPane(QWidget):
     def pick_link(self, link):
         preview = self.chip_map.preview if link and link == self.chip_map.hover_link else None
         self.unpin()
-        if link is not None and self.selection.indices:
+        if link is not None and self.selection.event is not None:
             self.chip_map.selected = None
             self.chip_map.selected_link = link
             with QSignalBlocker(self.source_only):
                 self.source_only.setChecked(False)
-            device = self.selection.run.events[self.selection.indices[self.selection.row]]["device"]
+            device = self.selection.event["device"]
             self.link_history = self.selection.run.stats.link_history(device, link)
         self.filter_traffic(preview=preview)
         self.pin_changed.emit(self)
@@ -262,12 +258,8 @@ class ChipPane(QWidget):
                     continue
                 commands.append(t)
         self.selection_data = MapMetrics()
-        if (
-            self.selection.run
-            and self.selection.row >= 0
-            and (chip.group or self.selection.run.core_pools)
-        ):
-            index = self.selection.indices[self.selection.row]
+        index = self.selection.index
+        if index is not None and (chip.group or self.selection.run.core_pools):
             subset = commands if chip.group and len(commands) != len(chip.group.transfers) else None
             self.selection_data = self.selection.run.stats.chip_metrics(index, subset)
         self.all_commands = chip.load_commands(commands, self.selection_data)
@@ -328,9 +320,7 @@ class ChipPane(QWidget):
         transfers = self.commands[pos - 1 : pos] if pos else self.commands
         data = self.selection_data
         if len(transfers) != self.selection_count:
-            data = self.selection.run.stats.chip_metrics(
-                self.selection.indices[self.selection.row], transfers
-            )
+            data = self.selection.run.stats.chip_metrics(self.selection.index, transfers)
         chip.set_transfers(transfers, data, single=bool(pos))
         self.clear_core.setVisible(chip.pinned or bool(pos))
         self.apply_metrics(data)
@@ -343,12 +333,11 @@ class ChipPane(QWidget):
         self.flow_detail = self.flow_rates = ""
         if chip.heat_mode == "combined" or not chip.group:
             peaks.hide()
-        if not chip.chip or not self.selection.indices or self.selection.row < 0:
+        event = self.selection.event
+        if not chip.chip or event is None:
             self.chip_title.display("")
             self.flow.clear()
             return
-        i = self.selection.indices[self.selection.row]
-        event = self.selection.run.events[i]
         dispatch = f"#{event.get('dispatch_id', '—')}"
         operation = short_op(event["operation"])
         title = f"{operation}  ·  {dispatch}"

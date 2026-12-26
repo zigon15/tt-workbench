@@ -702,9 +702,9 @@ class Viewer(QMainWindow):
             self.layer.currentData(),
             self.search.text().strip(),
         )
-        self.operations_panel.display(r, self.selection.indices)
+        self.operations_panel.display(r, self.indices)
         self.history_panel.show_selection()
-        if not self.selection.indices:
+        if not self.indices:
             self.on_select(-1)
             return
         # Start a TT capture at the first attributed compute op. Home always
@@ -714,7 +714,7 @@ class Viewer(QMainWindow):
             pos = next(
                 (
                     j
-                    for j, i in enumerate(self.selection.indices)
+                    for j, i in enumerate(self.indices)
                     if r.modules[i] and r.events[i]["operation"].startswith(("Matmul", "Conv"))
                 ),
                 0,
@@ -723,18 +723,13 @@ class Viewer(QMainWindow):
 
     def on_select(self, row):
         self.selection.select(row)
-        count = len(self.selection.indices)
+        count = len(self.indices)
         self.position.setText(f"{row + 1}  /  {count}")
         self.wrap_header(self.width())
         self.prev.setEnabled(row > 0)
         self.next.setEnabled(0 <= row < count - 1)
         self.history_panel.set_position(row)
-        if row < 0:
-            self.inspector.display(None, None)
-            self.selection.changed.emit()
-            return
-        i = self.selection.indices[row]
-        self.inspector.display(self.selection.run, i)
+        self.inspector.display(self.run, self.selection.index)
         self.selection.changed.emit()
 
     def on_tab(self, *_):
@@ -790,7 +785,7 @@ class Viewer(QMainWindow):
             pane.show_documents(docs)
 
     def seek(self, row):
-        if 0 <= row < len(self.selection.indices):
+        if 0 <= row < len(self.indices):
             self.operations_panel.ops.setCurrentRow(row)
 
     def move_by(self, offset):

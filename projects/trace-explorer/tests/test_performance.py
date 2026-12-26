@@ -188,6 +188,8 @@ def test_performance_pane_and_export(profile, viewer, app, tmp_path, monkeypatch
         assert w.history_panel.timeline.values == expected
     w.search.setText("copy")
     assert p.report["totals"]["calls"] == 1 and p.table.topLevelItemCount() == 1
+    assert w.selection.row == 0 and w.selection.index == 1
+    assert w.selection.event["id"] == p.current == "e1"
     destination = tmp_path / "from-ui.zip"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(destination), ""))
     p.filtered.trigger()
@@ -199,6 +201,7 @@ def test_performance_pane_and_export(profile, viewer, app, tmp_path, monkeypatch
         assert json.loads(archive.read("report.json"))["totals"]["event_ids"] == ["e1"]
     w.search.setText("no matches")
     assert not p.filtered.isEnabled() and p.table.topLevelItemCount() == 0
+    assert w.selection.index is None and w.selection.event is None
 
 
 def test_compute_ops():

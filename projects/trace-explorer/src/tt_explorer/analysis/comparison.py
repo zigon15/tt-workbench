@@ -23,7 +23,7 @@ def measure(run, filters):
         key = row["layer"], row["phase"], row["operation"]
         groups.setdefault(key, []).append(row)
     samples = {k: (totals[k], totals[spec.coverage]) for k, spec in METRICS.items()}
-    if not run.cpu and hasattr(run.stats, "chip_metrics"):
+    if not run.cpu:
         peaks = [run.stats.chip_metrics(i).maxima() for i in indices]
         for key, (_, _, domain) in PEAKS.items():
             values = [p[domain, key] for p in peaks if (domain, key) in p]
@@ -136,7 +136,10 @@ def compare_runs(baseline, candidate, filters):
     b, groups_b = measure(candidate, filters)
     counts = a["calls"][0], b["calls"][0]
     runs = []
-    for name, run, count in zip(("Baseline", "Candidate"), (baseline, candidate), counts):
+    for name, run, count, config in (
+        ("Baseline", baseline, counts[0], left),
+        ("Candidate", candidate, counts[1], right),
+    ):
         passed = run.meta.get("numeric_pass")
         if run.meta.get("source_changed"):
             warnings.append(f"{name}: source changed during capture.")
@@ -151,7 +154,7 @@ def compare_runs(baseline, candidate, filters):
                 "status": run.meta["status"],
                 "run_calls": len(run.events),
                 "calls": count,
-                "settings": settings(run),
+                "settings": config,
             }
         )
     rows = [
@@ -180,7 +183,7 @@ def compare_runs(baseline, candidate, filters):
         "baseline": runs[0],
         "candidate": runs[1],
         "filters": filters,
-        "link_capacity_bpt": getattr(candidate, "link_capacity", None),
+        "link_capacity_bpt": candidate.link_capacity,
         "warnings": warnings,
         "settings": changes,
         "metrics": rows,

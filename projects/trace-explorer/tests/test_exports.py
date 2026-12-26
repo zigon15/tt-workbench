@@ -73,11 +73,10 @@ def test_profile_comparison_exports(trace, tmp_path, filters):
     rows = {r["metric"]: r for r in report["metrics"]}
     indices = a.matching(**filters)
     assert rows["payload_bytes"]["baseline"] == a.stats.totals(indices)["payload_bytes"]
-    if hasattr(a.stats, "chip_metrics"):
-        peak = a.stats.map_maxima(indices).get(("links", "pressure_pct"))
-        assert rows["pressure_pct"]["candidate"] == peak
-        assert rows["pressure_pct"]["delta"] == (0 if peak is not None else None)
-        assert rows["pressure_pct"]["candidate_covered"] == int(0 in indices)
+    peak = a.stats.map_maxima(indices).get(("links", "pressure_pct"))
+    assert rows["pressure_pct"]["candidate"] == peak
+    assert rows["pressure_pct"]["delta"] == (0 if peak is not None else None)
+    assert rows["pressure_pct"]["candidate_covered"] == int(0 in indices)
 
 
 def test_export_from_cli(trace, profile, tmp_path, monkeypatch):

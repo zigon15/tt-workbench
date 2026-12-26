@@ -20,6 +20,7 @@ from tt_explorer.analysis.data import Run
 from tt_explorer.analysis.metrics import METRICS
 from tt_explorer.analysis.operations import short_op, size_text
 from tt_explorer.exports.performance import export_run
+from tt_explorer.ui.controls import combo
 from tt_explorer.ui.help import help_button
 from tt_explorer.ui.rich_text import browser
 from tt_explorer.ui.style import AMBER, BLUE, BRIGHT, SUB, TEAL
@@ -165,15 +166,15 @@ class StatItem(QTreeWidgetItem):
 
 
 class Performance(QWidget):
-    seek = Signal(int)
     export = Signal(bool)
 
-    def __init__(self, selector):
+    def __init__(self, selection, config):
         super().__init__()
+        self.selection = selection
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         bar = QHBoxLayout()
-        self.mode = selector
+        self.mode = combo("Group performance statistics")
         for key, (label, _) in GROUPS.items():
             self.mode.addItem(label, key)
         bar.addWidget(self.mode, 1)
@@ -205,17 +206,18 @@ class Performance(QWidget):
         self.notes = browser()
         self.notes.setAccessibleName("Performance observations")
         self.notes.document().setDocumentMargin(6)
-        self.notes.anchorClicked.connect(lambda url: self.seek.emit(int(url.path())))
+        self.notes.anchorClicked.connect(lambda url: self.selection.seek.emit(int(url.path())))
         self.notes.setFixedHeight(124)
         layout.addWidget(self.notes)
         self.report = None
         self.mode.currentIndexChanged.connect(self.rebuild)
 
     def jump(self, event_id):
-        self.seek.emit(self.positions[event_id])
+        self.selection.seek.emit(self.positions[event_id])
 
-    def display(self, run, indices, row, changed):
+    def display(self, new_run, changed):
         if changed:
+            run, indices = self.selection.run, self.selection.indices
             self.save.setEnabled(run is not None)
             self.filtered.setEnabled(bool(indices))
             self.report = run.stats.selection(indices) if run and indices else None
@@ -223,8 +225,9 @@ class Performance(QWidget):
             self.positions = {run.events[i]["id"]: pos for pos, i in enumerate(indices)}
             self.current = None
             self.rebuild()
-        if row >= 0:
-            self.current = run.events[indices[row]]["id"]
+        event = self.selection.event
+        if event is not None:
+            self.current = event["id"]
             self.highlight(scroll=not changed)
 
     def highlight(self, scroll=False):

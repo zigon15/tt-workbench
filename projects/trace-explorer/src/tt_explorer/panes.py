@@ -12,12 +12,12 @@ from tt_explorer.views.performance import Performance
 from tt_explorer.views.source import SourceView
 
 VIEWS = {
-    "path": "Op path",
-    "graph": "Data flow",
-    "chip": "Chip / NoC",
-    "source": "Source",
-    "checks": "Checks",
-    "performance": "Performance",
+    "path": ("Op path", PathView),
+    "graph": ("Data flow", GraphView),
+    "chip": ("Chip / NoC", ChipPane),
+    "source": ("Source", SourceView),
+    "checks": ("Checks", ChecksView),
+    "performance": ("Performance", Performance),
 }
 LAYOUTS = {
     "single": ("Single", 1, 1),
@@ -50,7 +50,7 @@ class Pane(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(1)
         self.selector = selector
-        for key, title in VIEWS.items():
+        for key, (title, _) in VIEWS.items():
             selector.addItem(title, key)
         layout.addWidget(selector)
         # Keep controls reachable even in a very small quadrant.
@@ -62,18 +62,8 @@ class Pane(QWidget):
         self.view = None
 
     def create_page(self, key):
-        if key == "performance":
-            page = Performance(combo("Group performance statistics"))
-            page.seek.connect(self.selection.seek)
-        else:
-            view = {
-                "path": PathView,
-                "graph": GraphView,
-                "source": SourceView,
-                "chip": ChipPane,
-                "checks": ChecksView,
-            }[key]
-            page = view(self.selection, self.config)
+        _, view = VIEWS[key]
+        page = view(self.selection, self.config)
         self.created.emit(page)
         return page
 
@@ -94,10 +84,7 @@ class Pane(QWidget):
     def release_run(self):
         self.save_controls()
         for key in self.rendered:
-            if key == "performance":
-                self.pages[key].display(None, [], -1, True)
-            else:
-                self.pages[key].display(True, True)
+            self.pages[key].display(new_run=True, changed=True)
         self.rendered.clear()
 
     def render_selection(self):
@@ -112,10 +99,7 @@ class Pane(QWidget):
         changed = new_run or last[1] != state.indices
         self.rendered[self.view] = current
         page = self.pages[self.view]
-        if self.view == "performance":
-            page.display(*current, changed)
-        else:
-            page.display(new_run, changed)
+        page.display(new_run, changed)
         if new_run and self.view in ("graph", "path") and self.config.get(self.view):
             diagram = page.pipeline if self.view == "path" else page.graph
             camera = self.config.pop(self.view)
@@ -158,7 +142,7 @@ class Workspace(QWidget):
         layout.setSpacing(1)
         self.bar = QTabBar()
         self.bar.setExpanding(False)
-        for title in VIEWS.values():
+        for title, _ in VIEWS.values():
             self.bar.addTab(title)
         layout.addWidget(self.bar)
         self.stack = divider(Qt.Orientation.Vertical)
@@ -180,7 +164,7 @@ class Workspace(QWidget):
         for key, (title, _, _) in LAYOUTS.items():
             picker.addItem(title, key)
         picker.currentIndexChanged.connect(lambda: self.arrange(picker.currentData()))
-        self.bar.currentChanged.connect(self.setCurrentIndex)
+        self.bar.currentChanged.connect(lambda index: self.choose(0, list(VIEWS)[index]))
 
     def configure(self, chip, default, mode):
         self.save()
@@ -244,12 +228,6 @@ class Workspace(QWidget):
         with QSignalBlocker(self.bar):
             self.bar.setCurrentIndex(list(VIEWS).index(self.views[0]))
         self.changed.emit()
-
-    def setCurrentIndex(self, index):
-        self.choose(0, list(VIEWS)[index])
-
-    def currentWidget(self):
-        return self.panes[0].area.widget()
 
     def visible(self, key):
         return [pane.pages[key] for pane in self.panes if pane.view == key]

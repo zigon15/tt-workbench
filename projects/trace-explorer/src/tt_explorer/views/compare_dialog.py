@@ -33,10 +33,7 @@ class CompareJob(QThread):
 
     def run(self):
         try:
-            options = {}
-            if hasattr(self.candidate, "link_capacity"):
-                options["link_capacity"] = self.candidate.link_capacity
-            baseline = Run(self.path, **options)
+            baseline = Run(self.path, link_capacity=self.candidate.link_capacity)
             self.result = compare_runs(baseline, self.candidate, self.filters)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, OverflowError) as exc:
             self.error = str(exc)

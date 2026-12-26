@@ -148,7 +148,7 @@ def test_viewer_navigation_and_chip(trace, app):
     app.processEvents()
     try:
         pane = w.active_chip
-        assert w.tabs.currentWidget() == pane
+        assert w.tabs.visible("chip") == [pane]
         info = w.core_info.toPlainText()
         assert "PHYSICAL XY" not in info and "Tensix tiles" not in info
         assert "TRANSFERS" in info and "DATA SOURCES" in info and "PAYLOAD DIRECTION" in info
@@ -178,7 +178,7 @@ def test_viewer_navigation_and_chip(trace, app):
         pane.clear_core.click()
         w.next.click()
         assert w.history_panel.timeline.current == 1 and not pane.commands
-        w.tabs.setCurrentIndex(0)
+        w.tabs.open_view("path")
         w.search.setText("Matmul")
         assert w.indices == [0]
         assert (
@@ -195,7 +195,7 @@ def test_viewer_navigation_and_chip(trace, app):
         assert w.operations_panel.ops.currentRow() == 1 and not w.next.isEnabled()
         QTest.keyClick(w, Qt.Key.Key_Left)
         assert w.operations_panel.ops.currentRow() == 0
-        w.tabs.setCurrentIndex(1)
+        w.tabs.open_view("graph")
         assert w.tabs.visible("graph")[0].graph.scene().items()
         area = w.history_panel.timeline.plot()
         QTest.mouseClick(

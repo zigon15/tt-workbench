@@ -51,12 +51,12 @@ class GraphView(QWidget):
         self.draw_graph()
 
     def draw_graph(self, *_):
-        if not self.selection.indices or not self.files.currentData() or self.selection.row < 0:
+        event = self.selection.event
+        if event is None or not self.files.currentData():
             return
-        e = self.selection.run.events[self.selection.indices[self.selection.row]]
         selected = {
             a[k]
-            for a in self.selection.run.links[e["id"]]
+            for a in self.selection.run.links[event["id"]]
             for k in ("fx_id", "node_id", "forward")
             if a.get(k)
         }

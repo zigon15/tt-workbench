@@ -82,7 +82,7 @@ class PathView(QWidget):
         )
 
     def display(self, new_run, changed):
-        if self.selection.row < 0:
+        if self.selection.index is None:
             self.pipeline.clear(
                 "No matching operations" if self.selection.run else "No run selected"
             )
@@ -94,12 +94,12 @@ class PathView(QWidget):
             action.setEnabled(
                 action.text() == "Kernels" or self.path_mode.currentData() != "timeline"
             )
-        row = self.selection.row
-        if 0 <= row < len(self.selection.indices):
+        index = self.selection.index
+        if index is not None:
             self.pipeline.display(
                 self.selection.run,
                 self.selection.indices,
-                self.selection.indices[row],
+                index,
                 self.scope.currentData(),
                 self.path_mode.currentData(),
             )

@@ -30,15 +30,24 @@ class Selection(QObject):
         self.indices = self.run.matching(**self.filters) if self.run else []
         self.row = -1
 
+    @property
+    def index(self):
+        """Index in the full trace, or None when the list has no current row."""
+        return self.indices[self.row] if self.row >= 0 else None
+
+    @property
+    def event(self):
+        index = self.index
+        return self.run.events[index] if index is not None else None
+
     def select(self, row):
         self.row = row
         self.documents = []
-        if row < 0:
+        i = self.index
+        if i is None:
             return
-        i = self.indices[row]
-        e = self.run.events[i]
         stages = self.run.stages(i)
         self.documents = [doc for stage in stages for doc in stage.documents]
         if i in self.run.runtime:
             self.documents.extend(self.run.runtime[i].documents)
-        self.documents.extend(kernel_document(kind, k) for kind, k in kernels(e))
+        self.documents.extend(kernel_document(kind, k) for kind, k in kernels(self.event))
