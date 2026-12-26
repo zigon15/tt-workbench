@@ -16,12 +16,8 @@ from tt_experiments import MODELS
 from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
+from .config import TOLERANCES as TOLERANCES
 from .tensors import fingerprint, read_tensors
-
-TOLERANCES = {
-    "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
-    "bfloat16": {"atol": 0.125, "rtol": 0.05, "relative_l2": 0.04},
-}
 
 
 def fixture_and_reference(experiment, seed, size, reference=None, *, forward_only=None):
@@ -60,26 +56,11 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, forward_onl
     return fixture, expected
 
 
-def prepare(
-    output,
-    experiment,
-    backend,
-    steps,
-    seed,
-    size,
-    precision,
-    reference,
-    tt_mode,
-    backward="native",
-    fp32_acc=False,
-    limits=None,
-    noc=False,
-):
-    if reference:
-        meta = load(reference / "manifest.json")
-        seed, size = meta["seed"], meta["size"]
+def prepare(output, profile):
+    experiment, backend = profile.experiment, profile.backend
+    reference, seed, size = profile.reference, profile.seed, profile.size
     fixture, expected = fixture_and_reference(
-        experiment, seed, size, reference, forward_only=backward == "none"
+        experiment, seed, size, reference, forward_only=profile.backward == "none"
     )
     run = new_run(output, experiment, backend)
     torch.save(fixture, run / "inputs/fixture.pt")
@@ -89,19 +70,19 @@ def prepare(
         "run_id": run.name,
         "experiment": experiment,
         "backend": backend,
-        "steps": steps,
+        "steps": profile.steps,
         "seed": seed,
         "size": size,
-        "precision": precision,
-        "tolerances": {**TOLERANCES[precision], **(limits or {})},
+        "precision": profile.precision,
+        "tolerances": profile.tolerances,
         "fixture_sha256": fingerprint(fixture),
         "reference": reference.name if reference else None,
         "reference_torch": torch.__version__,
-        "tt_mode": tt_mode if backend == "ttsim" else None,
+        "tt_mode": profile.tt_mode,
         "status": "running",
-        "backward": backward,
-        "fp32_acc": fp32_acc,
-        "noc": noc,
+        "backward": profile.backward,
+        "fp32_acc": bool(profile.fp32_acc),
+        "noc": profile.noc,
     }
     if (ROOT / "revisions.lock").exists():
         shutil.copyfile(ROOT / "revisions.lock", run / "inputs/revisions.lock")
@@ -109,7 +90,7 @@ def prepare(
     shutil.copyfile(source, run / "inputs" / source.name)
     cfg["model_source"] = source.name
     if backend == "ttsim":
-        if noc and experiment == "resnet18":
+        if profile.noc and experiment == "resnet18":
             # The default 1000-program buffer drops NoC markers in the later blocks.
             cfg["profiler_program_support_count"] = int(
                 os.environ.get("TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT", "8000")

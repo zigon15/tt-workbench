@@ -11,11 +11,13 @@ from pathlib import Path
 import questionary
 
 from tt_experiments import MODELS
-from tt_trace.artifacts import DEFAULT_RUNS, TOOLCHAINS, load, resolve_run, save
+from tt_trace.artifacts import DEFAULT_RUNS, load, resolve_run, save
 
+from .capture import capture
 from .compare import compare, comparison_table
-from .report import failure, report
-from .runner import ROOT, execute, prepare, simulator_env
+from .config import resolve, tt_interpreter
+from .report import report
+from .runner import ROOT, simulator_env
 
 HAS_VIEWER = importlib.util.find_spec("tt_explorer") is not None
 
@@ -69,7 +71,7 @@ def parser():
         "--size", type=int, choices=sorted({s for m in MODELS.values() for s in m.sizes})
     )
     run.add_argument("--seed", type=int)
-    run.add_argument("--steps", type=positive, default=2)
+    run.add_argument("--steps", type=positive)
     run.add_argument("--precision", choices=["float32", "bfloat16"])
     mode = run.add_mutually_exclusive_group()
     mode.add_argument("--backward", choices=["native", "matmul"])
@@ -86,14 +88,17 @@ def parser():
         help="tagged TT-XLA legacy path or unmodified default executor",
     )
     run.add_argument(
-        "--fp32-acc", action="store_true", help="request TT FP32 destination accumulation"
+        "--fp32-acc",
+        action="store_true",
+        default=None,
+        help="request TT FP32 destination accumulation",
     )
     for flag in ("atol", "rtol", "relative-l2"):
         run.add_argument(f"--{flag}", type=tolerance, help="override the limit before running")
     run.add_argument(
         "--tt-python", type=Path, help="Python interpreter with the Tenstorrent PJRT plugin"
     )
-    run.add_argument("--timeout", type=positive, default=600, help="worker time limit in seconds")
+    run.add_argument("--timeout", type=positive, help="worker time limit in seconds")
     run.add_argument("--reference", help="reuse a CPU run's fixture, seed and shape")
     diff = subs.add_parser("compare", help="compare tensors from two runs")
     diff.add_argument("reference", nargs="?")
@@ -141,14 +146,6 @@ def saved_run(output, value, label, interactive):
     return resolve_run(output, value)
 
 
-def tt_interpreter(override):
-    if override:
-        return override.absolute()
-    if importlib.util.find_spec("pjrt_plugin_tt"):
-        return Path(sys.executable)
-    return TOOLCHAINS / "tt-venv/bin/python"
-
-
 def smoke_test(args):
     run = args.output.resolve() / "smoke/add"
     (run / "logs").mkdir(parents=True, exist_ok=True)
@@ -160,7 +157,20 @@ def smoke_test(args):
     ).returncode
 
 
+def terminal(event, **data):
+    if event == "run":
+        print(f"Run: {data['path']}", flush=True)
+    elif event == "error":
+        print(data["message"], file=sys.stderr)
+    elif event == "report":
+        print(f"Report: {data['path']}")
+        print(f"Events: {data['events']} {data['attribution']}")
+        print("CPU comparison:", "pass" if data["numeric_pass"] else "failed")
+
+
 def run_experiment(args):
+    if not args.interactive:
+        return capture(args.output, resolve(args.output, vars(args)), terminal)
     if args.interactive:
         args.backend = args.backend or choose("Backend", ["cpu", "ttsim"])
         if not args.reference and args.backend == "ttsim":
@@ -206,66 +216,10 @@ def run_experiment(args):
             args.tt_mode = args.tt_mode or choose("TT-XLA path", ["metadata", "default"])
             if args.noc is None:
                 args.noc = choose("NoC transfer capture", ["Off", "On"]) == "On"
-            if not args.fp32_acc:
-                args.fp32_acc = (
-                    choose("Destination accumulation", ["compiler default", "fp32"]) == "fp32"
-                )
-    args.backend = args.backend or "cpu"
-    if args.backend == "cpu" and (args.tt_python or args.tt_mode or args.fp32_acc or args.noc):
-        raise ValueError("TT-specific options require --backend ttsim")
-    if args.backend == "ttsim":
-        args.tt_python = tt_interpreter(args.tt_python)
-    limits = {
-        key: getattr(args, key)
-        for key in ("atol", "rtol", "relative_l2")
-        if getattr(args, key) is not None
-    }
-    run = prepare(
-        args.output,
-        args.experiment,
-        args.backend,
-        args.steps,
-        7 if args.seed is None else args.seed,
-        args.size or model.sizes[0],
-        args.precision or ("float32" if args.backend == "cpu" else "bfloat16"),
-        reference,
-        args.tt_mode or "metadata",
-        args.backward or "native",
-        args.fp32_acc,
-        limits,
-        noc=bool(args.noc),
-    )
-    print(f"Run: {run}", flush=True)
-    cfg = load(run / "manifest.json")
-    try:
-        execute(run, args.timeout, args.tt_python)
-        cfg["status"] = "completed"
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        subprocess.SubprocessError,
-        KeyboardInterrupt,
-    ) as exc:
-        cfg.update(status="failed", error=failure(run) or str(exc) or "Interrupted")
-        print(cfg["error"], file=sys.stderr)
-    if (run / "logs/versions.json").exists():
-        cfg["versions"] = load(run / "logs/versions.json")
-    save(run / "manifest.json", cfg)
-    summary = report(run)
-    cfg.update(summary)
-    save(run / "manifest.json", cfg)
-    print(f"Report: {run / 'reports/summary.md'}")
-    print(f"Events: {summary['events']} {summary['attribution']}")
-    print("CPU comparison:", "pass" if summary["numeric_pass"] else "failed")
-    if cfg["status"] == "failed" or not summary["events"]:
-        if not summary["events"] and args.backend == "ttsim":
-            print(
-                "No device records. Check logs/tracy.log and run tt-profile build tracy.",
-                file=sys.stderr,
-            )
-        return 1
-    return 0 if summary["numeric_pass"] else 2
+            if args.fp32_acc is None:
+                if choose("Destination accumulation", ["compiler default", "fp32"]) == "fp32":
+                    args.fp32_acc = True
+    return capture(args.output, resolve(args.output, vars(args)), terminal)
 
 
 def main(argv=None):
