@@ -19,7 +19,7 @@ from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
 from .config import TOLERANCES  # noqa: F401 - existing public import
-from .op_model import prepare_grid, runtime_root
+from .op_model import prepare_runtime, runtime_root
 from .optimizations import supported
 from .tensors import fingerprint, read_tensors
 
@@ -109,7 +109,7 @@ def prepare(output, profile):
         descriptor = library.parent / "soc_descriptor.yaml"
         if descriptor.is_file():
             shutil.copyfile(descriptor, run / "inputs/soc_descriptor.yaml")
-        prepare_grid(run, cfg, profile.tt_python)
+        prepare_runtime(run, cfg, profile.tt_python)
         if tool("capture"):
             version = subprocess.run(
                 [tool("capture"), "--help"], check=False, capture_output=True, text=True
