@@ -1,0 +1,65 @@
+diff --git a/tests/ttnn/unit_tests/operations/fused/test_batch_norm_rounding.py b/tests/ttnn/unit_tests/operations/fused/test_batch_norm_rounding.py
+new file mode 100644
+index 00000000..8fd622ea
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/fused/test_batch_norm_rounding.py
+@@ -0,0 +1,26 @@
++# SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
++# SPDX-License-Identifier: Apache-2.0
++
++import pytest
++import torch
++import ttnn
++
++
++def test_batch_norm_spatial_singleton_midpoints(device):
++    if device.arch() != ttnn.device.Arch.BLACKHOLE:
++        pytest.skip("Blackhole BF16 rounding")
++    # Both signs and both parities of the adjacent BF16 mantissas.
++    x = torch.tensor([[1.09375, 1.1015625], [1.1015625, 1.109375]], dtype=torch.bfloat16)
++    x = torch.cat((x, -x), dim=1).repeat(1, 8).reshape(2, 32, 1, 1)
++    ref, mean, _ = torch.ops.aten.native_batch_norm.default(x, None, None, None, None, True, 1.0, 1e-5)
++
++    def upload(value):
++        return ttnn.from_torch(value, layout=ttnn.TILE_LAYOUT, device=device)
++
++    running_mean = upload(torch.zeros(1, 32, 1, 1, dtype=x.dtype))
++    running_var = upload(torch.ones(1, 32, 1, 1, dtype=x.dtype))
++    out = ttnn.batch_norm(
++        upload(x), running_mean=running_mean, running_var=running_var, training=True, momentum=1.0, eps=1e-5
++    )
++    assert torch.equal(ttnn.to_torch(running_mean).flatten(), mean)
++    torch.testing.assert_close(ttnn.to_torch(out), ref, atol=0, rtol=0.01)
+diff --git a/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
+index b6c5ad58..de396da0 100644
+--- a/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
++++ b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
+@@ -5,6 +5,7 @@
+ #include "batch_norm.hpp"
+
+ #include "device/batch_norm_device_operation.hpp"
++#include "ttnn/operations/copy/typecast/typecast.hpp"
+ #include "ttnn/operations/data_movement/clone/clone.hpp"
+ #include "ttnn/operations/reduction/generic/generic_reductions.hpp"
+ #include "ttnn/operations/eltwise/unary/device/unary_composite_op.hpp"
+@@ -106,7 +107,19 @@ Tensor batch_norm(
+         // running_statistics prims (via any_float32). If required in the future, we may need to
+         // propagate the precision requirement here so that the output `batch_mean`/`batch_var` are in
+         // higher precision rather than inheriting the `dtype` of input.
+-        batch_mean = operations::normalization::mean_NHW(input, memory_config, compute_kernel_config);
++        // At 1x1 each sample is already its spatial mean. Keep the batch
++        // reduction in FP32 and use the SFPU ties-to-even cast before
++        // centering. The BF16 packer rounds exact midpoints away from zero.
++        const auto& shape = input.logical_shape();
++        if (input.dtype() == DataType::BFLOAT16 && shape.rank() == 4 && shape[2] == 1 && shape[3] == 1 &&
++            input.device()->arch() == tt::ARCH::BLACKHOLE) {
++            const auto values = ttnn::typecast(input, DataType::FLOAT32, memory_config);
++            const auto mean =
++                ttnn::mean(values, 0, true, memory_config.value_or(input.memory_config()), compute_kernel_config);
++            batch_mean = ttnn::typecast(mean, DataType::BFLOAT16, memory_config);
++        } else {
++            batch_mean = operations::normalization::mean_NHW(input, memory_config, compute_kernel_config);
++        }
+         // Use the centered two-pass form E[(x - mean)^2] instead of E[x^2] - E[x]^2.
+         // The latter suffers catastrophic cancellation when the batch mean is large
+         // relative to the batch variance, which can drive the variance slightly

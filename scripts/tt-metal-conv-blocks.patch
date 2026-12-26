@@ -1,0 +1,77 @@
+diff --git a/tests/ttnn/unit_tests/operations/conv/test_conv2d_partials.py b/tests/ttnn/unit_tests/operations/conv/test_conv2d_partials.py
+new file mode 100644
+index 00000000..553803d8
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/conv/test_conv2d_partials.py
+@@ -0,0 +1,45 @@
++# SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
++# SPDX-License-Identifier: Apache-2.0
++
++import torch
++import ttnn
++
++
++def _dilated_conv(device, x, weights, *, packer=True):
++    # ResNet projection weight gradient: two reduction blocks and more
++    # output than input channel shards. Each kernel row must survive reload.
++    config = ttnn.Conv2dConfig(
++        shard_layout=ttnn.TensorMemoryLayout.BLOCK_SHARDED,
++        weights_dtype=ttnn.bfloat16,
++        config_tensors_in_dram=True,
++        full_inner_dim=False,
++    )
++    compute = ttnn.init_device_compute_kernel_config(
++        device.arch(), math_fidelity=ttnn.MathFidelity.HiFi4, fp32_dest_acc_en=True, packer_l1_acc=packer
++    )
++    nhwc = x.permute(0, 2, 3, 1).reshape(1, 1, -1, 2).contiguous()
++    out = ttnn.conv2d(
++        input_tensor=ttnn.from_torch(nhwc, device=device),
++        weight_tensor=ttnn.from_torch(weights),
++        in_channels=2,
++        out_channels=256,
++        device=device,
++        kernel_size=(2, 2),
++        dilation=(2, 2),
++        stride=(1, 1),
++        padding=(0, 0, 0, 0),
++        batch_size=128,
++        input_height=4,
++        input_width=4,
++        conv_config=config,
++        compute_config=compute,
++        dtype=ttnn.bfloat16,
++    )
++    return ttnn.to_torch(out).reshape(128, 2, 2, 256).permute(0, 3, 1, 2)
++
++
++def test_block_sharded_asymmetric_channels(device):
++    x = (torch.arange(4096).reshape(128, 2, 4, 4) % 229 + 1).bfloat16()
++    weights = torch.eye(8).reshape(8, 2, 2, 2).repeat(32, 1, 1, 1).bfloat16()
++    expected = torch.nn.functional.conv2d(x, weights, dilation=2)
++    torch.testing.assert_close(_dilated_conv(device, x, weights), expected, rtol=0, atol=0)
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
+index 8df2b0a9..9dedbfe9 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
+@@ -158,7 +158,6 @@ std::vector<CBInfo> get_cb_info(
+     }
+
+     const uint32_t weight_matrix_height_ntiles = weights_shape[2] / tt::constants::TILE_HEIGHT;
+-    const uint32_t weight_matrix_width_ntiles = weights_shape[3] / tt::constants::TILE_WIDTH;
+
+     const uint32_t per_core_out_ntiles =
+         pconfig.per_core_out_matrix_height_ntile * pconfig.per_core_out_matrix_width_ntile;
+@@ -169,10 +168,9 @@ std::vector<CBInfo> get_cb_info(
+                                           ? (coalesce_1d_depthwise_kw_reads ? 1 : kernel_size[0] * kernel_size[1])
+                                           : weight_matrix_height_ntiles / block_config.act_block_w_ntiles;
+
+-    const uint32_t conv_act_c_blocks = weight_matrix_width_ntiles / per_core_out_matrix_width_ntiles;
+-    const uint32_t in0_num_blocks_w =
+-        sharding_scheme == TensorMemoryLayout::BLOCK_SHARDED ? num_blocks_act_w * conv_act_c_blocks : num_blocks_act_w;
+-    packer_l1_acc = determine_packer_l1_acc(packer_l1_acc, enable_bias, in0_num_blocks_w);
++    // Weight height already spans all input channel shards. Output channel
++    // shards compute different columns and do not add reduction blocks.
++    packer_l1_acc = determine_packer_l1_acc(packer_l1_acc, enable_bias, num_blocks_act_w);
+     const tt::tt_metal::DataType partial_dtype =
+         packer_l1_acc ? (fp32_dest_acc_en ? DataType::FLOAT32 : DataType::BFLOAT16) : output_datatype;
+     const tt::DataFormat partial_df = datatype_to_dataformat_converter(partial_dtype);

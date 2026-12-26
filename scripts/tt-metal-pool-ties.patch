@@ -1,0 +1,177 @@
+diff --git a/tests/ttnn/unit_tests/operations/pool/test_maxpool_ties.py b/tests/ttnn/unit_tests/operations/pool/test_maxpool_ties.py
+new file mode 100644
+index 00000000..6902edad
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/pool/test_maxpool_ties.py
+@@ -0,0 +1,40 @@
++# SPDX-FileCopyrightText: © 2026 Tenstorrent USA, Inc.
++# SPDX-License-Identifier: Apache-2.0
++
++from itertools import combinations
++
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize("kernel", [3, 5, 7])
++def test_maxpool_first_maximum(device, kernel):
++    if device.arch() != ttnn.device.Arch.BLACKHOLE:
++        pytest.skip("Blackhole row-major pooling")
++    # Cover all pairs for a 3x3 window and ties across groups and chunks
++    # for larger reductions. The remaining channels include all-way ties.
++    rows = kernel**2
++    x = torch.zeros(rows, 64, dtype=torch.bfloat16)
++    pairs = combinations(range(rows), 2) if kernel == 3 else ((i, rows - 1) for i in range(rows - 1))
++    for channel, (i, j) in enumerate(pairs):
++        x[i, channel] = x[j, channel] = 1
++    x = x.reshape(1, kernel, kernel, 64).repeat(1, 5, 5, 1)
++    ref, indices = torch.nn.functional.max_pool2d(x.permute(0, 3, 1, 2), kernel, 2, return_indices=True)
++    inp = ttnn.from_torch(x.reshape(1, 1, -1, 64), device=device, layout=ttnn.ROW_MAJOR_LAYOUT)
++    values, winners = ttnn.max_pool2d(
++        inp,
++        1,
++        x.size(1),
++        x.size(2),
++        64,
++        [kernel, kernel],
++        [2, 2],
++        [0, 0],
++        [1, 1],
++        return_indices=True,
++        config_tensor_in_dram=True,
++        memory_config=ttnn.DRAM_MEMORY_CONFIG,
++    )
++    assert torch.equal(ttnn.to_torch(values).reshape(-1, 64), ref.permute(0, 2, 3, 1).reshape(-1, 64))
++    assert torch.equal(ttnn.to_torch(winners).long().reshape(-1, 64), indices.permute(0, 2, 3, 1).reshape(-1, 64))
+diff --git a/tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_max_pool_indices.h b/tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_max_pool_indices.h
+index c5a343f3..bf9aab2e 100644
+--- a/tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_max_pool_indices.h
++++ b/tt_metal/hw/ckernels/blackhole/metal/llk_api/llk_sfpu/ckernel_sfpu_max_pool_indices.h
+@@ -238,8 +238,7 @@ inline void _calculate_max_pool_with_indices_generic_(
+
+     // OPTIMIZATION: Flattened process_16_rows - eliminates nested lambda overhead
+     // and removes redundant store-load pairs.
+-    // Note: After reducing the second 8-row block, the result is already in LREG0/LREG4.
+-    // We only need to reload the first block's result into LREG1/LREG5 for the final swap.
++    // Process later blocks first so the earliest maximum stays in LREG0/LREG4 on a tie.
+     // store_result: if false, result stays in LREG0/LREG4 for caller to use directly.
+     auto process_16_rows =
+         [&reduce_8_rows, values_tile_offset, indices_tile_offset, eight_row_offset, instr_mod_index](
+@@ -251,15 +250,10 @@ inline void _calculate_max_pool_with_indices_generic_(
+                 const std::uint32_t val_base_second = values_tile_offset + eight_row_offset + base_offset + col_offset;
+                 const std::uint32_t idx_base_second = indices_tile_offset + eight_row_offset + base_offset + col_offset;
+
+-                // First 8 rows: reduce and STORE (we need to free registers for second block)
+-                reduce_8_rows(val_base_first, idx_base_first, true);
+-
+-                // Second 8 rows: reduce but DON'T STORE - keep result in LREG0/LREG4
+-                reduce_8_rows(val_base_second, idx_base_second, false);
+-
+-                // Now: LREG0/LREG4 contains Max(R8-15), need to load Max(R0-7) into LREG1/LREG5
+-                TT_SFPLOAD(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_base_first);
+-                TT_SFPLOAD(p_sfpu::LREG5, instr_mod_index, ADDR_MOD_7, idx_base_first);
++                reduce_8_rows(val_base_second, idx_base_second, true);
++                reduce_8_rows(val_base_first, idx_base_first, false);
++                TT_SFPLOAD(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_base_second);
++                TT_SFPLOAD(p_sfpu::LREG5, instr_mod_index, ADDR_MOD_7, idx_base_second);
+
+                 // Swap to get Max(R0-15) in LREG0/LREG4
+                 TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG1, p_sfpswap::ALL_ROWS_MAX);
+@@ -272,8 +266,7 @@ inline void _calculate_max_pool_with_indices_generic_(
+             };
+
+     // Final swap: combine first 16 rows with second 16 rows.
+-    // OPTIMIZATION: After process_16_rows(sixteen_row_offset, col), Max(R16-31) is already in LREG0/LREG4.
+-    // We only need to load Max(R0-15) into LREG1/LREG5, saving 2 loads per column.
++    // The first 16 rows are already in LREG0/LREG4.
+     auto final_swap = [values_tile_offset,
+                        indices_tile_offset,
+                        values_accum_tile_offset,
+@@ -284,10 +277,8 @@ inline void _calculate_max_pool_with_indices_generic_(
+         const std::uint32_t val_first = values_tile_offset + col_offset;
+         const std::uint32_t idx_first = indices_tile_offset + col_offset;
+
+-        // LREG0/LREG4 already contains Max(R16-31) from the previous process_16_rows call
+-        // Only need to load Max(R0-15) into LREG1/LREG5
+-        TT_SFPLOAD(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_first);  // Max(R0-15) for F0,1
+-        TT_SFPLOAD(p_sfpu::LREG5, instr_mod_index, ADDR_MOD_7, idx_first);
++        TT_SFPLOAD(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_first + sixteen_row_offset);
++        TT_SFPLOAD(p_sfpu::LREG5, instr_mod_index, ADDR_MOD_7, idx_first + sixteen_row_offset);
+         TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG1, p_sfpswap::ALL_ROWS_MAX);  // LREG0 contains Max(R0-31) for F0,1
+
+         if constexpr (accumulate) {
+@@ -298,11 +289,13 @@ inline void _calculate_max_pool_with_indices_generic_(
+                 TT_SFPLOAD(
+                     p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_accum);  // previous accumulated value
+                 TT_SFPLOAD(p_sfpu::LREG5, instr_mod_index, ADDR_MOD_7, idx_accum);      // previous accumulated index
+-                TTI_SFPSWAP(
+-                    0,
+-                    p_sfpu::LREG0,
+-                    p_sfpu::LREG1,
+-                    p_sfpswap::ALL_ROWS_MAX);  // LREG0 contains max of current and previous value
++                // The previous chunk wins ties.
++                TTI_SFPSWAP(0, p_sfpu::LREG1, p_sfpu::LREG0, p_sfpswap::ALL_ROWS_MAX);
++                TT_SFPSTORE(p_sfpu::LREG5, instr_mod_index, ADDR_MOD_7, idx_accum);
++                TT_SFPSTORE(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_accum);
++                TT_SFPSTORE(p_sfpu::LREG5, instr_mod_index, ADDR_MOD_7, idx_first);
++                TT_SFPSTORE(p_sfpu::LREG1, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_first);
++                return;
+             }
+             // for each chunk we store the running result to DST 1 and 3
+             TT_SFPSTORE(p_sfpu::LREG4, instr_mod_index, ADDR_MOD_7, idx_accum);
+@@ -314,22 +307,17 @@ inline void _calculate_max_pool_with_indices_generic_(
+         TT_SFPSTORE(p_sfpu::LREG0, InstrModLoadStore::DEFAULT, ADDR_MOD_7, val_first);
+     };
+
+-    // OPTIMIZATION: Process each column completely before moving to the next.
+-    // This allows the second process_16_rows to leave Max(R16-31) in LREG0/LREG4,
+-    // which final_swap can use directly without reloading.
+-    // Saves 2 stores + 2 loads per column = 4 stores + 4 loads total.
++    // Process each column completely before moving to the next.
+     constexpr int even_column_offset = 0;
+     constexpr int odd_column_offset = 2;
+
+-    // Even columns: process rows 0-15, then 16-31, then final swap
+-    process_16_rows(0, even_column_offset, true);                    // Store Max(R0-15) for final_swap to load
+-    process_16_rows(sixteen_row_offset, even_column_offset, false);  // Keep Max(R16-31) in LREG0/LREG4
+-    final_swap(even_column_offset);                                  // Uses LREG0/LREG4 directly
++    process_16_rows(sixteen_row_offset, even_column_offset, true);
++    process_16_rows(0, even_column_offset, false);
++    final_swap(even_column_offset);
+
+-    // Odd columns: process rows 0-15, then 16-31, then final swap
+-    process_16_rows(0, odd_column_offset, true);                    // Store Max(R0-15) for final_swap to load
+-    process_16_rows(sixteen_row_offset, odd_column_offset, false);  // Keep Max(R16-31) in LREG0/LREG4
+-    final_swap(odd_column_offset);                                  // Uses LREG0/LREG4 directly
++    process_16_rows(sixteen_row_offset, odd_column_offset, true);
++    process_16_rows(0, odd_column_offset, false);
++    final_swap(odd_column_offset);
+ }
+
+ template <bool APPROXIMATION_MODE, DataLayout layout = DataLayout::TILE>
+@@ -340,18 +328,17 @@ inline void init_max_pool_with_indices() {
+     _sfpu_load_config32_(0xF, 0x0, 0x4);
+
+     if constexpr (layout == ckernel::DataLayout::ROW_MAJOR) {
+-        // Program replay buffer for row major layout
++        // Each register holds two adjacent rows. SFPSWAP keeps its first
++        // operand on ties, so reduce each pair before comparing pairs.
+         load_replay_buf(0, 7, [] {
+-            TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG1, p_sfpswap::ALL_ROWS_MAX);
+-            TTI_SFPSWAP(0, p_sfpu::LREG2, p_sfpu::LREG3, p_sfpswap::ALL_ROWS_MAX);
+-            TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG2, p_sfpswap::ALL_ROWS_MAX);
+-
+             TTI_SFPTRANSP(0, 0, 0, 0);
+-
+             TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG2, p_sfpswap::ALL_ROWS_MAX);
+             TTI_SFPSWAP(0, p_sfpu::LREG1, p_sfpu::LREG3, p_sfpswap::ALL_ROWS_MAX);
+-
+             TTI_SFPTRANSP(0, 0, 0, 0);
++
++            TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG1, p_sfpswap::ALL_ROWS_MAX);
++            TTI_SFPSWAP(0, p_sfpu::LREG2, p_sfpu::LREG3, p_sfpswap::ALL_ROWS_MAX);
++            TTI_SFPSWAP(0, p_sfpu::LREG0, p_sfpu::LREG2, p_sfpswap::ALL_ROWS_MAX);
+         });
+     } else {
+         // Program replay buffer for tiled layout (original)
