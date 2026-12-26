@@ -4,11 +4,13 @@ import json
 import shlex
 
 import pytest
+from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from profiler.cli import parser
 from profiler.config import catalog, resolve
 from tt_explorer.profile_dialog import ProfileDialog, arguments, select
+from tt_explorer.window import Viewer
 
 
 @pytest.fixture(scope="module")
@@ -45,3 +47,60 @@ def test_dialog_cli_parity(tmp_path, app):
     fields["steps"].setText("0")
     assert dialog.validated() is None
     dialog.close()
+
+
+def run_job(button, launch):
+    loop = QEventLoop()
+    status = []
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(loop.quit)
+    timer.start(60000)
+
+    def done(code):
+        status.append(code)
+        loop.quit()
+
+    button.completed.connect(done)
+    launch()
+    loop.exec()
+    button.completed.disconnect(done)
+    assert status, "No profiler completion message"
+    return status[0]
+
+
+def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
+    window = Viewer(tmp_path)
+    button = window.profile
+    assert window.run is None
+    monkeypatch.setattr(ProfileDialog, "exec", lambda dialog: 1)
+    assert run_job(button, button.primary) == 0
+    first = window.run
+    assert first.meta["numeric_pass"] and first.events
+    assert first.path == button.path
+    assert run_job(button, lambda: button.configure("again")) == 0
+    assert first.path != window.run.path
+    assert first.meta["fixture_sha256"] == window.run.meta["fixture_sha256"]
+    assert first.meta["profile"] == window.run.meta["profile"]
+    window.close()
+
+
+def test_cancellation_preserves_earlier_run(tmp_path, app):
+    window = Viewer(tmp_path)
+    button = window.profile
+    timer = QTimer()
+    timer.setInterval(50)
+
+    def cancel():
+        if button.path and (button.path / "logs/worker.log").exists():
+            timer.stop()
+            button.cancel()
+
+    timer.timeout.connect(cancel)
+    timer.start()
+    assert (
+        run_job(button, lambda: button.capture({"experiment": "single_conv", "steps": 500})) == 130
+    )
+    assert json.loads((button.path / "manifest.json").read_text())["cancelled"]
+    assert window.run is None
+    window.close()

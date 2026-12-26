@@ -55,6 +55,7 @@ from .help import help_button
 from .op_path import COMPILER_STAGES, MODES, OperationPath
 from .panes import Pane, Workspace
 from .performance import ExportJob, Performance, TimelineSummary
+from .profile_job import ProfileButton
 from .style import ERROR, NETWORKS, SELECTED, SHARED, STYLE, SUB, TEXT, font, icon, palette
 from .widgets import STACKS, EventDelegate, Inspector, Timeline, browser, update_in_place
 
@@ -310,6 +311,7 @@ class WindowFrame(QMainWindow):
             ("Right", lambda: self.move_by(1)),
             ("Ctrl+F", self.search.setFocus),
             ("Ctrl+O", self.open_folder),
+            ("Ctrl+N", self.profile.primary),
             ("Ctrl+E", lambda: self.export_stats(True)),
             ("Escape", self.escape),
             ("Home", lambda: self.seek(0)),
@@ -336,6 +338,9 @@ class WindowFrame(QMainWindow):
             self.tabs.open_view(view)
 
     def closeEvent(self, event):
+        if not self.profile.allow_close():
+            event.ignore()
+            return
         if self.export_job:
             self.export_job.wait()
         if self.settings is not None:
@@ -470,6 +475,8 @@ class WindowFrame(QMainWindow):
         row.addWidget(self.logo)
         self.brand = label("Trace Explorer", "brand")
         row.addWidget(self.brand)
+        self.profile = ProfileButton(self)
+        row.addWidget(self.profile)
         self.runs = combo("Saved run")
         self.runs.setMaximumWidth(520)
         self.runs.currentIndexChanged.connect(lambda: self.select_run(self.runs.currentData()))
@@ -552,6 +559,8 @@ class WindowFrame(QMainWindow):
         self.badge.setVisible(width >= 760)
         self.check_button.setVisible(width >= 760)
         self.brand.setVisible(width >= 1650)
+        self.profile.compact = width < 1050
+        self.profile.caption()
         self.runs.setMinimumWidth(165 if width >= 900 else 80)
         groups = (self.run_controls, self.navigation, self.filters, self.view_controls)
         required = sum(group.minimumSizeHint().width() for group in groups)
@@ -936,8 +945,9 @@ class Viewer(WindowFrame):
         with QSignalBlocker(self.runs):
             self.runs.clear()
             for folder, meta in choices.items():
+                name = meta.get("profile", {}).get("name") or meta["experiment"]
                 self.runs.addItem(
-                    f"{meta['experiment']}   /   {folder.name}   ·   {meta['status']}", folder
+                    f"{name}   /   {folder.name}   ·   {meta['status']}", folder
                 )
             if path:
                 self.runs.setCurrentIndex(list(choices).index(path))
