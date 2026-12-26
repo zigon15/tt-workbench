@@ -19,6 +19,16 @@ JSON `null` and blank CSV cells mean unavailable. Zero is a measured or
 estimated value. For example, a layout conversion can have zero logical
 operations while consuming cycles and moving data.
 
+On TT-Sim, the compiler may emit Tracy records while evaluating operations
+on mock meshes. The reader matches mesh IDs from `logs/worker.log` to tensor
+storage metadata. Identified mock dispatches and `Device N` memory pools are
+excluded from the viewer and performance exports. `manifest.mock_dispatches`
+counts excluded calls; capture and replay save them in `reports/mock_dispatches.json`.
+Unknown meshes and calls without timings stay in the execution list.
+Event IDs retain their original suffixes, so gaps are expected. Opening an
+older capture applies these corrections in memory; `tt-profile replay RUN_ID`
+also updates the saved reports and manifest.
+
 ## Version 1 archive
 
 | File | Contents and relationships |
@@ -27,13 +37,17 @@ operations while consuming cycles and moving data.
 | `report.json` | Manifest, checks, totals, observations, data flow, CSV-equivalent arrays, pool peaks and available topology and NoC summaries. |
 | `totals.csv` | One row with `run_calls` and every field in `report.json` → `totals`, including the timeline's Performance values and coverage counts. |
 | `operations.csv` | One CPU call or device dispatch per row in execution order. `number` is the one-based viewer position in the full run; `step` is zero-based. |
+| `op_path.csv` | Model, pass, layer, compiler, runtime, execution and kernel blocks for all three Op path views, including hidden rows. |
 | `steps.csv`, `phases.csv` | Totals by step and by `(step, phase)`. `whole_phase_host_ns` covers the entire pass even when filtering calls. |
 | `layers.csv`, `by_operation.csv`, `hotspots.csv` | Totals by layer, operation, or `(layer, phase, operation)`. Multiple associated layers share a combined label. |
 | `kernels.csv` | Kernel kind, name, source and statistics of enclosing dispatches. One dispatch can appear in several kernel groups. Never sum these rows as independent kernel timings. |
 | `dataflow.json` | Selected events and runtime records, event-to-node associations, graph nodes and inputs, lowering sites and per-file IR dependencies. Graph definitions retain whole-run context. |
 | `tensors.csv` | Input/output labels, dtype, logical and padded shapes, placement and byte counts per event. |
-| `transfers.csv` | One recorded NoC payload command per row: timestamp, fabric, issuer, processor, source, destinations, bytes and available addresses. |
-| `links.csv` | Modeled directed hops by event, NoC, `from` and `to`, with payload, rate, command count and distinct flows. |
+| `transfers.csv` | Recorded commands with timestamp, fabric, issuer, processor, source, destinations, bytes, available addresses, modeled distance and transport cost. |
+| `flows.csv` | Chip flow summaries grouped by dispatch, fabric, payload source and receivers. |
+| `links.csv` | Used directed router hops by event, NoC, `from` and `to`, including `wrap` and all arrow metrics. |
+| `endpoint_pairs.csv` | Arrow metrics per event, NoC, payload source (`from`) and receiver (`to`). |
+| `tiles.csv` | Per-event tile activity, traffic, available L1 usage, outgoing peaks, per-NoC measurements and differences by physical `xy` and `kind`. |
 | `memory.csv` | Buffer lifetimes by pool and address. Filtered exports include buffers live at selected timestamps. Pool peaks cover the whole run. |
 
 Join within one run using `event_id`. Group rows contain `event_ids`;
@@ -52,6 +66,52 @@ investigate a costly group:
    a negative `free_ns` means no recorded free.
 
 ## Metric meanings
+
+### Runs dashboard and history chart
+
+Choose a saved baseline and a candidate. Each model row and its history chart
+use the median of measured steps for **Full step**, **Forward** or **Backward**.
+The x-axis follows the filtered run list, oldest first, with TT-Metal commit
+labels (Workbench for CPU); `*` indicates local changes in that repository.
+The chart shows the selected model across all matching runs. Check the input
+configuration before interpreting a trend. Red points flag unsuccessful or
+changed-source captures. **Min – max** spans available samples and **Coverage**
+counts measured steps with a value. A missing step suppresses the median.
+
+**Export history** saves `history.json` (`metrics`, `samples`, `runs`),
+`history.csv` and `samples.csv`. All model, phase and metric combinations are
+included for the matching runs, even when hidden. `candidate` and `baseline`
+are medians; `min`, `max`, `covered` and `steps` describe the candidate.
+`manifest.json` → `benchmark` stores the `summary` by phase and metric, plus
+`samples` with zero-based step numbers. Trace ZIPs include the same whole-run
+benchmark in `report.json` → `benchmarks`, `manifest.benchmark.samples`,
+`benchmarks.csv` and `samples.csv` even when the operation view is filtered.
+Older captures without benchmark summaries show missing values until replay.
+
+| History metric | Field | Per-step calculation |
+|---|---|---|
+| Dispatch cycles | `cycles` | Sum simulated dispatch durations in cycles. Requires timing for every selected dispatch. |
+| Device span | `span_cycles` | Last end minus first start, in cycles, including gaps. Requires one device and complete timings. |
+| Synchronized host | `host_ns` | Sum synchronized pass times in ns from `traces/phases.jsonl`, including compilation when present. All requested passes must be present. |
+| Calls | `calls` | CPU operations or simulated dispatches, excluding identified mock work. |
+| Kernel launches | `kernels` | Count compute and data-movement kernel records across dispatches. Missing inventories leave the count unavailable. |
+| NoC payload | `payload_bytes` | Sum bytes injected on both networks. Requires traffic records for every dispatch. |
+| Peak live | `peak_live_bytes` | Largest sum of live tracked pool bytes at a dispatch timestamp. Requires pools and timestamps. |
+| Core participation | `core_pct` | 100 × summed participating Tensix cores / summed available cores for dispatches with activity. |
+| Padding overhead | `padding_pct` | 100 × (padded − logical bytes) / logical bytes across dispatches with known tensor sizes. |
+
+Warm-ups remain in the trace and numerical checks. Per-sample `timed_calls`,
+`traffic_calls`, `core_calls` and `tensor_calls` describe contributing calls.
+Unavailable values use JSON `null` and blank CSV cells. `delta` is candidate
+minus baseline in metric units (percentage points for percentages).
+`change_pct` is 100 × delta / baseline for nonzero baselines. `regression`
+flags a relative increase above the selected threshold, except for core
+participation, which has no preferred direction. Warnings suppress deltas
+for incompatible fixtures, settings, instrumentation, failed checks or changed
+sources. Concurrent host timings are excluded from regression comparisons.
+Use **Compare operations** for individual trace settings and per-layer attribution.
+
+### Timeline charts
 
 Chart selection controls what is visible. The export includes all available
 metrics for the selected calls. Unless indicated, fields below are in
@@ -77,9 +137,135 @@ both measurements.
 | *Pool name* · live | `live_by_pool` | Tracked bytes in the named pool at `tracy_ns`. Parse the CSV cell as a JSON object keyed by pool name. |
 | Tracked live bytes | `live_bytes` | Sum of live bytes across recorded pools at the call. Group `peak_live_bytes` is the largest sampled total. `run_peak_bytes` gives each pool's full-run peak, including changes between calls. Peaks may occur at different times. |
 
-### Timeline Performance box
+### Op path
 
-The box on the right summarizes all calls matching the step, pass, layer and
+`op_path.csv` and `report.json` → `op_path[]` describe **Model** scope for
+the exported selection, independent of pane zoom, scope and stage visibility.
+Each block gives its `row`, `stage`, `title`, `detail`, ordered `event_ids`
+and `calls` (the number of those IDs). `start` is the zero-based position
+in the view and `width` is the span in CPU calls or device dispatches.
+
+| View (`mode`) | Reading the blocks |
+|---|---|
+| Layered graph (`layered`) | One column per call, grouped by step and pass, then layer and source markers. `width` covers the descendants even when the card is drawn narrower. |
+| Flame graph (`flame`) | Same grouping. Each kernel gets `1 / kernel count` of its dispatch column, with fractional `start` offsets. |
+| Execution timeline (`timeline`) | One column per filtered call in recording order. Adjacent calls with the same ancestry share a block. Join to `operations.number` for the original one-based position. |
+
+The Model row uses the experiment name. Pass labels use `step` and `phase`
+when available. Shared layers use one combined label. Generated and unresolved
+calls stay separate from attributed layers. Missing compiler and kernel stages
+are omitted; unmatched runtime calls show an index or `Unresolved`.
+Counts repeat across stages and views. Widths do not measure duration.
+
+### Chip / NoC arrows and heat
+
+`links[]`, `endpoint_pairs[]`, `tiles[]`, `flows[]` and `transfers[]` in `report.json`
+match the CSVs above. Both formats include hidden metrics. Each row describes
+one dispatch; use `event_id` to join it to `operations`. The report follows
+the operation filters. Each included dispatch retains both NoCs and all
+commands, regardless of the pane's pin, selected NoC, tile or transfer slider.
+
+**Arrows** uses Data volume (default), Transport cost or Link pressure.
+**Heat** uses Link pressure (default), Shared flows, DRAM traffic, Transport
+cost or Off. Missing timing temporarily switches pressure heat to Shared
+flows. Pressure values stay unavailable in the inspector and exports.
+
+**Flow summary** (`flows[]` and `flows.csv`): each `event_id` groups commands
+by `noc`, payload `source` and `destinations` in physical XY coordinates.
+`direction` is Read, Write or Read/write. `commands` counts contributing
+commands; `bytes` sums injected payload B once per command. `route_hops`
+counts distinct modeled links across the receivers, once per flow regardless
+of command count. A local copy has zero hops. Unresolved endpoints leave
+the route length unavailable. Hovering a lane previews the largest flow
+by payload. The pin, transfer slider and NoC filter change which commands
+appear on the map. Pulses illustrate direction and branching without measuring time.
+
+| Link and endpoint pair metrics | Fields | Units and calculation |
+|---|---|---|
+| Uniform (export only) | `uniform` | Constant 1, independent of load. |
+| Data volume | `bytes` | Payload B crossing this directed hop or delivered to this receiver. A multicast prefix carries one copy per command. |
+| Flow rate | `bytes_per_tick` | `bytes / noc_ticks` in B/tick, averaged over the dispatch even when inspecting one command. |
+| Transfer count | `commands` | Number of contributing payload commands, including repeats. |
+| Distinct flows | `flows` | Count of distinct (payload source, receiver set) combinations on a directed hop of one NoC. |
+| Shared flows | `shared_flows`, `shared` | `flows` when two or more flows share the hop, otherwise zero. `shared` flags a positive count. |
+| Source count / Destination count | `sources`, `destinations` | Distinct physical senders or receivers using the hop. A multicast branch counts only receivers reached through it. |
+| Data distance | `distance_hops` | Average end-to-end route length in hops, weighted by command bytes. For a shared multicast prefix, first average distances to receivers reached through it. Pair rows use the distance to that receiver. Zero total bytes leaves the average unavailable. |
+| Transport cost | `byte_hops` | Sum of payload B × distinct hops in each contributing command's entire route. Pair rows use just the path to that receiver. |
+| Link pressure | `pressure_pct`, `link_capacity_bpt` | `100 × bytes_per_tick / link_capacity_bpt` in %. Values may exceed 100%. Incomplete timing leaves both rate and pressure unavailable. |
+
+For endpoint pairs, flow, source and destination counts and pressure use the
+maximum on any hop of that pair's route. Those metrics are unavailable for
+a local copy, which traverses zero hops. Unresolved routes have no link or
+pair rows. In `transfers`, `distance_hops` is the mean over receivers,
+`route_hops` counts the union of their paths, and `byte_hops` is `bytes ×
+route_hops`. All three are unavailable for unresolved routes. **Sum transport
+cost over transfers** to avoid counting a command again on each link or branch.
+
+| Tile metrics | `tiles` fields | Units and calculation |
+|---|---|---|
+| Data sent / Data received | `injected_bytes`, `received_bytes` | Payload B injected once per command or delivered once per receiver. Each known endpoint contributes even when the other is unknown. |
+| Endpoint I/O | `io_bytes` | Sent plus received B. Dense **Direct connections** maps show this value in KiB. |
+| Router transit | `transit_bytes` | Forwarded B summed over outgoing hops, excluding injection at the original source. Multicast branches can forward multiple copies. |
+| DRAM traffic | `dram_bytes` | Endpoint I/O in B at this DRAM tile, unavailable on other tiles. |
+| Core activity | `active` | 1 for a Tensix core with recorded RISC activity, 0 for other Tensix cores. Unavailable without activity records or on other tile types. |
+| Core L1 | `l1_bytes` | Live allocation B at `tracy_ns` for explicitly located L1 records (`device`, `core_x`, `core_y` in `traces/allocations.csv`). Unavailable without core locations or a timestamp. Ordinary device-wide pool data cannot provide this metric. |
+
+`peak_link` and `peak_pair` are objects keyed by metric with the maximum
+outgoing value at a tile, or `null` without a known sample. Link heat spreads
+from each lane, endpoint heat from each source's `peak_pair`, and tile heat
+from tile centres. Nearby colours interpolate the strongest contribution.
+Hover and exports use the original values. Arrow widths and heat intensities
+scale with `value / maximum`, capped at 1 for display. Maxima use complete
+dispatches matching the operation filters, so stepping through transfers
+keeps the scale stable.
+
+The default capacity assumes **60.9 B/tick** per directed link using the
+[TT-NPE Blackhole model](https://github.com/tenstorrent/tt-npe/blob/main/tt_npe/data/device/models/blackhole.yaml)
+as a reference. Set `--link-capacity` consistently when viewing and exporting.
+Sharing and pressure can identify placement candidates. Confirm contention
+with independent timing or hardware counters; queue depth and stalls are
+absent from these captures.
+
+#### Comparing NoC 0 and NoC 1
+
+The **peak pressure** gauges use `noc0_peak_pressure_pct` and
+`noc1_peak_pressure_pct` in `operations.csv` and `report.json` → `operations[]`.
+Each is the maximum modeled `pressure_pct` on a directed link of that
+network. The bars end at 100%; labels and exports retain higher values.
+The gauges reflect the current commands across all their links, including
+when **Shared routes** hides unshared paths. The adjacent B/tick values
+measure total injected payload per network.
+
+**Dual NoC** uses one scale for both networks. Cyan identifies NoC 0, purple
+identifies NoC 1 and white indicates high values on both. Link heat follows
+individual lanes in `links`; each fabric's field spreads independently.
+Overlap can result from interpolation or traffic at different times.
+**NoC imbalance** subtracts NoC 1 from NoC 0 at each coordinate before
+scaling or smoothing. Positive differences are cyan, negative differences
+purple and zero is dark. Equal peaks can mean two busy networks or two
+idle ones. Check Dual NoC to distinguish them.
+
+In `tiles.csv` and `report.json` → `tiles[]`, the following objects store
+each metric as `[NoC 0, NoC 1, difference]`, even in Combined mode. Parse
+the CSV cells as JSON. Units follow the tables above; pressure differences
+are in percentage points (pp).
+
+| Field | Samples compared at each coordinate |
+|---|---|
+| `noc_link` | Maximum outgoing directed-hop value per network, separately for each metric. This supplies router hover values and imbalance in **Physical routes**. |
+| `noc_pair` | Maximum outgoing endpoint-pair value per network at the source. |
+| `noc_tile` | Per-network Data sent, Data received, Endpoint I/O, Router transit and DRAM traffic. Core activity and L1 allocations have no fabric attribution. |
+
+With recorded traffic, a network with no outgoing demand contributes zero.
+Missing timing leaves rates and pressure unavailable on both networks.
+Distance requires a payload on that network; DRAM traffic requires a DRAM
+tile. A missing input leaves the difference unavailable. Comparison pressure
+heat uses 100% capacity. Other comparison heat uses the largest individual
+network sample for both modes, including the magnitude of differences.
+
+### Timeline Performance pane
+
+The pane on the right summarizes all calls matching the step, pass, layer and
 search filters. Scrubbing, changing axes or hiding charts leaves the totals
 unchanged. The header shows `calls` and, when filtered, `run_calls`. Hover
 over a value to check how many calls contributed. `*` marks partial coverage;
@@ -112,15 +298,14 @@ and instrumentation. NoC rates use the BRISC/NCRISC `noc_ticks` window, which
 can differ from dispatch cycles. `estimated_gb_s` is `bytes_per_tick × clock_mhz / 1000`
 in decimal GB/s. Hardware bandwidth requires separate measurement.
 
-**Link filters:** `links.csv` combines reads and writes. The viewer's read-only
-or write-only pin uses just that direction. To reproduce it, filter
-`transfers.csv` by command `kind`, apply the [routing model](reference.md#chip-noc-traffic-and-data-sources)
-and divide the selected hop's bytes by `noc_ticks`. Hop bytes count each
+**Pinned links:** The chart combines reads and writes across all flows on
+the pinned link. In `links.csv`, match `device`, `noc`, `from` and `to`
+and compare `bytes_per_tick` for each dispatch. Hop bytes count each
 traversed link; summing them would overstate injected payload.
 
 ## Compare an optimization
 
-Open the candidate and choose **New profile ▾ → Compare with…**. Select a
+Open the candidate and choose **File → Compare with…**. Select a
 baseline run or browse to its directory. The same step, pass, layer and search
 filters apply to both captures. Clear the checkbox to compare entire runs.
 Check the warnings, numerical results and **Settings** tab before interpreting
@@ -148,7 +333,7 @@ Use `observations` as leads. For example, repeated zero-op calls with high
 payload warrant checking layouts and adjacent consumers for avoidable copies.
 
 Reprofile the candidate using the same CPU fixture. Check `fixture_sha256`,
-model, size, steps, precision, training mode, backward path, TT runtime,
+model, size, `batch_size`, steps, precision, training mode, backward path, TT runtime,
 instrumentation and filters. Record intentional differences. Match groups
 by layer, phase and operation across runs; event IDs are local to a capture.
 Report both run IDs, numerical checks, coverage, before/after values and

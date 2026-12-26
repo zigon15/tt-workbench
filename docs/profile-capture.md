@@ -12,33 +12,102 @@ and verify it with `uv run tt-profile smoke`.
 
 | Experiment | `--size` (first is default) | Mode |
 |---|---|---|
-| `single_conv`, `tiny_cnn` | 8, 16, 32 | Forward and backward by default; `--forward-only` for inference |
-| `resnet18` | 32, 64, 224 | Inference only; seeded random weights |
+| `tiny_cnn` | 8, 16, 32 | Native backward by default; `--backward matmul` also available |
+| `tiny_mlp` | 128, 32, 64 features | Two linear layers with a hidden width of twice the input |
+| `alexnet` | 224 | Full classifier with dropout omitted for repeatable checks |
+| `resnet18` | 32, 64, 224 | Native backward by default; training uses two images |
+| `residual_cnn` | 16, 8, 32 | Two padded convolutions with a skip connection |
+| `encoder_decoder_cnn` | 32, 16, 64 | RGB downsampling, nearest-neighbour upsampling and reconstruction |
 
-The CLI accepts registered experiments in [`MODELS`](../experiments/src/tt_experiments/__init__.py).
+For inference on any model, select **Inference only** or pass `--forward-only`.
+
+The [registry](../experiments/src/tt_experiments/__init__.py) also retains
+`single_conv` for individual CLI tests and old captures.
 Training steps reuse the same inputs, weights and output gradient, clearing
 gradients each step. There is no optimizer update.
 
+## Profile a suite
+
+Start from a clean Workbench checkout. TT-Sim also checks the local TT-XLA,
+TT-MLIR, TT-Metal and TT-Sim repositories, including submodules. Uncommitted
+changes require **Allow dirty working trees for this run** or `--allow-dirty`.
+This consent is never loaded from a preset. Review `patches/` before sharing:
+the recorded tracked diff can include private edits. Untracked contents are
+fingerprinted; keep them separately to reproduce the run.
+
+```bash
+uv run tt-profile suite --models tiny_cnn tiny_mlp residual_cnn \
+  --backend ttsim --forward-only --noc --warmup 1 --steps 3 --workers 2
+uv run tt-profile suite --config output/runs/suites/SUITE_ID/configuration.json
+uv run tt-profile suite --retry SUITE_ID
+uv run tt-explorer-ui SUITE_ID --export output/suite.zip
+```
+
+Replace `SUITE_ID` with the printed directory name. In **New run**, enable
+**Select multiple models** and choose input size, passes and measured steps
+for each model. Compiler settings, seed, precision and instrumentation are shared.
+**Save preset** writes a version 1 suite with a `profiles` array of individual
+presets. Choose **Compare against** to remember a baseline. Selecting only
+one model in the editor makes a single capture.
+
+Each simulator runs in its own process with its own Tracy connection, temporary
+files and compilation cache slot. **Auto** limits concurrency to two workers.
+The scheduler also uses a memory budget and can serialize large models.
+Set `--workers 1` for comparable host timings. A failure normally leaves other
+models running. `--fail-fast` skips queued models after the first unsuccessful
+result. Cancel one model in the queue or cancel the whole suite. **Retry
+unfinished** creates a fresh suite for failed, mismatched or interrupted work.
+
+Under `output/runs/suites/<suite-id>/`, `suite.json` tracks progress,
+`configuration.json` holds the resolved workload, `results.json` summarizes
+the final outcomes and `models/<experiment>/` holds each complete capture.
+Use `SUITE_ID:tiny_cnn` as a model capture ID. Source state is recorded in
+`provenance.json`; `build.json` records TT build inputs and binary hashes.
+If source state changes during capture, the results are flagged and excluded
+from regression decisions.
+
 ## Capture from Trace Explorer
 
-From the workspace root, run `uv run tt-explorer-ui`. Choose **New profile**
-(Ctrl+N), even with no saved runs. Select a model, CPU or TT-Sim, and either
-generate an eager CPU reference in this run or reuse a completed CPU capture.
+From the workspace root, run `uv run tt-explorer-ui`. Choose **New run** or **File → New profile**
+(Ctrl+N), even with no saved runs. New profiles start with **TT-Sim** and
+**Capture NoC traffic** on. Select **CPU** for a local run without the simulator.
+Choose a model and either generate an eager CPU reference in this run or reuse
+a completed CPU capture.
 The latter fixes the fixture, seed, shape and training/inference mode.
 Select **Compiler** for TT options and **Checks & runtime** for tolerances,
 the worker timeout, interpreter and NoC buffer size.
 
-**Save preset** and **Load preset** use versioned JSON. **Copy CLI** copies a
-shell-quoted command with the same choices. **Run profile** shows the current
-phase and elapsed time at the bottom of Trace Explorer, even while you inspect
-older runs. The bar animates during startup and the first pass, which can include
-compilation. It then counts completed forward and backward passes, not elapsed
-time. Training has two passes per step and inference has one. **Logs** shows
-worker and Tracy output; **Cancel** stops the worker and retains partial files.
+In **New profile** and **Duplicate and edit**, hover over **Backward path**
+to see which gradients `matmul` rewrites and when it can bypass a TT-Sim
+kernel limitation. Other tooltips explain compiler trade-offs, disabled
+settings and how the profiler checks numerical errors.
 
-Completion opens the captured run. Green means success, amber indicates a
-numerical mismatch and red indicates failure. Check **Checks** for details.
-**Dismiss** hides the result. The menu beside **New profile** offers
+**Compiler default** omits the override;
+**Off** explicitly disables an option. Use **Reset** beside an edited setting
+or **Reset compiler settings** to restore all compiler defaults and the
+metadata execution path. Both keep your workload and numerical limits intact.
+
+**Save preset** and **Load preset** use versioned JSON. **Copy CLI** copies a
+shell-quoted command with the same choices. **Run profile** closes the current
+trace and opens a capture screen. The previous run remains on disk. The bar
+at the top animates during startup and the first pass, which can include
+compilation. It then counts completed passes. Training has two passes per
+step and inference has one.
+
+Live worker and Tracy logs fill the rest of the window. Turn off **Auto-scroll**
+to read earlier lines. **Copy** copies the selection or the displayed log.
+**Clear** only clears the display. The viewer keeps the latest 5,000 lines
+and may skip large bursts. Full logs remain in the run's `logs/` folder.
+**Cancel capture** stops the worker. After cancellation or execution failure,
+the logs stay visible. Choose **Open partial trace** if a run was saved, or
+**File → Saved runs** to return to an earlier capture.
+
+Completion opens the captured run. Numerical mismatches also open **Checks**.
+The status beside the backend and precision describes the open run. Green means all tensor
+checks passed, amber means at least one failed, red means execution failed,
+and gray means cancellation or no checks. Hover for the first mismatch or
+failure reason. Click the status to open **Checks**.
+The **File** menu offers
 **View configuration**, **Run again**, **Duplicate and edit** and
 **Compare with…**. Reruns use the currently installed model code and runtime.
 
@@ -64,18 +133,18 @@ Use underscore keys for hyphenated flags and `"backward":"none"` for
 inference. Omit `seed` and `size` when supplying `reference`.
 See [compiler settings](reference.md#compiler-settings) for the available controls.
 
-On the pinned Blackhole wheel, levels 1 and 2 use a compiler mock board.
+On the pinned Blackhole stack, levels 1 and 2 use a compiler mock board.
 Its default 12-column grid conflicts with the simulator's 13-column system
-descriptor. For the verified wheel and simulator pair the profiler gives the
+descriptor. For the verified source files and simulator pair the profiler gives the
 compiler a private copy of `blackhole_P150.yaml` with one column harvested.
 The simulator, installed files and level 0 are unchanged. The run records
 `op_model` in the manifest and the descriptor under `inputs/`. Other builds
-and explicit runtime root overrides use their own descriptors.
+with different descriptor hashes keep their own descriptors.
 
 ## Capture a reproducible pair
 
 First generate a CPU reference. Each invocation prints `Run:` followed by a
-unique directory under `output/runs/<experiment>/`. Replace `CPU_RUN_ID` and
+unique directory under `output/runs/single/`. Replace `CPU_RUN_ID` and
 `TT_RUN_ID` below with the corresponding directory basenames or full paths.
 Use explicit IDs when multiple agents are capturing runs.
 
@@ -97,12 +166,27 @@ gradients because native backward can fail on the pinned stack. Record the
 choice: it changes the work being measured. See [backward paths and numerical
 gates](reference.md#backward-path-and-numerical-gates).
 
-For ResNet-18, use the CPU ID from this pair:
+For ResNet-18 inference, use the CPU ID from this pair:
 
 ```bash
-uv run tt-profile run resnet18 --backend cpu --size 32 --steps 1
+uv run tt-profile run resnet18 --backend cpu --size 32 --steps 1 --forward-only
 uv run tt-profile run resnet18 --backend ttsim --reference CPU_RUN_ID --steps 1 --noc
 ```
+
+For a ResNet-18 training capture, keep **Native** under **Backward path** or run:
+
+```bash
+uv run tt-profile run resnet18 --backend cpu --steps 1
+```
+
+Training uses two images so BatchNorm has two samples per channel at the
+smallest feature maps. Inference keeps a batch of one. A CPU reference
+selects the matching mode automatically. The `matmul` rewrite only supports
+the smaller CNN fixtures. Native ResNet-18 backward on TT-Sim is experimental.
+On the pinned stack, a 32×32 BF16 run exceeded the logit error limits and
+stopped during backward at a reader buffer limit (136 bytes vs 128).
+New TT-Sim ResNet-18 training profiles allow 3,600
+seconds for all steps. Explicit timeouts, including saved presets, take precedence.
 
 ## Check the capture
 
@@ -112,10 +196,14 @@ execution failure or missing events, and **2** means a numerical mismatch.
 The TinyCNN BF16 example can exit 2. Preserve the run for diagnosis and
 report the failed checks before drawing performance conclusions.
 
-On the pinned TT-Sim installation, `single_conv --forward-only --steps 1 --noc`
-can exit 1 with `noc_at_len_be=0` after producing valid tensors. TT-Sim rejects
-a zero-length NoC write. Inspect the partial capture or omit `--noc` to run
-inference without transfer instrumentation.
+For `--noc` on the pinned Blackhole simulator and compatible source build, the profiler
+uses a private `inputs/brisc.cc` and a separate TT-Metal cache. The firmware
+signals host completion after flushing the profiler buffers. Earlier captures
+could lose traffic or stop with `noc_at_len_be=0` if the host reset those
+buffers during a write. Recapture affected runs to recover complete records.
+Check `manifest.json` → `noc_firmware` for the original and patched hashes.
+Other firmware hashes keep their original implementation. Unset
+`TT_METAL_RUNTIME_ROOT` and `TT_PJRT_PLUGIN_DIR` for managed captures.
 
 - Inspect `logs/worker.log` for execution errors and `logs/tracy.log` for
   missing device records. See the [run directory layout](reference.md#experiment-outputs).

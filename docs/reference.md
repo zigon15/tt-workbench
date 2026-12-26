@@ -70,7 +70,7 @@ uv run tt-profile                         # Questionary menu in a terminal
 uv run tt-profile run -i                  # prompt for missing selections
 uv run tt-profile run single_conv --backend cpu
 uv run tt-profile run tiny_cnn --backend cpu --seed 7 --steps 2 --size 8
-uv run tt-explorer-ui                     # open the latest run
+uv run tt-explorer-ui                     # open the Runs dashboard
 ```
 
 `uv run python -m profiler` is equivalent to `uv run tt-profile`. Commands
@@ -118,14 +118,20 @@ for explanations.
 
 ### ResNet-18 inference
 
-`resnet18` uses seeded random weights, one RGB image and a 1,000-class
-classifier. It runs in evaluation mode without gradients. `--size` accepts
+`resnet18` uses seeded random weights and a 1,000-class classifier.
+It defaults to native backward. `--size` accepts
 32 (default), 64 or 224. The smaller images keep the same stem and eight
 residual blocks, but change the spatial workload and core participation.
-Use `--forward-only` to run the other CNNs in inference mode too.
+Use `--forward-only` to run one RGB image in evaluation mode without gradients.
+
+For training, keep **Native** or pass `--backward native`. A batch of
+two supports training-mode BatchNorm even at 1×1 spatial resolution. Each step
+checks logits, the input gradient and all 62 parameter gradients against eager
+FP32. The saved fixture retains the initial BatchNorm buffers. No optimizer
+step is performed. Use CPU for validation; TT-Sim training is experimental.
 
 ```bash
-uv run tt-profile run resnet18 --backend cpu --size 32 --steps 1
+uv run tt-profile run resnet18 --backend cpu --size 32 --steps 1 --forward-only
 # After simulator setup, use the CPU run ID printed above:
 uv run tt-profile run resnet18 --backend ttsim --reference CPU_RUN_ID --steps 1 --noc
 uv run tt-explorer-ui TT_RUN_ID --view chip
@@ -138,9 +144,10 @@ recorded activity per dispatch. CPU runs have no device activity.
 
 ResNet-18 NoC captures request a larger TT-Metal profiler buffer
 (`TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT=8000` unless already set).
-TT-Sim can still return partial markers, especially on the last classifier
-dispatch. Treat those core counts as lower bounds. Use **Steps** to inspect
-operations that lack complete cycle timing.
+On the pinned Blackhole stack the [NoC firmware overlay](profile-capture.md#check-the-capture)
+lets the last classifier dispatch finish writing its markers before the host
+reads them. Check `reports/summary.md` for dispatch coverage. Treat core counts
+from partial traces as lower bounds.
 
 ### Run one project independently
 
@@ -173,6 +180,18 @@ uv run tt-explorer-ui /path/to/run --view chip
 
 The viewer reads the saved JSON, CSV and source files without executing a
 model. Choose a run from the header, or open a run folder with **Ctrl+O**.
+
+On **Runs**, right-click a row to compare, rename, edit its description,
+open its folder, copy an ID or Git commit, rerun or export. Renaming keeps the
+original folder, run ID and capture preset. Right-click an individual model
+in the results table to open, compare, rerun or export that trace.
+
+Use **Ctrl** or **Shift** to select multiple runs. **Delete** or the context
+menu opens a confirmation with disk usage and warnings about baselines and
+references from other saved runs. Deletion permanently removes the selected
+folders, including every model in a suite. Active runs, linked folders and
+folders outside the selected run store cannot be deleted from the dashboard.
+
 The header keeps stepping, step/pass/layer filters and search together,
 wrapping to a second row when space is tight. Use **Left/Right** to step through operations,
 **Home/End** to jump, and **Ctrl+F** to find a kernel, layer or dispatch ID.
@@ -181,8 +200,10 @@ Runs with NoC data open with **NoCs · payload rate**, **Compute · MOp** and
 Use the chart dropdown to check one or more metrics. Each chart has its own
 vertical scale. Click or drag across any chart to select the same operation
 in all of them. Scroll the timeline panel to reach additional charts.
-The [Performance box](profile-analysis.md#timeline-performance-box) on the
-right stays in place and summarizes all matching calls. Hover over a metric
+The [Performance pane](profile-analysis.md#timeline-performance-pane) on the
+right summarizes all matching calls. Drag the vertical divider to resize
+it. The viewer remembers the width for each layout. When space is tight,
+hover over a chart value to see the full legend. Hover over a pane metric
 to see its definition and coverage. `*` marks a partial measurement and
 `—` means the value is unavailable.
 Blue guides mark training steps across the charts. Click a **Step** label
@@ -230,11 +251,12 @@ header. Pick a view independently in each pane. For example, put **Chip / NoC**
 in both panes and select **NoC 0** on the left and **NoC 1** on the right.
 The panes share the run and selected operation. Each has its own zoom, filters,
 pins, graph file and source selector. The inspector and pinned-link chart
-follow the last chip pane you used. Click **?** beside a control for a short
-explanation. Drag dividers to resize panes. The viewer remembers layout and
-pane settings between sessions. A wide window with a
-chip capture starts with **Op path** and **Chip / NoC** side by side on first
-use. `--view` opens the requested view on its own.
+follow the last chip pane you used. Hover over an **Op path** or **Chip / NoC**
+option to see its explanation before selecting it. The **?** beside chip zoom
+shows the legend and navigation controls. Drag dividers to resize panes.
+The viewer remembers layout and pane settings between sessions. A wide
+window with a chip capture starts with **Op path** and **Chip / NoC** side
+by side on first use. `--view` opens the requested view on its own.
 
 The three buttons at the top right toggle **Operations** (**Ctrl+1**),
 **Inspector** (**Ctrl+2**) and the **timeline** (**Ctrl+3**). Drag the panel
@@ -283,17 +305,26 @@ allocation rows include buffers live at the selected timestamps.
 
 ### Op path
 
-Choose **Layer** for one layer, step and pass, **Model** for all filtered
-operations, or **Operation** for one call. Each pane offers three views:
+New panes start in **Model** scope. Read down from the model to a step and
+pass, then from a PyTorch layer to its recorded calls and kernels. For example,
+TinyCNN's forward pass shows `conv1`, `relu` and `conv2`. The `×` count
+includes only matching CPU calls or device dispatches. Calls without a layer
+stay in separate generated or unresolved blocks.
 
-- **Layered graph** connects runtime calls to device dispatches and kernels.
+Click a layer to highlight its calls. Choose **Layer** to focus on the selected
+layer within one step and pass, **Operation** for one call or **Model** to
+return to all filtered calls. Each pane remembers its scope and offers three views:
+
+- **Layered graph** follows each layer through compiler stages and runtime
+  calls to device dispatches and kernels.
   Select a block to highlight its related calls. Dashed connections indicate
   shared source markers across compiler stages. The filter button toggles rows.
-- **Flame graph** groups calls by layer. Width represents dispatch count.
+- **Flame graph** groups calls by layer. Width represents call count.
   Kernel slots split the parent width equally (C = compute, D = data movement).
 - **Execution timeline** aligns layers, runtime operations, dispatches and
   kernels in recorded order. Each column represents one event, independent of
-  duration. The numbers match the operations list.
+  duration. Interleaved layers can appear more than once. Click a layer to
+  highlight all its blocks in that pass. The numbers match the operations list.
 
 Drag to pan and use Ctrl+wheel to zoom. Double-click a stage for its source,
 or click a kernel to open its C++ file. Local TT-Metal sources may differ
@@ -330,6 +361,8 @@ bash scripts/stack.sh run tiny_cnn --backend ttsim --backward matmul --noc
 uv run tt-explorer-ui --view chip
 # Pin the NoC 1 northbound link at physical (0,10) for a recorded run:
 uv run tt-explorer-ui RUN_ID --link 1:0,10:0,9
+# Compare modeled demand against an assumed 32 bytes per tick per link:
+uv run tt-explorer-ui RUN_ID --view chip --link-capacity 32
 ```
 
 **Chip / NoC** uses the saved SoC descriptor and matches device and dispatch
@@ -343,17 +376,47 @@ older run the viewer can show the local reference topology; rerun with
 - Scroll over the chip to zoom around the pointer from 100% to 800%.
   Middle-drag to pan. Use **+** or **−** to zoom from the centre, and **F**,
   the fit button or a double-click on the background to fit the chip.
-- **Link load** draws directed router hops. Width scales with payload volume
-  in the current selection. Cyan and purple identify NoC 0 and NoC 1;
-  **orange** marks hops used by multiple distinct source/destination flows
-  within a dispatch. **Shared links** isolates those hops. **Endpoints**
-  keeps the direct connections and dense core I/O heat map available.
-- Hover a hop for its users and rate. Click the arrow or a ranked link in the
-  inspector to **pin** it. The map shows the contributing paths, the slider
-  steps through those commands and the lower chart follows that link across
-  dispatches. Click a flow to see its first command or a dispatch to jump to it.
+- **Physical routes** follows modeled traffic through individual routers.
+  Cyan and purple identify NoC 0 and NoC 1. Orange marks links used by
+  multiple distinct flows within a dispatch.
+- **Shared routes** isolates those shared links. Hover one to trace the
+  complete route of its largest flow.
+- **Direct connections** draws arrows from sources to receivers, skipping
+  intermediate routers. Hover a tile to reveal connections on dense maps.
+- All views include reads and writes. The flow summary identifies the
+  transfer type, and the pinned-link chart includes both.
+- **Arrows** controls width: **Data volume** (default), **Transport cost**
+  or **Link pressure**. **Heat** shows **Link pressure** (default),
+  **Shared flows**, **DRAM traffic**, **Transport cost** or **Off**.
+  Without timing, pressure heat temporarily switches to **Shared flows**.
+  Pressure assumes 60.9 B/tick per directed link unless overridden. See the
+  [metric guide](profile-analysis.md#chip--noc-arrows-and-heat) for units and calculations.
+- Heat spreads from hops, each source's highest outgoing pair in **Direct connections**,
+  or DRAM tiles. Hover to see original values.
+  Uncheck **Show arrows** for heat alone, or choose **Heat → Off** for arrows alone.
+- To compare the networks, select **Both NoCs**, **Heat → Link pressure**,
+  then **⚙ → Heat mode → Dual NoC**. Cyan shows NoC 0, purple shows NoC 1
+  and white shows high demand on both. The two gauges below the map show
+  each network's peak link pressure. Hover a router to compare outgoing
+  pressure, rate, flow count and distance.
+- **NoC imbalance** highlights the difference at each router. Cyan means
+  NoC 0 is higher, purple means NoC 1 is higher and dark means similar
+  demand. Each pane remembers its mode. **Combined** is the default and
+  applies temporarily with a single NoC or heat turned off. Scales use peaks
+  across complete dispatches matching the operation filters. In both comparison
+  modes, pressure heat uses 100% capacity.
+- Hover a tile for incoming and outgoing paths. Hover a lane or endpoint
+  curve to follow its largest flow from the coloured source circle to the
+  arrowhead at each outlined receiver. Pulses show direction and split at
+  multicast branches. The summary shows payload endpoints, bytes, modeled
+  hops, NoC and direction. Dense maps show full markers on inspection.
+- Click a lane, endpoint curve or ranked inspector link to **pin** it.
+  Choose a flow in the inspector or **Show all flows**. The slider steps
+  through the selected commands. The link chart tracks all users of the
+  pinned hop across dispatches. Click a dispatch to jump to it.
   Click a tile centre to inspect the core, or a **Data sources** link to
-  isolate a sender. **Reset** or **Esc** clears the selection.
+  isolate a sender. **Source only** appears by the transfer slider when a
+  tile is selected. **Reset** or **Esc** clears the selection.
 - Arrows follow payloads: a read returns data **from** the remote endpoint
   to the issuing core. A write sends data from the issuer. The
   [Blackhole routing model](https://github.com/tenstorrent/tt-isa-documentation/blob/main/BlackholeA0/NoC/RoutingPaths.md)
@@ -415,11 +478,11 @@ available before updating the lock.
 
 Keep application code in `projects/` and version-controlled experiment definitions
 and fixtures in `experiments/`.
-Each run gets a fresh `output/runs/<experiment>/<run-id>/` directory so its inputs,
+Each individual run gets a fresh `output/runs/single/<run-id>/` directory so its inputs,
 traces and reports stay together. For example:
 
 ```text
-output/runs/tiny_cnn/20261225T065655Z_cpu_5de67cbb/
+output/runs/single/2026-12-25_06-56-55Z_tiny-cnn-cpu_5de67cbb/
 ├── manifest.json    # Source revisions, configuration and seed
 ├── inputs/          # Initial weights, inputs and output gradient
 ├── graphs/          # FX, StableHLO, TTIR and TT-NN
@@ -443,13 +506,12 @@ raw capture stays in `traces/`.
 ## Blackhole simulator and binary TT-XLA
 
 After [fetching the upstream sources](#get-the-source), use a C++20 compiler, CMake, Ninja,
-pkg-config, Git and the FreeType development headers. The following prepares
-a separate TT environment without installing system packages:
+pkg-config, Git, FreeType development headers and rootless Podman. Allow substantial disk
+space for the [Ubuntu source build](#ubuntu-2404-source-build). From clean checkouts:
 
 ```bash
 uv run tt-profile build simulator
 uv run tt-profile build tracy
-uv run tt-profile build wheel
 uv run tt-profile smoke
 ```
 
@@ -459,12 +521,20 @@ TT-Sim and verifies every element. The runner sets the simulator path, slow
 dispatch and SFPLOADMACRO setting for its child process. For other programs,
 `source scripts/blackhole-env.sh` sets those variables in the current Bash shell.
 
-The wheel in `output/toolchains/tt-venv/` is an **alternative runtime** to the source
-build. Its TT-XLA/TT-MLIR/TT-Metal commits are `873c53c4`, `e2b21a72`,
-`d5f9bc4a`, with SFPI 7.69.0. See `manifest.json` for the installed plugin
-build and `inputs/revisions.lock` for the separate source pins. The CLI uses
-the active interpreter when it contains PJRT, otherwise the wheel environment.
-`--tt-python /path/to/venv/bin/python` selects a specific interpreter.
+Profiling and smoke tests use the current Git checkouts. The first run enters
+the nested incremental builds and records their inputs and binary hashes in
+`output/build/profile-stack.json`. A change invalidates the cached build. Within
+a suite this setup runs once. The worker checks loaded libraries against the
+recorded hashes. See [suite capture](profile-capture.md#profile-a-suite).
+
+`tt-profile build wheel` installs a published plugin in `output/toolchains/tt-venv/`.
+Its TT-XLA/TT-MLIR/TT-Metal commits are `873c53c4`, `e2b21a72`, `d5f9bc4a`, with
+SFPI 7.69.0. These differ from the source pins. An explicit `--tt-python PATH`
+requests a wheel probe. Wheel reuse requires matching clean compiler revisions
+and a `pjrt_plugin_tt/profile-build.json` with the same `inputs` as the build
+record and `plugin_sha256` for the plugin. Missing evidence or a mismatch
+selects the local source build. The editable package summary can list upstream
+dependency pins; use `provenance.json` and `logs/libraries.json` for the actual build.
 
 ```bash
 uv run tt-profile run tiny_cnn --backend ttsim --reference CPU_RUN_ID --tt-mode default
@@ -507,7 +577,8 @@ gradient limits on both the wheel and the pinned source build. `--fp32-acc` requ
 the [matrix engine](https://github.com/tenstorrent/tt-metal/blob/d04395ed862b4c65eb6877000c40200f456cb74e/docs/source/tt-metalium/tt_metal/advanced_topics/fp32_accuracy.rst)
 can still use reduced precision. `run` exits 1 for execution or missing-trace
 failures and 2 for numerical mismatches; `compare` exits 2 on mismatches.
-Use `--timeout` to override the default 600-second worker limit.
+Use `--timeout` to override the worker limit for the entire capture. It defaults
+to 600 seconds, or 3,600 seconds for ResNet-18 training on TT-Sim.
 
 ## Ubuntu 24.04 source build
 

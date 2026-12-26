@@ -1,9 +1,8 @@
 # TT Workbench
 
 Profile PyTorch models on a CPU or a simulated Tenstorrent Blackhole chip.
-The [profiler](projects/README.md#profiler) records training or inference runs.
-[Trace Explorer](projects/README.md#trace-explorer) opens the saved traces so you
-can follow a layer from PyTorch to device kernels and inspect network traffic.
+[Trace Explorer](projects/README.md#trace-explorer) runs model suites, compares
+Git revisions and follows layers from PyTorch to device kernels and network traffic.
 
 ## Quick start
 
@@ -13,13 +12,13 @@ simulator.
 
 ```bash
 uv sync --locked
-uv run tt-profile run tiny_cnn --backend cpu
+uv run tt-profile suite --models tiny_cnn tiny_mlp --backend cpu --workers 2
 uv run tt-explorer-ui
 ```
 
-The profiler prints the path to `reports/summary.md`. On a desktop you can
-also start with `uv run tt-explorer-ui` and choose **New profile** (Ctrl+N).
-Use its menu to rerun a capture, change compiler settings or compare runs.
+Start from a clean Git checkout. For a local experiment, explicitly pass
+`--allow-dirty` or enable **Allow dirty working trees** in **New run** (Ctrl+N).
+Select a run on the dashboard, then choose a model and **Open trace**.
 
 - [Projects](projects/README.md) — how each program works and how to run it.
 - [Simulator setup](docs/reference.md#blackhole-simulator-and-binary-tt-xla) — capture device kernels and network-on-chip traffic.
