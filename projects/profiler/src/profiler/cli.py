@@ -2,8 +2,10 @@
 
 import argparse
 import importlib.util
+import json
 import math
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -15,7 +17,7 @@ from tt_trace.artifacts import DEFAULT_RUNS, load, resolve_run, save
 
 from .capture import capture
 from .compare import compare, comparison_table
-from .config import resolve, tt_interpreter
+from .config import catalog, preset, resolve, tt_interpreter
 from .optimizations import OPTIONS
 from .report import report
 from .runner import ROOT, simulator_env
@@ -54,12 +56,21 @@ def parser():
         "-i", "--interactive", action="store_true", help="prompt for missing selections"
     )
     subs = cli.add_subparsers(dest="command")
+    options = subs.add_parser(
+        "options", help="describe profile controls and installed TT options as JSON"
+    )
+    options.add_argument("--tt-python", type=Path)
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS, nargs="?")
     smoke = subs.add_parser("smoke", help="run a TT-XLA addition using the simulator")
     smoke.add_argument("--tt-python", type=Path)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     run = subs.add_parser("run", help="capture a training or inference experiment")
+    run.add_argument(
+        "--config", type=Path, help="read a version 1 profile preset (flags override fields)"
+    )
+    run.add_argument("--name", help="display name for this capture")
+    run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("experiment", choices=MODELS, nargs="?")
     run.add_argument("--backend", choices=["cpu", "ttsim"])
     run.add_argument(
@@ -174,9 +185,7 @@ def terminal(event, **data):
         print("CPU comparison:", "pass" if data["numeric_pass"] else "failed")
 
 
-def run_experiment(args):
-    if not args.interactive:
-        return capture(args.output, resolve(args.output, vars(args)), terminal)
+def prompts(args):
     if args.interactive:
         args.backend = args.backend or choose("Backend", ["cpu", "ttsim"])
         if not args.reference and args.backend == "ttsim":
@@ -222,10 +231,38 @@ def run_experiment(args):
             args.tt_mode = args.tt_mode or choose("TT-XLA path", ["metadata", "default"])
             if args.noc is None:
                 args.noc = choose("NoC transfer capture", ["Off", "On"]) == "On"
-            if args.fp32_acc is None:
-                if choose("Destination accumulation", ["compiler default", "fp32"]) == "fp32":
-                    args.fp32_acc = True
-    return capture(args.output, resolve(args.output, vars(args)), terminal)
+            if (
+                args.fp32_acc is None
+                and choose("Destination accumulation", ["compiler default", "fp32"]) == "fp32"
+            ):
+                args.fp32_acc = True
+
+
+def run_experiment(args):
+    if args.config:
+        for key, value in preset(load(args.config)).items():
+            if getattr(args, key) is None:
+                setattr(args, key, value)
+    if args.interactive:
+        prompts(args)
+    profile = resolve(args.output, vars(args))
+    if not args.json:
+        return capture(args.output, profile, terminal)
+
+    def emit(event, **data):
+        print(json.dumps({"event": event, **data}), flush=True)
+
+    cancelled = False
+
+    def cancel(*_):
+        nonlocal cancelled
+        cancelled = True
+
+    previous = signal.signal(signal.SIGTERM, cancel)
+    try:
+        return capture(args.output, profile, emit, lambda: cancelled)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def main(argv=None):
@@ -241,6 +278,9 @@ def main(argv=None):
                 actions.insert(1, "visualize")
             command = choose("Action", actions)
             args = cli.parse_args(["--output", str(args.output), "--interactive", command])
+        if args.command == "options":
+            print(json.dumps(catalog(args.tt_python)))
+            return 0
         if args.command == "build":
             target = args.target
             if not target and (args.interactive or sys.stdin.isatty()):

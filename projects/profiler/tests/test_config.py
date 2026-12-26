@@ -1,7 +1,9 @@
+import json
+
 import pytest
 
+from profiler.cli import main, parser
 from profiler.config import resolve
-from profiler.cli import parser
 from profiler.optimizations import compiler_options
 
 
@@ -16,7 +18,17 @@ def test_backend_defaults(tmp_path):
 
 def test_compiler_routing(tmp_path):
     args = parser().parse_args(
-        "run --backend ttsim --optimization-level 0 --no-fx-fusion --math-fidelity hifi3 --no-fp32-acc".split()
+        [
+            "run",
+            "--backend",
+            "ttsim",
+            "--optimization-level",
+            "0",
+            "--no-fx-fusion",
+            "--math-fidelity",
+            "hifi3",
+            "--no-fp32-acc",
+        ]
     )
     fx, pjrt = compiler_options(resolve(tmp_path, vars(args)).optimizations)
     assert fx == {"tt_enable_torch_fx_fusion_pass": False}
@@ -30,3 +42,38 @@ def test_compiler_routing(tmp_path):
         resolve(tmp_path, {"optimization_level": 0})
     with pytest.raises(ValueError, match="constant evaluation"):
         resolve(tmp_path, {"backend": "ttsim", "const_eval": False, "const_eval_cpu": True})
+
+
+def test_json_capture_and_preset(tmp_path, capsys):
+    assert main(["options"]) == 0
+    catalog = json.loads(capsys.readouterr().out)
+    assert catalog["models"]["resnet18"]["forward_only"]
+    assert catalog["optimizations"]["optimization_level"]["choices"] == [0, 1, 2]
+    path = tmp_path / "preset.json"
+    path.write_text(json.dumps({"version": 1, "name": "test", "steps": 3, "backward": "none"}))
+    assert (
+        main(["run", "--config", str(path), "--json", "--steps", "1", "--output", str(tmp_path)])
+        == 0
+    )
+    messages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    run = next((tmp_path / "tiny_cnn").iterdir())
+    assert {"event": "run", "path": str(run)} in messages
+    assert messages[-1]["event"] == "report" and messages[-1]["numeric_pass"]
+    assert any(m.get("message") == "step=0 phase=forward" for m in messages)
+    saved = json.loads((run / "inputs/profile.json").read_text())
+    assert saved["name"] == "test" and saved["steps"] == 1
+    assert (
+        main(["run", "--config", str(run / "inputs/profile.json"), "--output", str(tmp_path)]) == 0
+    )
+    assert len(list((tmp_path / "tiny_cnn").iterdir())) == 2
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"noc": 1}, {"version": 2}, {"size": "8"}, {"unrecognized": 2}, {"steps": 0}, {"atol": -1}],
+)
+def test_invalid_config(tmp_path, bad):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({"version": 1, **bad}))
+    assert main(["run", "--config", str(path), "--output", str(tmp_path)]) == 1
+    assert list(tmp_path.iterdir()) == [path]

@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import torch
@@ -16,7 +17,7 @@ from tt_experiments import MODELS
 from tt_trace.artifacts import METAL, SIMULATOR, TOOLCHAINS, load, new_run, save
 from tt_trace.artifacts import WORKSPACE as ROOT
 
-from .config import TOLERANCES as TOLERANCES
+from .config import TOLERANCES  # noqa: F401 - existing public import
 from .optimizations import supported
 from .tensors import fingerprint, read_tensors
 
@@ -68,6 +69,7 @@ def prepare(output, profile):
     torch.save(expected, run / "inputs/eager.pt")
     cfg = {
         "format": 1,
+        "profile": profile.preset(),
         "run_id": run.name,
         "experiment": experiment,
         "backend": backend,
@@ -110,6 +112,9 @@ def prepare(output, profile):
                 [tool("capture"), "--help"], check=False, capture_output=True, text=True
             ).stdout.partition("\n")[0]
             cfg["tracy_capture"] = version
+    if "profiler_program_support_count" in cfg:
+        cfg["profile"]["profiler_program_support_count"] = cfg["profiler_program_support_count"]
+    save(run / "inputs/profile.json", cfg["profile"])
     save(run / "manifest.json", cfg)
     return run
 
@@ -156,7 +161,27 @@ def simulator_env(env, run, python):
     )
 
 
-def execute(run, timeout, tt_python=None):
+def wait_worker(proc, run, timeout, notify, cancelled):
+    deadline = time.monotonic() + timeout
+    with (run / "logs/worker.log").open(errors="replace") as progress:
+        while True:
+            if cancelled():
+                raise KeyboardInterrupt
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(proc.args, timeout)
+            try:
+                proc.wait(timeout=min(remaining, 0.25))
+            except subprocess.TimeoutExpired:
+                pass
+            for line in progress:
+                if line.startswith("step="):
+                    notify("progress", message=line.strip())
+            if proc.returncode is not None:
+                return proc.returncode
+
+
+def execute(run, timeout, tt_python, notify, cancelled):
     cfg = load(run / "manifest.json")
     env = os.environ.copy()
     # The wheel worker runs in its own venv. Expose just the workspace sources
@@ -218,19 +243,22 @@ def execute(run, timeout, tt_python=None):
                 stderr=subprocess.STDOUT,
             ) as proc:
                 try:
-                    code = proc.wait(timeout=timeout)
-                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    code = wait_worker(proc, run, timeout, notify, cancelled)
+                except BaseException:
                     if proc.returncode is None:
                         os.killpg(proc.pid, signal.SIGKILL)
                     raise
         finally:
             if capture:
+                if cancelled() and capture.poll() is None:
+                    capture.kill()
                 try:
                     capture.wait(timeout=15)
                 except subprocess.TimeoutExpired:
                     capture.kill()
                     capture.wait()
-                if capture.returncode == 0 and trace.is_file():
+                if capture.returncode == 0 and trace.is_file() and not cancelled():
+                    notify("progress", message="Processing Tracy records")
                     with (run / "traces/messages.csv").open("w") as stream:
                         subprocess.run(
                             [tool("csvexport"), "-m", "-s", ";", trace],

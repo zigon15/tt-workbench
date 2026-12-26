@@ -1,14 +1,16 @@
 """Resolve a capture request once, independently of terminal and desktop prompts."""
 
 import importlib.util
+import math
+import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from tt_experiments import MODELS
 from tt_trace.artifacts import TOOLCHAINS, load, resolve_run
 
-from .optimizations import OPTIONS
+from .optimizations import OPTIONS, supported
 
 TOLERANCES = {
     "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
@@ -16,6 +18,57 @@ TOLERANCES = {
 }
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULTS = {"seed": 7, "steps": 2, "timeout": 600, "tt_mode": "metadata"}
+CHOICES = {
+    "experiment": list(MODELS),
+    "backend": list(PRECISION),
+    "precision": list(TOLERANCES),
+    "backward": ["native", "matmul", "none"],
+    "tt_mode": ["metadata", "default"],
+    "noc": [True, False],
+    **{k: option.choices for k, option in OPTIONS.items()},
+}
+
+
+def catalog(override=None):
+    python = tt_interpreter(override)
+    try:
+        available = supported(python)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        available = set()
+    return {
+        "version": 1,
+        "models": {
+            k: {"sizes": m.sizes, "forward_only": m.forward_only} for k, m in MODELS.items()
+        },
+        "defaults": DEFAULTS,
+        "precision": PRECISION,
+        "tolerances": TOLERANCES,
+        "choices": CHOICES,
+        "tt_python": str(python),
+        "optimizations": {
+            k: {**asdict(v), "supported": k in available} for k, v in OPTIONS.items()
+        },
+    }
+
+
+def preset(data):
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
+        raise ValueError("Expected a version 1 profile preset")
+    options = {k: v for k, v in data.items() if k != "version"}
+    for key, value in options.items():
+        if key in CHOICES:
+            valid = type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
+        elif key in ("size", "steps", "timeout", "profiler_program_support_count", "seed"):
+            valid = type(value) is int and (key == "seed" or value > 0)
+        elif key in TOLERANCES["float32"]:
+            valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
+        elif key in ("reference", "tt_python", "name"):
+            valid = isinstance(value, str) and value.strip() and "\0" not in value
+        else:
+            raise ValueError(f"Unknown preset field: {key}")
+        if not valid:
+            raise ValueError(f"Invalid preset value for {key}: {value!r}")
+    return options
 
 
 def tt_interpreter(override):
@@ -28,6 +81,7 @@ def tt_interpreter(override):
 
 @dataclass(frozen=True)
 class Profile:
+    name: str | None
     experiment: str
     backend: str
     steps: int
@@ -43,6 +97,18 @@ class Profile:
     optimizations: dict
     profiler_program_support_count: int | None
     noc: bool
+
+    def preset(self):
+        values = asdict(self)
+        values.update(values.pop("tolerances"))
+        values.update(values.pop("optimizations"))
+        if self.reference:
+            values.pop("seed")
+            values.pop("size")
+            values["reference"] = str(self.reference)
+        if self.tt_python:
+            values["tt_python"] = str(self.tt_python)
+        return {"version": 1, **{k: v for k, v in values.items() if v is not None}}
 
 
 def resolve(output, options):
@@ -72,6 +138,7 @@ def resolve(output, options):
     if overrides.get("const_eval") is False and "const_eval_cpu" in overrides:
         raise ValueError("CPU constant evaluation requires constant evaluation")
     return Profile(
+        name=values.get("name"),
         experiment=experiment,
         backend=backend,
         steps=values["steps"],
