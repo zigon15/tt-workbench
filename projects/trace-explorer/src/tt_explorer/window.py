@@ -301,6 +301,7 @@ class WindowFrame(QMainWindow):
         self.status = label("", "status")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         root.addWidget(self.status)
+        root.addWidget(self.profile.footer)
         self.setMinimumSize(520, 560)
         geometry = settings.value("geometry") if settings is not None else None
         if not geometry or not self.restoreGeometry(geometry):

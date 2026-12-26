@@ -29,10 +29,16 @@ Select **Compiler** for TT options and **Checks & runtime** for tolerances,
 the worker timeout, interpreter and NoC buffer size.
 
 **Save preset** and **Load preset** use versioned JSON. **Copy CLI** copies a
-shell-quoted command with the same choices. **Run profile** opens a progress
-window. Hide it to inspect older runs; click **Profiling…** to reopen it.
-Cancel stops the worker and retains partial files. Completion opens the exact
-run, including **Checks** on mismatches. The menu beside **New profile** offers
+shell-quoted command with the same choices. **Run profile** shows the current
+phase and elapsed time at the bottom of Trace Explorer, even while you inspect
+older runs. The bar animates during startup and the first pass, which can include
+compilation. It then counts completed forward and backward passes, not elapsed
+time. Training has two passes per step and inference has one. **Logs** shows
+worker and Tracy output; **Cancel** stops the worker and retains partial files.
+
+Completion opens the captured run. Green means success, amber indicates a
+numerical mismatch and red indicates failure. Check **Checks** for details.
+**Dismiss** hides the result. The menu beside **New profile** offers
 **View configuration**, **Run again**, **Duplicate and edit** and
 **Compare with…**. Reruns use the currently installed model code and runtime.
 

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .profile_dialog import ProfileDialog, arguments, saved_profile
+from .profile_progress import CaptureProgress
 
 
 def profiler_command():
@@ -29,10 +30,10 @@ def profiler_command():
     return [executable] if executable else []
 
 
-class Progress(QDialog):
+class CaptureLog(QDialog):
     def __init__(self, parent, stop):
         super().__init__(parent)
-        self.setWindowTitle("Capture progress")
+        self.setWindowTitle("Capture log")
         self.resize(560, 300)
         layout = QVBoxLayout(self)
         self.title = QLabel("Starting profiler…")
@@ -55,11 +56,23 @@ class Progress(QDialog):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.read_logs)
         self.offsets = {}
+        self.running = True
 
     def begin(self, path):
         self.logs.appendPlainText(str(path))
         self.offsets = {path / "logs" / name: 0 for name in ("worker.log", "tracy.log")}
-        self.timer.start(400)
+        if self.isVisible():
+            self.timer.start(400)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.read_logs()
+        if self.running:
+            self.timer.start(400)
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
 
     def read_logs(self):
         for path, offset in self.offsets.items():
@@ -74,8 +87,10 @@ class Progress(QDialog):
                 self.logs.appendPlainText(f"{path.name}: {chunk.decode(errors='replace').rstrip()}")
 
     def finish(self, message):
+        self.running = False
         self.timer.stop()
-        self.read_logs()
+        if self.isVisible():
+            self.read_logs()
         self.title.setText(message)
         self.cancel.hide()
         self.dismiss.setText("Close")
@@ -96,6 +111,7 @@ class ProfileButton(QToolButton):
         self.process.finished.connect(self.finished)
         self.process.errorOccurred.connect(self.process_error)
         self.catalog = self.progress = self.action = self.path = None
+        self.footer = CaptureProgress(self.show_progress, self.cancel)
         self.closing = self.cancelled = False
         self.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.setAccessibleName("New profile and run actions")
@@ -110,9 +126,7 @@ class ProfileButton(QToolButton):
     def caption(self):
         title = {"options": "Loading…", "capture": "Profiling…"}.get(self.action, "New profile")
         self.setText(("…" if self.action else "＋") if self.compact else f"  {title}     ")
-        self.setToolTip(
-            "Show capture progress" if self.action == "capture" else "New profile · Ctrl+N"
-        )
+        self.setToolTip("Show capture log" if self.action == "capture" else "New profile · Ctrl+N")
 
     def actions(self):
         menu = self.menu()
@@ -190,11 +204,12 @@ class ProfileButton(QToolButton):
     def capture(self, values):
         if self.progress:
             self.progress.deleteLater()
-        self.progress = Progress(self.host, self.cancel)
+        self.progress = CaptureLog(self.host, self.cancel)
         self.path = None
         self.cancelled = False
         self.report = None
-        self.show_progress()
+        self.failure = ""
+        self.footer.start(values)
         self.start("capture", [*arguments(values, self.host.output), "--json"])
 
     def start(self, action, args):
@@ -227,10 +242,16 @@ class ProfileButton(QToolButton):
             elif event == "report":
                 self.report = data
                 self.progress.logs.appendPlainText(data["path"])
-            elif event in ("progress", "error"):
+            elif event == "error":
+                self.failure = self.failure or data["message"]
                 self.progress.logs.appendPlainText(data["message"])
+            elif event == "progress":
+                # The raw log already contains the worker's step markers.
+                if "phase" not in data:
+                    self.progress.logs.appendPlainText(data["message"])
                 if not self.cancelled:
-                    self.progress.title.setText(data["message"])
+                    self.footer.advance(data)
+                    self.progress.title.setText(self.footer.phase.text())
 
     def read_errors(self):
         text = bytes(self.process.readAllStandardError()).decode(errors="replace")
@@ -244,10 +265,13 @@ class ProfileButton(QToolButton):
             self.finished(1, QProcess.ExitStatus.CrashExit)
 
     def cancel(self):
+        if not self.action:
+            return
         self.cancelled = True
         if self.progress and self.action == "capture":
+            self.footer.cancelling()
             self.progress.cancel.setEnabled(False)
-            self.progress.title.setText("Cancelling capture…")
+            self.progress.title.setText(self.footer.phase.text())
         self.process.terminate()
 
     def allow_close(self):
@@ -262,6 +286,9 @@ class ProfileButton(QToolButton):
             != QMessageBox.StandardButton.Yes
         ):
             return False
+        # The job may have finished while the confirmation was open.
+        if not self.action:
+            return True
         self.closing = True
         self.cancel()
         return False
@@ -289,18 +316,10 @@ class ProfileButton(QToolButton):
             code = 1
         if self.cancelled:
             code = 130
-        message = {
-            0: "Capture completed",
-            2: "Numerical mismatch · inspect Checks",
-            130: "Capture cancelled",
-        }.get(code, "Capture failed · see log")
-        self.progress.finish(message)
+        self.footer.finish(code, self.failure or self.errors.strip())
+        self.progress.finish(self.footer.phase.text())
         if self.path and not self.cancelled:
             self.host.refresh(self.path)
             if code and self.host.run:
                 self.host.tabs.open_view("checks")
-        if code == 0:
-            self.progress.hide()
-        else:
-            self.show_progress()
         self.completed.emit(code)
