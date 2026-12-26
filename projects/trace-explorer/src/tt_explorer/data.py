@@ -392,3 +392,21 @@ class Run:
         if title == detail and isinstance(nodes[0].get("result"), dict):
             detail = shape_text(nodes[0]["result"]["shape"]).replace(" × ", "×")
         return Stage(name, title, detail, docs)
+
+    @cached_property
+    def graph_files(self):
+        files = []
+        names = {
+            "fx": "PyTorch FX",
+            "forward": "AOT · Forward",
+            "backward": "AOT · Backward",
+            "tt_forward": "TT-XLA · Forward",
+            "tt_backward": "TT-XLA · Backward",
+        }
+        for file in sorted(
+            (self.path / "graphs").glob("*.json"), key=lambda f: (f.stem != "fx", f.name)
+        ):
+            files.append((names.get(file.stem, file.stem), f"graphs/{file.name}"))
+        for file in sorted({op["file"] for op in self.ir}):
+            files.append((Path(file).name, file))
+        return files

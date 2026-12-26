@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from tt_trace.artifacts import load, resolve_run, save, saved_profile, step_counts
 
+from .controls import combo, select
 from .data import run_choices
 from .model_picker import ModelPicker
 from .profile_help import PRECISIONS, guidance, set_guidance
@@ -45,15 +46,6 @@ def arguments(profile, output):
         else:
             args.append(f"--{flag}={value}")
     return args
-
-
-def select(box, value):
-    for i in range(box.count()):
-        item = box.itemData(i)
-        if type(value) is type(item) and item == value:
-            box.setCurrentIndex(i)
-            return
-    raise ValueError(f"Unsupported {box.accessibleName()}: {value!r}")
 
 
 class CompilerField(QWidget):
@@ -272,7 +264,6 @@ class ProfileDialog(QDialog):
         self.add_row(key, label, edit)
 
     def choice(self, key, label, items=None, compiler=None):
-        from .window import combo
 
         box = combo(label)
         box.setToolTip("")

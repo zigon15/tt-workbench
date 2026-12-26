@@ -85,7 +85,7 @@ class ModelPicker(QWidget):
             check.setChecked(checked)
 
     def populate(self, suite, resolved):
-        from .profile_dialog import select
+        from .controls import select
 
         profiles = suite["profiles"]
         self.choose(False)

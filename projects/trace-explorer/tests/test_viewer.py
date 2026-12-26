@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QLabel, QToo
 
 from tt_explorer import command as cli
 from tt_explorer.chip import rate_text
+from tt_explorer.controls import combo
 from tt_explorer.data import Document, Run
 from tt_explorer.export import export_run
 from tt_explorer.flows import Routes
@@ -24,7 +25,7 @@ from tt_explorer.map_controls import ARROWS, HEAT, MapControls
 from tt_explorer.metrics import compute_ops
 from tt_explorer.op_path import PathCard, path_rows
 from tt_explorer.style import AMBER, ERROR, NETWORKS, SUB, TEAL
-from tt_explorer.window import Viewer, combo
+from tt_explorer.window import Viewer
 from tt_memory import Tensor, allocations, tensor_rows
 from tt_topology import Link, payload_route
 from tt_trace.cycles import KernelSpan
@@ -348,9 +349,9 @@ def profile(trace):
 
 def test_cycle_axis_and_scrubbing(profile, viewer, app):
     w = viewer
-    t = w.timeline
-    assert w.cycles_button.isChecked()
-    assert w.order_caption.isHidden()
+    t = w.history_panel.timeline
+    assert w.history_panel.cycles_button.isChecked()
+    assert w.history_panel.order_caption.isHidden()
     assert t.cycles == [KernelSpan(100, 120), KernelSpan(130, 200)]
     assert "Simulated cycles" in w.inspector.info.toPlainText()
     area = t.plot()
@@ -363,15 +364,15 @@ def test_cycle_axis_and_scrubbing(profile, viewer, app):
     assert t.current == 1
     # The step label covers the gap up to the next step's first kernel.
     QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(gap.x(), 12))
-    assert all(chart.current == 0 for chart, _ in w.charts)
+    assert all(chart.current == 0 for chart, _ in w.history_panel.charts)
     QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(point.x(), 12))
     assert t.current == 1
-    w.steps_button.click()
+    w.history_panel.steps_button.click()
     assert not t.cycles and t.current == 1 and t.series == "noc"
     QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=point)
     assert t.current == 0
     w.step.setCurrentIndex(2)
-    w.cycles_button.click()
+    w.history_panel.cycles_button.click()
     app.processEvents()
     assert w.indices == [1] and w.step.currentData() == 1
     assert t.cycles == [KernelSpan(130, 200)] and t.current == 0
@@ -388,17 +389,17 @@ def test_step_guides_follow_filtered_operations(trace, app):
     w.show()
     app.processEvents()
     try:
-        t = w.timeline
-        assert w.op_delegate.step_starts == {0, 2}
-        assert all(chart.step_starts == [0, 2] for chart, _ in w.charts)
+        t = w.history_panel.timeline
+        assert w.operations_panel.op_delegate.step_starts == {0, 2}
+        assert all(chart.step_starts == [0, 2] for chart, _ in w.history_panel.charts)
         w.seek(2)
         QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(int(t.plot().center().x()), 12))
-        assert w.ops.currentRow() == 0
+        assert w.operations_panel.ops.currentRow() == 0
         w.search.setText("Copy")
-        assert w.op_delegate.step_starts == {1, 2}
+        assert w.operations_panel.op_delegate.step_starts == {1, 2}
         assert t.step_starts == [0, 1]
         QTest.mouseClick(t, Qt.MouseButton.LeftButton, pos=QPoint(int(t.plot().right()) - 5, 12))
-        assert w.ops.currentRow() == 1
+        assert w.operations_panel.ops.currentRow() == 1
     finally:
         w.close()
 
@@ -407,8 +408,14 @@ def test_default_metric_without_noc(trace, app):
     next((trace / "traces/noc").glob("*.json")).unlink()
     w = Viewer(trace.parents[1], trace)
     try:
-        assert w.series.keys == ["compute"] and w.timeline.series == "compute"
-        assert w.steps_button.isChecked() and not w.cycles_button.isEnabled()
+        assert (
+            w.history_panel.series.keys == ["compute"]
+            and w.history_panel.timeline.series == "compute"
+        )
+        assert (
+            w.history_panel.steps_button.isChecked()
+            and not w.history_panel.cycles_button.isEnabled()
+        )
     finally:
         w.close()
 
@@ -418,34 +425,43 @@ def test_incomplete_markers_and_axis_preference(trace, profile, app, tmp_path):
     profile.write_text(profile.read_text() + "0,2,1,BRISC,2,131,0,12,,,BRISC-KERNEL,ZONE_START\n")
     w = Viewer(trace.parents[1], trace, settings=settings)
     try:
-        assert w.timeline.cycles[1] == KernelSpan(130, None)
-        assert w.order_caption.text() == "1 INCOMPLETE"
-        assert not w.order_caption.isHidden()
+        assert w.history_panel.timeline.cycles[1] == KernelSpan(130, None)
+        assert w.history_panel.order_caption.text() == "1 INCOMPLETE"
+        assert not w.history_panel.order_caption.isHidden()
         w.next.click()
         assert "Incomplete" in w.inspector.info.toPlainText()
         w.search.setText("Copy")
-        assert w.steps_button.isChecked() and not w.cycles_button.isEnabled()
-        assert w.order_caption.isHidden()
+        assert (
+            w.history_panel.steps_button.isChecked()
+            and not w.history_panel.cycles_button.isEnabled()
+        )
+        assert w.history_panel.order_caption.isHidden()
         w.search.clear()
-        assert w.cycles_button.isChecked()
-        w.steps_button.click()
+        assert w.history_panel.cycles_button.isChecked()
+        w.history_panel.steps_button.click()
     finally:
         w.close()
     restored = Viewer(trace.parents[1], trace, settings=settings)
     try:
-        assert restored.steps_button.isChecked() and restored.cycles_button.isEnabled()
-        restored.cycles_button.click()
+        assert (
+            restored.history_panel.steps_button.isChecked()
+            and restored.history_panel.cycles_button.isEnabled()
+        )
+        restored.history_panel.cycles_button.click()
         profile.unlink()
         restored.refresh(trace)
-        assert not restored.cycles_button.isEnabled() and restored.steps_button.isChecked()
-        assert restored.prefer_cycles
+        assert (
+            not restored.history_panel.cycles_button.isEnabled()
+            and restored.history_panel.steps_button.isChecked()
+        )
+        assert restored.history_panel.prefer_cycles
     finally:
         restored.close()
 
 
 def test_metric_checklist_and_shared_axis(profile, viewer, app):
     w = viewer
-    menu = w.series
+    menu = w.history_panel.series
     menu.showPopup()
     view = menu.view()
 
@@ -461,37 +477,37 @@ def test_metric_checklist_and_shared_axis(profile, viewer, app):
     toggle("logical")
     toggle("noc")
     assert menu.keys == ["transfer", "logical"]
-    assert [t.series for t, _ in w.charts] == menu.keys
+    assert [t.series for t, _ in w.history_panel.charts] == menu.keys
     QTest.keyClick(view, Qt.Key.Key_Return)
     assert not view.isVisible() and menu.keys == ["transfer", "logical"]
-    first, second = (t for t, _ in w.charts)
+    first, second = (t for t, _ in w.history_panel.charts)
     assert first.values == [64, None] and second.values == [4096, None]
     assert first.cycles == second.cycles and first.plot().width() == second.plot().width()
     QTest.mouseClick(second, Qt.MouseButton.LeftButton, pos=second.plot().center().toPoint())
-    assert first.current == second.current == w.ops.currentRow() == 1
-    w.steps_button.click()
+    assert first.current == second.current == w.operations_panel.ops.currentRow() == 1
+    w.history_panel.steps_button.click()
     assert not first.cycles and not second.cycles and first.current == second.current == 1
     w.phase.setCurrentIndex(1)
     assert first.values == [64] and second.values == [4096]
-    w.cycles_button.click()
+    w.history_panel.cycles_button.click()
     assert first.cycles == second.cycles == [KernelSpan(100, 120)]
     menu.showPopup()
     toggle("logical")
     toggle("transfer")  # Never remove the last metric.
     menu.hidePopup()
-    assert menu.keys == ["transfer"] and len(w.charts) == 1
-    assert "Read" in w.memory_value.text()
+    assert menu.keys == ["transfer"] and len(w.history_panel.charts) == 1
+    assert "Read" in w.history_panel.memory_value.text()
 
 
 def test_timeline_divider_preserves_legend_and_selection(viewer, app):
     w = viewer
-    label = w.charts[0][1]
+    label = w.history_panel.charts[0][1]
     legend = label.text()
     original = w.history_panel.sizes()[0]
     w.history_panel.moveSplitter(300, 1)
     app.processEvents()
     assert label.text() == "3.2 B/tick" and label.toolTip() == legend
-    assert w.timeline.current == 0 and w.timeline.values == [3.2, None]
+    assert w.history_panel.timeline.current == 0 and w.history_panel.timeline.values == [3.2, None]
     w.history_panel.moveSplitter(original, 1)
     app.processEvents()
     assert label.text() == legend
@@ -499,28 +515,28 @@ def test_timeline_divider_preserves_legend_and_selection(viewer, app):
 
 def test_stacked_noc_chart(viewer, tmp_path):
     w = viewer
-    assert w.series.keys == ["noc", "compute", "transfer"]
-    assert [chart.series for chart, _ in w.charts] == w.series.keys
+    assert w.history_panel.series.keys == ["noc", "compute", "transfer"]
+    assert [chart.series for chart, _ in w.history_panel.charts] == w.history_panel.series.keys
     buttons = w.history_panel.findChildren(QToolButton, "help")
     assert len(buttons) == 4 and all(b.size() == QSize(21, 21) for b in buttons)
-    assert w.series.findData("noc0") == w.series.findData("noc1") == -1
-    assert w.timeline.segments == [(1.6, 1.6), None]
-    assert w.timeline.values == [3.2, None]
-    legend = w.charts[0][1].text()
+    assert w.history_panel.series.findData("noc0") == w.history_panel.series.findData("noc1") == -1
+    assert w.history_panel.timeline.segments == [(1.6, 1.6), None]
+    assert w.history_panel.timeline.values == [3.2, None]
+    legend = w.history_panel.charts[0][1].text()
     assert "NoC 0" in legend and "NoC 1" in legend
-    image = w.timeline.grab().toImage()
-    area = w.timeline.plot()
+    image = w.history_panel.timeline.grab().toImage()
+    area = w.history_panel.timeline.plot()
     for n, fraction in enumerate((0.75, 0.25)):
         pos = QPointF(area.left() + area.width() / 8, area.top() + fraction * area.height())
         pixel = (pos * image.devicePixelRatio()).toPoint()
         assert image.pixelColor(pixel).name() == NETWORKS[n]
     w.active_chip.network.setCurrentIndex(1)
-    assert w.timeline.segments[0] == (1.6, 1.6)
+    assert w.history_panel.timeline.segments[0] == (1.6, 1.6)
     for query in ("", "copy"):
         w.search.setText(query)
-        segments = w.timeline.segments.copy()
+        segments = w.history_panel.timeline.segments.copy()
         assert segments
-        w.series.select(["compute"])
+        w.history_panel.series.select(["compute"])
         path = tmp_path / "rates.zip"
         export_run(w.run, path, w.indices)
         with ZipFile(path) as archive:
@@ -531,28 +547,31 @@ def test_stacked_noc_chart(viewer, tmp_path):
                     field = f"noc{i}_bytes_per_tick"
                     assert row[field] == expected
                     assert csv_row[field] == ("" if expected is None else str(expected))
-        w.series.select(["noc"])
+        w.history_panel.series.select(["noc"])
     w.search.clear()
-    w.series.setCurrentIndex(w.series.findData("logical"))
-    assert not w.timeline.segments and w.timeline.values == [4096, None]
+    w.history_panel.series.setCurrentIndex(w.history_panel.series.findData("logical"))
+    assert not w.history_panel.timeline.segments and w.history_panel.timeline.values == [4096, None]
 
 
 def test_activity_charts(viewer):
     w = viewer
-    w.series.setCurrentIndex(w.series.findData("transfer"))
-    assert w.timeline.segments == [(32, 32), None]
-    assert w.timeline.values == [64, None]
-    assert "Read" in w.memory_value.text() and "Write" in w.memory_value.text()
-    w.series.setCurrentIndex(w.series.findData("utilization"))
-    assert w.timeline.values == [50, None] and w.timeline.maximum == 100
-    assert "1 / 2 Tensix cores" in w.memory_value.text()
+    w.history_panel.series.setCurrentIndex(w.history_panel.series.findData("transfer"))
+    assert w.history_panel.timeline.segments == [(32, 32), None]
+    assert w.history_panel.timeline.values == [64, None]
+    assert (
+        "Read" in w.history_panel.memory_value.text()
+        and "Write" in w.history_panel.memory_value.text()
+    )
+    w.history_panel.series.setCurrentIndex(w.history_panel.series.findData("utilization"))
+    assert w.history_panel.timeline.values == [50, None] and w.history_panel.timeline.maximum == 100
+    assert "1 / 2 Tensix cores" in w.history_panel.memory_value.text()
     w.next.click()
-    assert w.memory_value.text() == "Unavailable"
-    w.series.setCurrentIndex(w.series.findData("compute"))
+    assert w.history_panel.memory_value.text() == "Unavailable"
+    w.history_panel.series.setCurrentIndex(w.history_panel.series.findData("compute"))
     # The fixture's matmul is missing its second operand; Copy has zero arithmetic work.
-    assert w.timeline.values == [None, 0]
+    assert w.history_panel.timeline.values == [None, 0]
     w.search.setText("Copy")
-    assert w.timeline.values == [0]
+    assert w.history_panel.timeline.values == [0]
 
 
 def test_performance_groups_and_coverage(trace, profile):
@@ -624,18 +643,20 @@ def test_timeline_summary_and_exports(trace, profile, viewer, app, tmp_path):
     events.write_text(json.dumps([first, second]))
     w = viewer
     w.refresh(trace)
-    panel = w.timeline_summary
+    panel = w.history_panel.timeline_summary
 
     def displayed():
         return {k: v.text() for k, (_, v) in panel.fields.items() if v.isVisible()}
 
     # The summary includes metrics outside the chart menu's current selection.
-    w.series.select(["compute"])
+    w.history_panel.series.select(["compute"])
     app.processEvents()
     assert w.history_panel.orientation() == Qt.Orientation.Horizontal
     assert w.history_panel.widget(1) is panel
     assert panel.height() == w.history_panel.height() and panel.y() == 0
-    assert panel.x() > w.timeline_header.width() == w.chart_scroll.width()
+    assert (
+        panel.x() > w.history_panel.timeline_header.width() == w.history_panel.chart_scroll.width()
+    )
     assert panel.scope.text() == "2 calls"
     full = exported_totals(w, tmp_path / "full.zip")
     expected = {
@@ -653,7 +674,7 @@ def test_timeline_summary_and_exports(trace, profile, viewer, app, tmp_path):
     assert full["intensity_calls"] == full["core_calls"] == 1
     assert full["throughput_calls"] == 2
     w.seek(1)
-    w.steps_button.click()
+    w.history_panel.steps_button.click()
     assert displayed()["cycles"] == "90"
     w.search.setText("copy")
     assert panel.scope.text() == "1 / 2 calls"
@@ -682,7 +703,7 @@ def test_timeline_summary_cpu(trace, viewer, tmp_path):
     second.update(host_ns=500_000)
     events.write_text(json.dumps([first, second]))
     viewer.refresh(trace)
-    fields = viewer.timeline_summary.fields
+    fields = viewer.history_panel.timeline_summary.fields
     assert {k: v.text() for k, (_, v) in fields.items() if v.isVisible()} == {
         "ops": "4 Op",
         "host_ns": "1.5 ms",
@@ -767,7 +788,7 @@ def test_performance_pane_and_export(profile, viewer, app, tmp_path, monkeypatch
     w = viewer
     w.tabs.arrange("columns")
     w.tabs.choose(0, "performance")
-    p = w.tabs.panes[0].performance
+    p = w.tabs.visible("performance")[0]
     assert p.report["totals"]["cycles"] == 90
     assert p.table.topLevelItem(0).text(2) == "70"
     assert "PERFORMANCE" in w.inspector.info.toPlainText()
@@ -783,7 +804,7 @@ def test_performance_pane_and_export(profile, viewer, app, tmp_path, monkeypatch
         Qt.MouseButton.LeftButton,
         pos=QPoint(cell.left() + 24, cell.center().y()),
     )
-    assert w.ops.currentRow() == 1
+    assert w.operations_panel.ops.currentRow() == 1
     assert "10 cycles" in w.inspector.info.toPlainText()
     for metric, expected in {
         "cycles": [20, 70],
@@ -794,8 +815,8 @@ def test_performance_pane_and_export(profile, viewer, app, tmp_path, monkeypatch
         "live_bytes": [300, 100],
         "busiest_link_bpt": [1.6, None],
     }.items():
-        w.series.select([metric])
-        assert w.timeline.values == expected
+        w.history_panel.series.select([metric])
+        assert w.history_panel.timeline.values == expected
     w.search.setText("copy")
     assert p.report["totals"]["calls"] == 1 and p.table.topLevelItemCount() == 1
     destination = tmp_path / "from-ui.zip"
@@ -912,7 +933,7 @@ def test_model_paths_and_exports(trace, viewer, tmp_path, filtered):
     )
     viewer.refresh(trace)
     viewer.tabs.arrange("columns")
-    pane = viewer.tabs.panes[0]
+    pane = viewer.tabs.visible("path")[0]
     assert pane.scope.currentData() == "model"
     if filtered:
         viewer.layer.setCurrentIndex(viewer.layer.findData("conv1"))
@@ -987,7 +1008,7 @@ def test_layer_expansion_and_shared_selection(trace, viewer, app):
     w.tabs.arrange("grid")
     app.processEvents()
     assert w.tabs.views == ["path", "chip", "graph", "source"]
-    path, chip, graph, source = w.tabs.panes
+    path, chip, graph, source = (p.area.widget() for p in w.tabs.panes)
     pipeline = path.pipeline
     assert pipeline.scope == "model" and pipeline.order == [0, 1, 2]
     path.scope.setCurrentIndex(path.scope.findData("layer"))
@@ -1007,11 +1028,11 @@ def test_layer_expansion_and_shared_selection(trace, viewer, app):
     pos = pipeline.mapFromScene(card.sceneBoundingRect().center())
     QTest.mouseClick(pipeline.viewport(), Qt.MouseButton.LeftButton, pos=pos)
     app.processEvents()
-    assert w.ops.currentRow() == w.timeline.current == 0
+    assert w.operations_panel.ops.currentRow() == w.history_panel.timeline.current == 0
     assert chip.chip_map.group is None
     assert any(getattr(item, "active", False) for item in graph.graph.scene().items())
     pipeline.activate(pipeline.rows["Data"][0], 0)
-    assert w.timeline.current == 1 and chip.chip_map.group is not None
+    assert w.history_panel.timeline.current == 1 and chip.chip_map.group is not None
     assert "reader.cpp" in source.filename.text()
     path.scope.setCurrentIndex(path.scope.findData("model"))
     assert len(pipeline.rows["PyTorch"]) == 2
@@ -1030,7 +1051,7 @@ def test_pane_switching_and_persistence(trace, app, tmp_path):
     w.layout_picker.setCurrentIndex(w.layout_picker.findData("columns"))
     app.processEvents()
     assert w.tabs.views == ["path", "chip"]
-    assert w.tabs.panes[0].pipeline.isVisible() and w.active_chip.chip_map.isVisible()
+    assert w.tabs.visible("path")[0].pipeline.isVisible() and w.active_chip.chip_map.isVisible()
     w.active_chip.chip_map.zoom_at(2)
     select = w.tabs.panes[0].selector
     select.setCurrentIndex(select.findData("chip"))
@@ -1085,7 +1106,7 @@ def test_pane_switching_and_persistence(trace, app, tmp_path):
         restored.refresh(trace)
         assert restored.tabs.views == ["source", "chip"]
         restored.search.setText("nothing matches")
-        assert not restored.indices and not restored.tabs.panes[0].code.toPlainText()
+        assert not restored.indices and not restored.tabs.visible("source")[0].code.toPlainText()
     finally:
         restored.close()
 
@@ -1110,7 +1131,7 @@ def test_restore_chip_without_direction_filter(trace, app, tmp_path):
         pane.pick_core(None)
         assert len(pane.commands) == 3 and {t.read for t in pane.commands} == {True, False}
         assert "Transfer direction" not in {
-            field.accessibleName() for field in pane.chip_page.findChildren(QComboBox)
+            field.accessibleName() for field in pane.findChildren(QComboBox)
         }
     finally:
         w.close()
@@ -1120,12 +1141,14 @@ def test_restore_chip_without_direction_filter(trace, app, tmp_path):
 def test_duplicate_panes_and_context_help(viewer, app):
     w = viewer
     w.tabs.arrange("columns")
-    left, right = w.tabs.panes[:2]
+    left = w.tabs.visible("path")[0]
+    selector = w.tabs.panes[1].selector
     # Choosing the same view a second time must leave the original pane alone.
     left.path_mode.setCurrentIndex(left.path_mode.findData("flame"))
     left.pipeline.zoom(1.25)
     scale = left.pipeline.transform().m11()
-    right.selector.setCurrentIndex(right.selector.findData("path"))
+    selector.setCurrentIndex(selector.findData("path"))
+    right = w.tabs.visible("path")[1]
     right.path_mode.setCurrentIndex(right.path_mode.findData("timeline"))
     app.processEvents()
     assert left.pipeline.mode == "flame" and right.pipeline.mode == "timeline"
@@ -1170,7 +1193,7 @@ def test_duplicate_panes_and_context_help(viewer, app):
         assert field.currentIndex() == selected
         return text
 
-    assert not left.pages["path"].findChildren(QToolButton, "help")
+    assert not left.findChildren(QToolButton, "help")
     check_options(left.path_mode)
     check_options(right.path_mode)
     check_options(left.scope)
@@ -1181,15 +1204,17 @@ def test_duplicate_panes_and_context_help(viewer, app):
     assert left.stages_menu.toolTipsVisible()
     assert all(a.toolTip() != a.text() for a in left.stages_menu.actions())
     assert "multiple metrics" in help_text(w, "Timeline")
-    assert "NoC 0" in help_text(w.chart_scroll, "Timeline")
-    w.series.setCurrentIndex(w.series.findData("logical"))
+    assert "NoC 0" in help_text(w.history_panel.chart_scroll, "Timeline")
+    w.history_panel.series.setCurrentIndex(w.history_panel.series.findData("logical"))
     assert "Padded size" in help_text(w, "Timeline")
 
     w.prev.click()
     w.tabs.choose(0, "chip")
+    left = w.tabs.visible("chip")[0]
     left.pick_core((0, 0), source=True)
     left.chip_map.zoom_at(2)
     w.tabs.choose(1, "chip")
+    right = w.tabs.visible("chip")[1]
     assert left.chip_map.selected == (0, 0) and left.chip_map.zoom == 2
     assert right.chip_map.selected is None and right.chip_map.zoom == 1
     right.map_mode.setCurrentIndex(right.map_mode.findData("shared"))
@@ -1206,9 +1231,7 @@ def test_duplicate_panes_and_context_help(viewer, app):
     assert "skipping intermediate routers" in hover_option(left.map_mode, 2)
     assert "distinct route hops" in hover_option(controls.arrow, 1)
     assert "DRAM tile" in hover_option(controls.heat, 2)
-    assert [b.accessibleName() for b in left.chip_page.findChildren(QToolButton, "help")] == [
-        "Chip help"
-    ]
+    assert [b.accessibleName() for b in left.findChildren(QToolButton, "help")] == ["Chip help"]
     chip = help_text(left, "Chip")
     assert "Tensix" in chip and "DRAM" in chip and "click an arrow" in chip
     assert left.chip_map.selected == (0, 0)
@@ -1220,17 +1243,20 @@ def test_independent_source_and_graph_choices(trace, app, tmp_path):
     w = Viewer(trace.parents[1], trace, view="path", settings=settings)
     w.show()
     w.tabs.arrange("columns")
-    left, right = w.tabs.panes[:2]
+    left = w.tabs.visible("path")[0]
     left.path_mode.setCurrentIndex(left.path_mode.findData("flame"))
     w.tabs.choose(1, "path")
+    right = w.tabs.visible("path")[1]
     right.scope.setCurrentIndex(right.scope.findData("layer"))
     right.path_mode.setCurrentIndex(right.path_mode.findData("timeline"))
     w.tabs.choose(0, "graph")
     w.tabs.choose(1, "graph")
+    left, right = w.tabs.visible("graph")
     right.files.setCurrentIndex(1)
     assert left.files.currentData() != right.files.currentData()
     w.tabs.choose(0, "source")
     w.tabs.choose(1, "source")
+    left, right = w.tabs.visible("source")
     right.doc_choice.setCurrentIndex(1)
     assert left.filename.text() != right.filename.text()
     w.close()
@@ -1244,9 +1270,11 @@ def test_independent_source_and_graph_choices(trace, app, tmp_path):
         assert b.filename.text() == right.filename.text()
         for slot in (0, 1):
             restored.tabs.choose(slot, "graph")
+        a, b = restored.tabs.visible("graph")
         assert a.files.currentIndex() == 0 and b.files.currentIndex() == 1
         for slot in (0, 1):
             restored.tabs.choose(slot, "path")
+        a, b = restored.tabs.visible("path")
         assert a.pipeline.mode == "flame" and b.pipeline.mode == "timeline"
         assert a.pipeline.scope == "model" and b.pipeline.scope == "layer"
     finally:
@@ -1830,14 +1858,14 @@ def test_pin_shared_link(trace, app):
         a, b = m.geometry_by_link[shared][0]
         QTest.mouseClick(m, Qt.MouseButton.LeftButton, pos=((a + b) / 2).toPoint())
         assert m.selected_link == shared
-        assert len(pane.commands) == 1 and w.timeline.values == [3.2, None]
-        assert w.series.currentData() == "noc-link"
-        assert w.series.keys == ["noc-link", "noc", "compute", "transfer"]
+        assert len(pane.commands) == 1 and w.history_panel.timeline.values == [3.2, None]
+        assert w.history_panel.series.currentData() == "noc-link"
+        assert w.history_panel.series.keys == ["noc-link", "noc", "compute", "transfer"]
         assert "FLOWS" in w.core_info.toPlainText()
         assert len(m.choices) == 2 and m.flow_index == 0
         click_inspector_link(w.core_info, "External (2, 0) → Tensix")
         assert m.flow_index == 1 and m.transfers[0].source == (2, 0)
-        assert w.timeline.values == [3.2, None]
+        assert w.history_panel.timeline.values == [3.2, None]
         click_inspector_link(w.core_info, "Show all flows")
         assert len(m.transfers) == 2 and m.flow_index is None
         pane.tx_next.click()
@@ -1849,7 +1877,7 @@ def test_pin_shared_link(trace, app):
         assert pane.transfer.value() == 1 and m.selected_link == shared
         assert m.arrow_values[shared] == 64
         assert m.link_heat[shared] == pytest.approx(100 * 1.6 / w.run.link_capacity)
-        assert w.timeline.values == [3.2, None]
+        assert w.history_panel.timeline.values == [3.2, None]
         w.next.click()
         assert m.selected_link == shared and not pane.commands
         assert m.field is None and m.heat_max is None
@@ -1857,8 +1885,8 @@ def test_pin_shared_link(trace, app):
         assert len(pane.commands) == 1 and len(m.choices) == 2
         pane.clear_core.click()
         assert m.selected_link is None and len(pane.commands) == 3
-        assert w.series.currentData() == "noc"
-        assert w.series.keys == ["noc", "compute", "transfer"]
+        assert w.history_panel.series.currentData() == "noc"
+        assert w.history_panel.series.keys == ["noc", "compute", "transfer"]
     finally:
         w.close()
 
@@ -1869,16 +1897,16 @@ def test_viewer_navigation_and_chip(trace, app):
     app.processEvents()
     try:
         pane = w.active_chip
-        assert w.tabs.currentWidget() == pane.chip_page
+        assert w.tabs.currentWidget() == pane
         info = w.core_info.toPlainText()
         assert "PHYSICAL XY" not in info and "Tensix tiles" not in info
         assert "TRANSFERS" in info and "DATA SOURCES" in info and "PAYLOAD DIRECTION" in info
         assert "B/tick" not in info.split("DATA SOURCES")[0] and "32 B" in info
         assert "B/tick" in pane.flow.text()
         assert pane.chip_title.text().split() == ["Matmul", "·", "#11"]
-        assert w.total.isHidden() and w.status.isHidden()
+        assert w.operations_panel.total.isHidden() and w.status.isHidden()
         assert len(pane.commands) == 2
-        assert w.timeline.values == [3.2, None]
+        assert w.history_panel.timeline.values == [3.2, None]
         pane.pick_core((0, 0), source=True)
         assert len(pane.commands) == 1 and pane.commands[0].source == (0, 0)
         pane.pick_core((0, 1), source=True)
@@ -1898,27 +1926,31 @@ def test_viewer_navigation_and_chip(trace, app):
         assert "PHYSICAL XY" not in info
         pane.clear_core.click()
         w.next.click()
-        assert w.timeline.current == 1 and not pane.commands
+        assert w.history_panel.timeline.current == 1 and not pane.commands
         w.tabs.setCurrentIndex(0)
         w.search.setText("Matmul")
         assert w.indices == [0]
-        assert w.total.text() == "1 / 2" and not w.total.isHidden()
+        assert (
+            w.operations_panel.total.text() == "1 / 2" and not w.operations_panel.total.isHidden()
+        )
         w.show_docs(w.run.stages(0)[0].documents)
-        assert "self.conv1" in pane.code.toPlainText()
+        assert "self.conv1" in w.tabs.visible("source")[0].code.toPlainText()
         w.search.setText("missing")
         assert not w.indices and not w.prev.isEnabled() and not w.next.isEnabled()
         w.search.clear()
-        assert w.total.isHidden()
+        assert w.operations_panel.total.isHidden()
         assert not w.prev.isEnabled() and w.next.isEnabled()
         QTest.keyClick(w, Qt.Key.Key_Right)
-        assert w.ops.currentRow() == 1 and not w.next.isEnabled()
+        assert w.operations_panel.ops.currentRow() == 1 and not w.next.isEnabled()
         QTest.keyClick(w, Qt.Key.Key_Left)
-        assert w.ops.currentRow() == 0
+        assert w.operations_panel.ops.currentRow() == 0
         w.tabs.setCurrentIndex(1)
-        assert pane.graph.scene().items()
-        area = w.timeline.plot()
-        QTest.mouseClick(w.timeline, Qt.MouseButton.LeftButton, pos=area.topLeft().toPoint())
-        assert w.ops.currentRow() == 0
+        assert w.tabs.visible("graph")[0].graph.scene().items()
+        area = w.history_panel.timeline.plot()
+        QTest.mouseClick(
+            w.history_panel.timeline, Qt.MouseButton.LeftButton, pos=area.topLeft().toPoint()
+        )
+        assert w.operations_panel.ops.currentRow() == 0
     finally:
         w.close()
 
@@ -2071,7 +2103,7 @@ def test_half_screen_and_panel_shortcuts(trace, app):
     try:
         assert w.width() == 960
         assert w.windowHandle().minimumWidth() <= 960
-        assert all(w.body.sizes()) and w.timeline.isVisible()
+        assert all(w.body.sizes()) and w.history_panel.timeline.isVisible()
         assert w.filters.y() == w.navigation.y()
         initial = w.body.sizes()
         for key, panel in (
@@ -2084,11 +2116,11 @@ def test_half_screen_and_panel_shortcuts(trace, app):
         assert w.tabs.width() > initial[1]
         w.resize(1400, 900)
         app.processEvents()
-        assert all(w.body.sizes()) and w.timeline.isVisible()
+        assert all(w.body.sizes()) and w.history_panel.timeline.isVisible()
         w.resize(960, 1000)
         app.processEvents()
-        assert not w.ops.isVisible() and not w.inspector.isVisible()
-        assert not w.timeline.isVisible()
+        assert not w.operations_panel.ops.isVisible() and not w.inspector.isVisible()
+        assert not w.history_panel.timeline.isVisible()
     finally:
         w.close()
 
@@ -2113,18 +2145,22 @@ def test_narrow_viewer(trace, app):
     app.processEvents()
     try:
         assert w.filters.y() > w.run_controls.y()
-        assert w.ops.isVisible() and not w.inspector.isVisible()
+        assert w.operations_panel.ops.isVisible() and not w.inspector.isVisible()
         w.panel_buttons["inspector"].click()
-        assert not w.ops.isVisible() and w.inspector.isVisible() and w.tabs.isVisible()
+        assert (
+            not w.operations_panel.ops.isVisible()
+            and w.inspector.isVisible()
+            and w.tabs.isVisible()
+        )
         w.resize(520, 560)
         app.processEvents()
         assert w.size() == QSize(520, 560)
-        assert w.tabs.isVisible() and not w.timeline.isVisible()
+        assert w.tabs.isVisible() and not w.history_panel.timeline.isVisible()
         assert w.active_chip.chip_map.geometry().bottom() < w.active_chip.flow.y()
         w.panel_buttons["operations"].click()
-        assert w.ops.isVisible() and w.tabs.isHidden()
+        assert w.operations_panel.ops.isVisible() and w.tabs.isHidden()
         QTest.keyClick(w, Qt.Key.Key_Escape)
-        assert w.tabs.isVisible() and not w.ops.isVisible()
+        assert w.tabs.isVisible() and not w.operations_panel.ops.isVisible()
     finally:
         w.close()
 
@@ -2137,11 +2173,15 @@ def test_layout_restored(trace, app, tmp_path):
     app.processEvents()
     w.body.moveSplitter(230, 1)
     w.vertical.moveSplitter(400, 1)
-    initial = w.timeline_summary.width()
+    initial = w.history_panel.timeline_summary.width()
     w.history_panel.moveSplitter(435, 1)
     app.processEvents()
-    assert w.timeline_summary.width() > initial
-    assert w.cycles_button.mapTo(w.history_panel, QPoint()).x() + w.cycles_button.width() < 435
+    assert w.history_panel.timeline_summary.width() > initial
+    assert (
+        w.history_panel.cycles_button.mapTo(w.history_panel, QPoint()).x()
+        + w.history_panel.cycles_button.width()
+        < 435
+    )
     sizes = w.body.sizes(), w.vertical.sizes(), w.history_panel.sizes()
     # Qt clamps restored geometry to the available screen on high-DPI desktops.
     w.resize(w.minimumSize())

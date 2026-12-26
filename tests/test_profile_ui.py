@@ -381,7 +381,7 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
         assert button.progress.isVisible() and window.vertical.isHidden()
         assert window.run is None and not window.indices
         assert all(not pane.rendered for pane in window.tabs.panes)
-        assert window.timeline.run is None
+        assert window.history_panel.timeline.run is None
         assert first.path.is_dir()
         window.select_run(first.path)
         assert window.run is None

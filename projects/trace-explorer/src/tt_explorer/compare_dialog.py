@@ -20,9 +20,9 @@ from PySide6.QtWidgets import (
 from tt_trace.artifacts import run_id
 
 from .comparison import compare_runs, export_comparison
+from .controls import combo
 from .data import Run, run_choices
 from .performance import number
-from .window import combo
 
 
 class CompareJob(QThread):
@@ -72,12 +72,7 @@ class CompareDialog(QDialog):
         self.setWindowTitle("Compare profiles")
         self.resize(880, 610)
         self.candidate = host.run
-        self.filters = {
-            "step": host.step.currentData(),
-            "phase": host.phase.currentData(),
-            "layer": host.layer.currentData(),
-            "query": host.search.text().strip(),
-        }
+        self.filters = host.selection.filters.copy()
         self.job = self.report = None
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(f"Candidate   ·   {run_id(host.run.path)}"))

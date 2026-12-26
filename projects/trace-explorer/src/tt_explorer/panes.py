@@ -1,7 +1,15 @@
 """Arrange independent panes around a shared trace selection."""
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QScrollArea, QSplitter, QTabBar, QVBoxLayout, QWidget
+
+from .checks_view import ChecksView
+from .chip_pane import ChipPane
+from .controls import combo
+from .graph_view import GraphView
+from .path_view import PathView
+from .performance import Performance
+from .source_view import SourceView
 
 VIEWS = {
     "path": "Op path",
@@ -27,8 +35,17 @@ def divider(orientation):
 
 
 class Pane(QWidget):
-    def __init__(self, selector):
+    created = Signal(object)
+
+    def __init__(self, selection, slot, config):
         super().__init__()
+        self.selection = selection
+        self.slot = slot
+        self.config = config
+        self.config.pop("direction", None)
+        self.rendered = {}
+        selection.changed.connect(self.render_selection)
+        selector = combo(f"View in pane {slot + 1}")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(1)
@@ -43,6 +60,69 @@ class Pane(QWidget):
         layout.addWidget(self.area, 1)
         self.pages = {}
         self.view = None
+
+    def create_page(self, key):
+        if key == "performance":
+            page = Performance(combo("Group performance statistics"))
+            page.seek.connect(self.selection.seek)
+        else:
+            view = {
+                "path": PathView,
+                "graph": GraphView,
+                "source": SourceView,
+                "chip": ChipPane,
+                "checks": ChecksView,
+            }[key]
+            page = view(self.selection, self.config)
+        self.created.emit(page)
+        return page
+
+    def save_controls(self):
+        for key in self.rendered:
+            page = self.pages[key]
+            if key in ("chip", "path", "graph"):
+                page.save_controls()
+            if key in ("path", "graph"):
+                diagram = page.pipeline if key == "path" else page.graph
+                camera = {}
+                if not diagram.automatic:
+                    camera["scale"] = diagram.transform().m11()
+                    camera["center"] = diagram.mapToScene(diagram.viewport().rect().center())
+                self.config[key] = camera
+        return self.config
+
+    def release_run(self):
+        self.save_controls()
+        for key in self.rendered:
+            if key == "performance":
+                self.pages[key].display(None, [], -1, True)
+            else:
+                self.pages[key].display(True, True)
+        self.rendered.clear()
+
+    def render_selection(self):
+        if not self.view:
+            return
+        state = self.selection
+        current = state.run, state.indices, state.row
+        last = self.rendered.get(self.view)
+        if current == last:
+            return
+        new_run = not last or last[0] is not state.run
+        changed = new_run or last[1] != state.indices
+        self.rendered[self.view] = current
+        page = self.pages[self.view]
+        if self.view == "performance":
+            page.display(*current, changed)
+        else:
+            page.display(new_run, changed)
+        if new_run and self.view in ("graph", "path") and self.config.get(self.view):
+            diagram = page.pipeline if self.view == "path" else page.graph
+            camera = self.config.pop(self.view)
+            diagram.automatic = False
+            diagram.resetTransform()
+            diagram.scale(camera["scale"], camera["scale"])
+            QTimer.singleShot(0, lambda: diagram.centerOn(camera["center"]))
 
     def show_view(self, key):
         if self.view == key:
@@ -172,11 +252,11 @@ class Workspace(QWidget):
         return self.panes[0].area.widget()
 
     def visible(self, key):
-        return [pane for pane in self.panes if pane.view == key]
+        return [pane.pages[key] for pane in self.panes if pane.view == key]
 
     def open_view(self, key, origin=None):
         if key in self.views:
             return self.visible(key)[0]
-        slot = next((i for i in self.slots if self.panes[i] is origin), 0)
+        slot = next((i for i in self.slots if self.panes[i].area.widget() is origin), 0)
         self.choose(slot, key)
-        return self.panes[slot]
+        return self.panes[slot].area.widget()
