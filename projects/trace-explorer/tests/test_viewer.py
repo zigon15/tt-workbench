@@ -208,6 +208,34 @@ def viewer(trace, app):
     w.close()
 
 
+@pytest.mark.parametrize("filters", [{}, {"query": "matmul"}, {"step": 1}])
+def test_profile_comparison_exports(trace, tmp_path, filters):
+    from tt_explorer.comparison import compare_runs, export_comparison
+
+    a, b = Run(trace), Run(trace)
+    b.meta.update(precision="float32", optimizations={"optimization_level": 2})
+    report = compare_runs(a, b, filters)
+    assert any("precision" in warning for warning in report["warnings"])
+    assert any(row["setting"] == "optimization_level" for row in report["settings"])
+    path = tmp_path / "compare.zip"
+    export_comparison(report, path)
+    with ZipFile(path) as archive:
+        assert json.loads(archive.read("comparison.json")) == report
+        for table in ("metrics", "groups"):
+            csv_rows = list(csv.DictReader(StringIO(archive.read(table + ".csv").decode())))
+            for raw, row in zip(csv_rows, report[table], strict=True):
+                for k, v in row.items():
+                    assert raw[k] == ("" if v is None else str(v))
+    rows = {r["metric"]: r for r in report["metrics"]}
+    indices = a.matching(**filters)
+    assert rows["payload_bytes"]["baseline"] == a.stats.totals(indices)["payload_bytes"]
+    if hasattr(a.stats, "chip_metrics"):
+        peak = a.stats.map_maxima(indices).get(("links", "pressure_pct"))
+        assert rows["pressure_pct"]["candidate"] == peak
+        assert rows["pressure_pct"]["delta"] == (0 if peak is not None else None)
+        assert rows["pressure_pct"]["candidate_covered"] == int(0 in indices)
+
+
 @pytest.fixture
 def profile(trace):
     file = trace / "traces/metal/.logs/profile_log_device.csv"

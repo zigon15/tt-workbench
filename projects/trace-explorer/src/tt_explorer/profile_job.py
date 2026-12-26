@@ -126,8 +126,16 @@ class ProfileButton(QToolButton):
             entry.setEnabled(not self.action and (action == "new" or bool(self.host.run)))
             entry.triggered.connect(lambda _, key=action: self.configure(key))
         menu.addAction("View configuration…", self.inspect).setEnabled(bool(self.host.run))
+        menu.addAction("Compare with…", self.compare).setEnabled(bool(self.host.run))
         if self.progress:
             menu.addAction("Capture log…", self.show_progress)
+
+    def compare(self):
+        from .compare_dialog import CompareDialog
+
+        dialog = CompareDialog(self.host)
+        dialog.exec()
+        dialog.deleteLater()
 
     def inspect(self):
         dialog = QDialog(self.host)

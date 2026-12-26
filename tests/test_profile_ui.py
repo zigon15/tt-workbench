@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from profiler.cli import parser
 from profiler.config import catalog, resolve
+from tt_explorer.compare_dialog import CompareDialog
 from tt_explorer.profile_dialog import ProfileDialog, arguments, select
 from tt_explorer.window import Viewer
 
@@ -82,6 +83,15 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     assert first.path != window.run.path
     assert first.meta["fixture_sha256"] == window.run.meta["fixture_sha256"]
     assert first.meta["profile"] == window.run.meta["profile"]
+    window.step.setCurrentIndex(1)
+    comparison = CompareDialog(window)
+    assert comparison.job.wait(10000)
+    app.processEvents()
+    assert comparison.report["filters"]["step"] == 0
+    assert comparison.metrics.topLevelItemCount() == len(comparison.report["metrics"])
+    assert comparison.groups.topLevelItemCount() > 0
+    assert comparison.report["warnings"] == []
+    comparison.close()
     window.close()
 
 
