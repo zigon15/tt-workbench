@@ -84,7 +84,7 @@ class CaptureController(QObject):
             dialog = ProfileDialog(self.host, catalog(), self.host.output, source)
             try:
                 if dialog.exec():
-                    self.capture(dialog.configuration(), allow_dirty=dialog.allow_dirty.isChecked())
+                    self.capture(dialog.request, allow_dirty=dialog.allow_dirty.isChecked())
             finally:
                 dialog.deleteLater()
         except (OSError, ValueError, KeyError, TypeError) as exc:

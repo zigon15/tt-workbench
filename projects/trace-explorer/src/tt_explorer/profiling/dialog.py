@@ -1,7 +1,9 @@
 """Edit capture settings using the optional profiler's lightweight catalogue."""
 
+from contextlib import ExitStack
 from pathlib import Path
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -23,7 +25,9 @@ from tt_explorer.profiling.help import PRECISIONS, guidance, set_guidance
 from tt_explorer.profiling.model_picker import ModelPicker
 from tt_explorer.ui.controls import combo, select
 from tt_explorer.ui.style import AMBER
-from tt_trace.artifacts import load, resolve_run, save, saved_profile, step_counts
+from tt_trace.artifacts import load, save, saved_profile, step_counts
+
+SINGLE_MODEL_FIELDS = ("experiment", "reference", "size", "steps", "backward")
 
 
 class CompilerField(QWidget):
@@ -61,7 +65,6 @@ class CompilerField(QWidget):
         status = " · Experimental" if option.get("experimental") else ""
         if self.modified and not reason:
             status += " · Modified"
-        # Older version 1 catalogues supply only the short description.
         advice = option.get("recommendation")
         if inference:
             advice = option.get("inference_recommendation") or advice
@@ -84,7 +87,7 @@ class ProfileDialog(QDialog):
         self.resize(750, min(830, self.screen().availableGeometry().height() - 60))
         self.catalog, self.output = catalog, output
         self.fields = {}
-        self.explicit_timeout = False
+        self.request = None
         self.labels = {}
         self.tt_noc = True
         self.references = {
@@ -101,7 +104,7 @@ class ProfileDialog(QDialog):
         self.text("description", "Description", "What changed?")
         self.choice("backend", "Backend")
         self.multi = QCheckBox("Select multiple models")
-        self.multi.setEnabled(bool(catalog.get("benchmarks")))
+        self.multi.setEnabled(bool(catalog["benchmarks"]))
         self.form.addRow(self.multi)
         self.picker = ModelPicker(catalog, output)
         self.form.addRow(self.picker)
@@ -201,7 +204,7 @@ class ProfileDialog(QDialog):
     def mode_changed(self):
         multi = self.multi.isChecked()
         self.workload.setRowVisible(self.picker, multi)
-        for k in ("experiment", "reference", "size", "steps", "backward"):
+        for k in SINGLE_MODEL_FIELDS:
             self.workload.setRowVisible(self.fields[k], not multi)
         if multi:
             select(self.fields["reference"], None)
@@ -241,7 +244,6 @@ class ProfileDialog(QDialog):
         self.add_row(key, label, edit)
 
     def choice(self, key, label, items=None, compiler=None):
-
         box = combo(label)
         box.setToolTip("")
         box.setMinimumContentsLength(15)
@@ -281,19 +283,21 @@ class ProfileDialog(QDialog):
     def value(self, key):
         return self.fields[key].currentData()
 
-    def model_changed(self):
+    def model_changed(self, *, reference=None):
         model = self.catalog["models"][self.value("experiment")]
         sizes = self.fields["size"]
         sizes.clear()
-        self.labels["size"].setText("Input features" if model.get("vector") else "Image size")
+        self.labels["size"].setText("Input features" if model["vector"] else "Image size")
         for size in model["sizes"]:
-            sizes.addItem(str(size) if model.get("vector") else f"{size} × {size}", size)
+            sizes.addItem(str(size) if model["vector"] else f"{size} × {size}", size)
         refs = self.fields["reference"]
-        refs.clear()
-        refs.addItem("Generate eager CPU reference", None)
-        for path, meta in self.references.items():
-            if meta["experiment"] == self.value("experiment"):
-                refs.addItem(Path(path).name, path)
+        with QSignalBlocker(refs):
+            refs.clear()
+            refs.addItem("Generate eager CPU reference", None)
+            for path, meta in self.references.items():
+                if meta["experiment"] == self.value("experiment"):
+                    refs.addItem(Path(path).name, path)
+            select(refs, reference)
         self.reference_changed()
 
     def reference_changed(self):
@@ -310,7 +314,7 @@ class ProfileDialog(QDialog):
             self.fields["seed"].setText(str(meta["seed"]))
             self.fields["steps"].setText(str(step_counts(meta)[1]))
         model = self.catalog["models"][self.value("experiment")]
-        paths = model.get("backward_paths", self.catalog["choices"]["backward"])
+        paths = model["backward_paths"]
         default = paths[0]
         if meta:
             default = "none" if meta.get("backward") == "none" else "native"
@@ -319,7 +323,7 @@ class ProfileDialog(QDialog):
             path = backward.itemData(i)
             allowed = path in paths and (not meta or (path == "none") == (default == "none"))
             backward.model().item(i).setEnabled(allowed)
-        select(backward, "none" if model["forward_only"] else default)
+        select(backward, default)
 
     def backend_changed(self):
         select(self.fields["noc"], self.value("backend") == "ttsim" and self.tt_noc)
@@ -331,12 +335,13 @@ class ProfileDialog(QDialog):
         if tt:
             self.tt_noc = self.value("noc")
         timeout = self.fields["timeout"]
-        if not self.explicit_timeout and not timeout.isModified():
+        if not timeout.isModified():
             seconds = self.catalog["defaults"]["timeout"]
             if tt and self.value("backward") != "none":
                 model = self.catalog["models"][self.value("experiment")]
-                seconds = model.get("tt_training_timeout", seconds)
-            timeout.setText(str(seconds))
+                seconds = model["tt_training_timeout"]
+            timeout.setPlaceholderText("Per model" if self.multi.isChecked() else "")
+            timeout.setText("" if self.multi.isChecked() else str(seconds))
         warning = ""
         if tt and self.value("backward") == "native":
             warning = self.catalog["models"][self.value("experiment")]["training_warning"]
@@ -392,48 +397,41 @@ class ProfileDialog(QDialog):
         if isinstance(profile, dict) and "run_id" in profile:
             profile = saved_profile(profile)
         job = resolve_job(profile, self.output)
-        self.allow_dirty.setChecked(False)
-        multi = "profiles" in profile
+        spec = job.profiles[0]
+        multi = job.suite is not None
+        reference = None
         if multi:
             profile = self.picker.populate(profile, job.profiles)
         else:
-            self.picker.overrides.clear()
-            self.picker.initial.clear()
-            self.picker.retry_of = None
+            if spec.reference:
+                reference = str(spec.reference)
+                if reference not in self.references:
+                    self.references[reference] = load(spec.reference / "manifest.json")
+            self.picker.clear_overrides()
+
+        # Populate related controls together, without reacting to intermediate choices.
         values = {**self.catalog["defaults"], **profile}
-        self.explicit_timeout = "timeout" in profile
-        if profile.get("reference"):
-            path = resolve_run(self.output, profile["reference"])
-            meta = load(path / "manifest.json")
-            self.references[str(path)] = meta
-            values["reference"] = str(path)
-            values.setdefault("experiment", self.references[str(path)]["experiment"])
-        for key, field in self.fields.items():
-            if isinstance(field, QLineEdit):
-                field.setText(str(values.get(key, "")))
-        for key in ("experiment", "backend"):
-            select(self.fields[key], values.get(key, self.catalog["choices"][key][0]))
-        self.model_changed()
-        self.backend_changed()
-        select(self.fields["reference"], values.get("reference"))
-        if "steps" in profile:
-            self.fields["steps"].setText(str(profile["steps"]))
-        for key in ("size", "backward", "precision", "tt_mode"):
-            if key in values:
-                select(self.fields[key], values[key])
-        select(self.fields["noc"], values.get("noc", False))
-        for key in self.catalog["optimizations"]:
-            select(self.fields[key], values.get(key))
-        self.update_options()
-        for key in profile.keys() & self.fields.keys():
-            if (
-                not self.fields[key].isEnabled()
-                and key != "backward"
-                and not (key == "noc" and not profile[key])
-            ):
-                raise ValueError(f"Setting unavailable for this configuration: {key}")
+        with ExitStack() as blockers:
+            for widget in (self.multi, *self.fields.values()):
+                blockers.enter_context(QSignalBlocker(widget))
+            self.multi.setChecked(multi)
+            for key, field in self.fields.items():
+                if isinstance(field, QLineEdit):
+                    field.setText(str(values.get(key, "")))
+            self.fields["timeout"].setModified("timeout" in profile)
+            select(self.fields["backend"], spec.backend)
+            select(self.fields["experiment"], spec.experiment)
+            self.model_changed(reference=reference)
+            self.fields["steps"].setText(str(spec.steps))
+            select(self.fields["size"], spec.size)
+            select(self.fields["backward"], spec.backward)
+            select(self.fields["precision"], spec.precision)
+            select(self.fields["noc"], spec.noc)
+            select(self.fields["tt_mode"], spec.tt_mode or self.catalog["defaults"]["tt_mode"])
+            for key in self.catalog["optimizations"]:
+                select(self.fields[key], spec.optimizations.get(key))
+        self.allow_dirty.setChecked(False)
         self.message.clear()
-        self.multi.setChecked(multi)
         self.mode_changed()
         if multi:
             self.picker.initial = self.form_values()
@@ -446,8 +444,7 @@ class ProfileDialog(QDialog):
         result = {"version": 1}
         for key, field in self.fields.items():
             if self.multi.isChecked() and (
-                key in ("experiment", "reference", "size", "steps", "backward")
-                or (key == "timeout" and not field.isModified() and not self.explicit_timeout)
+                key in SINGLE_MODEL_FIELDS or (key == "timeout" and not field.isModified())
             ):
                 continue
             if not field.isEnabled() and key != "backward":
@@ -486,12 +483,9 @@ class ProfileDialog(QDialog):
     def read(self):
         path, _ = QFileDialog.getOpenFileName(self, "Load profile", "", "Profiles (*.json)")
         if path:
-            previous = self.validated()
             try:
                 self.populate(load(Path(path)))
             except (OSError, KeyError, TypeError, ValueError) as exc:
-                if previous:
-                    self.populate(previous)
                 self.message.setText(str(exc))
 
     def write(self):
@@ -507,5 +501,6 @@ class ProfileDialog(QDialog):
                     self.message.setText(str(exc))
 
     def submit(self):
-        if self.validated():
+        self.request = self.validated()
+        if self.request is not None:
             self.accept()

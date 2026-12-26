@@ -26,8 +26,6 @@ def app():
 
 def test_dialog_cli_parity(tmp_path, app, monkeypatch):
     schema = catalog()
-    for option in schema["optimizations"].values():
-        option["supported"] = True
     dialog = ProfileDialog(None, schema, tmp_path)
     fields = dialog.fields
     initial = dialog.configuration()
@@ -85,10 +83,35 @@ def test_presets_keep_backend_and_noc_choices(tmp_path, app):
     dialog.close()
 
 
+def test_suite_preserves_overrides_and_rejects_invalid_load(tmp_path, app, monkeypatch):
+    common = {"version": 1, "backend": "ttsim", "timeout": 900}
+    suite = {
+        "version": 1,
+        "profiles": [
+            {**common, "experiment": "tiny_cnn"},
+            {**common, "experiment": "tiny_mlp", "const_eval_cpu": True},
+        ],
+    }
+    dialog = ProfileDialog(None, catalog(), tmp_path, suite)
+    assert dialog.fields["timeout"].text() == "900"
+    assert resolve_job(dialog.configuration()).profiles == resolve_job(suite).profiles
+    select(dialog.fields["const_eval"], False)
+    edited = dialog.validated()
+    assert all("const_eval_cpu" not in p and p["timeout"] == 900 for p in edited["profiles"])
+
+    path = tmp_path / "bad.json"
+    suite["profiles"][1]["steps"] = 100001
+    path.write_text(json.dumps(suite))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
+    dialog.read()
+    assert "Invalid step count" in dialog.message.text()
+    assert dialog.configuration() == edited
+    dialog.close()
+
+
 @pytest.mark.parametrize("duplicate", [False, True])
 def test_profile_guidance_on_fields_and_labels(tmp_path, app, duplicate):
     schema = catalog()
-    schema["optimizations"]["dram_saving"]["supported"] = True
     profile = {"version": 1, "backend": "ttsim", "noc": False, "dram_saving": True}
     dialog = ProfileDialog(None, schema, tmp_path, profile if duplicate else None)
     assert dialog.value("noc") == (not duplicate)
@@ -358,7 +381,8 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     def choose_cpu(dialog):
         select(dialog.fields["backend"], "cpu")
         dialog.allow_dirty.setChecked(True)
-        return 1
+        dialog.submit()
+        return dialog.result()
 
     monkeypatch.setattr(ProfileDialog, "exec", choose_cpu)
     assert run_job(button, button.primary) == 0
@@ -425,7 +449,8 @@ def test_dirty_consent_is_only_requested_at_submission(tmp_path, app, monkeypatc
     def choose_cpu(dialog):
         assert not calls
         select(dialog.fields["backend"], "cpu")
-        return 1
+        dialog.submit()
+        return dialog.result()
 
     answer = QMessageBox.StandardButton.Yes if accept else QMessageBox.StandardButton.No
     monkeypatch.setattr(api, "run_profile", submit)

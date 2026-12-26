@@ -24,7 +24,7 @@ class ModelPicker(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         for col, title in enumerate(("Models", "Input", "Passes", "Measured steps")):
             grid.addWidget(QLabel(title), 0, col)
-        for i, name in enumerate(catalog.get("benchmarks", []), 1):
+        for i, name in enumerate(catalog["benchmarks"], 1):
             spec = catalog["models"][name]
             check = QCheckBox(spec["title"])
             size, mode = QComboBox(), QComboBox()
@@ -32,7 +32,7 @@ class ModelPicker(QWidget):
             steps.setRange(1, 100000)
             steps.setValue(catalog["defaults"]["steps"])
             for n in spec["sizes"]:
-                size.addItem(f"{n} features" if spec.get("vector") else f"{n} × {n}", n)
+                size.addItem(f"{n} features" if spec["vector"] else f"{n} × {n}", n)
             for path in spec["backward_paths"]:
                 mode.addItem("Inference" if path == "none" else f"Train · {path}", path)
             mode.setCurrentIndex(max(0, mode.findData("none")))
@@ -89,8 +89,21 @@ class ModelPicker(QWidget):
         for check, *_ in self.rows.values():
             check.setChecked(checked)
 
+    def clear_overrides(self):
+        for name in self.overrides:
+            check, size, mode, _ = self.rows[name]
+            size.setEnabled(check.isChecked())
+            mode.setEnabled(check.isChecked())
+        self.overrides.clear()
+        self.initial.clear()
+        self.retry_of = None
+
     def populate(self, suite, resolved):
         profiles = suite["profiles"]
+        for spec in resolved:
+            steps = self.rows[spec.experiment][3]
+            if not steps.minimum() <= spec.steps <= steps.maximum():
+                raise ValueError(f"Invalid step count for {spec.experiment}")
         self.choose(False)
         self.retry_of = suite.get("retry_of")
         self.overrides = {}
@@ -107,13 +120,10 @@ class ModelPicker(QWidget):
             select(mode, spec.backward)
             size.setEnabled(spec.reference is None)
             mode.setEnabled(spec.reference is None)
-            count = spec.steps
-            if type(count) is not int or not steps.minimum() <= count <= steps.maximum():
-                raise ValueError(f"Invalid step count for {name}")
-            steps.setValue(count)
+            steps.setValue(spec.steps)
             self.overrides[name] = p.copy()
         workers = suite.get("workers", "auto")
-        if type(workers) is int and self.workers.findData(workers) < 0:
+        if self.workers.findData(workers) < 0:
             self.workers.addItem(str(workers), workers)
         select(self.workers, workers)
         self.continue_on_error.setChecked(not suite.get("fail_fast", False))
@@ -121,39 +131,42 @@ class ModelPicker(QWidget):
             self.baseline.addItem(baseline, baseline)
         self.baseline.setCurrentIndex(max(0, self.baseline.findData(suite.get("baseline"))))
         base = dict(profiles[0])
-        for k in ("timeout", "profiler_program_support_count", "reference", "name", "description"):
-            base.pop(k, None)
+        base.pop("reference", None)
+        for key in ("timeout", "profiler_program_support_count"):
+            if key in self.mixed:
+                base.pop(key, None)
         for key in ("name", "description"):
+            base.pop(key, None)
             if suite.get(key):
                 base[key] = suite[key]
         return base
 
     def configuration(self, base):
         profiles = []
-        changed = {
-            k for k in self.initial.keys() | base.keys() if self.initial.get(k) != base.get(k)
-        }
+        # Preserve mixed settings until the corresponding shared field is edited.
+        edited = {k: v for k, v in base.items() if self.initial.get(k) != v}
+        cleared = self.initial.keys() - base.keys()
         order = dict.fromkeys((*self.overrides, *self.rows))
         for name in order:
             check, size, mode, steps = self.rows[name]
-            if check.isChecked():
-                p = self.overrides.get(name, base).copy()
-                for key in changed:
-                    if key in base:
-                        p[key] = base[key]
-                    else:
-                        p.pop(key, None)
-                if p.get("backend") != "ttsim":
-                    for key in ("noc", "tt_mode", *self.catalog["optimizations"]):
-                        p.pop(key, None)
-                if not p.get("noc"):
-                    p.pop("profiler_program_support_count", None)
-                if "reference" in p:
-                    p.pop("seed", None)
-                else:
-                    p["size"] = size.currentData()
-                p.update(experiment=name, backward=mode.currentData(), steps=steps.value())
-                profiles.append(p)
+            if not check.isChecked():
+                continue
+            p = {**self.overrides.get(name, base), **edited}
+            for key in cleared:
+                p.pop(key, None)
+            if p.get("backend") != "ttsim":
+                for key in ("noc", "tt_mode", *self.catalog["optimizations"]):
+                    p.pop(key, None)
+            if not p.get("noc"):
+                p.pop("profiler_program_support_count", None)
+            if p.get("const_eval") is False:
+                p.pop("const_eval_cpu", None)
+            if "reference" in p:
+                p.pop("seed", None)
+            else:
+                p["size"] = size.currentData()
+            p.update(experiment=name, backward=mode.currentData(), steps=steps.value())
+            profiles.append(p)
         if not profiles:
             raise ValueError("Choose at least one model")
         if len(profiles) == 1 and not self.overrides:
