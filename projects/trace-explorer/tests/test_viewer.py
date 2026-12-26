@@ -433,6 +433,20 @@ def test_metric_checklist_and_shared_axis(profile, viewer, app):
     assert "Read" in w.memory_value.text()
 
 
+def test_timeline_divider_preserves_legend_and_selection(viewer, app):
+    w = viewer
+    label = w.charts[0][1]
+    legend = label.text()
+    original = w.history_panel.sizes()[0]
+    w.history_panel.moveSplitter(300, 1)
+    app.processEvents()
+    assert label.text() == "3.2 B/tick" and label.toolTip() == legend
+    assert w.timeline.current == 0 and w.timeline.values == [3.2, None]
+    w.history_panel.moveSplitter(original, 1)
+    app.processEvents()
+    assert label.text() == legend
+
+
 def test_stacked_noc_chart(viewer):
     w = viewer
     assert w.series.keys == ["noc", "compute", "transfer"]
@@ -551,7 +565,10 @@ def test_timeline_summary_and_exports(trace, profile, viewer, app, tmp_path):
     # The summary includes metrics outside the chart menu's current selection.
     w.series.select(["compute"])
     app.processEvents()
-    assert panel.x() >= w.chart_scroll.geometry().right()
+    assert w.history_panel.orientation() == Qt.Orientation.Horizontal
+    assert w.history_panel.widget(1) is panel
+    assert panel.height() == w.history_panel.height() and panel.y() == 0
+    assert panel.x() > w.timeline_header.width() == w.chart_scroll.width()
     assert panel.scope.text() == "2 calls"
     full = exported_totals(w, tmp_path / "full.zip")
     expected = {
@@ -1471,7 +1488,12 @@ def test_layout_restored(trace, app, tmp_path):
     app.processEvents()
     w.body.moveSplitter(230, 1)
     w.vertical.moveSplitter(400, 1)
-    sizes = w.body.sizes(), w.vertical.sizes()
+    initial = w.timeline_summary.width()
+    w.history_panel.moveSplitter(435, 1)
+    app.processEvents()
+    assert w.timeline_summary.width() > initial
+    assert w.cycles_button.mapTo(w.history_panel, QPoint()).x() + w.cycles_button.width() < 435
+    sizes = w.body.sizes(), w.vertical.sizes(), w.history_panel.sizes()
     # Qt clamps restored geometry to the available screen on high-DPI desktops.
     w.resize(w.minimumSize())
     w.close()
@@ -1482,7 +1504,11 @@ def test_layout_restored(trace, app, tmp_path):
         assert restored.size() == w.minimumSize()
         restored.resize(760, 750)
         app.processEvents()
-        assert (restored.body.sizes(), restored.vertical.sizes()) == sizes
+        assert (
+            restored.body.sizes(),
+            restored.vertical.sizes(),
+            restored.history_panel.sizes(),
+        ) == sizes
     finally:
         restored.close()
 

@@ -179,9 +179,6 @@ QLabel {{ background:transparent; }}
 QLabel#brand {{ font-size:18px; font-weight:650; }}
 QLabel#heading {{ font-size:15px; font-weight:600; }}
 QLabel#metric {{ font-weight:600; }}
-QFrame#timelineSummary {{ background:{BG}; border:1px solid {EDGE}; border-radius:6px; }}
-#timelineSummary QLabel {{ font-size:12px; }}
-#timelineSummary QLabel#summaryTitle {{ font-size:13px; font-weight:600; padding-bottom:3px; }}
 #timelineSummary QLabel#rate {{ color:{TEAL}; font-weight:600; }}
 QLabel#caption {{ font-size:11px; font-weight:600; letter-spacing:1px; color:{MUTED}; }}
 QLabel#sub {{ color:{SUB}; }}

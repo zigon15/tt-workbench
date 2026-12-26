@@ -122,6 +122,39 @@ class Selector(QComboBox):
         p.drawLine(x, y + 2, x + 4, y - 2)
 
 
+class MetricLabel(QLabel):
+    """Keep the value visible when the full legend no longer fits."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("sub")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.full = self.compact = ""
+        self.full_width = 0
+
+    def display(self, text, compact="", *, rich=False):
+        self.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
+        self.full, self.compact = text, compact
+        self.setText(text)
+        self.full_width = self.sizeHint().width()
+        self.setToolTip(text)
+        self.fit_text()
+
+    def fit_text(self):
+        if self.width() >= self.full_width:
+            self.setText(self.full)
+        else:
+            self.setText(
+                self.fontMetrics().elidedText(
+                    self.compact or self.full, Qt.TextElideMode.ElideRight, self.width()
+                )
+            )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_text()
+
+
 class MetricSelector(Selector):
     """Keep the popup open while toggling metrics, in selection order."""
 
@@ -142,7 +175,8 @@ class MetricSelector(Selector):
     def initStyleOption(self, option):
         super().initStyleOption(option)
         if len(self.keys) > 1:
-            option.currentText = f"{len(self.keys)} metrics selected"
+            suffix = "metrics selected" if self.width() >= 165 else "charts"
+            option.currentText = f"{len(self.keys)} {suffix}"
 
     def select(self, keys):
         self.keys = keys
@@ -305,6 +339,7 @@ class WindowFrame(QMainWindow):
         self.vertical.installEventFilter(self)
         self.body.splitterMoved.connect(self.remember_sizes)
         self.vertical.splitterMoved.connect(self.remember_sizes)
+        self.history_panel.splitterMoved.connect(self.remember_sizes)
         self.status = label("", "status")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         root.addWidget(self.status)
@@ -365,8 +400,11 @@ class WindowFrame(QMainWindow):
         self.update_layout()
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Resize and obj is self.vertical and self.layout_mode:
-            self.size_timeline()
+        if event.type() == QEvent.Type.Resize:
+            if obj is self.vertical and self.layout_mode:
+                self.size_timeline()
+            elif obj is self.timeline_header:
+                self.wrap_timeline(event.size().width())
         return super().eventFilter(obj, event)
 
     def update_layout(self):
@@ -387,7 +425,6 @@ class WindowFrame(QMainWindow):
         self.layout_mode = mode, short, columns
         # Keep manual choices separate so snapping never overwrites the wide layout.
         self.panels = self.panel_state.setdefault(mode + ("-split" if columns else ""), {})
-        self.plot_name.setVisible(width >= 700)
         timeline = self.panel_buttons["timeline"]
         timeline.setEnabled(not short)
         timeline.setToolTip(
@@ -396,6 +433,9 @@ class WindowFrame(QMainWindow):
         self.apply_panels()
 
     def remember_sizes(self):
+        if self.sender() is self.history_panel:
+            self.panels["summary"] = self.timeline_summary.width()
+            return
         left, _, right = self.body.sizes()
         if not self.tabs.isHidden():
             if left:
@@ -430,6 +470,8 @@ class WindowFrame(QMainWindow):
         left = self.panels.get("left", 282 if roomy else 196) if operations else 0
         right = self.panels.get("right", 341 if roomy else 275) if inspector else 0
         self.body.setSizes([left, max(355, self.width() - left - right - 2), right])
+        summary = self.panels.get("summary", 270)
+        self.history_panel.setSizes([max(1, self.width() - summary - 1), summary])
         self.size_timeline()
 
     def height_key(self):
@@ -839,7 +881,10 @@ class Viewer(WindowFrame):
 
     def history(self):
         w, col = box(True)
-        top, row = box(margin=9, spacing=12)
+        w.setMinimumWidth(280)
+        self.timeline_header, header = box(margin=9, spacing=6)
+        controls, row = box(spacing=10)
+        header.addWidget(controls, 0, Qt.AlignmentFlag.AlignLeft)
         self.plot_name = label("Memory", "heading")
         row.addWidget(self.plot_name)
         row.addWidget(help_button(self.chart_topic, "Timeline"))
@@ -858,11 +903,13 @@ class Viewer(WindowFrame):
             control.clicked.connect(self.choose_axis)
             buttons.addWidget(control)
         row.addWidget(axes)
-        self.memory_value = label("")
-        self.memory_value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        row.addWidget(self.memory_value, 1)
+        details, values = box(spacing=10)
+        header.addWidget(details, 1)
+        self.memory_value = MetricLabel()
+        values.addWidget(self.memory_value, 1)
         self.order_caption = label("", "caption")
-        row.addWidget(self.order_caption)
+        values.addWidget(self.order_caption)
+        self.timeline_header.installEventFilter(self)
         self.timeline = Timeline()
         self.timeline.scrub.connect(self.seek)
         self.charts = []
@@ -873,14 +920,19 @@ class Viewer(WindowFrame):
         self.chart_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content, self.chart_column = box(True)
         self.chart_scroll.setWidget(content)
-        col.addWidget(top)
-        charts, layout = box()
-        layout.setContentsMargins(0, 0, 9, 4)
-        layout.addWidget(self.chart_scroll, 1)
+        col.addWidget(self.timeline_header)
+        col.addWidget(self.chart_scroll, 1)
         self.timeline_summary = TimelineSummary()
-        layout.addWidget(self.timeline_summary, 0, Qt.AlignmentFlag.AlignTop)
-        col.addWidget(charts, 1)
-        return w
+        return split(Qt.Orientation.Horizontal, [w, self.timeline_summary], [1080, 270], 0)
+
+    def wrap_timeline(self, width):
+        # The divider can leave the toolbar narrow even in a wide window.
+        self.plot_name.setVisible(width >= 510)
+        self.series.setFixedWidth(min(215, max(100, width - 180)))
+        direction = QBoxLayout.Direction
+        self.timeline_header.layout().setDirection(
+            direction.TopToBottom if width < 710 else direction.LeftToRight
+        )
 
     def choose_axis(self):
         self.prefer_cycles = self.cycles_button.isChecked()
@@ -1171,8 +1223,7 @@ class Viewer(WindowFrame):
                 row.setContentsMargins(12, 3, 12, 0)
                 row.addWidget(label(self.series.itemText(self.series.findData(key)), "metric"))
                 row.addWidget(help_button(key if key in CHARTS else "memory", "Timeline"))
-                value = label("")
-                value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                value = MetricLabel()
                 row.addWidget(value, 1)
                 self.chart_column.addWidget(head)
             self.chart_column.addWidget(chart, chart.minimumHeight())
@@ -1193,9 +1244,7 @@ class Viewer(WindowFrame):
     def chart_label(self):
         pos = self.timeline.current
         if len(self.charts) > 1:
-            self.memory_value.setTextFormat(Qt.TextFormat.PlainText)
-            self.memory_value.setToolTip("")
-            self.memory_value.clear()
+            text = ""
             if 0 <= pos < len(self.indices):
                 i = self.indices[pos]
                 text = f"#{i + 1}   {short_op(self.run.events[i]['operation'])}"
@@ -1205,24 +1254,21 @@ class Viewer(WindowFrame):
                         text += f"   ·   {span.duration:,} cycles"
                     else:
                         text += "   ·   Incomplete timing"
-                self.memory_value.setText(text)
+            self.memory_value.display(text)
         for chart, value in self.charts:
             self.metric_value(chart, value, pos)
 
     def metric_value(self, chart, label, pos):
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        label.setToolTip("")
         if not 0 <= pos < len(self.indices):
-            label.clear()
+            label.display("")
             return
         pool = self.run.pools.get(chart.series)
         if chart.details:
             current = chart.display_value(chart.values[pos])
             detail = chart.details[pos]
-            label.setText(f"{current}   ·   {detail}" if detail else current)
+            label.display(f"{current}   ·   {detail}" if detail else current, current)
             return
         if chart.segments:
-            label.setTextFormat(Qt.TextFormat.RichText)
             names, colors = STACKS[chart.series]
             values = chart.segments[pos] or (None, None)
             fmt = rate_text if chart.is_rate else size_text
@@ -1235,18 +1281,19 @@ class Viewer(WindowFrame):
                 if chart.is_rate
                 else size_text(chart.values[pos])
             )
-            label.setText(f"{legend} &nbsp; · &nbsp; Total {total}")
-            label.setToolTip(label.text())
+            label.display(
+                f"{legend} &nbsp; · &nbsp; Total {total}", fmt(chart.values[pos]), rich=True
+            )
             return
         if chart.is_rate:
             current = rate_text(chart.values[pos], self.clock or self.run.clock)
-            label.setText(f"{current}    /    Dispatch average")
+            label.display(f"{current}    /    Dispatch average", rate_text(chart.values[pos]))
             return
         current = size_text(chart.values[pos])
         legend = (
             f"Tracked peak  {size_text(pool.peak)}" if pool else "Estimated I/O · includes views"
         )
-        label.setText(f"{current}    /    {legend}")
+        label.display(f"{current}    /    {legend}", current)
 
     def on_select(self, row):
         count = len(self.indices)

@@ -5,7 +5,6 @@ from typing import ClassVar
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
-    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -60,7 +59,7 @@ def amount(value):
     return size_text(value) if value is not None else "—"
 
 
-class TimelineSummary(QFrame):
+class TimelineSummary(QWidget):
     """Keep selection totals visible while the charts scroll or scrub."""
 
     metrics: ClassVar = {
@@ -121,13 +120,15 @@ class TimelineSummary(QFrame):
         self.setObjectName("timelineSummary")
         self.setAccessibleName("Timeline performance totals")
         self.setToolTip("Totals for matching calls. * indicates partial coverage.")
-        self.setMinimumWidth(224)
         grid = QGridLayout(self)
-        grid.setContentsMargins(10, 7, 10, 7)
+        grid.setContentsMargins(12, 9, 12, 9)
         grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(2)
+        grid.setVerticalSpacing(4)
+        grid.setColumnMinimumWidth(1, 92)
+        grid.setRowMinimumHeight(0, 29)
+        grid.setRowStretch(len(self.metrics) + 1, 1)
         title = QLabel("Performance")
-        title.setObjectName("summaryTitle")
+        title.setObjectName("heading")
         self.scope = QLabel()
         self.scope.setObjectName("sub")
         grid.addWidget(title, 0, 0)
