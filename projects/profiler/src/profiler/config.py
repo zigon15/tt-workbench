@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from tt_experiments import BENCHMARKS, MODELS
+from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, step_counts
 
 from .optimizations import OPTIONS
@@ -18,7 +18,6 @@ TOLERANCES = {
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULTS = {"seed": 7, "steps": 2, "timeout": 600, "tt_mode": "metadata"}
 CHOICES = {
-    "experiment": list(MODELS),
     "backend": list(PRECISION),
     "precision": list(TOLERANCES),
     "backward": list(dict.fromkeys(p for m in MODELS.values() for p in m.backward_paths)),
@@ -32,7 +31,7 @@ def catalog():
     return deepcopy(
         {
             "version": 1,
-            "benchmarks": list(BENCHMARKS),
+            "benchmarks": benchmark_names(),
             "models": {
                 k: {
                     "sizes": m.sizes,
@@ -50,7 +49,7 @@ def catalog():
             "defaults": DEFAULTS,
             "precision": PRECISION,
             "tolerances": TOLERANCES,
-            "choices": CHOICES,
+            "choices": {"experiment": list(MODELS), **CHOICES},
             "optimizations": {k: asdict(v) for k, v in OPTIONS.items()},
         }
     )
@@ -61,7 +60,9 @@ def preset(data):
         raise ValueError("Expected a version 1 profile preset")
     options = {k: v for k, v in data.items() if k != "version"}
     for key, value in options.items():
-        if key in CHOICES:
+        if key == "experiment":
+            valid = isinstance(value, str) and value in MODELS
+        elif key in CHOICES:
             valid = type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
         elif key in (
             "size",
@@ -216,7 +217,7 @@ def resolve_suite_config(output, data):
         raise ValueError("Workers must be auto or a positive integer")
     profiles = [resolve(output, preset(item)) for item in data["profiles"]]
     names = {p.experiment for p in profiles}
-    if len(profiles) != len(names) or names - BENCHMARKS.keys():
+    if len(profiles) != len(names) or not names.issubset(benchmark_names()):
         raise ValueError("Choose each benchmark model at most once")
     if len({p.backend for p in profiles}) != 1:
         raise ValueError("Suite models must share the same backend")

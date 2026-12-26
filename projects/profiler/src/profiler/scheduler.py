@@ -7,7 +7,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import replace
 from pathlib import Path
 
-from tt_experiments import BENCHMARKS
+from tt_experiments import MODELS
 from tt_trace.artifacts import load, new_run, run_id, save
 
 from .capture import capture
@@ -31,7 +31,7 @@ def memory_budget():
 
 def reservation(profile):
     # Conservative GiB estimates for dispatch tracing, compilation and tensor copies.
-    base = BENCHMARKS[profile.experiment].policy.memory_gib
+    base = MODELS[profile.experiment].policy.memory_gib
     return base if profile.backend == "ttsim" else max(1, base // 2)
 
 
@@ -54,7 +54,6 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast):
         name = profile.experiment
         info = {**provenance, "suite_id": folder.name, "slot": slot}
         return capture(
-            output,
             profile,
             lambda event: notify(replace(event, model=name)),
             lambda: cancelled() or cancelled(name),

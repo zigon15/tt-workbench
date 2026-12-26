@@ -9,7 +9,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from threading import Lock
 
@@ -131,10 +131,10 @@ def execute(run, timeout, notify, cancelled):
     capture = None
     trace = run / "traces/metal.tracy"
     with (
-        tracy_port() as port,
-        runtime_root(run, cfg, env),
+        tracy_port() if tt else nullcontext() as port,
+        runtime_root(run, cfg, env) if tt else nullcontext(),
         (run / "logs/worker.log").open("w") as log,
-        (run / "logs/tracy.log").open("w") as tlog,
+        (run / "logs/tracy.log").open("w") if tt else nullcontext() as tlog,
     ):
         if tt:
             simulator_env(env, run)

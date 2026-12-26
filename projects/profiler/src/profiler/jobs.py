@@ -82,7 +82,7 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
                     suite.get("fail_fast", False),
                 )
             else:
-                code = capture(output, first, notify, cancelled, run=folder, provenance=provenance)
+                code = capture(first, notify, cancelled, run=folder, provenance=provenance)
         except (
             OSError,
             RuntimeError,

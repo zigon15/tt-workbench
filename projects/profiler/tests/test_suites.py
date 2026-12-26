@@ -11,7 +11,7 @@ from profiler import build, config, jobs, provenance, scheduler
 from profiler.cli import main
 from profiler.config import resolve
 from profiler.fixtures import fixture_and_reference
-from tt_experiments import BENCHMARKS
+from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, save
 
 
@@ -97,7 +97,7 @@ def test_options_never_probe_runtime(monkeypatch, capsys):
 
 
 def test_source_change_invalidates_capture(tmp_path, monkeypatch):
-    def fake(output, profile, notify, cancelled, *, run, provenance):
+    def fake(profile, notify, cancelled, *, run, provenance):
         save(run / "manifest.json", {"status": "completed", "numeric_pass": True})
         return 0
 
@@ -149,7 +149,7 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
     ready = threading.Barrier(2)
     slots = set()
 
-    def fake(output, profile, notify, cancelled, *, run, provenance):
+    def fake(profile, notify, cancelled, *, run, provenance):
         slots.add(provenance["slot"])
         if not retrying:
             ready.wait(5)
@@ -181,7 +181,7 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
 
 
 def test_stop_and_cancel(tmp_path, monkeypatch):
-    def fake(output, profile, notify, cancelled, *, run, provenance):
+    def fake(profile, notify, cancelled, *, run, provenance):
         save(run / "manifest.json", {"status": "failed"})
         return 1
 
@@ -205,9 +205,9 @@ def test_stop_and_cancel(tmp_path, monkeypatch):
         assert load(path / "suite.json")["models"]["tiny_cnn"]["status"] == expected
 
 
-@pytest.mark.parametrize("model", BENCHMARKS)
+@pytest.mark.parametrize("model", benchmark_names())
 def test_fixtures(model):
-    size = BENCHMARKS[model].sizes[0]
+    size = MODELS[model].sizes[0]
     training = model != "alexnet"
     fixture, expected = fixture_and_reference(model, 5, size, forward_only=not training)
     if model == "tiny_mlp":

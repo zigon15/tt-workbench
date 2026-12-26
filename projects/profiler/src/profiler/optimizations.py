@@ -112,16 +112,14 @@ def compiler_options(overrides):
     return fx, pjrt
 
 
-def supported():
+def supported(backend_path, plugin_path):
     """Check the selected installation without loading PJRT or initializing a device.
 
     The plugin has no option enumeration API. Check for literal option keys in
     the parser binary and backend source; execution still validates the graph.
     """
-    from .build import PLUGIN, UPSTREAM
-
-    fx = (UPSTREAM / "tt-xla/python_package/tt_torch/backend/backend.py").read_bytes()
-    plugin = PLUGIN.read_bytes()
+    fx = backend_path.read_bytes()
+    plugin = plugin_path.read_bytes()
     return {
         name
         for name, option in OPTIONS.items()

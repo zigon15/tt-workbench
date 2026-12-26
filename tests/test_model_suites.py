@@ -119,6 +119,37 @@ def test_desktop_suite(tmp_path):
     w.close()
 
 
+def test_registered_model_needs_no_ui_or_cli_branches(tmp_path, monkeypatch):
+    from profiler.api import resolve_job
+    from profiler.cli import parser, request_from_args
+    from profiler.scheduler import reservation
+    from tt_experiments import MODELS, CapturePolicy, ModelSpec, make_model
+
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    extra = ModelSpec(
+        "Custom network",
+        "tiny_mlp",
+        "TinyMLP",
+        (64,),
+        policy=CapturePolicy(8, 1200, 4000, "Check custom gradients"),
+    )
+    monkeypatch.setitem(MODELS, "custom", extra)
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    select(dialog.fields["experiment"], "custom")
+    assert dialog.fields["experiment"].currentText() == "Custom network"
+    assert dialog.warning.text() == "Check custom gradients"
+    assert dialog.picker.rows["custom"][0].text() == "Custom network"
+    args = parser().parse_args(["run", "custom", "--backend", "ttsim", "--noc"])
+    job = resolve_job(request_from_args(args), tmp_path)
+    assert job == resolve_job(dialog.configuration(), tmp_path)
+    profile = job.profiles[0]
+    assert profile.timeout == 1200 and profile.profiler_program_support_count == 4000
+    assert reservation(profile) == 8
+    assert make_model(profile.experiment, profile.size).fc1.in_features == 64
+    dialog.close()
+    app.processEvents()
+
+
 def test_filtered_history_and_thresholds(tmp_path):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     for k, cycles in [("first", 100), ("second", 110)]:

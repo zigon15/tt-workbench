@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tt_explorer.ui.controls import select
 from tt_trace.artifacts import load
 
 
@@ -18,6 +19,7 @@ class ModelPicker(QWidget):
         super().__init__()
         self.catalog = catalog
         self.rows = {}
+        self.overrides = {}
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
         for col, title in enumerate(("Models", "Input", "Passes", "Measured steps")):
@@ -33,7 +35,7 @@ class ModelPicker(QWidget):
                 size.addItem(f"{n} features" if spec.get("vector") else f"{n} × {n}", n)
             for path in spec["backward_paths"]:
                 mode.addItem("Inference" if path == "none" else f"Train · {path}", path)
-            mode.setCurrentIndex(mode.findData("none"))
+            mode.setCurrentIndex(max(0, mode.findData("none")))
             self.rows[name] = (check, size, mode, steps)
             for col, field in enumerate(self.rows[name]):
                 grid.addWidget(field, i, col)
@@ -41,7 +43,11 @@ class ModelPicker(QWidget):
                     field.setAccessibleName(
                         f"{check.text()} · {grid.itemAtPosition(0, col).widget().text()}"
                     )
-                    check.toggled.connect(field.setEnabled)
+                    check.toggled.connect(
+                        lambda on, widget=field, key=name, locked=col in (1, 2): widget.setEnabled(
+                            on and not (locked and self.overrides.get(key, {}).get("reference"))
+                        )
+                    )
                     field.setEnabled(False)
             check.setChecked(i <= 2)
         bottom = len(self.rows) + 1
@@ -76,7 +82,6 @@ class ModelPicker(QWidget):
                 continue
         grid.addWidget(QLabel("Compare against"), bottom + 2, 0)
         grid.addWidget(self.baseline, bottom + 2, 1, 1, 3)
-        self.overrides = {}
         self.initial = {}
         self.retry_of = None
 
@@ -85,8 +90,6 @@ class ModelPicker(QWidget):
             check.setChecked(checked)
 
     def populate(self, suite, resolved):
-        from tt_explorer.ui.controls import select
-
         profiles = suite["profiles"]
         self.choose(False)
         self.retry_of = suite.get("retry_of")
@@ -110,8 +113,8 @@ class ModelPicker(QWidget):
             steps.setValue(count)
             self.overrides[name] = p.copy()
         workers = suite.get("workers", "auto")
-        if type(workers) is int and workers > len(self.rows):
-            workers = len(self.rows)
+        if type(workers) is int and self.workers.findData(workers) < 0:
+            self.workers.addItem(str(workers), workers)
         select(self.workers, workers)
         self.continue_on_error.setChecked(not suite.get("fail_fast", False))
         if (baseline := suite.get("baseline")) and self.baseline.findData(baseline) < 0:

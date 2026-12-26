@@ -73,7 +73,6 @@ class ChecksView(QWidget):
                 if col == 4:
                     cell.setForeground(QColor(TEXT if check["pass"] else ERROR))
                 self.checks.setItem(row, col, cell)
-        self.output_log.setPlainText(
-            Document("Worker", "logs/worker.log").read(self.selection.run.path)
-        )
+        log = "setup" if self.selection.run.meta.get("stage") == "setup" else "worker"
+        self.output_log.setPlainText(Document(log, f"logs/{log}.log").read(self.selection.run.path))
         self.output_log.moveCursor(QTextCursor.MoveOperation.End)

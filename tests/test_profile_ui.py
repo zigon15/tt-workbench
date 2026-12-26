@@ -409,6 +409,35 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     window.close()
 
 
+@pytest.mark.parametrize("accept", [False, True])
+def test_dirty_consent_is_only_requested_at_submission(tmp_path, app, monkeypatch, accept):
+    from profiler import api
+
+    window = Viewer(tmp_path)
+    calls = []
+
+    def submit(request, *, allow_dirty, **kwargs):
+        calls.append(allow_dirty)
+        assert "allow_dirty" not in request
+        if not allow_dirty:
+            raise api.DirtySources("Local changes")
+        return api.Result(tmp_path, 130)
+
+    def choose_cpu(dialog):
+        assert not calls
+        select(dialog.fields["backend"], "cpu")
+        return 1
+
+    answer = QMessageBox.StandardButton.Yes if accept else QMessageBox.StandardButton.No
+    monkeypatch.setattr(api, "run_profile", submit)
+    monkeypatch.setattr(ProfileDialog, "exec", choose_cpu)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: answer)
+    assert run_job(window.profile, window.profile.primary) == 130
+    assert calls == ([False, True] if accept else [False])
+    assert not window.profile.progress.timer.isActive()
+    window.close()
+
+
 def test_failed_capture_keeps_logs_and_partial_trace(tmp_path, app, monkeypatch):
     from profiler import provenance
 

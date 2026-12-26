@@ -420,6 +420,7 @@ class ProfileDialog(QDialog):
             profile = self.picker.populate(profile, job.profiles)
         else:
             self.picker.overrides.clear()
+            self.picker.initial.clear()
             self.picker.retry_of = None
         values = {**self.catalog["defaults"], **profile}
         self.explicit_timeout = "timeout" in profile

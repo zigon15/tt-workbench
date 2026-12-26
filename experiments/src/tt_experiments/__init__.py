@@ -90,7 +90,10 @@ MODELS = {
     ),
     "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
 }
-BENCHMARKS = {name: spec for name, spec in MODELS.items() if spec.benchmark}
+
+
+def benchmark_names():
+    return [name for name, spec in MODELS.items() if spec.benchmark]
 
 
 def make_model(name, size):

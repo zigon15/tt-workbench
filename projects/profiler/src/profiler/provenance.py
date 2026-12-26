@@ -1,4 +1,4 @@
-"""Record source state and select a verified runtime once per profiling job."""
+"""Identify Git sources and preserve the patches approved for a capture."""
 
 import hashlib
 import os

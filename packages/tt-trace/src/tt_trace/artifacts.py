@@ -32,10 +32,15 @@ def step_counts(meta):
 
 def saved_profile(meta):
     """Extract a version 1 preset without carrying over consent or execution results."""
+    if meta.get("format") not in READABLE_FORMATS:
+        raise ValueError("Unsupported run format")
     labels = {k: meta[k] for k in ("name", "description") if meta.get(k)}
     if "profile" in meta:
-        preset = {**meta["profile"], **labels}
-        return {k: v for k, v in preset.items() if v != "" or k != "description"}
+        preset = dict(meta["profile"])
+        for key in ("name", "description"):
+            if key in meta:
+                preset.pop(key, None)
+        return {**preset, **labels}
     keys = (
         "experiment",
         "backend",

@@ -85,6 +85,15 @@ def report(run):
     save(out / "comparison.json", result)
     mock = []
     events, runtime, links, nodes = read_trace(run, cfg, mock_events=mock)
+    # The coordinator keeps the run active until this report is published.
+    if cfg.pop("stage", None) == "report":
+        if not events and not cfg.get("error"):
+            cfg["error"] = (
+                "No device records. Check logs/tracy.log and run tt-profile build tracy."
+                if cfg["backend"] == "ttsim"
+                else "No CPU operations recorded."
+            )
+        cfg["status"] = "failed" if cfg.get("error") else "completed"
     save(out / "events.json", events)
     save(out / "associations.json", links)
     save(out / "runtime.json", runtime)

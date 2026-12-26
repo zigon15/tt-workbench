@@ -25,7 +25,7 @@ from tt_explorer.ui.style import AMBER, BLUE, CONTROL, ERROR, SUB, TEAL, font
 
 def failure_detail(error, profile):
     if "Reader indices buffer page size" in error and profile.get("backward") == "native":
-        from profiler.config import catalog
+        from profiler.api import catalog
 
         spec = catalog()["models"].get(profile.get("experiment"), {})
         if "matmul" not in spec.get("backward_paths", ()):

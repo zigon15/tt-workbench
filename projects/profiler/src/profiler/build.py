@@ -5,8 +5,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
-import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,11 +14,13 @@ from tt_trace.artifacts import METAL, OUTPUT, SIMULATOR, TOOLCHAINS, WORKSPACE, 
 from .config import resolve
 from .events import Progress
 from .optimizations import supported
+from .process import run_stage
 from .provenance import STACK, UPSTREAM, digest, inspect_sources, require_clean
 
 STACK_SCRIPT = WORKSPACE / "scripts/stack.sh"
 BUILD_RECORD = OUTPUT / "build/profile-stack.json"
 PLUGIN = UPSTREAM / "tt-xla/build/pjrt_implementation/src/pjrt_plugin_tt.so"
+BACKEND = UPSTREAM / "tt-xla/python_package/tt_torch/backend/backend.py"
 LIBS = UPSTREAM / "tt-xla/third_party/tt-mlir/install/lib"
 
 
@@ -76,40 +76,6 @@ def build_lock(tt):
         yield
 
 
-def run_stage(folder, command, message, notify, cancelled, env=None, *, log_name="build"):
-    if cancelled():
-        raise KeyboardInterrupt
-    notify(Progress(message))
-    log = folder / "logs" / f"{log_name}.log"
-    with log.open("a") as stream:
-        print(message, file=stream, flush=True)
-        with subprocess.Popen(
-            command,
-            env=env,
-            cwd=WORKSPACE,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        ) as proc:
-            try:
-                while proc.poll() is None:
-                    if cancelled():
-                        raise KeyboardInterrupt
-                    try:
-                        proc.wait(timeout=0.25)
-                    except subprocess.TimeoutExpired:
-                        continue
-            finally:
-                if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                    try:
-                        proc.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(proc.pid, signal.SIGKILL)
-    if proc.returncode:
-        raise RuntimeError(f"{message} failed ({proc.returncode}); see {log}")
-
-
 def ensure_stack(folder, repos, notify, cancelled):
     """Caller holds the build lock through the final worker's exit."""
     for key in ("TT_PJRT_PLUGIN_DIR", "TT_METAL_RUNTIME_ROOT"):
@@ -129,17 +95,19 @@ def ensure_stack(folder, repos, notify, cancelled):
         actual = {}
     saved = old.get("artifacts", {})
     sim = ("libttsim.so", "soc_descriptor.yaml")
-    if (
+    rebuild_sim = (
         previous.get("sources", {}).get("ttsim") != inputs["sources"]["ttsim"]
         or previous.get("sim_script") != inputs["sim_script"]
         or any(not actual.get(k) or saved.get(k) != actual[k] for k in sim)
         or actual["soc_descriptor.yaml"]
         != digest(UPSTREAM / "tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml")
-    ):
+    )
+    if rebuild_sim:
         run_stage(
             folder, [sys.executable, "scripts/build_ttsim.py"], "Building TT-Sim", notify, cancelled
         )
-    if previous != inputs or not actual or actual != saved:
+    rebuild_stack = previous != inputs or not actual or actual != saved
+    if rebuild_stack:
         refresh = not previous or previous.get("requirements") == inputs["requirements"]
         run_stage(
             folder,
@@ -148,7 +116,9 @@ def ensure_stack(folder, repos, notify, cancelled):
             notify,
             cancelled,
         )
-    return {"runtime": "source", "inputs": inputs, "artifacts": artifacts()}
+    if rebuild_stack or rebuild_sim:
+        actual = artifacts()
+    return {"runtime": "source", "inputs": inputs, "artifacts": actual}
 
 
 def prepare_stack(folder, profiles, repos, notify, cancelled):
@@ -157,7 +127,7 @@ def prepare_stack(folder, profiles, repos, notify, cancelled):
         return {"runtime": "cpu"}
     record = ensure_stack(folder, repos, notify, cancelled)
     requested = {key for profile in profiles for key in profile.optimizations}
-    if requested and (missing := requested - supported()):
+    if requested and (missing := requested - supported(BACKEND, PLUGIN)):
         raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
     if not all(tool(name) for name in ("capture", "csvexport")):
         run_stage(
@@ -192,8 +162,7 @@ def smoke_test(output, allow_dirty, notify):
         info = prepare_stack(folder, [profile], repos, notify, lambda: False)
         if inspect_sources(True, output)[0] != repos:
             raise ValueError("Sources changed during smoke test")
-        if info["runtime"] == "source":
-            save(BUILD_RECORD, load(folder / "build.json"))
+        save(BUILD_RECORD, load(folder / "build.json"))
         notify(Progress(f"Blackhole addition passed · {info['runtime']} · {info['build_id'][:12]}"))
     return 0
 

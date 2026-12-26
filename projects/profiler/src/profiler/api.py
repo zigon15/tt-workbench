@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from tt_trace.artifacts import DEFAULT_RUNS, READABLE_FORMATS, saved_profile
+from tt_trace.artifacts import DEFAULT_RUNS, saved_profile
 
 from .config import Profile, catalog, preset, resolve, resolve_suite_config
 from .events import Cancellation, Event, Progress, Result
@@ -71,7 +71,7 @@ def resolve_job(request: ProfileRequest | Mapping, output=DEFAULT_RUNS) -> Job:
         request = request.preset()
     if not isinstance(request, Mapping):
         raise TypeError("Expected a profile or suite")
-    if request.get("format") in READABLE_FORMATS and "run_id" in request:
+    if "format" in request and "run_id" in request:
         request = saved_profile(request)
     if "profiles" in request:
         profiles = resolve_suite_config(output, request)

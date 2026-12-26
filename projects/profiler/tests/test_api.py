@@ -36,3 +36,23 @@ def test_api_roundtrip(tmp_path):
     meta = load(result.path / "manifest.json")
     assert step_counts(meta) == (1, 1, 2)
     assert resolve_job(meta) == resolve_job(request)
+
+
+def test_no_execution_records_fail_before_publication(tmp_path, monkeypatch):
+    from profiler import capture, jobs
+    from profiler.events import Failure
+
+    def skip_worker(run, *_):
+        assert load(run / "manifest.json")["status"] == "running"
+
+    monkeypatch.setattr(capture, "execute", skip_worker)
+    monkeypatch.setattr(jobs, "prepare_stack", lambda *a: {"runtime": "cpu"})
+    events = []
+    result = run_profile(
+        ProfileRequest(steps=1), output=tmp_path, on_progress=events.append, allow_dirty=True
+    )
+    meta = load(result.path / "manifest.json")
+    assert result.status == meta["status"] == "failed"
+    assert "No CPU operations" in meta["error"]
+    assert meta["error"] in (result.path / "reports/summary.md").read_text()
+    assert [event.message for event in events if isinstance(event, Failure)] == [meta["error"]]

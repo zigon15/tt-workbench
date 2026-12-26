@@ -8,8 +8,8 @@ from tt_experiments import MODELS
 from tt_trace.artifacts import RUN_FORMAT, load, run_id, save
 from tt_trace.worker_log import read_worker_log
 
-from .build import run_stage
 from .events import Failure, Progress, Report, RunStarted
+from .process import run_stage
 from .runner import execute, prepare
 
 FAILURES = (
@@ -48,7 +48,7 @@ def record_failure(run, profile, provenance, error, *, cancelled=False):
     (run / "logs/setup.log").write_text(error + "\n")
 
 
-def capture(output, profile, notify, cancelled, *, run, provenance):
+def capture(profile, notify, cancelled, *, run, provenance):
     path = run / "manifest.json"
     try:
         prepare(run, manifest(run, profile, provenance))
@@ -75,15 +75,19 @@ def capture(output, profile, notify, cancelled, *, run, provenance):
         execute(run, profile.timeout, notify, cancelled)
         if cancelled():
             raise KeyboardInterrupt
-        cfg["status"] = "completed"
     except FAILURES as exc:
-        cfg.update(status="failed", error=read_worker_log(run).error or str(exc) or "Interrupted")
+        cfg["error"] = read_worker_log(run).error or str(exc) or "Interrupted"
         if isinstance(exc, KeyboardInterrupt):
-            cfg.update(cancelled=True, error="Capture cancelled")
+            cfg.update(status="failed", cancelled=True, error="Capture cancelled")
         notify(Failure(cfg["error"]))
     if (run / "logs/versions.json").exists():
         cfg["versions"] = load(run / "logs/versions.json")
+    if cfg.get("cancelled"):
+        save(path, cfg)
+        return 130
+    cfg["stage"] = "report"
     save(path, cfg)
+    worker_error = cfg.get("error")
     try:
         # Allow partial results to be inspected even when a worker crashed.
         run_stage(
@@ -99,20 +103,14 @@ def capture(output, profile, notify, cancelled, *, run, provenance):
         if isinstance(exc, KeyboardInterrupt):
             cfg.update(cancelled=True, error="Capture cancelled")
         else:
-            cfg["error"] = f"Report failed: {exc}"
+            cfg["error"] = " ".join(filter(None, [cfg.get("error"), f"Report failed: {exc}"]))
         cfg["status"] = "failed"
+        cfg.pop("stage", None)
         save(path, cfg)
         notify(Failure(cfg["error"]))
         return 130 if cfg.get("cancelled") else 1
-    if not cfg["events"] and cfg["status"] == "completed":
-        message = (
-            "No device records. Check logs/tracy.log and run tt-profile build tracy."
-            if profile.backend == "ttsim"
-            else "No CPU operations recorded."
-        )
-        cfg.update(status="failed", error=message)
-        save(path, cfg)
-        notify(Failure(message))
+    if not worker_error and cfg.get("error"):
+        notify(Failure(cfg["error"]))
     notify(
         Report(
             run / "reports/summary.md",

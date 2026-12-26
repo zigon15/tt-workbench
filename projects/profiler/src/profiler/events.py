@@ -42,18 +42,22 @@ class Failure(Event):
 
 
 @dataclass(frozen=True)
-class Preparing(Event):
-    event = "preparing"
+class PathEvent(Event):
     path: Path
 
 
 @dataclass(frozen=True)
-class RunStarted(Preparing):
+class Preparing(PathEvent):
+    event = "preparing"
+
+
+@dataclass(frozen=True)
+class RunStarted(PathEvent):
     event = "run"
 
 
 @dataclass(frozen=True)
-class SuiteStarted(Preparing):
+class SuiteStarted(PathEvent):
     event = "suite"
     workers: int
     models: tuple[str, ...]
@@ -69,7 +73,7 @@ class ModelStatus(Event):
 
 
 @dataclass(frozen=True)
-class Report(Preparing):
+class Report(PathEvent):
     event = "report"
     events: int
     attribution: dict
@@ -78,7 +82,7 @@ class Report(Preparing):
 
 
 @dataclass(frozen=True)
-class SuiteReport(Preparing):
+class SuiteReport(PathEvent):
     event = "suite_report"
     status: str
 

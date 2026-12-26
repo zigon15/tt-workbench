@@ -11,7 +11,7 @@ import threading
 from dataclasses import asdict
 from pathlib import Path
 
-from tt_experiments import BENCHMARKS, MODELS
+from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import (
     DEFAULT_RUNS,
     WORKSPACE,
@@ -129,7 +129,7 @@ def parser():
         run.add_argument(f"--{flag}", type=tolerance, help="override the limit before running")
     run.add_argument("--timeout", type=positive, help="worker time limit in seconds")
     suite = subs.add_parser("suite", parents=[run], help="profile a selection of models")
-    suite.add_argument("--models", nargs="+", choices=BENCHMARKS)
+    suite.add_argument("--models", nargs="+", choices=benchmark_names())
     suite.add_argument("--workers", help="concurrent captures (auto or a positive integer)")
     suite.add_argument("--fail-fast", action=argparse.BooleanOptionalAction, default=None)
     suite.add_argument("--retry", help="retry unfinished or failed models from a suite")
