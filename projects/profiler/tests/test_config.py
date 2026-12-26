@@ -5,6 +5,8 @@ import pytest
 from profiler.cli import main, parser
 from profiler.config import resolve
 from profiler.optimizations import compiler_options
+from profiler.report import failure
+from profiler.runner import wait_worker
 
 
 def test_backend_defaults(tmp_path):
@@ -14,6 +16,23 @@ def test_backend_defaults(tmp_path):
     assert (tt.size, tt.backward, tt.precision, tt.tt_mode) == (32, "none", "bfloat16", "metadata")
     with pytest.raises(ValueError, match="TT-specific"):
         resolve(tmp_path, {"tt_mode": "metadata"})
+
+
+def test_native_failure_is_reported_without_waiting_for_timeout(tmp_path):
+    class Worker:
+        returncode = None
+
+        def wait(self, timeout):
+            pass
+
+    log = tmp_path / "logs/worker.log"
+    log.parent.mkdir()
+    log.write_text("LLVM ERROR: OpModel device worker grid does not match\n")
+    with pytest.raises(RuntimeError, match="worker grid"):
+        wait_worker(Worker(), tmp_path, 1, None, lambda: False)
+    assert failure(tmp_path) == log.read_text().strip()
+    log.write_text("[62501] ERROR: UnsupportedFunctionality: noc_cmd_ctrl\n")
+    assert "UnsupportedFunctionality" in failure(tmp_path)
 
 
 def test_compiler_routing(tmp_path):

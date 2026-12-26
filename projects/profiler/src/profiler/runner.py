@@ -177,6 +177,10 @@ def wait_worker(proc, run, timeout, notify, cancelled):
             for line in progress:
                 if line.startswith("step="):
                     notify("progress", message=line.strip())
+                elif line.startswith("LLVM ERROR:"):
+                    # LLVM has aborted compilation. Native teardown can hang with
+                    # an open simulator, so let execute clean up the worker group.
+                    raise RuntimeError(line.strip())
             if proc.returncode is not None:
                 return proc.returncode
 

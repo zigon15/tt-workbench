@@ -20,6 +20,8 @@ def failure(run):
     for line in lines:
         if "TT_FATAL:" in line:
             return line[line.index("TT_FATAL:") :]
+        if line.startswith("LLVM ERROR:") or re.match(r"^\[\d+\] ERROR:", line):
+            return line
     return next((line for line in reversed(lines) if "Error:" in line), None)
 
 

@@ -46,7 +46,7 @@ def capture(output, profile, notify, cancelled=lambda: False):
     cfg.update(summary)
     save(run / "manifest.json", cfg)
     notify("report", path=str(run / "reports/summary.md"), **summary)
-    if not summary["events"] and profile.backend == "ttsim":
+    if not summary["events"] and profile.backend == "ttsim" and cfg["status"] == "completed":
         notify(
             "error",
             message="No device records. Check logs/tracy.log and run tt-profile build tracy.",
