@@ -46,7 +46,7 @@ if [[ ${1:-} != --inside ]]; then
     fi
     exec podman run --rm "${tty[@]}" -v "$root:$workdir" -w "$workdir" "${mounts[@]}" \
         -e STACK_OUTPUT="$output" -e HOME="$output/toolchains/container-home" \
-        -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-4}" \
+        -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-16}" \
         -e LOCAL_LLVM="${LOCAL_LLVM:-0}" \
         -e CCACHE_MAXSIZE=8G -e UV_HTTP_TIMEOUT=300 --entrypoint bash "$image" \
         scripts/stack.sh --inside "$@"
@@ -69,6 +69,7 @@ if [[ ${1:-} == llvm ]]; then
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$mirror.insteadOf"
     export GIT_CONFIG_VALUE_0=https://github.com/llvm/llvm-project.git
     cmake -S env -B env/build -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+    # Build one external project at a time. Each inherits CMAKE_BUILD_PARALLEL_LEVEL.
     cmake --build env/build -j 1
     exit
 fi

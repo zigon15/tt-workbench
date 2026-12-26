@@ -627,15 +627,18 @@ expands TT-MLIR history for version detection, and
 builds TT-Metal, TT-MLIR and TT-XLA with profiling and runtime debug enabled.
 For builds made before the move to `output/`, Podman also mounts the source
 and toolchain directories at their former paths inside the container.
-Allow substantial disk space and build time. Adjust `JOBS` for available RAM.
+Allow substantial disk space and build time. Native builds default to 16 parallel
+jobs for TT-Sim, Tracy and the compiler stack, including automatic builds during
+capture. Set `JOBS` to override the limit, for example `JOBS=8` on a machine with
+less RAM. Suite concurrency is controlled separately by `--workers`.
 
 ```bash
-JOBS=4 uv run tt-profile build stack
+uv run tt-profile build stack
 bash scripts/stack.sh run tiny_cnn --backend ttsim --backward matmul
 ```
 
 By default the build uses the matching LLVM/MLIR toolchain in the CI image.
-For a locally compiled toolchain, run `JOBS=4 uv run tt-profile build llvm`
+For a locally compiled toolchain, run `uv run tt-profile build llvm`
 first and set `LOCAL_LLVM=1` for both the stack build and subsequent commands
 in a fresh build tree. The toolchain build downloads LLVM, StableHLO, Shardy
 and FlatBuffers and applies TT-MLIR's pinned patches.

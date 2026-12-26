@@ -14,7 +14,7 @@ for tool in capture csvexport; do
     cmake -G Ninja -S "output/upstream/tt-metal/tt_metal/third_party/tracy/$tool" -B "$dir" \
         -DCMAKE_BUILD_TYPE=Release -DNO_FILESELECTOR=ON -DNO_LTO=ON \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${options[@]}"
-    cmake --build "$dir" --target "${targets[@]}" -j "${JOBS:-4}"
+    cmake --build "$dir" --target "${targets[@]}" -j "${JOBS:-16}"
     for target in "${targets[@]}"; do
         install -m 755 "$dir/$target" "$dest/$target"
     done

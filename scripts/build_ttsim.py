@@ -2,6 +2,7 @@
 """Build Blackhole TT-Sim, verify its PCI ID, and stage it for TT-Metal."""
 
 import ctypes
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,7 +32,8 @@ def check_device(library):
 
 
 if __name__ == "__main__":
-    subprocess.run(["./make.py", TARGET], cwd=SIM, check=True)
+    jobs = os.environ.get("JOBS") or "16"
+    subprocess.run(["./make.py", "-j", jobs, TARGET], cwd=SIM, check=True)
     check_device(SIM / TARGET)
     # This TT-Metal version looks for the descriptor beside the shared object.
     DEST.mkdir(parents=True, exist_ok=True)
