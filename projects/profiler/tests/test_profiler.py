@@ -55,6 +55,14 @@ def test_cpu_attribution_and_replay(cpu):
             )
     assert cli.main(["replay", str(cpu)]) == 0
     assert load(cpu / "reports/events.json") == events
+    summary = (cpu / "reports/summary.md").read_text()
+    assert f"{len(events)} source-attributed" in summary
+    assert "Numerical checks: **passed**" in summary
+    assert "## Executions" not in summary and "| Step |" not in summary
+    for name in ("comparison", "events", "associations", "runtime", "groups", "lowering"):
+        assert f"]({name}.json)" in summary
+        assert (cpu / "reports" / f"{name}.json").is_file()
+    assert "noc.json" not in summary and "kernels.json" not in summary
     assert compare(cpu, cpu)["pass"]
     assert len(compare(cpu)["tensors"]) == 8
 
@@ -88,6 +96,8 @@ def test_saved_inputs_and_matmul(cpu, tmp_path):
     assert all(e["id"].startswith(other.name + ":") for e in load(other / "reports/events.json"))
     (other / "tensors/1_backward.pt").unlink()
     assert not compare(other, cpu)["pass"]
+    report(other)
+    assert "Numerical checks: **failed**" in (other / "reports/summary.md").read_text()
 
 
 def test_explicit_options(tmp_path, capsys):
@@ -177,6 +187,8 @@ def test_replay_corrects_failure_and_separates_mock_dispatches(tmp_path):
         assert load(tmp_path / "reports/events.json")[0]["id"] == "partial:1"
         summary = (tmp_path / "reports/summary.md").read_text()
         assert "invalid runtime shard" in summary and "compiler probe" not in summary
+        assert "Compiler mock dispatches excluded: 1" in summary
+        assert "(mock_dispatches.json)" in summary and "(kernels.json)" in summary
 
 
 def test_tensor_checks():

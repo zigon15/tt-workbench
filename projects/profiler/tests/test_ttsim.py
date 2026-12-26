@@ -80,6 +80,9 @@ def test_single_conv_noc_flush(tmp_path):
     traffic = load(run / "reports/noc.json")
     assert len(traffic) == meta["events"] > 0
     assert all(g["ticks"] and g["transfers"] for g in traffic)
+    summary = (run / "reports/summary.md").read_text()
+    assert f"NoC records for {len(traffic)}/{meta['events']} dispatches" in summary
+    assert "(noc.json)" in summary
 
 
 def test_resnet18_core_activity(tmp_path):

@@ -7,8 +7,8 @@ import pytest
 from profiler.cli import main, parser
 from profiler.config import resolve
 from profiler.optimizations import compiler_options
-from profiler.report import failure
 from profiler.runner import wait_worker
+from tt_trace.worker_log import read_worker_log
 
 
 def test_catalog_has_no_heavy_imports():
@@ -55,9 +55,9 @@ def test_native_failure_is_reported_without_waiting_for_timeout(tmp_path):
     log.write_text("LLVM ERROR: OpModel device worker grid does not match\n")
     with pytest.raises(RuntimeError, match="worker grid"):
         wait_worker(Worker(), tmp_path, 1, None, lambda: False, steps=1, training=False)
-    assert failure(tmp_path) == log.read_text().strip()
+    assert read_worker_log(tmp_path).error == log.read_text().strip()
     log.write_text("[62501] ERROR: UnsupportedFunctionality: noc_cmd_ctrl\n")
-    assert "UnsupportedFunctionality" in failure(tmp_path)
+    assert "UnsupportedFunctionality" in read_worker_log(tmp_path).error
 
 
 def test_terminal_failure_ignores_recovered_compiler_errors(tmp_path):
@@ -68,16 +68,16 @@ def test_terminal_failure_ignores_recovered_compiler_errors(tmp_path):
         "critical | TT_FATAL: Physical shard shape (8, 32)\n"
         "Skipping fabric teardown for mock/emule devices\n"
     )
-    assert failure(tmp_path) is None
+    assert read_worker_log(tmp_path).error is None
     log.write_text(
         log.read_text()
         + "critical | TT_FATAL: previous diagnostic\n"
         + "critical | TT_FATAL: Physical shard shape (1, 64)\n"
         + "RuntimeError: Bad StatusOr access: INTERNAL: Error code: 13\n"
     )
-    assert failure(tmp_path) == "TT_FATAL: Physical shard shape (1, 64)"
+    assert read_worker_log(tmp_path).error == "TT_FATAL: Physical shard shape (1, 64)"
     log.write_text(log.read_text() + "ValueError: specific Python failure\n")
-    assert failure(tmp_path) == "ValueError: specific Python failure"
+    assert read_worker_log(tmp_path).error == "ValueError: specific Python failure"
 
 
 @pytest.mark.parametrize("training, code", [(True, 0), (False, 0), (True, 1)])

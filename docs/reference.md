@@ -527,7 +527,10 @@ output/runs/single/2026-12-25_06-56-55Z_tiny-cnn-cpu_5de67cbb/
 └── logs/
 ```
 
-Start at `reports/summary.md`. Each invocation has one entry in `events.json`.
+Start at `reports/summary.md` for execution status, numerical results, coverage
+and links to the full reports. `comparison.json` contains per-tensor checks and
+`traces/phases.jsonl` records synchronized host times by step and pass.
+Each invocation has one entry in `events.json`.
 `associations.json` links an event to zero or more graph nodes and their
 original FX IDs. `runtime.json` preserves TT runtime locations; `lowering.json`
 indexes IR operations, files, line numbers and surviving node markers.
