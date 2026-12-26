@@ -27,6 +27,8 @@ def cpu(tmp_path_factory):
 def test_cpu_attribution_and_replay(cpu):
     manifest = load(cpu / "manifest.json")
     assert manifest["numeric_pass"]
+    assert manifest["reference_precision"] == "float32"
+    assert compare(cpu)["reference"] == "eager_float32"
     assert manifest["total_steps"] == 2
     assert manifest["seed"] == 7
     events = load(cpu / "reports/events.json")
@@ -65,6 +67,34 @@ def test_cpu_attribution_and_replay(cpu):
     assert "noc.json" not in summary and "kernels.json" not in summary
     assert compare(cpu, cpu)["pass"]
     assert len(compare(cpu)["tensors"]) == 8
+
+
+def test_bf16_reference_with_reused_fp32_fixture(cpu, tmp_path):
+    args = ["run", "--reference", str(cpu), "--backend", "cpu", "--precision", "bfloat16"]
+    assert cli.main([*args, "--output", str(tmp_path), "--allow-dirty"]) == 0
+    run = next((tmp_path / "single").iterdir())
+    meta = load(run / "manifest.json")
+    assert meta["reference_precision"] == "bfloat16"
+    assert meta["fixture_sha256"] == load(cpu / "manifest.json")["fixture_sha256"]
+    eager = read_tensors(run / "inputs/eager.pt")
+    assert all(t.dtype == torch.bfloat16 for t in eager.values())
+    assert not torch.equal(eager["y"], read_tensors(cpu / "inputs/eager.pt")["y"].bfloat16())
+    checks = load(run / "reports/comparison.json")
+    assert checks["reference"] == "eager_bfloat16"
+    assert all(row["max_abs"] == 0 for row in checks["tensors"])
+    explicit = compare(run, cpu)
+    assert explicit["reference"] == cpu.name
+    assert explicit["tensors"][0]["max_abs"] > 0
+
+
+@pytest.mark.parametrize("backward", ["native", "none"])
+def test_precision_independent_fixture(backward):
+    args = ("encoder_decoder_cnn", 7, 32)
+    fp32, _ = fixture_and_reference(*args, backward=backward)
+    bf16, expected = fixture_and_reference(*args, backward=backward, precision="bfloat16")
+    assert fingerprint(bf16) == fingerprint(fp32)
+    assert all(t.dtype == torch.bfloat16 and not t.requires_grad for t in expected.values())
+    assert ("dy" in bf16) == ("x.grad" in expected) == (backward == "native")
 
 
 def test_saved_inputs_and_matmul(cpu, tmp_path):
@@ -197,6 +227,7 @@ def test_replay_corrects_failure_and_separates_mock_dispatches(tmp_path):
     )
     for _ in range(2):
         result = report(tmp_path)
+        assert load(tmp_path / "reports/comparison.json")["reference"] == "eager_float32"
         assert result["events"] == result["mock_dispatches"] == 1
         assert load(manifest)["error"] == "TT_FATAL: invalid runtime shard"
         assert load(tmp_path / "reports/mock_dispatches.json")[0]["id"] == "partial:0"

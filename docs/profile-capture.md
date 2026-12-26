@@ -169,10 +169,11 @@ uv run tt-profile run tiny_cnn --backend ttsim --reference CPU_RUN_ID \
 
 `--reference` reuses the fixture, seed and size and defaults to the reference
 step count. Omit `--seed` and `--size` on that command. Match the step count
-and training/inference mode for comparisons. The CPU
-defaults to FP32 and TT-Sim to BF16. `--noc` records transfers and core
-activity and adds instrumentation overhead. Keep this setting consistent
-across performance comparisons.
+and training/inference mode for comparisons. The CPU defaults to FP32 and
+TT-Sim to BF16. Each capture computes its eager CPU reference at the selected
+precision. **Checks** shows the precision used for the reference.
+`--noc` records transfers and core activity and adds instrumentation overhead.
+Keep this setting consistent across performance comparisons.
 
 The example uses `--backward matmul` for the supported 1×1 convolution
 gradients because native backward can fail on the pinned stack. Record the

@@ -3,6 +3,7 @@
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from tt_explorer.analysis.data import Run
 from tt_explorer.chip.pane import ChipPane
 from tt_explorer.selection import Selection
 from tt_explorer.views.checks import ChecksView
@@ -21,3 +22,16 @@ def test_empty_page(page):
     app.processEvents()
     assert component.isVisible()
     component.close()
+
+
+def test_checks_show_reference_precision_for_new_and_legacy_runs(app, trace):
+    selection = Selection()
+    selection.run = Run(trace)
+    selection.run.meta["precision"] = "bfloat16"
+    view = ChecksView(selection, {})
+    view.display(True, True)
+    assert "CPU reference (FP32)" in view.check_title.text()
+    selection.run.meta["reference_precision"] = "bfloat16"
+    view.display(True, True)
+    assert "CPU reference (BF16)" in view.check_title.text()
+    view.close()

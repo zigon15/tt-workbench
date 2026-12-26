@@ -36,7 +36,8 @@ def tensor_error(expected, actual, limits):
 
 def compare(run, reference=None):
     cfg = load(run / "manifest.json")
-    reference_id = "eager_float32"
+    # Older captures always saved an FP32 reference, even for BF16 workers.
+    reference_id = f"eager_{cfg.get('reference_precision', 'float32')}"
     if reference:
         meta = load(reference / "manifest.json")
         if step_counts(meta)[2] != step_counts(cfg)[2]:

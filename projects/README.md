@@ -8,8 +8,9 @@ Python 3.12 and both projects. New captures require a clean Git checkout;
 ## Profiler
 
 [The profiler](profiler/) runs a PyTorch model with reproducible inputs on the
-CPU or Blackhole simulator. It records operations, checks results against a CPU
-reference and saves traces and reports in `output/runs/single/` or `output/runs/suites/`.
+CPU or Blackhole simulator. It records operations, checks results against eager
+CPU execution at the same precision and saves traces and reports in
+`output/runs/single/` or `output/runs/suites/`.
 
 ```bash
 uv run tt-profile run tiny_cnn --backend cpu

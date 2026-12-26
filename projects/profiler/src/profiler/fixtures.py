@@ -11,7 +11,7 @@ from .config import load_reference
 from .tensors import fingerprint, read_tensors
 
 
-def fixture_and_reference(experiment, seed, size, reference=None, *, backward):
+def fixture_and_reference(experiment, seed, size, reference=None, *, backward, precision="float32"):
     training = backward != "none"
     torch.manual_seed(seed)
     model = make_model(experiment, size).train(training)
@@ -27,19 +27,24 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, backward):
         fixture = {**model.state_dict(), "x": x}
         if training:
             fixture.update({k: v.clone() for k, v in model.named_buffers()})
-    if not training:
-        with torch.no_grad():
-            return fixture, {"y": model(fixture["x"])}
+    # Keep the fixture in its original precision. Cast only the operands used
+    # for computation, just as the worker does when loading this fixture.
+    dtype = getattr(torch, precision)
+    model.to(dtype=dtype)
+    x = fixture["x"].to(dtype, copy=True).requires_grad_(training)
     # Match the isolated worker's reduction order. Small BatchNorm differences
     # at batch two can grow substantially through the residual blocks.
     threads = torch.get_num_threads()
     try:
         torch.set_num_threads(1)
-        x = fixture["x"].clone().requires_grad_()
+        if not training:
+            with torch.no_grad():
+                return fixture, {"y": model(x)}
         y = model(x)
         if not reference:
-            fixture["dy"] = torch.randn_like(y)
-        y.backward(fixture["dy"])
+            # Sampling directly in BF16 would change the seeded gradient.
+            fixture["dy"] = torch.randn_like(y, dtype=torch.float32)
+        y.backward(fixture["dy"].to(dtype))
     finally:
         torch.set_num_threads(threads)
     expected = {"y": y.detach(), "x.grad": x.grad}
@@ -56,6 +61,7 @@ def prepare_inputs(run):
         cfg["size"],
         reference,
         backward=cfg["backward"],
+        precision=cfg["precision"],
     )
     torch.save(fixture, run / "inputs/fixture.pt")
     torch.save(expected, run / "inputs/eager.pt")
@@ -63,6 +69,7 @@ def prepare_inputs(run):
         input_shape=list(fixture["x"].shape),
         batch_size=fixture["x"].shape[0],
         fixture_sha256=fingerprint(fixture),
+        reference_precision=cfg["precision"],
         reference_torch=torch.__version__,
     )
     save(run / "manifest.json", cfg)

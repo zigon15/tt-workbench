@@ -84,8 +84,13 @@ uv run tt-profile replay RUN_ID
 uv run pytest -q
 ```
 
-For training, the eager FP32 reference uses a seeded input, initial weights and a fixed random
-output gradient. There is no optimiser update. Each step clears gradients and
+The eager CPU reference runs in the selected precision. A BF16 capture checks
+only against eager BF16, including when `--reference` supplies a fixture from
+an FP32 run. The saved weights, input and random output gradient keep their
+original precision and fingerprint. `manifest.json` records `reference_precision`;
+older runs used FP32 and `replay` keeps their saved reference.
+
+For training, there is no optimiser update. Each step clears gradients and
 uses the same fixture. The CPU worker runs the AOTAutograd graphs through an
 FX interpreter and records actual node calls. `compare` checks that the
 experiment, step count and input fingerprint match. `replay` rebuilds the
@@ -161,8 +166,9 @@ Use `--forward-only` to run one RGB image in evaluation mode without gradients.
 For training, keep **Native** or pass `--backward native`. A batch of
 two supports training-mode BatchNorm even at 1×1 spatial resolution. Each step
 checks logits, the input gradient and all 62 parameter gradients against eager
-FP32. The saved fixture retains the initial BatchNorm buffers. No optimizer
-step is performed. Use CPU for validation; TT-Sim training is experimental.
+CPU results at the selected precision. The saved fixture retains the initial
+BatchNorm buffers. No optimizer step is performed. Use CPU for validation;
+TT-Sim training is experimental.
 
 ```bash
 uv run tt-profile run resnet18 --backend cpu --size 32 --steps 1 --forward-only

@@ -64,7 +64,7 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
         ),
         "reference": (
             "A saved CPU run supplies its input, weights and training mode. The profiler "
-            "recomputes the expected tensors in eager FP32 even when you reuse a run."
+            f"recomputes the expected tensors on the CPU in {precision_name} for this run."
         ),
         "steps": steps,
         "backward": paths,

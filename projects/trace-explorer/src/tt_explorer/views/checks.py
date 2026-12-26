@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.analysis.data import Document
+from tt_explorer.profiling.help import PRECISIONS
 from tt_explorer.ui.controls import box, label
 from tt_explorer.ui.help import help_button
 from tt_explorer.ui.style import ERROR, TEXT, font
@@ -54,9 +55,11 @@ class ChecksView(QWidget):
             self.check_title.setText("No run selected")
             self.output_log.clear()
             return
-        title = (
-            self.selection.run.meta.get("error")
-            or f"CPU reference   /   {RunStatus.summary(self.selection.run)[0]}"
+        meta = self.selection.run.meta
+        precision = meta.get("reference_precision", "float32")
+        title = meta.get("error") or (
+            f"CPU reference ({PRECISIONS.get(precision, precision)})   /   "
+            f"{RunStatus.summary(self.selection.run)[0]}"
         )
         self.check_title.setText(title)
         self.checks.setRowCount(len(self.selection.run.checks))
