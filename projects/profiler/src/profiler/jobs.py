@@ -1,13 +1,12 @@
 """Prepare and finalize a capture or suite, including its source identity."""
 
-import subprocess
 from datetime import UTC, datetime
 
 from tt_trace.artifacts import load, new_folder, new_run, save
 
 from . import scheduler
 from .build import BUILD_RECORD, build_lock, prepare_stack
-from .capture import capture, record_failure
+from .capture import CAPTURE_ERRORS, capture, record_failure
 from .events import Failure, Preparing, Result, RunStarted, SuiteReport, SuiteStarted
 from .provenance import dirty_names, inspect_sources, require_clean, save_patches
 
@@ -64,7 +63,8 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
                 raise ValueError(
                     "Missing TT sources. Run python3 scripts/bootstrap.py. " + "; ".join(missing)
                 )
-            provenance.update(prepare_stack(folder, profiles, repos, notify, cancelled))
+            stack, tracy = prepare_stack(folder, profiles, repos, notify, cancelled)
+            provenance.update(stack)
             if tt and inspect_sources(tt, output)[0] != repos:
                 raise ValueError("Sources changed during setup. Start a new run.")
             if provenance["runtime"] == "source":
@@ -80,18 +80,15 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
                     cancelled,
                     state,
                     suite.get("fail_fast", False),
+                    tracy,
                 )
             else:
-                code = capture(first, notify, cancelled, run=folder, provenance=provenance)
-        except (
-            OSError,
-            RuntimeError,
-            ValueError,
-            subprocess.SubprocessError,
-            KeyboardInterrupt,
-        ) as exc:
+                code = capture(
+                    first, notify, cancelled, run=folder, provenance=provenance, tracy=tracy
+                )
+        except CAPTURE_ERRORS as exc:
             code = 130 if isinstance(exc, KeyboardInterrupt) else 1
-            error = str(exc) or "Capture cancelled"
+            error = "Capture cancelled" if code == 130 else str(exc)
             notify(Failure(error))
             if suite:
                 state["error"] = error

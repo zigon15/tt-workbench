@@ -7,12 +7,13 @@ import threading
 import pytest
 import torch
 
-from profiler import build, config, jobs, provenance, scheduler
+from profiler import build, config, jobs, provenance, runner, scheduler
+from profiler.capture import manifest
 from profiler.cli import main
 from profiler.config import resolve
 from profiler.fixtures import fixture_and_reference
 from tt_experiments import MODELS, benchmark_names
-from tt_trace.artifacts import load, resolve_run, save
+from tt_trace.artifacts import load, new_run, resolve_run, save
 
 
 def test_git_state(tmp_path, monkeypatch):
@@ -96,8 +97,43 @@ def test_options_never_probe_runtime(monkeypatch, capsys):
         config.preset({"version": 1, "tt_python": "/custom/python"})
 
 
+def test_suite_reuses_verified_tools_and_simulator(tmp_path, monkeypatch):
+    artifacts = {"libttsim.so": "sim", "pjrt_plugin_tt.so": "plugin"}
+    record = {"runtime": "source", "artifacts": artifacts}
+    monkeypatch.setattr(build, "ensure_stack", lambda *a: record)
+    monkeypatch.setattr(build, "run_stage", lambda *a: None)
+    monkeypatch.setattr(runner, "SIMULATOR", tmp_path)
+    (tmp_path / "soc_descriptor.yaml").write_text("arch: blackhole")
+    lookups = []
+
+    def lookup(name):
+        lookups.append(name)
+        return tmp_path / name if name != "memory" else None
+
+    version = "tracy-capture 0.13.3 test"
+    monkeypatch.setattr(build, "tool", lookup)
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, version + "\n")
+    )
+    profiles = [
+        resolve(tmp_path, {"experiment": name, "backend": "ttsim"})
+        for name in ("tiny_cnn", "tiny_mlp")
+    ]
+    info, tools = build.prepare_stack(tmp_path, profiles, {}, None, None)
+    for profile in profiles:
+        run = new_run(tmp_path, profile.experiment, "ttsim")
+        runner.prepare(run, manifest(run, profile, info), tools)
+        cfg = load(run / "manifest.json")
+        assert cfg["simulator_sha256"] == "sim"
+        assert cfg["tracy_capture"] == version
+    assert lookups == ["capture", "csvexport", "memory"]
+    version = "tracy-capture 0.12.0 test"
+    with pytest.raises(ValueError, match="Unsupported Tracy version"):
+        build.prepare_tracy(tmp_path, None, None)
+
+
 def test_source_change_invalidates_capture(tmp_path, monkeypatch):
-    def fake(profile, notify, cancelled, *, run, provenance):
+    def fake(profile, notify, cancelled, *, run, provenance, tracy):
         save(run / "manifest.json", {"status": "completed", "numeric_pass": True})
         return 0
 
@@ -149,7 +185,7 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
     ready = threading.Barrier(2)
     slots = set()
 
-    def fake(profile, notify, cancelled, *, run, provenance):
+    def fake(profile, notify, cancelled, *, run, provenance, tracy):
         slots.add(provenance["slot"])
         if not retrying:
             ready.wait(5)
@@ -181,7 +217,7 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
 
 
 def test_stop_and_cancel(tmp_path, monkeypatch):
-    def fake(profile, notify, cancelled, *, run, provenance):
+    def fake(profile, notify, cancelled, *, run, provenance, tracy):
         save(run / "manifest.json", {"status": "failed"})
         return 1
 

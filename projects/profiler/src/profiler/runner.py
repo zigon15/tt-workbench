@@ -1,6 +1,5 @@
 """Manage isolated execution, cancellation and Tracy collection."""
 
-import hashlib
 import os
 import re
 import shutil
@@ -9,54 +8,70 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, nullcontext
-from pathlib import Path
+from contextlib import contextmanager
 from threading import Lock
 
 from tt_experiments import MODELS
-from tt_trace.artifacts import SIMULATOR, TOOLCHAINS, load, save
-from tt_trace.artifacts import WORKSPACE as ROOT
+from tt_trace.artifacts import OUTPUT, SIMULATOR, WORKSPACE, save
 
-from .build import STACK_SCRIPT, tool
+from .build import STACK_SCRIPT, TracyTools
 from .events import Progress
 from .op_model import prepare_runtime, runtime_root
+from .provenance import digest
 
 
-def prepare(run, cfg):
-    if (ROOT / "revisions.lock").exists():
-        shutil.copyfile(ROOT / "revisions.lock", run / "inputs/revisions.lock")
+def prepare(run, cfg, tracy: TracyTools | None):
+    if (WORKSPACE / "revisions.lock").exists():
+        shutil.copyfile(WORKSPACE / "revisions.lock", run / "inputs/revisions.lock")
     source = MODELS[cfg["experiment"]].source
-    shutil.copyfile(source, run / "inputs" / source.name)
+    copied = run / "inputs" / source.name
+    shutil.copyfile(source, copied)
     cfg["model_source"] = source.name
-    cfg["model_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
-    if cfg["backend"] == "ttsim":
-        library = Path(os.environ.get("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so"))
-        if library.is_file():
-            cfg["simulator_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
-        descriptor = library.parent / "soc_descriptor.yaml"
-        if descriptor.is_file():
-            shutil.copyfile(descriptor, run / "inputs/soc_descriptor.yaml")
+    cfg["model_sha256"] = digest(copied)
+    if tracy:
+        cfg["tracy_capture"] = tracy.version
+        cfg["simulator_sha256"] = cfg["provenance"]["artifacts"]["libttsim.so"]
+        shutil.copyfile(SIMULATOR / "soc_descriptor.yaml", run / "inputs/soc_descriptor.yaml")
         prepare_runtime(run, cfg)
-        if tool("capture"):
-            version = subprocess.run(
-                [tool("capture"), "--help"], check=False, capture_output=True, text=True
-            ).stdout.partition("\n")[0]
-            cfg["tracy_capture"] = version
     save(run / "manifest.json", cfg)
 
 
-def simulator_env(env, run):
+def simulator_env(run, cfg, port):
+    provenance = cfg["provenance"]
+    cache = OUTPUT / "cache/profiles" / provenance["build_id"]
+    env = os.environ.copy()
     env.update(
         PJRT_DEVICE="TT",
         XLA_HLO_DEBUG="1",
         # PJRT uses a fixed descriptor filename in the process temp directory.
         TMPDIR=str(run / "logs"),
+        OMP_NUM_THREADS="1",
+        TRACY_PORT=port,
+        TT_METAL_CACHE=str(cache / str(provenance.get("slot", 0))),
+        TT_METAL_LOGGER_LEVEL="INFO",
+        TT_METAL_MEM_PROFILER="1",
         TTNN_OP_PROFILER="1",
         TT_METAL_PROFILER_NO_CACHE_OP_INFO="1",
         TT_METAL_PROFILER_DIR=str(run / "traces/metal"),
         TTMLIR_RUNTIME_LOGGER_LEVEL="DEBUG",
         TTMLIR_RUNTIME_LOGGER_FILE=str(run / "logs/runtime.log"),
     )
+    if cfg["noc"]:
+        folder = run / "traces/noc"
+        folder.mkdir(exist_ok=True)
+        if "profiler_program_support_count" in cfg:
+            env["TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT"] = str(
+                cfg["profiler_program_support_count"]
+            )
+        # Waiting for teardown alone can lose the entire recording on TT-Sim.
+        env.update(
+            TT_METAL_DEVICE_PROFILER="1",
+            TT_METAL_PROFILER_MID_RUN_DUMP="1",
+            TT_METAL_DEVICE_PROFILER_NOC_EVENTS="1",
+            TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH=str(folder),
+            TT_METAL_PROFILER_DISABLE_PUSH_TO_TRACY="1",
+        )
+    return env
 
 
 def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
@@ -89,8 +104,7 @@ def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
                         )
                     )
                 elif line.startswith("LLVM ERROR:"):
-                    # LLVM has aborted compilation. Native teardown can hang with
-                    # an open simulator, so let execute clean up the worker group.
+                    # Native teardown can hang with an open simulator.
                     raise RuntimeError(line.strip())
             if proc.returncode is not None:
                 if proc.returncode == 0:
@@ -119,93 +133,87 @@ def tracy_port():
             _ports.remove(port)
 
 
-def execute(run, timeout, notify, cancelled):
-    cfg = load(run / "manifest.json")
-    env = os.environ.copy()
-    provenance = cfg.get("provenance", {})
+def run_worker(run, cfg, notify, cancelled, *, env=None):
     tt = cfg["backend"] == "ttsim"
-    if tt:
-        cache = TOOLCHAINS.parent / "cache/profiles" / provenance["build_id"]
-        env["TT_METAL_CACHE"] = str(cache / str(provenance.get("slot", 0)))
-        env["OMP_NUM_THREADS"] = "1"
-    capture = None
-    trace = run / "traces/metal.tracy"
+    command = (
+        ["bash", STACK_SCRIPT, "worker", run]
+        if tt
+        else [sys.executable, "-u", "-m", "profiler.worker"]
+    )
     with (
-        tracy_port() if tt else nullcontext() as port,
-        runtime_root(run, cfg, env) if tt else nullcontext(),
         (run / "logs/worker.log").open("w") as log,
-        (run / "logs/tracy.log").open("w") if tt else nullcontext() as tlog,
+        subprocess.Popen(
+            command, cwd=run, env=env, start_new_session=True, stdout=log, stderr=subprocess.STDOUT
+        ) as proc,
     ):
-        if tt:
-            simulator_env(env, run)
-            env["TT_METAL_LOGGER_LEVEL"] = "INFO"
-            if cfg.get("noc"):
-                folder = run / "traces/noc"
-                folder.mkdir(exist_ok=True)
-                if "profiler_program_support_count" in cfg:
-                    env["TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT"] = str(
-                        cfg["profiler_program_support_count"]
-                    )
-                # Flush on TT-MLIR's normal profiler reads. Waiting for teardown
-                # alone can lose the entire recording on TT-Sim.
-                env.update(
-                    TT_METAL_DEVICE_PROFILER="1",
-                    TT_METAL_PROFILER_MID_RUN_DUMP="1",
-                    TT_METAL_DEVICE_PROFILER_NOC_EVENTS="1",
-                    TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH=str(folder),
-                    TT_METAL_PROFILER_DISABLE_PUSH_TO_TRACY="1",
-                )
-            if not tool("capture") or not tool("csvexport"):
-                raise ValueError("Tracy tools missing. Run tt-profile build tracy")
-            if not cfg["tracy_capture"].startswith("tracy-capture 0.13.3 "):
-                raise ValueError(f"Unsupported Tracy version: {cfg['tracy_capture']}")
-            env["TRACY_PORT"] = port
-            env["TT_METAL_MEM_PROFILER"] = "1"
-            capture = subprocess.Popen(
-                [tool("capture"), "-a", "127.0.0.1", "-p", port, "-o", trace],
-                stdout=tlog,
-                stderr=subprocess.STDOUT,
-            )
         try:
-            with subprocess.Popen(
-                (
-                    ["bash", STACK_SCRIPT, "worker", run]
-                    if tt
-                    else [sys.executable, "-u", "-m", "profiler.worker"]
-                ),
-                cwd=run,
-                env=env,
-                start_new_session=True,
+            code = wait_worker(
+                proc,
+                run,
+                cfg["timeout"],
+                notify,
+                cancelled,
+                steps=cfg["total_steps"],
+                training=cfg["backward"] != "none",
+            )
+        finally:
+            if proc.poll() is None:
+                try:
+                    cid = run / "logs/container.id"
+                    if tt and cid.is_file():
+                        subprocess.run(
+                            ["podman", "kill", "--cidfile", cid],
+                            check=False,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            timeout=15,
+                        )
+                finally:
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGKILL)
+    if code:
+        raise RuntimeError(f"Worker exited {code}; see {run / 'logs/worker.log'}")
+
+
+def export_tracy(trace, tools, log):
+    with trace.with_name("messages.csv").open("w") as stream:
+        subprocess.run(
+            [tools.csvexport, "-m", "-s", ";", trace],
+            stdout=stream,
+            stderr=log,
+            check=True,
+            timeout=90,
+        )
+    # The message export remains usable without the optional memory reader.
+    if tools.memory:
+        path = trace.with_name("allocations.csv")
+        with path.open("w") as stream:
+            result = subprocess.run(
+                [tools.memory, trace], stdout=stream, stderr=log, check=False, timeout=90
+            )
+        if result.returncode:
+            path.unlink()
+            print("Tracy memory export failed", file=log)
+
+
+def execute(run, cfg, notify, cancelled, tracy: TracyTools | None):
+    if tracy is None:
+        run_worker(run, cfg, notify, cancelled)
+        return
+
+    trace = run / "traces/metal.tracy"
+    with tracy_port() as port, (run / "logs/tracy.log").open("w") as log:
+        env = simulator_env(run, cfg, port)
+        with runtime_root(run, cfg, env):
+            capture = subprocess.Popen(
+                [tracy.capture, "-a", "127.0.0.1", "-p", port, "-o", trace],
                 stdout=log,
                 stderr=subprocess.STDOUT,
-            ) as proc:
-                try:
-                    code = wait_worker(
-                        proc,
-                        run,
-                        timeout,
-                        notify,
-                        cancelled,
-                        steps=cfg["total_steps"],
-                        training=cfg["backward"] != "none",
-                    )
-                except BaseException:
-                    if proc.returncode is None:
-                        try:
-                            if tt and (cid := run / "logs/container.id").is_file():
-                                subprocess.run(
-                                    ["podman", "kill", "--cidfile", cid],
-                                    check=False,
-                                    stdout=log,
-                                    stderr=subprocess.STDOUT,
-                                    timeout=15,
-                                )
-                        finally:
-                            if proc.poll() is None:
-                                os.killpg(proc.pid, signal.SIGKILL)
-                    raise
-        finally:
-            if capture:
+            )
+            try:
+                run_worker(run, cfg, notify, cancelled, env=env)
+            finally:
+                # A failed worker can still leave a useful partial trace.
                 if cancelled() and capture.poll() is None:
                     capture.kill()
                 try:
@@ -215,24 +223,4 @@ def execute(run, timeout, notify, cancelled):
                     capture.wait()
                 if capture.returncode == 0 and trace.is_file() and not cancelled():
                     notify(Progress("Processing Tracy records"))
-                    with (run / "traces/messages.csv").open("w") as stream:
-                        subprocess.run(
-                            [tool("csvexport"), "-m", "-s", ";", trace],
-                            stdout=stream,
-                            stderr=tlog,
-                            check=True,
-                            timeout=90,
-                        )
-                    # Keep the message export usable with older Tracy builds.
-                    reader = tool("memory")
-                    if reader:
-                        path = run / "traces/allocations.csv"
-                        with path.open("w") as stream:
-                            result = subprocess.run(
-                                [reader, trace], stdout=stream, stderr=tlog, check=False, timeout=90
-                            )
-                        if result.returncode:
-                            path.unlink()
-                            print("Tracy memory export failed", file=tlog)
-        if code:
-            raise RuntimeError(f"Worker exited {code}; see {run / 'logs/worker.log'}")
+                    export_tracy(trace, tracy, log)

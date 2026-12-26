@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from tt_trace.artifacts import METAL, OUTPUT, SIMULATOR, TOOLCHAINS, WORKSPACE, load, save
@@ -121,18 +123,50 @@ def ensure_stack(folder, repos, notify, cancelled):
     return {"runtime": "source", "inputs": inputs, "artifacts": actual}
 
 
+@dataclass(frozen=True)
+class TracyTools:
+    capture: Path
+    csvexport: Path
+    memory: Path | None
+    version: str
+
+
+def tool(name):
+    for folder in (METAL / "build/tools/profiler/bin", TOOLCHAINS / "tracy"):
+        path = folder / f"tracy-{name}"
+        if path.is_file():
+            return path
+    installed = shutil.which(f"tracy-{name}")
+    return Path(installed) if installed else None
+
+
+def prepare_tracy(folder, notify, cancelled):
+    """Resolve host tools once per job. Only the version goes into run manifests."""
+    capture, export = tool("capture"), tool("csvexport")
+    if not capture or not export:
+        run_stage(
+            folder, ["bash", "scripts/build_tracy.sh"], "Building Tracy tools", notify, cancelled
+        )
+        capture, export = tool("capture"), tool("csvexport")
+        if not capture or not export:
+            raise ValueError("Tracy tools missing. Run tt-profile build tracy")
+    result = subprocess.run(
+        [capture, "--help"], check=False, capture_output=True, text=True, timeout=10
+    )
+    version = result.stdout.partition("\n")[0]
+    if not version.startswith("tracy-capture 0.13.3 "):
+        raise ValueError(f"Unsupported Tracy version: {version}")
+    return TracyTools(capture, export, tool("memory"), version)
+
+
 def prepare_stack(folder, profiles, repos, notify, cancelled):
-    first = profiles[0]
-    if first.backend == "cpu":
-        return {"runtime": "cpu"}
+    if profiles[0].backend == "cpu":
+        return {"runtime": "cpu"}, None
     record = ensure_stack(folder, repos, notify, cancelled)
     requested = {key for profile in profiles for key in profile.optimizations}
     if requested and (missing := requested - supported(BACKEND, PLUGIN)):
         raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
-    if not all(tool(name) for name in ("capture", "csvexport")):
-        run_stage(
-            folder, ["bash", "scripts/build_tracy.sh"], "Building Tracy tools", notify, cancelled
-        )
+    tracy = prepare_tracy(folder, notify, cancelled)
     identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
     env = os.environ.copy()
     command = ["bash", STACK_SCRIPT, "check", folder]
@@ -143,12 +177,13 @@ def prepare_stack(folder, profiles, repos, notify, cancelled):
     )
     run_stage(folder, command, "Checking Blackhole simulator", notify, cancelled, env)
     save(folder / "build.json", record)
-    return {
+    provenance = {
         "runtime": record["runtime"],
         "build_id": identity,
         "plugin_sha256": record["artifacts"]["pjrt_plugin_tt.so"],
         "artifacts": record["artifacts"],
     }
+    return provenance, tracy
 
 
 def smoke_test(output, allow_dirty, notify):
@@ -159,20 +194,9 @@ def smoke_test(output, allow_dirty, notify):
         folder = OUTPUT / "cache/smoke"
         (folder / "logs").mkdir(parents=True, exist_ok=True)
         (folder / "logs/container.id").unlink(missing_ok=True)
-        info = prepare_stack(folder, [profile], repos, notify, lambda: False)
+        info, _ = prepare_stack(folder, [profile], repos, notify, lambda: False)
         if inspect_sources(True, output)[0] != repos:
             raise ValueError("Sources changed during smoke test")
         save(BUILD_RECORD, load(folder / "build.json"))
         notify(Progress(f"Blackhole addition passed · {info['runtime']} · {info['build_id'][:12]}"))
     return 0
-
-
-def tool(name):
-    for folder in (
-        METAL / "build/tools/profiler/bin",
-        TOOLCHAINS / "tracy",
-    ):
-        path = folder / f"tracy-{name}"
-        if path.is_file():
-            return path
-    return shutil.which(f"tracy-{name}")

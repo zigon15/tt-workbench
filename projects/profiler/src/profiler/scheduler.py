@@ -1,7 +1,6 @@
 """Schedule independent model captures within CPU and memory limits."""
 
 import os
-import subprocess
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import replace
@@ -10,7 +9,7 @@ from pathlib import Path
 from tt_experiments import MODELS
 from tt_trace.artifacts import load, new_run, run_id, save
 
-from .capture import capture
+from .capture import CAPTURE_ERRORS, capture
 from .events import STATUS, Failure, ModelStatus
 
 
@@ -41,7 +40,7 @@ def worker_count(profiles, requested):
     return min(requested, len(profiles))
 
 
-def schedule(output, folder, profiles, notify, cancelled, state, fail_fast):
+def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, tracy):
     jobs = state["models"]
     provenance = state["provenance"]
     pending = list(profiles)
@@ -56,9 +55,10 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast):
         return capture(
             profile,
             lambda event: notify(replace(event, model=name)),
-            lambda: cancelled() or cancelled(name),
+            lambda: cancelled(name),
             run=run,
             provenance=info,
+            tracy=tracy,
         )
 
     def update(name, status, **data):
@@ -95,18 +95,10 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast):
                     code = future.result()
                     if code:
                         data["error"] = load(run / "manifest.json").get("error")
-                except (
-                    OSError,
-                    ValueError,
-                    KeyError,
-                    RuntimeError,
-                    subprocess.SubprocessError,
-                    EOFError,
-                    KeyboardInterrupt,
-                ) as exc:
-                    code = 1
-                    data["error"] = str(exc)
-                    notify(Failure(str(exc), model=p.experiment))
+                except CAPTURE_ERRORS as exc:
+                    code = 130 if isinstance(exc, KeyboardInterrupt) else 1
+                    data["error"] = "Capture cancelled" if code == 130 else str(exc)
+                    notify(Failure(data["error"], model=p.experiment))
                 status = STATUS[code] if code else "passed"
                 update(p.experiment, status, **data)
                 stop |= bool(code and fail_fast)

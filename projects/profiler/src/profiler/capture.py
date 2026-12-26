@@ -12,11 +12,12 @@ from .events import Failure, Progress, Report, RunStarted
 from .process import run_stage
 from .runner import execute, prepare
 
-FAILURES = (
+CAPTURE_ERRORS = (
     OSError,
     RuntimeError,
     ValueError,
     KeyError,
+    EOFError,
     subprocess.SubprocessError,
     KeyboardInterrupt,
 )
@@ -48,10 +49,10 @@ def record_failure(run, profile, provenance, error, *, cancelled=False):
     (run / "logs/setup.log").write_text(error + "\n")
 
 
-def capture(profile, notify, cancelled, *, run, provenance):
+def capture(profile, notify, cancelled, *, run, provenance, tracy):
     path = run / "manifest.json"
     try:
-        prepare(run, manifest(run, profile, provenance))
+        prepare(run, manifest(run, profile, provenance), tracy)
         notify(RunStarted(run))
         run_stage(
             run,
@@ -62,7 +63,7 @@ def capture(profile, notify, cancelled, *, run, provenance):
             log_name="fixtures",
         )
         cfg = load(path)
-    except FAILURES as exc:
+    except CAPTURE_ERRORS as exc:
         stopped = isinstance(exc, KeyboardInterrupt)
         error = "Capture cancelled" if stopped else str(exc)
         record_failure(run, profile, provenance, error, cancelled=stopped)
@@ -72,13 +73,14 @@ def capture(profile, notify, cancelled, *, run, provenance):
         if cancelled():
             raise KeyboardInterrupt
         notify(Progress("Starting worker"))
-        execute(run, profile.timeout, notify, cancelled)
+        execute(run, cfg, notify, cancelled, tracy)
         if cancelled():
             raise KeyboardInterrupt
-    except FAILURES as exc:
-        cfg["error"] = read_worker_log(run).error or str(exc) or "Interrupted"
+    except CAPTURE_ERRORS as exc:
         if isinstance(exc, KeyboardInterrupt):
             cfg.update(status="failed", cancelled=True, error="Capture cancelled")
+        else:
+            cfg["error"] = read_worker_log(run).error or str(exc) or "Worker failed"
         notify(Failure(cfg["error"]))
     if (run / "logs/versions.json").exists():
         cfg["versions"] = load(run / "logs/versions.json")
@@ -99,7 +101,7 @@ def capture(profile, notify, cancelled, *, run, provenance):
             log_name="report",
         )
         cfg = load(path)
-    except FAILURES as exc:
+    except CAPTURE_ERRORS as exc:
         if isinstance(exc, KeyboardInterrupt):
             cfg.update(cancelled=True, error="Capture cancelled")
         else:
