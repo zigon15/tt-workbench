@@ -6,9 +6,10 @@ from dataclasses import dataclass, field
 
 import yaml
 
-from tt_topology import Point, Topology, payload_route
+from tt_topology import Point, Topology
 
 from .artifacts import METAL, SIMULATOR, load
+from .traffic import core_usage, measure
 
 
 def topology_for_run(path):
@@ -89,38 +90,6 @@ class Transfer:
             row.get("src_addr"),
             row.get("dst_addr"),
         )
-
-
-def route(chip, transfer):
-    return payload_route(
-        chip.width, chip.height, transfer.noc, transfer.source, transfer.destinations
-    )
-
-
-@dataclass
-class LinkUse:
-    commands: list[Transfer] = field(default_factory=list)
-    flows: set = field(default_factory=set)
-    size: int = 0
-
-    def add(self, transfer):
-        self.commands.append(transfer)
-        self.flows.add((transfer.source, transfer.destinations))
-        self.size += transfer.size
-
-    @property
-    def shared(self):
-        return len(self.flows) > 1
-
-
-def link_loads(chip, transfers):
-    loads = {}
-    for transfer in transfers:
-        for hop in route(chip, transfer):
-            if hop not in loads:
-                loads[hop] = LinkUse()
-            loads[hop].add(transfer)
-    return loads
 
 
 @dataclass
@@ -214,23 +183,17 @@ def summarize(run, events):
         if not group:
             continue
         summary = group.summary()
-        summary["total_cores"] = sum(kind == "Tensix" for kind in chip.tiles.values())
-        summary["active_cores"] = (
-            sum(chip.tiles.get(p) == "Tensix" for p in group.cores) if group.cores else None
-        )
-        loads = link_loads(chip, group.transfers)
+        summary["active_cores"], summary["total_cores"] = core_usage(chip, group) or (None, None)
+        data = measure(chip, group, group.transfers)
         summary["modeled_links"] = [
             {
                 "noc": link.noc,
                 "from": link.start,
                 "to": link.end,
                 "wrap": link.wraps,
-                "bytes": use.size,
-                "bytes_per_tick": use.size / group.ticks if group.ticks else None,
-                "commands": len(use.commands),
-                "flows": len(use.flows),
+                **{key: row[key] for key in ("bytes", "bytes_per_tick", "commands", "flows")},
             }
-            for link, use in sorted(loads.items(), key=lambda pair: -pair[1].size)
+            for link, row in sorted(data.links.items(), key=lambda pair: -pair[1]["bytes"])
         ]
         for source in summary["sources"]:
             source["kind"] = chip.tiles.get(source["xy"], "unknown")

@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from tt_topology import Link
 from tt_trace.artifacts import load, run_id, step_counts
+from tt_trace.traffic import DEFAULT_CAPACITY, MapMetrics, transfer_bytes
 
 from .chip import ChipMap, link_name, rate_text
 from .dashboard import RunsPage
@@ -63,7 +64,6 @@ from .help import (
     help_button,
 )
 from .map_controls import MapControls
-from .map_metrics import DEFAULT_CAPACITY, MapMetrics
 from .op_path import OperationPath
 from .panes import Pane, Workspace
 from .path_data import COMPILER_STAGES, MODES
@@ -1595,7 +1595,7 @@ class TracePane(PaneWidgets):
                 noc, x, y, dx, dy = self.config["link"]
                 chip.selected_link = Link(noc, (x, y), (dx, dy))
                 device = self.run.events[self.indices[self.ops.currentRow()]]["device"]
-                self.link_history = self.run.link_history(device, chip.selected_link)
+                self.link_history = self.run.stats.link_history(device, chip.selected_link)
             elif self.config.get("pair") and chip.mode == "endpoints":
                 x, y, dx, dy, noc = self.config["pair"]
                 chip.selected_pair = (x, y), (dx, dy), noc
@@ -1770,7 +1770,7 @@ class TracePane(PaneWidgets):
             with QSignalBlocker(self.source_only):
                 self.source_only.setChecked(False)
             device = self.run.events[self.indices[self.ops.currentRow()]]["device"]
-            self.link_history = self.run.link_history(device, link)
+            self.link_history = self.run.stats.link_history(device, link)
         self.filter_traffic(preview=preview)
         self.host.follow_chip(self)
         self.activate_chip()
@@ -1789,7 +1789,13 @@ class TracePane(PaneWidgets):
                 if self.source_only.isChecked() and t.source != chip.selected:
                     continue
                 commands.append(t)
-        self.all_commands = chip.load_commands(commands)
+        self.selection_data = MapMetrics()
+        if self.run and self.ops.currentRow() >= 0 and (chip.group or self.run.core_pools):
+            index = self.indices[self.ops.currentRow()]
+            subset = commands if chip.group and len(commands) != len(chip.group.transfers) else None
+            self.selection_data = self.run.stats.chip_metrics(index, subset)
+        self.all_commands = chip.load_commands(commands, self.selection_data)
+        self.selection_count = len(commands)
         chip.history = []
         if chip.selected_link:
             for pos, i in enumerate(self.indices):
@@ -1843,17 +1849,12 @@ class TracePane(PaneWidgets):
         self.tx_next.setEnabled(pos < count)
         self.transfer.setEnabled(count > 0)
         self.tx_all.setEnabled(pos > 0)
-        chip.set_transfers(self.commands[pos - 1 : pos] if pos else self.commands, single=bool(pos))
+        transfers = self.commands[pos - 1 : pos] if pos else self.commands
+        data = self.selection_data
+        if len(transfers) != self.selection_count:
+            data = self.run.stats.chip_metrics(self.indices[self.ops.currentRow()], transfers)
+        chip.set_transfers(transfers, data, single=bool(pos))
         self.clear_core.setVisible(chip.pinned or bool(pos))
-        data = MapMetrics()
-        if self.run and self.ops.currentRow() >= 0 and (chip.group or self.run.core_pools):
-            index = self.indices[self.ops.currentRow()]
-            subset = (
-                chip.transfers
-                if chip.group and len(chip.transfers) != len(chip.group.transfers)
-                else None
-            )
-            data = self.run.stats.chip_metrics(index, subset)
         self.apply_metrics(data)
         if self.host.active_chip is self:
             self.host.core_info.setHtml(chip.description())
@@ -1878,14 +1879,13 @@ class TracePane(PaneWidgets):
         self.chip_title.setToolTip(f"{chip.chip.arch} / {title}")
         self.flow.setTextFormat(Qt.TextFormat.RichText)
         if chip.group:
-            reads = sum(t.size for t in chip.transfers if t.read)
-            writes = sum(t.size for t in chip.transfers if not t.read)
+            reads, writes = transfer_bytes(chip.transfers)
             nets = chip.group.summary(chip.transfers)["networks"]
             rates = [rate_text(net["bytes_per_tick"], chip.clock) for net in nets]
             if chip.selected_link:
                 mode = f"Pinned {link_name(chip.selected_link)}"
             elif chip.mode != "endpoints":
-                shared = sum(use.shared for use in chip.loads.values())
+                shared = sum(use["shared"] for use in chip.loads.values())
                 mode = (
                     f"<span style='color:{SHARED}'>{shared} shared</span> / {len(chip.loads)} links"
                 )

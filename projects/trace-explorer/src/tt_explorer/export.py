@@ -11,10 +11,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from tt_trace.artifacts import run_id
 from tt_trace.benchmarks import host_times
+from tt_trace.traffic import METRICS, TILE_METRICS, distance
 
 from .data import dependency_graph, short_op
-from .flows import group_flows
-from .map_metrics import METRICS, TILE_METRICS, distance
 from .path_data import MODES, path_rows, spans
 
 NOTES = [
@@ -115,7 +114,7 @@ def flows(run, indices):
         group = run.traffic.get((row["device"], row["dispatch_id"]))
         if not group:
             continue
-        for flow in group_flows(run.chip, group.transfers):
+        for flow in run.stats.chip_metrics(i).flows:
             yield {
                 "event_id": row["event_id"],
                 "device": row["device"],

@@ -7,11 +7,11 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPathStroker, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from tt_trace.noc import link_loads
+from tt_trace.traffic import METRICS, MapMetrics
 
 from .data import size_text
-from .flows import Routes, group_flows
-from .heatmap import BORDER, compare_field, heat_field
+from .flows import Routes
+from .heatmap import BORDER, compare_field, heat_field, normalized
 from .links import (
     draw_head,
     draw_lane,
@@ -22,7 +22,6 @@ from .links import (
     pulse_position,
 )
 from .map_controls import OPTIONS, difference_text, metric_text
-from .map_metrics import METRICS, MapMetrics, normalized
 from .style import (
     ACTIVE_TENSIX,
     BG,
@@ -98,7 +97,7 @@ class ChipMap(QWidget):
         self.tile_heat = {}
         self.link_heat = {}
         self.transfers = []
-        self.set_transfers([])
+        self.set_transfers([], self.map_data)
         self.network = None
         self.clock = None
         self.progress = 0.0
@@ -209,21 +208,16 @@ class ChipMap(QWidget):
         self.preview_changed.emit()
         self.update()
 
-    def load_commands(self, transfers):
-        self.loads = link_loads(self.chip, transfers)
+    def load_commands(self, transfers, data):
+        self.loads = data.links
         self.expand_shared = False
         self.choices = []
         self.flow_index = None
-        if self.selected_link is not None:
-            match = self.loads.get(self.selected_link)
-            transfers = match.commands if match else []
-        elif self.selected_pair is not None:
-            src, dst, noc = self.selected_pair
-            transfers = [
-                t for t in transfers if t.noc == noc and t.source == src and dst in t.destinations
-            ]
         if self.selected_link or self.selected_pair:
-            self.choices = sorted(group_flows(self.chip, transfers), key=lambda f: -f.size)
+            matches = Routes(data.flows).matching(link=self.selected_link, pair=self.selected_pair)
+            self.choices = sorted(matches, key=lambda f: -f.size)
+            selected = {id(t) for flow in matches for t in flow.commands}
+            transfers = [t for t in transfers if id(t) in selected]
         return transfers
 
     def name(self, point):
@@ -243,11 +237,11 @@ class ChipMap(QWidget):
         row = self.map_data.tiles[point]
         return row["injected_bytes"], row["received_bytes"]
 
-    def set_transfers(self, transfers, single=False):
+    def set_transfers(self, transfers, data, single=False):
         self.transfers = transfers
         self.single_command = single
-        self.routes = link_loads(self.chip, transfers)
-        self.overview = Routes(group_flows(self.chip, transfers))
+        self.routes = data.links
+        self.overview = Routes(data.flows)
         self.preview = None
         self.geometry_by_link = {}
         self.last_grid = None
@@ -269,7 +263,7 @@ class ChipMap(QWidget):
         domain = "pairs" if self.mode == "endpoints" else "links"
         rows = getattr(data, domain)
         shared = self.mode == "shared" and not self.pinned and not self.single_command
-        visible = {hop for hop in self.routes if self.loads[hop].shared} if shared else None
+        visible = {hop for hop in self.routes if self.loads[hop]["shared"]} if shared else None
         self.arrow_values = {
             edge: row[self.arrow_key]
             for edge, row in rows.items()
@@ -393,10 +387,10 @@ class ChipMap(QWidget):
             if link:
                 self.set_hover(link=link)
                 use = self.routes[link]
-                rate = use.size / self.group.ticks if self.group.ticks else None
+                rate = use["bytes_per_tick"]
                 text = (
-                    f"{link_name(link)}\n{len(use.flows)} flows · {len(use.commands)} transfers"
-                    f"\n{size_text(use.size)} · {rate_text(rate, self.clock)}"
+                    f"{link_name(link)}\n{use['flows']} flows · {use['commands']} transfers"
+                    f"\n{size_text(use['bytes'])} · {rate_text(rate, self.clock)}"
                 )
                 row = self.map_data.links.get(link)
                 if row:
@@ -416,7 +410,7 @@ class ChipMap(QWidget):
                             "flows",
                         ):
                             text += f"\n{METRICS[key][0]}: {metric_text(key, row[key])}"
-                if use.shared:
+                if use["shared"]:
                     text += "\nPreviewing the largest flow · Click to choose a flow"
                 QToolTip.showText(
                     event.globalPosition().toPoint(), self.network_tooltip(link.start, text), self
@@ -630,7 +624,7 @@ class ChipMap(QWidget):
                 if self.mode != "shared"
                 or self.pinned
                 or self.single_command
-                or self.loads[link].shared
+                or self.loads[link]["shared"]
             }
 
     def paint_links(self, p, grid, routes):
@@ -647,7 +641,9 @@ class ChipMap(QWidget):
             if link == focus:
                 draw_lane(p, self.lanes[link], BRIGHT, width + 4, 105)
             color = (
-                SHARED if self.routes[link].shared and not self.inspecting else NETWORKS[link.noc]
+                SHARED
+                if self.routes[link]["shared"] and not self.inspecting
+                else NETWORKS[link.noc]
             )
             draw_lane(p, self.lanes[link], color, width, 245 if self.inspecting else 205)
         compact = self.dense and not self.inspecting
@@ -718,8 +714,8 @@ class ChipMap(QWidget):
 
     def shared_links(self):
         busy = sorted(
-            (k for k, v in self.loads.items() if v.shared),
-            key=lambda k: (-self.loads[k].size, -len(self.loads[k].flows), k),
+            (k for k, v in self.loads.items() if v["shared"]),
+            key=lambda k: (-self.loads[k]["bytes"], -self.loads[k]["flows"], k),
         )
         if not busy:
             return ""
@@ -735,7 +731,7 @@ class ChipMap(QWidget):
             key = ",".join(map(str, (hop.noc, *hop.start, *hop.end)))
             html += (
                 f'<p><a href="link:{key}">{link_name(hop)}</a><br>'
-                f"{len(use.flows)} flows · {len(use.commands)} commands · {size_text(use.size)}</p>"
+                f"{use['flows']} flows · {use['commands']} commands · {size_text(use['bytes'])}</p>"
             )
         return html
 
@@ -791,18 +787,18 @@ class ChipMap(QWidget):
         )
         if link in self.loads:
             use = self.loads[link]
-            rate = use.size / self.group.ticks if self.group.ticks else None
+            rate = use["bytes_per_tick"]
             html += table(
                 [
-                    ("Distinct flows", len(use.flows)),
-                    ("Commands", len(use.commands)),
-                    ("Payload", size_text(use.size)),
+                    ("Distinct flows", use["flows"]),
+                    ("Commands", use["commands"]),
+                    ("Payload", size_text(use["bytes"])),
                     ("Dispatch average", rate_text(rate, self.clock)),
                 ]
             )
             metrics = self.map_data.links.get(link)
             if metrics:
-                if metrics["commands"] != len(use.commands):
+                if metrics["commands"] != use["commands"]:
                     html += (
                         "<h4>SELECTED TRANSFER</h4>"
                         if self.single_command

@@ -1,44 +1,6 @@
-"""Payload flows used for tracing routes on one chip map."""
+"""Animated flow previews for the current chip selection."""
 
 from collections import defaultdict
-from dataclasses import dataclass
-
-from tt_topology import Link, Point
-from tt_trace.noc import Transfer, route
-
-
-@dataclass
-class Flow:
-    noc: int
-    source: Point | None
-    targets: tuple[Point, ...]
-    commands: list[Transfer]
-    size: int
-    hops: tuple[Link, ...]
-
-    @property
-    def direction(self):
-        reads = {t.read for t in self.commands}
-        if len(reads) > 1:
-            return "Read/write"
-        return "Read" if self.commands[0].read else "Write"
-
-    @property
-    def route_hops(self):
-        if self.hops or self.targets == (self.source,):
-            return len(self.hops)
-        return None
-
-
-def group_flows(chip, commands):
-    """Match LinkUse's definition of a flow and count each injection once."""
-    groups = defaultdict(list)
-    for t in commands:
-        groups[t.noc, t.source, t.destinations].append(t)
-    return [
-        Flow(*key, items, sum(t.size for t in items), route(chip, items[0]))
-        for key, items in groups.items()
-    ]
 
 
 class Routes:

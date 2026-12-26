@@ -164,6 +164,11 @@ match the CSVs above. Both formats include hidden metrics. Each row describes
 one dispatch; use `event_id` to join it to `operations`. The report follows
 the operation filters. Each included dispatch retains both NoCs and all
 commands, regardless of the pane's pin, selected NoC, tile or transfer slider.
+The pinned link history uses those same directed `links[].bytes` totals in B.
+The timeline divides by the dispatch's `noc_ticks` for B/tick. A recorded
+dispatch with no payload on that link contributes zero; missing traffic or
+incomplete timing leaves its rate unavailable. The inspector lists positive
+byte totals even when the rate is unavailable.
 
 **Arrows** uses Data volume (default), Transport cost or Link pressure.
 **Heat** uses Link pressure (default), Shared flows, DRAM traffic, Transport

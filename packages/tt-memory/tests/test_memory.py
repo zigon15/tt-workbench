@@ -1,4 +1,19 @@
-from tt_memory import Allocation, Pool, tensor_rows
+from tt_memory import Allocation, Pool, read_pools, tensor_rows
+
+
+def test_optional_core_locations(tmp_path):
+    path = tmp_path / "allocations.csv"
+    path.write_text(
+        "pool,address,bytes,alloc_ns,free_ns,device,core_x,core_y\n"
+        "Device 1 L1,12,128,20,30,1,0,1\n"
+        "Device 0 L1,12,64,20,30,0,0,1\n"
+        "Device 0 L1,32,16,20,30,,,\n"
+    )
+    pools, cores = read_pools(path, [1])
+    assert list(pools) == ["Device 0 L1"] and pools["Device 0 L1"].live(20) == 80
+    assert list(cores) == [(0, (0, 1))]
+    assert cores[0, (0, 1)].live(20) == 64
+    assert cores[0, (0, 1)].live(None) is None
 
 
 def test_reused_address_and_open_allocation():

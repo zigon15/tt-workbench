@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from tt_trace.traffic import DEFAULT_CAPACITY, METRICS, TILE_METRICS
+
 from .data import size_text
 from .help import HEAT_MODES, MAP_METRICS, explain_options
-from .map_metrics import DEFAULT_CAPACITY, METRICS, TILE_METRICS
 from .style import BG, BORDER, BRIGHT, HEAT_PALETTES, NETWORKS, NOC_HEAT, SUB, font, icon
 
 OPTIONS = {**METRICS, **TILE_METRICS}

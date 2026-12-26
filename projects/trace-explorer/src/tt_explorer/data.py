@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from tt_memory import allocations, tensor_rows
+from tt_memory import read_pools, tensor_rows
 from tt_trace.artifacts import METAL, READABLE_FORMATS, load, run_files, sort_key
 from tt_trace.cycles import read_kernel_cycles
-from tt_trace.noc import clock_mhz, read_traffic, route, topology_for_run
+from tt_trace.noc import clock_mhz, read_traffic, topology_for_run
 from tt_trace.traces import (
     graph_nodes,
     lowering,
@@ -17,8 +17,7 @@ from tt_trace.traces import (
     separate_mock_dispatches,
     tracy_messages,
 )
-
-from .map_metrics import DEFAULT_CAPACITY, core_pools
+from tt_trace.traffic import DEFAULT_CAPACITY
 
 DIALECTS = {"stablehlo": "StableHLO", "ttir": "TTIR", "ttnn": "TT-NN"}
 
@@ -209,10 +208,7 @@ class Run:
         check = reports / "comparison.json"
         self.checks = load(check)["tensors"] if check.exists() else []
         memory = self.path / "traces/allocations.csv"
-        self.pools = allocations(memory)
-        mock_prefixes = tuple(f"Device {mesh} " for mesh in self.meta.get("mock_meshes", []))
-        self.pools = {k: v for k, v in self.pools.items() if not k.startswith(mock_prefixes)}
-        self.core_pools = core_pools(memory, mock_prefixes)
+        self.pools, self.core_pools = read_pools(memory, self.meta.get("mock_meshes", []))
         self.chip = None if self.cpu else topology_for_run(self.path)
         self.traffic = read_traffic(self.path, self.chip)
         self.clock = clock_mhz(self.path)
@@ -277,21 +273,6 @@ class Run:
     def volume(self, i, padded=False):
         sizes = [t.size(padded) for t in self.tensors[i]]
         return sum(sizes) if sizes and None not in sizes else None
-
-    def link_history(self, device, link):
-        """Bytes on one directed link across dispatches, including repeated routes."""
-        history = {}
-        for i, event in enumerate(self.events):
-            if event.get("device") != device:
-                continue
-            group = self.traffic.get((device, event.get("dispatch_id")))
-            if group:
-                history[i] = sum(
-                    t.size
-                    for t in group.transfers
-                    if t.noc == link.noc and link in route(self.chip, t)
-                )
-        return history
 
     def matching(self, step=None, phase=None, layer=None, query=""):
         hits = []

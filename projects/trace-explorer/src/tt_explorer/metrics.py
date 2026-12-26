@@ -79,24 +79,3 @@ def compute_ops(event, tensors):
     if op == "Ternary" and attrs.get("ternary_op_type") == "TernaryOpType::WHERE":
         return elements
     return None
-
-
-def transfer_bytes(group):
-    """Count recorded payload once per command, regardless of routing or fan-out."""
-    if group is None:
-        return None
-    reads = writes = 0
-    for transfer in group.transfers:
-        if transfer.read:
-            reads += transfer.size
-        else:
-            writes += transfer.size
-    return reads, writes
-
-
-def core_usage(chip, group):
-    if not chip or not group or not group.cores:
-        return None
-    total = sum(kind == "Tensix" for kind in chip.tiles.values())
-    used = sum(chip.tiles.get(point) == "Tensix" for point in group.cores)
-    return (used, total) if total else None

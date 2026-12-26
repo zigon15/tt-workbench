@@ -292,9 +292,7 @@ def report(run):
     summary = {"events": len(events), "attribution": dict(counts), "numeric_pass": result["pass"]}
     if not cpu:
         summary["mock_dispatches"] = len(mock)
-    pools = allocations(run / "traces/allocations.csv")
-    prefixes = tuple(f"Device {mesh} " for mesh in cfg.get("mock_meshes", []))
-    pools = {name: pool for name, pool in pools.items() if not name.startswith(prefixes)}
+    pools = allocations(run / "traces/allocations.csv", cfg.get("mock_meshes", []))
 
     def sizes(event):
         tensors = [

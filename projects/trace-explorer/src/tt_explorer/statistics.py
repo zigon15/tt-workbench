@@ -1,10 +1,12 @@
 """Shared, Qt-free measurements for the timeline, inspector and optimization reports."""
 
 from collections import defaultdict
+from functools import lru_cache
+
+from tt_trace.traffic import TILE_METRICS, core_usage, measure, transfer_bytes
 
 from .data import kernels, short_op, size_text
-from .map_metrics import TILE_METRICS, measure
-from .metrics import compute_ops, core_usage, transfer_bytes
+from .metrics import compute_ops
 
 
 def ratio(numerator, denominator):
@@ -78,7 +80,8 @@ def aggregate(rows, total_cycles=None):
 class Statistics:
     def __init__(self, run):
         self.run = run
-        self._maps = {}
+        self._full_map = lru_cache(maxsize=64)(self._measure)
+        self._volumes = {}
         self._peaks = {}
         self.rows = []
         previous = {}
@@ -92,7 +95,7 @@ class Statistics:
             cycles = span.duration if span else None
             group = run.traffic.get((device, event.get("dispatch_id")))
             usage = core_usage(run.chip, group)
-            reads, writes = transfer_bytes(group) or (None, None)
+            reads, writes = transfer_bytes(group.transfers) if group else (None, None)
             payload = reads + writes if group else None
             ticks = group.ticks if group else None
             noc0 = sum(t.size for t in group.transfers if t.noc == 0) if group else None
@@ -152,8 +155,9 @@ class Statistics:
 
     def chip_metrics(self, i, transfers=None):
         """Cache complete dispatches only; pane-local selections are independent."""
-        if transfers is None and i in self._maps:
-            return self._maps[i]
+        return self._full_map(i) if transfers is None else self._measure(i, transfers)
+
+    def _measure(self, i, transfers=None):
         row = self.rows[i]
         group = self.run.traffic.get((row["device"], row["dispatch_id"]))
         commands = transfers if transfers is not None else group.transfers if group else ()
@@ -166,8 +170,19 @@ class Statistics:
                         data.tiles[point] = dict.fromkeys(TILE_METRICS)
                     data.tiles[point]["l1_bytes"] = pool.live(row["tracy_ns"])
         if transfers is None:
-            self._maps[i] = data
+            self._volumes[i] = {hop: values["bytes"] for hop, values in data.links.items()}
         return data
+
+    def link_history(self, device, link):
+        """Keep compact byte totals even after a detailed map leaves the cache."""
+        history = {}
+        for i, row in enumerate(self.rows):
+            if row["device"] != device or (device, row["dispatch_id"]) not in self.run.traffic:
+                continue
+            if i not in self._volumes:
+                self.chip_metrics(i)
+            history[i] = self._volumes[i].get(link, 0)
+        return history
 
     def map_maxima(self, indices):
         """Use whole dispatches for stable scales across scrubbing and chip filters."""

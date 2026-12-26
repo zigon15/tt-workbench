@@ -17,17 +17,10 @@ from tt_explorer import command as cli
 from tt_explorer.chip import rate_text
 from tt_explorer.data import Document, Run
 from tt_explorer.export import export_run
-from tt_explorer.flows import Routes, group_flows
+from tt_explorer.flows import Routes
 from tt_explorer.heatmap import BORDER, PITCH, compare_field, heat_field
 from tt_explorer.links import hit_link, lane_segments, pulse_position
 from tt_explorer.map_controls import ARROWS, HEAT, MapControls
-from tt_explorer.map_metrics import (
-    METRICS,
-    NOC_TILE_METRICS,
-    TILE_METRICS,
-    distance,
-    measure,
-)
 from tt_explorer.metrics import compute_ops
 from tt_explorer.op_path import PathCard, path_rows
 from tt_explorer.style import AMBER, ERROR, NETWORKS, SUB, TEAL
@@ -35,7 +28,15 @@ from tt_explorer.window import Viewer, combo
 from tt_memory import Tensor, allocations, tensor_rows
 from tt_topology import Link, payload_route
 from tt_trace.cycles import KernelSpan
-from tt_trace.noc import Traffic, Transfer, link_loads, summarize
+from tt_trace.noc import Traffic, Transfer, summarize
+from tt_trace.traffic import (
+    METRICS,
+    NOC_TILE_METRICS,
+    TILE_METRICS,
+    distance,
+    group_flows,
+    measure,
+)
 
 
 @pytest.fixture(scope="module")
@@ -227,6 +228,19 @@ def test_capture_releases_hidden_trace_views(trace, app):
     assert window.run.path == trace and window.vertical.isVisible()
     assert window.active_chip.chip_map.group is not None
     window.close()
+
+
+def test_history_reuses_measured_links(trace, monkeypatch):
+    run = Run(trace)
+    stats = run.stats
+    stats.map_maxima(range(len(run.events)))
+    expected = summarize(trace, run.events)[0]["modeled_links"]
+    stats._full_map.cache_clear()
+    monkeypatch.setattr(stats, "chip_metrics", lambda *a: pytest.fail("remeasured dispatch"))
+    for row in expected:
+        link = Link(row["noc"], row["from"], row["to"])
+        assert stats.link_history(0, link) == {0: row["bytes"]}
+        assert stats.link_history(1, link) == {}
 
 
 def test_traffic_links_by_device_and_call(trace):
@@ -1348,7 +1362,7 @@ def test_pin_aggregated_flow(trace, viewer, tmp_path):
     assert "64 B · 3 hops" in pane.flow.text()
     pane.pick_link(hop)
     assert len(chip.transfers) == 2 and len(chip.overview.flows) == 1
-    assert chip.map_data.links[hop]["bytes"] == 64 and chip.loads[hop].size == 96
+    assert chip.map_data.links[hop]["bytes"] == 64 and chip.loads[hop]["bytes"] == 96
     pane.tx_next.click()
     assert "32 B · 3 hops" in pane.flow.text()
     path = tmp_path / "flows.zip"
@@ -1363,28 +1377,6 @@ def test_pin_aggregated_flow(trace, viewer, tmp_path):
     pane.pick_link(hop)
     assert len(chip.choices) == 2 and chip.flow_index == 1
     assert chip.transfers[0].source == (0, 0)
-
-
-def test_link_sharing_is_per_flow_and_fabric(trace):
-    chip = Run(trace).chip
-
-    def send(source, *targets, network=0):
-        return Transfer(source, targets, network, "WRITE_", 32, 10, "BRISC", 0)
-
-    broadcast = send((0, 0), (1, 1), (2, 1))
-    # Its branches share a prefix, but the prefix carries the payload only once.
-    first = Link(0, (0, 0), (1, 0))
-    loads = link_loads(chip, [broadcast, broadcast])
-    assert loads[first].size == 64 and not loads[first].shared
-    assert len(loads[first].commands) == 2
-    crossing = send((1, 0), (1, 1))
-    horizontal = send((0, 0), (2, 0))
-    opposite = send((1, 0), (0, 0), network=1)
-    assert not any(u.shared for u in link_loads(chip, [horizontal, crossing, opposite]).values())
-    loads = link_loads(chip, [broadcast, horizontal, opposite])
-    assert loads[first].shared and len(loads[first].flows) == 2
-    assert loads[first].commands == [broadcast, horizontal]
-    assert loads[Link(1, (1, 0), (0, 0))].commands == [opposite]
 
 
 def test_map_metrics_multicast_and_missing_data(trace):
@@ -1743,6 +1735,8 @@ def test_shared_link_preview(viewer):
         for dest in range(3)
         if x != dest
     ]
+    # Rebuild the derived statistics after replacing the recorded commands.
+    del viewer.run.stats
     pane.filter_traffic()
     text = info.toPlainText()
     assert text.index("TRANSFERS") < text.index("SHARED LINKS") < text.index("DATA SOURCES")
@@ -1812,10 +1806,10 @@ def test_pin_shared_link(trace, app):
         assert "Click an arrow" not in w.core_info.toPlainText()
         assert "Modeled routes:" not in w.core_info.toPlainText()
         shared = Link(0, (1, 0), (1, 1))
-        assert m.loads[shared].shared and len(m.loads[shared].commands) == 2
+        assert m.loads[shared]["shared"] and m.loads[shared]["commands"] == 2
         pane.map_mode.setCurrentIndex(pane.map_mode.findData("shared"))
         m.repaint()
-        assert all(m.loads[hop].shared for hop in m.geometry_by_link)
+        assert all(m.loads[hop]["shared"] for hop in m.geometry_by_link)
         a, b = m.geometry_by_link[shared][0]
         QTest.mouseClick(m, Qt.MouseButton.LeftButton, pos=((a + b) / 2).toPoint())
         assert m.selected_link == shared
@@ -1830,7 +1824,7 @@ def test_pin_shared_link(trace, app):
         click_inspector_link(w.core_info, "Show all flows")
         assert len(m.transfers) == 2 and m.flow_index is None
         pane.tx_next.click()
-        assert len(m.transfers) == 1 and m.loads[shared].size == 64
+        assert len(m.transfers) == 1 and m.loads[shared]["bytes"] == 64
         controls = pane.map_controls
         controls.arrow.setCurrentIndex(controls.arrow.findData("byte_hops"))
         controls.heat.setCurrentIndex(controls.heat.findData("pressure_pct"))

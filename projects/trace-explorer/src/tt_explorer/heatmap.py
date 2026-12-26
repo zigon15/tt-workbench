@@ -1,13 +1,22 @@
 """Rasterize a continuous heat field in chip coordinates, independent of the camera."""
 
+import math
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QImage, QPainter, QRadialGradient, qRgb
 
 from .links import lane_segments
-from .map_metrics import normalized
 from .style import BG, BRIGHT, HEAT_PALETTES, NOC_HEAT
+
+
+def normalized(value, maximum, log=False):
+    if value is None or not maximum or value <= 0:
+        return 0.0
+    if log:
+        return min(1.0, math.log1p(value) / math.log1p(maximum))
+    return min(1.0, value / maximum)
+
 
 # The texture follows the grid through zoom and pan. Keep wrap stubs inside its border.
 PITCH = 16

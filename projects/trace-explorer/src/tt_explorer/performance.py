@@ -17,10 +17,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tt_trace.traffic import DEFAULT_CAPACITY
+
 from .data import Run, short_op, size_text
 from .export import export_run
 from .help import help_button
-from .map_metrics import DEFAULT_CAPACITY
 from .style import AMBER, BLUE, BRIGHT, SUB, TEAL
 from .widgets import browser
 

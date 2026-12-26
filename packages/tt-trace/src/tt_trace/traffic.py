@@ -1,13 +1,16 @@
-"""Qt-free NoC map measurements shared by the chip panes and archive writers."""
+"""Shared physical traffic, flow and endpoint accounting."""
 
-import csv
-import math
+from __future__ import annotations
+
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
-from tt_memory import Allocation, Pool
-from tt_topology import payload_route
+from tt_topology import Link, Point, payload_route
+
+if TYPE_CHECKING:
+    from .noc import Transfer
 
 # TT-NPE's Blackhole link_bandwidth. This is a modeling assumption, not a
 # conversion between the TT-Sim clock and silicon time.
@@ -42,37 +45,6 @@ def comparison(a, b):
     return a, b, a - b if a is not None and b is not None else None
 
 
-def core_pools(path, mock_prefixes=()):
-    """Only use explicitly located L1 records. A device pool cannot be divided across cores."""
-    if not path.is_file():
-        return {}
-    records = defaultdict(list)
-    with path.open(newline="") as stream:
-        rows = csv.DictReader(stream)
-        if not {"device", "core_x", "core_y"} <= set(rows.fieldnames or []):
-            return {}
-        for row in rows:
-            if row["pool"].startswith(mock_prefixes):
-                continue
-            if row["pool"].split()[-1:] != ["L1"] or not all(
-                row[k] for k in ("device", "core_x", "core_y")
-            ):
-                continue
-            point = (int(row["core_x"]), int(row["core_y"]))
-            records[int(row["device"]), point].append(
-                Allocation(*(int(row[k]) for k in ("address", "bytes", "alloc_ns", "free_ns")))
-            )
-    return {key: Pool(rows) for key, rows in records.items()}
-
-
-def normalized(value, maximum, log=False):
-    if value is None or not maximum or value <= 0:
-        return 0.0
-    if log:
-        return min(1.0, math.log1p(value) / math.log1p(maximum))
-    return min(1.0, value / maximum)
-
-
 @lru_cache(maxsize=8192)
 def paths(width, height, noc, source, targets):
     if source is None or not targets:
@@ -94,6 +66,61 @@ def distance(chip, command):
     if len(routes) == 1:
         return len(routes[0]), len(routes[0])
     return sum(map(len, routes)) / len(routes), len({hop for path in routes for hop in path})
+
+
+@dataclass
+class Flow:
+    noc: int
+    source: Point | None
+    targets: tuple[Point, ...]
+    commands: list[Transfer]
+    size: int
+    hops: tuple[Link, ...]
+
+    @property
+    def direction(self):
+        reads = {t.read for t in self.commands}
+        if len(reads) > 1:
+            return "Read/write"
+        return "Read" if self.commands[0].read else "Write"
+
+    @property
+    def route_hops(self):
+        if self.hops or self.targets == (self.source,):
+            return len(self.hops)
+        return None
+
+
+def group_flows(chip, commands):
+    """Group commands by physical flow, including every multicast receiver."""
+    groups = defaultdict(list)
+    for t in commands:
+        groups[t.noc, t.source, t.destinations].append(t)
+    flows = []
+    for (noc, source, targets), items in groups.items():
+        routes = paths(chip.width, chip.height, noc, source, targets)
+        hops = tuple(dict.fromkeys(hop for branch in routes for hop in branch))
+        flows.append(Flow(noc, source, targets, items, sum(t.size for t in items), hops))
+    return flows
+
+
+def transfer_bytes(transfers):
+    """Count recorded payload once per command, regardless of routing or fan-out."""
+    reads = writes = 0
+    for transfer in transfers:
+        if transfer.read:
+            reads += transfer.size
+        else:
+            writes += transfer.size
+    return reads, writes
+
+
+def core_usage(chip, group):
+    if not chip or not group or not group.cores:
+        return None
+    total = sum(kind == "Tensix" for kind in chip.tiles.values())
+    used = sum(chip.tiles.get(point) == "Tensix" for point in group.cores)
+    return (used, total) if total else None
 
 
 @dataclass
@@ -136,6 +163,7 @@ class Load:
 
 @dataclass
 class MapMetrics:
+    flows: list[Flow] = field(default_factory=list)
     links: dict = field(default_factory=dict)
     pairs: dict = field(default_factory=dict)
     tiles: dict = field(default_factory=dict)
@@ -229,19 +257,16 @@ def measure(chip, group, transfers, capacity=DEFAULT_CAPACITY):
     if not chip or not group:
         return MapMetrics()
     totals = defaultdict(Counter)
-    flows = defaultdict(lambda: [0, 0])
-    for t in transfers:
-        if t.source in chip.tiles:
-            totals[t.source]["sent", t.noc] += t.size
-        for dest in t.destinations:
-            if dest in chip.tiles:
-                totals[dest]["received", t.noc] += t.size
-        flow = flows[t.noc, t.source, t.destinations]
-        flow[0] += t.size
-        flow[1] += 1
-
+    flows = group_flows(chip, transfers)
     links, pairs = defaultdict(Load), defaultdict(Load)
-    for (noc, src, dests), (size, count) in flows.items():
+    for flow in flows:
+        noc, src, dests = flow.noc, flow.source, flow.targets
+        size, count = flow.size, len(flow.commands)
+        if src in chip.tiles:
+            totals[src]["sent", noc] += size
+        for dest in dests:
+            if dest in chip.tiles:
+                totals[dest]["received", noc] += size
         routes = paths(chip.width, chip.height, noc, src, dests)
         if not routes:
             continue
@@ -266,7 +291,7 @@ def measure(chip, group, transfers, capacity=DEFAULT_CAPACITY):
             if link.start != src:
                 totals[link.start]["transit", noc] += size
 
-    result = MapMetrics(timed=bool(group.ticks))
+    result = MapMetrics(flows=flows, timed=bool(group.ticks))
     for hop, load in links.items():
         result.links[hop] = load.values(group.ticks, capacity)
     for (src, dst, noc), load in pairs.items():

@@ -56,7 +56,8 @@ to switch runs or **File → Open run folder** (Ctrl+O) to browse for a run.
 (Ctrl+N) opens the optional profiler. Enable **Select multiple models** for
 Tiny CNN, Tiny MLP, AlexNet, ResNet-18, Residual CNN and Encoder-decoder CNN.
 The profiler checks and builds the local stack once before launching isolated
-simulators. Use one worker for host timing. Starting a capture closes
+simulators. Captures require the profiler in the viewer's Python environment.
+The standalone viewer remains usable offline. Use one worker for host timing. Starting a capture closes
 the current trace and shows progress above live logs. Completed runs open
 automatically. After cancellation or failure, use **Open partial trace** when available.
 Use **File → Duplicate and edit** to modify a copy or **File → Compare with…** to select
@@ -104,6 +105,8 @@ The ZIP includes `report.json`, `totals.csv`, all three Op path views in
 memory, padding, core participation and NoC traffic. `flows.csv` groups repeated
 transfers. Link, endpoint pair and tile tables include hidden metrics,
 per-network values and differences.
+The pinned link timeline and exported link rows use the same payload totals.
+Per-core live L1 is available only when the allocation trace includes core coordinates.
 The [chart metric guide](../docs/profile-analysis.md#metric-meanings)
 maps each plot to its export fields, units and calculation.
 

@@ -5,9 +5,9 @@ import math
 import re
 from pathlib import Path
 
-from tt_explorer.map_metrics import DEFAULT_CAPACITY
 from tt_topology import Link
 from tt_trace.artifacts import DEFAULT_RUNS, resolve_run, resolve_suite
+from tt_trace.traffic import DEFAULT_CAPACITY
 
 
 def positive(value):
