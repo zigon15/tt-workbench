@@ -100,6 +100,22 @@ def test_saved_inputs_and_matmul(cpu, tmp_path):
     assert "Numerical checks: **failed**" in (other / "reports/summary.md").read_text()
 
 
+def test_reference_is_rechecked_when_opening_inputs(cpu, tmp_path):
+    path = tmp_path / "manifest.json"
+    meta = load(cpu / "manifest.json")
+    path.write_text(json.dumps(meta))
+    profile = resolve(tmp_path, {"reference": str(tmp_path)})
+    path.write_text(json.dumps({**meta, "status": "failed"}))
+    with pytest.raises(ValueError, match="completed CPU reference"):
+        fixture_and_reference(
+            profile.experiment,
+            profile.seed,
+            profile.size,
+            profile.reference,
+            backward=profile.backward,
+        )
+
+
 def test_explicit_options(tmp_path, capsys):
     assert cli.main([]) == 0
     assert "usage: tt-profile" in capsys.readouterr().out
@@ -253,7 +269,7 @@ def test_inference_fixture_and_comparison(tmp_path):
         (1, "y", [1, 1000]),
     ]
     assert not list((path / "tensors").glob("*backward*"))
-    fixture, expected = fixture_and_reference("resnet18", 7, 32, path)
+    fixture, expected = fixture_and_reference("resnet18", 7, 32, path, backward="none")
     assert fixture["x"].shape == (1, 3, 32, 32)
     assert "dy" not in fixture
     assert fingerprint(fixture) == meta["fixture_sha256"]
@@ -272,7 +288,7 @@ def test_resnet18_native_backward(tmp_path):
     assert meta["batch_size"] == 2
     profile = resolve(tmp_path, {"reference": str(run), "backend": "ttsim"})
     assert profile.backward == "native"
-    fixture, expected = fixture_and_reference("resnet18", 7, 32, run)
+    fixture, expected = fixture_and_reference("resnet18", 7, 32, run, backward=profile.backward)
     assert fixture["x"].shape == (2, 3, 32, 32)
     assert fixture["dy"].shape == (2, 1000)
     assert fixture["bn1.num_batches_tracked"].item() == 0

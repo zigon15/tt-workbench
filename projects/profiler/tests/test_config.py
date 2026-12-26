@@ -4,7 +4,8 @@ import sys
 
 import pytest
 
-from profiler.cli import main, parser
+from profiler.api import resolve_job
+from profiler.cli import main, parser, request_from_args
 from profiler.config import resolve
 from profiler.optimizations import compiler_options
 from profiler.runner import wait_worker
@@ -213,4 +214,21 @@ def test_invalid_config(tmp_path, bad):
     path = tmp_path / "bad.json"
     path.write_text(json.dumps({"version": 1, **bad}))
     assert main(["run", "--config", str(path), "--output", str(tmp_path)]) == 1
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_cli_merges_flags_before_resolving_each_profile(tmp_path):
+    path = tmp_path / "preset.json"
+    profile = {"version": 1, "experiment": "tiny_mlp", "steps": 0}
+    suite = {"version": 1, "profiles": [profile]}
+    for command, data in (("run", profile), ("suite", suite)):
+        path.write_text(json.dumps(data))
+        args = parser().parse_args([command, "--config", str(path), "--steps", "3"])
+        assert resolve_job(request_from_args(args)).profiles[0].steps == 3
+
+    # A suite cannot silently change a single-run command into a batch.
+    assert main(["run", "--config", str(path), "--output", str(tmp_path)]) == 1
+    profile.pop("version")
+    path.write_text(json.dumps(suite))
+    assert main(["suite", "--config", str(path), "--steps", "1", "--output", str(tmp_path)]) == 1
     assert list(tmp_path.iterdir()) == [path]

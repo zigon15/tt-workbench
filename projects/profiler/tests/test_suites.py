@@ -209,7 +209,9 @@ def test_stop_and_cancel(tmp_path, monkeypatch):
 def test_fixtures(model):
     size = MODELS[model].sizes[0]
     training = model != "alexnet"
-    fixture, expected = fixture_and_reference(model, 5, size, forward_only=not training)
+    fixture, expected = fixture_and_reference(
+        model, 5, size, backward="native" if training else "none"
+    )
     if model == "tiny_mlp":
         assert fixture["x"].shape == (1, size)
     if model in ("encoder_decoder_cnn", "tiny_mlp", "residual_cnn"):

@@ -7,34 +7,27 @@ import torch
 from tt_experiments import MODELS, make_model
 from tt_trace.artifacts import load, save
 
+from .config import load_reference
 from .tensors import fingerprint, read_tensors
 
 
-def fixture_and_reference(experiment, seed, size, reference=None, *, forward_only=None):
-    model_type = MODELS[experiment]
-    if size not in model_type.sizes:
-        raise ValueError(f"{experiment} supports --size {model_type.sizes}")
-    meta = load(reference / "manifest.json") if reference else None
-    if forward_only is None:
-        forward_only = (meta.get("backward") if meta else model_type.backward_paths[0]) == "none"
+def fixture_and_reference(experiment, seed, size, reference=None, *, backward):
+    training = backward != "none"
     torch.manual_seed(seed)
-    model = make_model(experiment, size).train(not forward_only)
+    model = make_model(experiment, size).train(training)
     if reference:
-        if meta["backend"] != "cpu" or meta["experiment"] != experiment:
-            raise ValueError("Reference must be a CPU run of the selected experiment")
-        if (meta.get("backward") == "none") != forward_only:
-            raise ValueError("Reference and candidate must use the same training or inference mode")
+        meta = load_reference(reference, experiment, backward)
         fixture = read_tensors(reference / "inputs/fixture.pt")
         if fingerprint(fixture) != meta["fixture_sha256"]:
             raise ValueError("Reference inputs have changed since capture")
         model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     else:
-        x = torch.randn(*model_type.input_shape(size, not forward_only))
+        x = torch.randn(*MODELS[experiment].input_shape(size, training))
         # Preserve the original BatchNorm buffers across eager reference execution.
         fixture = {**model.state_dict(), "x": x}
-        if not forward_only:
+        if training:
             fixture.update({k: v.clone() for k, v in model.named_buffers()})
-    if forward_only:
+    if not training:
         with torch.no_grad():
             return fixture, {"y": model(fixture["x"])}
     # Match the isolated worker's reduction order. Small BatchNorm differences
@@ -62,7 +55,7 @@ def prepare_inputs(run):
         cfg["seed"],
         cfg["size"],
         reference,
-        forward_only=cfg["backward"] == "none",
+        backward=cfg["backward"],
     )
     torch.save(fixture, run / "inputs/fixture.pt")
     torch.save(expected, run / "inputs/eager.pt")

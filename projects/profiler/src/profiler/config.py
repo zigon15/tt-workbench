@@ -2,6 +2,7 @@
 
 import math
 import os
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -55,24 +56,26 @@ def catalog():
     )
 
 
+def check_version(data, kind):
+    version = data.get("version") if isinstance(data, Mapping) else None
+    if type(version) is not int or version != 1:
+        raise ValueError(f"Expected a version 1 {kind}")
+
+
 def preset(data):
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
-        raise ValueError("Expected a version 1 profile preset")
+    check_version(data, "profile preset")
     options = {k: v for k, v in data.items() if k != "version"}
     for key, value in options.items():
         if key == "experiment":
             valid = isinstance(value, str) and value in MODELS
         elif key in CHOICES:
             valid = type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
-        elif key in (
-            "size",
-            "steps",
-            "timeout",
-            "profiler_program_support_count",
-            "seed",
-            "warmup",
-        ):
-            valid = type(value) is int and (key == "seed" or value >= (0 if key == "warmup" else 1))
+        elif key in ("size", "steps", "timeout", "profiler_program_support_count"):
+            valid = type(value) is int and value > 0
+        elif key == "warmup":
+            valid = type(value) is int and value >= 0
+        elif key == "seed":
+            valid = type(value) is int
         elif key in TOLERANCES["float32"]:
             valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
         elif key == "tt_python":
@@ -117,6 +120,20 @@ class Profile:
         return {"version": 1, **{k: v for k, v in values.items() if v is not None}}
 
 
+def load_reference(path, experiment, backward):
+    """Check the CPU run when resolving a request and again when opening its files."""
+    meta = load(path / "manifest.json")
+    if (
+        meta["backend"] != "cpu"
+        or meta["status"] != "completed"
+        or (experiment is not None and meta["experiment"] != experiment)
+    ):
+        raise ValueError("Choose a completed CPU reference for the same experiment")
+    if backward is not None and (meta.get("backward") == "none") != (backward == "none"):
+        raise ValueError("Reference and candidate must use the same training or inference mode")
+    return meta
+
+
 def resolve(output, options):
     request = {k: v for k, v in options.items() if v is not None}
     values = {**DEFAULTS, **request}
@@ -126,7 +143,7 @@ def resolve(output, options):
         if "seed" in request or "size" in request:
             raise ValueError("--reference already supplies --size and --seed")
         reference = resolve_run(output, values["reference"])
-        meta = load(reference / "manifest.json")
+        meta = load_reference(reference, request.get("experiment"), request.get("backward"))
         values.setdefault("experiment", meta["experiment"])
         if "steps" not in request:
             values["steps"] = step_counts(meta)[1]
@@ -134,17 +151,10 @@ def resolve(output, options):
         values.setdefault("backward", "none" if meta.get("backward") == "none" else "native")
     experiment = values.get("experiment", next(iter(MODELS)))
     model = MODELS[experiment]
-    if values.get("size", model.sizes[0]) not in model.sizes:
+    size = values.get("size", model.sizes[0])
+    if size not in model.sizes:
         raise ValueError(f"{experiment} supports --size {model.sizes}")
-    if reference and (
-        meta["backend"] != "cpu"
-        or meta["experiment"] != experiment
-        or meta["status"] != "completed"
-    ):
-        raise ValueError("Choose a completed CPU reference for the same experiment")
     backward = values.get("backward", model.backward_paths[0])
-    if reference and (meta.get("backward") == "none") != (backward == "none"):
-        raise ValueError("Reference and candidate must use the same training or inference mode")
     if backward not in model.backward_paths:
         raise ValueError(
             f"Unsupported backward path for {experiment}. Choose {', '.join(model.backward_paths)}"
@@ -175,7 +185,7 @@ def resolve(output, options):
         backend=backend,
         steps=values["steps"],
         seed=values["seed"],
-        size=values.get("size", model.sizes[0]),
+        size=size,
         precision=precision,
         backward=backward,
         tolerances={k: values.get(k, v) for k, v in TOLERANCES[precision].items()},
@@ -191,8 +201,7 @@ def resolve(output, options):
 
 
 def resolve_suite_config(output, data):
-    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
-        raise ValueError("Expected a version 1 suite")
+    check_version(data, "suite")
     unknown = data.keys() - {
         "version",
         "profiles",

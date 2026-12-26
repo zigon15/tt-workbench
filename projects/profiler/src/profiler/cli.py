@@ -25,7 +25,7 @@ from tt_trace.artifacts import (
 
 from .api import PROFILE_KEYS, Cancellation, catalog, run_profile
 from .build import build_lock
-from .config import CHOICES, preset
+from .config import CHOICES
 from .optimizations import OPTIONS
 
 BUILDS = {
@@ -163,28 +163,33 @@ def terminal(update):
 
 
 def request_from_args(args):
+    """Apply explicit flags to a preset. The profiler validates the merged request."""
     values = {k: v for k, v in vars(args).items() if k in PROFILE_KEYS and v is not None}
     data = {"version": 1}
     if args.config:
         data = json.load(sys.stdin) if str(args.config) == "-" else load(args.config)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a JSON object in --config")
     if args.command == "run":
-        if isinstance(data, dict) and "format" in data and "run_id" in data:
+        if "format" in data and "run_id" in data:
             data = saved_profile(data)
-        return {"version": 1, **preset(data), **values}
+        if "profiles" in data:
+            raise ValueError("Use tt-profile suite for a multi-model preset")
+        return {**data, **values}
     if sum(map(bool, (args.models, args.retry, args.config))) != 1:
         raise ValueError("Specify one of --models, --config or --retry")
     if args.retry:
         data = suite_profile(resolve_suite(args.output, args.retry), retry=True)
     elif args.models:
         data["profiles"] = [{"version": 1, "experiment": m} for m in args.models]
-    if not isinstance(data, dict) or not isinstance(data.get("profiles"), list):
+    if not isinstance(data.get("profiles"), list):
         raise TypeError("Expected a suite with profiles")
     for key in ("name", "description", "workers", "fail_fast", "baseline"):
         value = getattr(args, key)
         values.pop(key, None)
         if value is not None:
             data[key] = int(value) if key == "workers" and value != "auto" else value
-    data["profiles"] = [{"version": 1, **preset(p), **values} for p in data["profiles"]]
+    data["profiles"] = [{**p, **values} for p in data["profiles"]]
     return data
 
 
