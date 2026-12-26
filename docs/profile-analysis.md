@@ -127,7 +127,7 @@ both measurements.
 | Throughput | `ops_per_cycle` | Estimated logical operations divided by simulated dispatch cycles. |
 | Intensity | `ops_per_byte` | Estimated logical operations divided by recorded NoC payload bytes. |
 | Data transfer | `read_bytes`, `write_bytes`, `payload_bytes` | Stacked reads and writes in bytes. The total counts multicast once per command. Reads return data from a remote source to the issuer. |
-| NoCs · payload rate | `noc0_bytes`, `noc1_bytes`, `noc_ticks`, `bytes_per_tick` | Divide each network's bytes by `noc_ticks` for the stacked B/tick values. `bytes_per_tick` is the total. JSON also stores each rate in `noc[].networks[0 or 1].bytes_per_tick`, joined by `event_id`. |
+| NoCs · payload rate | `noc0_bytes_per_tick`, `noc1_bytes_per_tick`, `bytes_per_tick` | Each stacked series is `noc0_bytes` or `noc1_bytes` divided by `noc_ticks` in B/tick. `bytes_per_tick` is the total. Missing traffic or incomplete timing leaves all three rates unavailable. JSON also stores each rate in `noc[].networks[0 or 1].bytes_per_tick`, joined by `event_id`. |
 | Busiest link | `busiest_link_bpt`, `shared_links` | Highest modeled directed-hop B/tick. `shared_links` counts hops used by multiple flows. Shared routes alone cannot establish simultaneous traffic or stalls. |
 | Pinned link | `links.csv` or `links[]` → `bytes_per_tick` | Select the `device`, `noc`, `from` and `to` for a directed hop. Match each call by `event_id`. With valid NoC timing, an unused hop on that device contributes zero. |
 | Core utilization | `active_cores`, `total_cores`, `core_pct` | `100 × active_cores / total_cores` measures Tensix participation. Math-unit occupancy remains unknown. Partial traces can undercount cores. |

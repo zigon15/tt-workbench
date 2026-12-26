@@ -4,13 +4,11 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from tt_trace.artifacts import READABLE_FORMATS, load, sort_key
 from tt_trace.benchmarks import METRICS, compare_metric, metric
 
-from .export import encode, write_csv
+from .archive import archive_writer, encode, write_csv
 
 
 @dataclass
@@ -172,10 +170,6 @@ def history_rows(entries, baseline=None, threshold=5):
 
 
 def export_history(entries, destination, baseline=None, threshold=5):
-    path = Path(destination)
-    if path.suffix.lower() != ".zip":
-        raise ValueError("Choose a .zip filename")
-    path.parent.mkdir(parents=True, exist_ok=True)
     entries = list(entries)
     rows = list(history_rows(entries, baseline, threshold))
     if not rows:
@@ -194,18 +188,12 @@ def export_history(entries, destination, baseline=None, threshold=5):
         "baseline": baseline.path.name if baseline else None,
         "runs": {e.path.name: {k: m for k, (_, m) in e.models.items()} for e in entries},
     }
-    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
-    try:
-        with ZipFile(temp, "w", compression=ZIP_DEFLATED) as archive:
-            archive.writestr("history.json", encode(report))
-            write_csv(archive, "history", rows, rows[0].keys())
-            write_csv(
-                archive,
-                "samples",
-                samples,
-                samples[0].keys() if samples else ("run", "model", "step", "phase", *METRICS),
-            )
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+    with archive_writer(destination) as archive:
+        archive.writestr("history.json", encode(report))
+        write_csv(archive, "history", rows, rows[0].keys())
+        write_csv(
+            archive,
+            "samples",
+            samples,
+            samples[0].keys() if samples else ("run", "model", "step", "phase", *METRICS),
+        )

@@ -497,7 +497,7 @@ def test_timeline_divider_preserves_legend_and_selection(viewer, app):
     assert label.text() == legend
 
 
-def test_stacked_noc_chart(viewer):
+def test_stacked_noc_chart(viewer, tmp_path):
     w = viewer
     assert w.series.keys == ["noc", "compute", "transfer"]
     assert [chart.series for chart, _ in w.charts] == w.series.keys
@@ -516,6 +516,23 @@ def test_stacked_noc_chart(viewer):
         assert image.pixelColor(pixel).name() == NETWORKS[n]
     w.active_chip.network.setCurrentIndex(1)
     assert w.timeline.segments[0] == (1.6, 1.6)
+    for query in ("", "copy"):
+        w.search.setText(query)
+        segments = w.timeline.segments.copy()
+        assert segments
+        w.series.select(["compute"])
+        path = tmp_path / "rates.zip"
+        export_run(w.run, path, w.indices)
+        with ZipFile(path) as archive:
+            rows = json.loads(archive.read("report.json"))["operations"]
+            csv_rows = list(csv.DictReader(StringIO(archive.read("operations.csv").decode())))
+            for segment, row, csv_row in zip(segments, rows, csv_rows, strict=True):
+                for i, expected in enumerate(segment or (None, None)):
+                    field = f"noc{i}_bytes_per_tick"
+                    assert row[field] == expected
+                    assert csv_row[field] == ("" if expected is None else str(expected))
+        w.series.select(["noc"])
+    w.search.clear()
     w.series.setCurrentIndex(w.series.findData("logical"))
     assert not w.timeline.segments and w.timeline.values == [4096, None]
 

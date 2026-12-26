@@ -271,7 +271,7 @@ class Timeline(QWidget):
                         if row["payload_bytes"] is not None:
                             parts = row["read_bytes"], row["write_bytes"]
                     elif ticks:
-                        parts = row["noc0_bytes"] / ticks, row["noc1_bytes"] / ticks
+                        parts = row["noc0_bytes_per_tick"], row["noc1_bytes_per_tick"]
                     self.segments.append(parts)
                     self.values.append(sum(parts) if parts else None)
                 elif ticks and i in self.link_history:

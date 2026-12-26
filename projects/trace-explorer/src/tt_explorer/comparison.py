@@ -1,26 +1,11 @@
 """Compare two captures using the same call filters and accounting as Performance."""
 
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-from zipfile import ZIP_DEFLATED, ZipFile
-
 from tt_trace.artifacts import run_id, step_counts
 
-from .export import encode, write_csv
+from .archive import archive_writer, encode, write_csv
+from .metrics import METRICS
 from .statistics import aggregate
 
-METRICS = {
-    "calls": ("Calls", "calls", "calls"),
-    "cycles": ("Total cycles", "cycles", "timed_calls"),
-    "host_ns": ("CPU time", "ns", "host_calls"),
-    "ops": ("Compute", "Op", "compute_calls"),
-    "payload_bytes": ("Data moved", "B", "traffic_calls"),
-    "logical_bytes": ("Logical I/O", "B", "tensor_calls"),
-    "ops_per_byte": ("Intensity", "Op/B", "intensity_calls"),
-    "ops_per_cycle": ("Throughput", "Op/cycle", "throughput_calls"),
-    "core_pct": ("Core utilization", "%", "core_calls"),
-    "padding_pct": ("Padding overhead", "%", "tensor_calls"),
-}
 PEAKS = {
     "pressure_pct": ("Peak link pressure", "%", "links"),
     "shared_flows": ("Peak shared flows", "flows", "links"),
@@ -39,7 +24,7 @@ def measure(run, filters):
         row = run.stats.rows[i]
         key = row["layer"], row["phase"], row["operation"]
         groups.setdefault(key, []).append(row)
-    samples = {k: (totals[k], totals[count]) for k, (_, _, count) in METRICS.items()}
+    samples = {k: (totals[k], totals[spec.coverage]) for k, spec in METRICS.items()}
     if not run.cpu and hasattr(run.stats, "chip_metrics"):
         peaks = [run.stats.chip_metrics(i).maxima() for i in indices]
         for key, (_, _, domain) in PEAKS.items():
@@ -90,7 +75,10 @@ def settings(run):
 
 
 def difference(key, a, b, counts, group=None):
-    label, unit, _ = (METRICS if key in METRICS else PEAKS)[key]
+    if key in METRICS:
+        label, unit = METRICS[key].label, METRICS[key].unit
+    else:
+        label, unit, _ = PEAKS[key]
     before, after = a[0], b[0]
     delta = after - before if before is not None and after is not None else None
     layer, phase, operation = group or ("", "", "")
@@ -177,7 +165,8 @@ def compare_runs(baseline, candidate, filters):
     groups = []
     for key in sorted(groups_a.keys() | groups_b.keys()):
         ga, gb = groups_a.get(key, {}), groups_b.get(key, {})
-        for metric, (_, _, coverage) in METRICS.items():
+        for metric, spec in METRICS.items():
+            coverage = spec.coverage
             if ga.get(metric) is None and gb.get(metric) is None:
                 continue
             groups.append(
@@ -203,17 +192,8 @@ def compare_runs(baseline, candidate, filters):
 
 
 def export_comparison(report, destination):
-    path = Path(destination)
-    if path.suffix.lower() != ".zip":
-        raise ValueError("Choose a .zip filename")
-    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        temp = Path(file.name)
-    try:
-        with ZipFile(temp, "w", compression=ZIP_DEFLATED) as archive:
-            archive.writestr("comparison.json", encode(report))
-            for table in ("metrics", "groups"):
-                write_csv(archive, table, report[table], report["metrics"][0].keys())
-            write_csv(archive, "settings", report["settings"], ["setting", "baseline", "candidate"])
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+    with archive_writer(destination) as archive:
+        archive.writestr("comparison.json", encode(report))
+        for table in ("metrics", "groups"):
+            write_csv(archive, table, report[table], report["metrics"][0].keys())
+        write_csv(archive, "settings", report["settings"], ["setting", "baseline", "candidate"])

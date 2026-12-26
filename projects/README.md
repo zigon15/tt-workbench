@@ -106,6 +106,8 @@ memory, padding, core participation and NoC traffic. `flows.csv` groups repeated
 transfers. Link, endpoint pair and tile tables include hidden metrics,
 per-network values and differences.
 The pinned link timeline and exported link rows use the same payload totals.
+`operations.csv` and `report.json` include both NoC payload rates in B/tick,
+even when the stacked chart is hidden.
 Per-core live L1 is available only when the allocation trace includes core coordinates.
 The [chart metric guide](../docs/profile-analysis.md#metric-meanings)
 maps each plot to its export fields, units and calculation.

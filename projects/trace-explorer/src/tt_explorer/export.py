@@ -1,19 +1,16 @@
 """Portable optimization report built from an offline run, without Qt."""
 
-import csv
-import json
 from bisect import bisect_left
 from dataclasses import asdict
 from io import TextIOWrapper
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from tt_trace.artifacts import run_id
 from tt_trace.benchmarks import host_times
 from tt_trace.traffic import METRICS, TILE_METRICS, distance
 
+from .archive import archive_writer, encode, write_csv
 from .data import dependency_graph, short_op
+from .history import Entry, history_rows
 from .path_data import MODES, path_rows, spans
 
 NOTES = [
@@ -225,24 +222,6 @@ def summary(report):
     return "\n".join(lines) + "\n"
 
 
-def encode(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-
-
-def write_csv(archive, name, rows, fields):
-    with (
-        archive.open(f"{name}.csv", "w", force_zip64=True) as raw,
-        TextIOWrapper(raw, "utf-8", newline="") as stream,
-    ):
-        writer = csv.writer(stream)
-        writer.writerow(fields)
-        for row in rows:
-            writer.writerow(
-                encode(v) if isinstance(v, (tuple, list, dict)) else v
-                for v in (row[k] for k in fields)
-            )
-
-
 def write_report(archive, run, indices, clock):
     report = run.stats.selection(indices)
     tables = ("operations", "steps", "phases", "layers", "by_operation", "hotspots", "kernels")
@@ -311,7 +290,6 @@ def write_report(archive, run, indices, clock):
     archive.writestr("dataflow.json", encode(report["dataflow"]))
     if run.meta.get("benchmark"):
         # The benchmark is whole-run context, independent of operation filtering.
-        from .history import Entry, history_rows
 
         entry = Entry(run.path, run.meta, {run.meta["experiment"]: (run.path, run.meta)})
         rows = list(history_rows([entry]))
@@ -421,16 +399,6 @@ def write_report(archive, run, indices, clock):
 
 def export_run(run, destination, indices=None, clock=None):
     """Replace the destination only after the entire archive has been written."""
-    destination = Path(destination)
-    if destination.suffix.lower() != ".zip":
-        raise ValueError("Export filename must end in .zip")
     indices = list(range(len(run.events))) if indices is None else list(indices)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=destination.parent, delete=False) as file:
-        temp = Path(file.name)
-    try:
-        with ZipFile(temp, "w", compression=ZIP_DEFLATED) as archive:
-            write_report(archive, run, indices, clock or run.clock)
-        temp.replace(destination)
-    finally:
-        temp.unlink(missing_ok=True)
+    with archive_writer(destination) as archive:
+        write_report(archive, run, indices, clock or run.clock)

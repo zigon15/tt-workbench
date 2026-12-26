@@ -2,8 +2,71 @@
 
 import math
 import re
+from dataclasses import dataclass
 
 from .data import short_op
+
+
+@dataclass(frozen=True)
+class Metric:
+    label: str
+    unit: str
+    coverage: str
+    description: str
+
+
+METRICS = {
+    "calls": Metric("Calls", "calls", "calls", "Number of recorded operations."),
+    "cycles": Metric(
+        "Total cycles",
+        "cycles",
+        "timed_calls",
+        "Sum of complete simulated dispatch spans. Gaps are excluded and overlaps count twice.",
+    ),
+    "host_ns": Metric("Host time", "ns", "host_calls", "Sum of recorded CPU call durations."),
+    "ops": Metric(
+        "Compute",
+        "Op",
+        "compute_calls",
+        "Estimated logical work. Each multiply-add counts as two operations.",
+    ),
+    "payload_bytes": Metric(
+        "Data moved",
+        "B",
+        "traffic_calls",
+        "Recorded NoC reads and writes. Multicast counts once per command.",
+    ),
+    "logical_bytes": Metric(
+        "Logical I/O",
+        "B",
+        "tensor_calls",
+        "Sum of logical input and output tensor sizes, including views.",
+    ),
+    "ops_per_byte": Metric(
+        "Ops / byte",
+        "Op/B",
+        "intensity_calls",
+        "Logical operations divided by NoC payload bytes across calls with both values.\nReusing data can increase this ratio.",
+    ),
+    "ops_per_cycle": Metric(
+        "Ops / cycle",
+        "Op/cycle",
+        "throughput_calls",
+        "Logical operations divided by simulated cycles across calls with both values.\nHigher throughput means more work per cycle.",
+    ),
+    "core_pct": Metric(
+        "Core utilization",
+        "%",
+        "core_calls",
+        "Active Tensix cores divided by available cores, summed across recorded calls.\nA core counts once per call, regardless of how long it ran.",
+    ),
+    "padding_pct": Metric(
+        "Padding overhead",
+        "%",
+        "tensor_calls",
+        "Extra padded bytes divided by logical bytes. Tile alignment can reduce padding.",
+    ),
+}
 
 
 def compute_ops(event, tensors):

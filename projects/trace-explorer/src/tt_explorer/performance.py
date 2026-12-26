@@ -2,7 +2,6 @@
 
 from html import escape
 from pathlib import Path
-from typing import ClassVar
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
@@ -22,6 +21,7 @@ from tt_trace.traffic import DEFAULT_CAPACITY
 from .data import Run, short_op, size_text
 from .export import export_run
 from .help import help_button
+from .metrics import METRICS
 from .style import AMBER, BLUE, BRIGHT, SUB, TEAL
 from .widgets import browser
 
@@ -69,59 +69,6 @@ def amount(value):
 class TimelineSummary(QWidget):
     """Keep selection totals visible while the charts scroll or scrub."""
 
-    metrics: ClassVar = {
-        "cycles": (
-            "Total cycles",
-            "timed_calls",
-            "Sum of complete simulated dispatch spans. Gaps are excluded and overlaps count twice.",
-        ),
-        "host_ns": ("Host time", "host_calls", "Sum of recorded CPU call durations."),
-        "ops": (
-            "Compute",
-            "compute_calls",
-            "Estimated logical work. Each multiply-add counts as two operations.",
-        ),
-        "payload_bytes": (
-            "Data moved",
-            "traffic_calls",
-            "Recorded NoC reads and writes. Multicast counts once per command.",
-        ),
-        "logical_bytes": (
-            "Logical I/O",
-            "tensor_calls",
-            "Sum of logical input and output tensor sizes, including views.",
-        ),
-        "ops_per_byte": (
-            "Ops / byte",
-            "intensity_calls",
-            (
-                "Logical operations divided by NoC payload bytes across calls with both values.\n"
-                "Reusing data can increase this ratio."
-            ),
-        ),
-        "ops_per_cycle": (
-            "Ops / cycle",
-            "throughput_calls",
-            (
-                "Logical operations divided by simulated cycles across calls with both values.\n"
-                "Higher throughput means more work per cycle."
-            ),
-        ),
-        "core_pct": (
-            "Core utilization",
-            "core_calls",
-            (
-                "Active Tensix cores divided by available cores, summed across recorded calls.\n"
-                "A core counts once per call, regardless of how long it ran."
-            ),
-        ),
-        "padding_pct": (
-            "Padding overhead",
-            "tensor_calls",
-            "Extra padded bytes divided by logical bytes. Tile alignment can reduce padding.",
-        ),
-    }
-
     def __init__(self):
         super().__init__()
         self.setObjectName("timelineSummary")
@@ -133,7 +80,7 @@ class TimelineSummary(QWidget):
         grid.setVerticalSpacing(4)
         grid.setColumnMinimumWidth(1, 92)
         grid.setRowMinimumHeight(0, 29)
-        grid.setRowStretch(len(self.metrics) + 1, 1)
+        grid.setRowStretch(len(METRICS) - 1 + 1, 1)
         title = QLabel("Performance")
         title.setObjectName("heading")
         self.scope = QLabel()
@@ -141,7 +88,10 @@ class TimelineSummary(QWidget):
         grid.addWidget(title, 0, 0)
         grid.addWidget(self.scope, 0, 1, Qt.AlignmentFlag.AlignRight)
         self.fields = {}
-        for row, (key, (name, _, _)) in enumerate(self.metrics.items(), 1):
+        for row, (key, metric) in enumerate(METRICS.items()):
+            if key == "calls":
+                continue
+            name = metric.label
             label, value = QLabel(name), QLabel()
             label.setObjectName("sub")
             value.setAccessibleName(name)
@@ -181,8 +131,9 @@ class TimelineSummary(QWidget):
             value.setVisible(visible)
             if not visible:
                 continue
-            _, coverage, hint = self.metrics[key]
-            known = totals[coverage]
+            metric = METRICS[key]
+            hint = metric.description
+            known = totals[metric.coverage]
             partial = totals[key] is not None and known < calls
             value.setText(self.format_value(key, totals[key]) + (" *" if partial else ""))
             tip = f"{hint}\nCoverage: {known:,} of {calls:,} calls."

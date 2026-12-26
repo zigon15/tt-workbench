@@ -99,6 +99,7 @@ class Statistics:
             payload = reads + writes if group else None
             ticks = group.ticks if group else None
             noc0 = sum(t.size for t in group.transfers if t.noc == 0) if group else None
+            noc1 = payload - noc0 if group else None
             ops = compute_ops(event, run.tensors[i])
             logical, padded = run.volume(i), run.volume(i, True)
             padding = padded - logical if logical is not None and padded is not None else None
@@ -137,7 +138,9 @@ class Statistics:
                     "noc_ticks": ticks,
                     "bytes_per_tick": ratio(payload, ticks),
                     "noc0_bytes": noc0,
-                    "noc1_bytes": payload - noc0 if group else None,
+                    "noc1_bytes": noc1,
+                    "noc0_bytes_per_tick": ratio(noc0, ticks),
+                    "noc1_bytes_per_tick": ratio(noc1, ticks),
                     "transfer_count": len(group.transfers) if group else None,
                     "active_cores": usage[0] if usage else None,
                     "total_cores": usage[1] if usage else None,
