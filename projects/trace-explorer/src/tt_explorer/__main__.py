@@ -1,3 +1,3 @@
-from .command import main
+from tt_explorer.command import main
 
 raise SystemExit(main())

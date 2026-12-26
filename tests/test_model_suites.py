@@ -10,10 +10,11 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from profiler.config import catalog
-from tt_explorer.data import Run
-from tt_explorer.export import export_run
-from tt_explorer.history import export_history
-from tt_explorer.profile_dialog import ProfileDialog, select
+from tt_explorer.analysis.data import Run
+from tt_explorer.exports.history import export_history
+from tt_explorer.exports.performance import export_run
+from tt_explorer.profiling.dialog import ProfileDialog
+from tt_explorer.ui.controls import select
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import load
 from tt_trace.benchmarks import METRICS, compare_metric

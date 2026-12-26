@@ -66,7 +66,7 @@ class FileMenu(QToolButton):
         menu.addAction("Compare with…", self.compare).setEnabled(bool(self.host.run))
 
     def compare(self, baseline=None):
-        from .compare_dialog import CompareDialog
+        from tt_explorer.views.compare_dialog import CompareDialog
 
         dialog = CompareDialog(self.host, baseline if isinstance(baseline, Path) else None)
         dialog.exec()

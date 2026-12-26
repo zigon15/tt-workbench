@@ -9,9 +9,9 @@ from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMenu, QMessageBox
 
-from tt_explorer import run_menu
-from tt_explorer.history import read_entry
-from tt_explorer.run_store import delete_entries, disk_usage, editable
+from tt_explorer.analysis.history import read_entry
+from tt_explorer.runs import menu as run_menu
+from tt_explorer.runs.store import delete_entries, disk_usage, editable
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import load, save
 

@@ -2,7 +2,7 @@
 
 from profiler import cli
 from tt_explorer import command
-from tt_explorer.data import Run
+from tt_explorer.analysis.data import Run
 
 
 def test_view_profile_through_compatibility_command(tmp_path, monkeypatch):

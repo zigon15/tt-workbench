@@ -11,10 +11,11 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton, QToolTip
 from profiler.api import Progress
 from profiler.cli import parser
 from profiler.config import catalog, resolve
-from tt_explorer.compare_dialog import CompareDialog
-from tt_explorer.profile_dialog import ProfileDialog, arguments, select
-from tt_explorer.profile_progress import failure_detail
-from tt_explorer.style import AMBER, ERROR, TEAL
+from tt_explorer.profiling.dialog import ProfileDialog, arguments
+from tt_explorer.profiling.progress import failure_detail
+from tt_explorer.ui.controls import select
+from tt_explorer.ui.style import AMBER, ERROR, TEAL
+from tt_explorer.views.compare_dialog import CompareDialog
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import saved_profile
 

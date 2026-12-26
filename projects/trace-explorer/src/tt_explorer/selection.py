@@ -2,9 +2,9 @@
 
 from PySide6.QtCore import QObject, Signal
 
+from tt_explorer.analysis.data import kernel_document
+from tt_explorer.analysis.operations import kernels
 from tt_trace.traffic import DEFAULT_CAPACITY
-
-from .data import kernel_document, kernels
 
 
 class Selection(QObject):

@@ -72,7 +72,8 @@ def open_run(args):
             if args.view or args.link or args.step is not None or args.phase or args.module:
                 raise ValueError("Choose an individual capture for trace filters")
             if args.export:
-                from .history import export_history, read_entry
+                from tt_explorer.analysis.history import read_entry
+                from tt_explorer.exports.history import export_history
 
                 entry = read_entry(path)
                 base = entry.meta.get("baseline")
@@ -88,8 +89,8 @@ def open_run(args):
         else:
             path = resolve_run(args.output, args.run_id)
     if args.export:
-        from tt_explorer.data import Run, run_choices
-        from tt_explorer.export import export_run
+        from tt_explorer.analysis.data import Run, run_choices
+        from tt_explorer.exports.performance import export_run
 
         if args.link:
             raise ValueError("--link only applies to the chip view")

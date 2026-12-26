@@ -1,0 +1,409 @@
+"""Chip pane for the trace workspace."""
+
+from PySide6.QtCore import QPointF, QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import (
+    QBoxLayout,
+    QHBoxLayout,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tt_explorer.analysis.operations import short_op, size_text
+from tt_explorer.chip.controls import MapControls
+from tt_explorer.chip.map import ChipMap
+from tt_explorer.ui.controls import MetricLabel, box, button, combo, label
+from tt_explorer.ui.formatting import link_name, rate_text
+from tt_explorer.ui.help import (
+    FABRICS,
+    MAP_VIEWS,
+    explain_options,
+    help_button,
+)
+from tt_explorer.ui.style import NETWORKS, SHARED
+from tt_topology import Link
+from tt_trace.traffic import MapMetrics, transfer_bytes
+
+
+class ChipPane(QWidget):
+    activated = Signal(object)
+    pin_changed = Signal(object)
+    details_changed = Signal(object, bool)
+
+    def __init__(self, selection, config):
+        super().__init__()
+        self.selection = selection
+        self.config = config
+        layout = QVBoxLayout(self)
+        layout.setSpacing(0)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.link_history = {}
+        self.commands = []
+        self.capture_path = ""
+        filters, row = box(spacing=4)
+        self.map_mode = combo("Map view")
+        self.map_mode.addItem("Physical routes", "links")
+        self.map_mode.addItem("Shared routes", "shared")
+        self.map_mode.addItem("Direct connections", "endpoints")
+        self.map_mode.short_names = {"links": "Physical", "shared": "Shared", "endpoints": "Direct"}
+        self.map_mode.view().setMinimumWidth(184)
+        explain_options(self.map_mode, MAP_VIEWS)
+        row.addWidget(self.map_mode, 3)
+        self.network = combo("NoC fabric")
+        self.network.addItem("Both NoCs", None)
+        self.network.addItem("NoC 0", 0)
+        self.network.addItem("NoC 1", 1)
+        explain_options(self.network, FABRICS)
+        for key, item in (("map", self.map_mode), ("network", self.network)):
+            item.setCurrentIndex(self.config.get(key, 0))
+            item.currentIndexChanged.connect(self.change_map)
+        row.addWidget(self.network, 2)
+        self.map_controls = MapControls(
+            combo, self.config.get("metrics", {}), self.selection.link_capacity
+        )
+        self.map_controls.changed.connect(self.change_metrics)
+        layout.addWidget(ChipControls(filters, self.map_controls))
+        actions, row = box(spacing=5)
+        row.setContentsMargins(6, 0, 6, 2)
+        self.chip_title = MetricLabel()
+        self.chip_title.setObjectName("heading")
+        row.addWidget(self.chip_title, 1)
+        row.addWidget(self.map_controls.legend, 2)
+        self.clear_core = QPushButton("Reset")
+        self.clear_core.setToolTip("Clear pinned link or tile")
+        self.clear_core.clicked.connect(lambda: self.pick_core(None))
+        self.source_only = QPushButton("Source only")
+        self.source_only.setCheckable(True)
+        self.source_only.setToolTip("Outgoing transfers")
+        self.source_only.toggled.connect(self.change_map)
+        self.chip_map = ChipMap()
+        self.zoom_label = label("100%")
+        self.zoom_label.setToolTip("Chip zoom")
+        self.chip_map.zoom_changed.connect(lambda value: self.zoom_label.setText(f"{value}%"))
+        row.addWidget(self.zoom_label)
+        row.addWidget(button("fit", "Fit chip  F", self.chip_map.fit))
+        row.addWidget(help_button("chip", "Chip"))
+        layout.addWidget(actions)
+        self.chip_map.picked.connect(self.pick_core)
+        self.chip_map.link_picked.connect(self.pick_link)
+        self.chip_map.pair_picked.connect(self.pick_pair)
+        self.chip_map.focused.connect(self.activate_chip)
+        layout.addWidget(self.chip_map, 1)
+        self.flow = label("")
+        self.flow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.flow.setWordWrap(True)
+        self.flow_detail = self.flow_rates = ""
+        self.chip_map.preview_changed.connect(self.display_flow)
+        layout.addWidget(self.flow)
+        layout.addWidget(self.map_controls.peaks)
+        bar, row = box(margin=4, spacing=5)
+        self.tx_prev = button(
+            "prev", "Previous transfer", lambda: self.transfer.setValue(self.transfer.value() - 1)
+        )
+        self.tx_next = button(
+            "next", "Next transfer", lambda: self.transfer.setValue(self.transfer.value() + 1)
+        )
+        self.transfer = QSlider(Qt.Orientation.Horizontal)
+        self.transfer.setToolTip("Transfer index")
+        self.transfer.valueChanged.connect(self.select_transfer)
+        self.tx_position = label("All")
+        self.tx_all = QPushButton("Show all")
+        self.tx_all.clicked.connect(lambda: self.transfer.setValue(0))
+        for item in (self.tx_prev, self.tx_next, self.transfer, self.tx_position, self.tx_all):
+            row.addWidget(item)
+        row.addWidget(self.source_only)
+        row.addWidget(self.clear_core)
+        layout.addWidget(bar)
+
+    def save_controls(self):
+        chip = self.chip_map
+        link = chip.selected_link
+        pair = chip.selected_pair
+        self.config.update(
+            map=self.map_mode.currentIndex(),
+            metrics=self.map_controls.settings(),
+            network=self.network.currentIndex(),
+            zoom=chip.zoom,
+            offset=chip.offset,
+            tile=list(chip.selected) if chip.selected else [],
+            source_only=self.source_only.isChecked(),
+            link=[link.noc, *link.start, *link.end] if link else [],
+            pair=[*pair[0], *pair[1], pair[2]] if pair else [],
+            chip_run=self.capture_path,
+        )
+
+    def display(self, new_run, changed):
+        if not self.selection.run or not self.selection.run.chip:
+            self.chip_map.group = None
+            self.link_history = {}
+            self.filter_traffic()
+            return
+        if new_run:
+            self.capture_path = str(self.selection.run.path)
+            self.load_chip()
+        row = self.selection.row
+        event = self.selection.run.events[self.selection.indices[row]] if row >= 0 else {}
+        self.chip_map.group = self.selection.run.traffic.get(
+            (event.get("device"), event.get("dispatch_id"))
+        )
+        self.filter_traffic()
+
+    def load_chip(self):
+        chip = self.chip_map
+        chip.chip = self.selection.run.chip
+        chip.clock = self.selection.clock or self.selection.run.clock
+        chip.mode = self.map_mode.currentData()
+        chip.fit()
+        chip.zoom = max(1, min(8, self.config.get("zoom", 1)))
+        chip.pan(self.config.get("offset", QPointF()))
+        self.zoom_label.setText(f"{chip.zoom:.0%}")
+        chip.selected = chip.selected_link = chip.selected_pair = None
+        self.link_history = {}
+        if self.config.get("chip_run") == str(self.selection.run.path):
+            tile = tuple(self.config.get("tile", []))
+            if tile in chip.chip.tiles:
+                chip.selected = tile
+            if self.config.get("link") and self.selection.indices:
+                noc, x, y, dx, dy = self.config["link"]
+                chip.selected_link = Link(noc, (x, y), (dx, dy))
+                device = self.selection.run.events[self.selection.indices[self.selection.row]][
+                    "device"
+                ]
+                self.link_history = self.selection.run.stats.link_history(
+                    device, chip.selected_link
+                )
+            elif self.config.get("pair") and chip.mode == "endpoints":
+                x, y, dx, dy, noc = self.config["pair"]
+                chip.selected_pair = (x, y), (dx, dy), noc
+        with QSignalBlocker(self.source_only):
+            self.source_only.setChecked(bool(chip.selected and self.config.get("source_only")))
+
+    def activate_chip(self):
+        self.activated.emit(self)
+
+    def select_transfer(self, pos):
+        self.activate_chip()
+        self.show_transfer(pos)
+
+    def pick_core(self, point, source=False):
+        self.unpin()
+        self.chip_map.selected = point
+        with QSignalBlocker(self.source_only):
+            self.source_only.setChecked(source)
+        self.filter_traffic()
+        self.activate_chip()
+
+    def inspect_traffic(self, url):
+        action = url.scheme()
+        if action == "clear":
+            self.pick_core(None)
+        elif action == "shared":
+            self.chip_map.expand_shared = not self.chip_map.expand_shared
+            self.details_changed.emit(self, True)
+        elif action == "link":
+            noc, x, y, dx, dy = map(int, url.path().split(","))
+            self.pick_link(Link(noc, (x, y), (dx, dy)))
+        elif action == "flow":
+            self.select_flow(None if url.path() == "all" else int(url.path()))
+        elif action == "op":
+            self.selection.seek.emit(int(url.path()))
+        else:
+            self.pick_core(tuple(map(int, url.path().split(","))), source=True)
+
+    def change_map(self):
+        self.unpin()
+        self.chip_map.mode = self.map_mode.currentData()
+        self.filter_traffic()
+        self.activate_chip()
+
+    def unpin(self):
+        self.chip_map.selected_link = None
+        self.chip_map.selected_pair = None
+        self.link_history = {}
+        self.pin_changed.emit(self)
+
+    def pick_pair(self, pair):
+        preview = self.chip_map.preview if pair and pair == self.chip_map.hover_pair else None
+        self.unpin()
+        self.chip_map.selected = None
+        self.chip_map.selected_pair = pair
+        with QSignalBlocker(self.source_only):
+            self.source_only.setChecked(False)
+        self.filter_traffic(preview=preview)
+        self.activate_chip()
+
+    def pick_link(self, link):
+        preview = self.chip_map.preview if link and link == self.chip_map.hover_link else None
+        self.unpin()
+        if link is not None and self.selection.indices:
+            self.chip_map.selected = None
+            self.chip_map.selected_link = link
+            with QSignalBlocker(self.source_only):
+                self.source_only.setChecked(False)
+            device = self.selection.run.events[self.selection.indices[self.selection.row]]["device"]
+            self.link_history = self.selection.run.stats.link_history(device, link)
+        self.filter_traffic(preview=preview)
+        self.pin_changed.emit(self)
+        self.activate_chip()
+
+    def filter_traffic(self, *_, preview=None):
+        chip = self.chip_map
+        chip.network = self.network.currentData()
+        self.source_only.setVisible(chip.selected is not None)
+        commands = []
+        if chip.group:
+            for t in chip.group.transfers:
+                if chip.network is not None and t.noc != chip.network:
+                    continue
+                if chip.selected and chip.selected != t.issuer and chip.selected not in t.peers:
+                    continue
+                if self.source_only.isChecked() and t.source != chip.selected:
+                    continue
+                commands.append(t)
+        self.selection_data = MapMetrics()
+        if (
+            self.selection.run
+            and self.selection.row >= 0
+            and (chip.group or self.selection.run.core_pools)
+        ):
+            index = self.selection.indices[self.selection.row]
+            subset = commands if chip.group and len(commands) != len(chip.group.transfers) else None
+            self.selection_data = self.selection.run.stats.chip_metrics(index, subset)
+        self.all_commands = chip.load_commands(commands, self.selection_data)
+        self.selection_count = len(commands)
+        chip.history = []
+        if chip.selected_link:
+            for pos, i in enumerate(self.selection.indices):
+                volume = self.link_history.get(i)
+                if volume:
+                    event = self.selection.run.events[i]
+                    layer = "+".join(self.selection.run.modules[i]) or short_op(event["operation"])
+                    title = f"#{event['dispatch_id']} · {layer} · {event['step']} {event['phase']}"
+                    chip.history.append((pos, title, volume))
+            chip.history.sort(key=lambda item: -item[2])
+        # Removing a tile pin can reveal larger flows on the same link. Keep
+        # the route the user actually hovered when they clicked it.
+        index = 0 if chip.choices else None
+        if preview:
+            flow = preview.flows[0]
+            for i, choice in enumerate(chip.choices):
+                if (choice.source, choice.targets) == (flow.source, flow.targets):
+                    index = i
+                    break
+        self.select_flow(index)
+
+    def select_flow(self, index):
+        """Keep the pinned link's history while isolating all commands of a flow."""
+        chip = self.chip_map
+        chip.flow_index = index
+        self.commands = self.all_commands if index is None else chip.choices[index].commands
+        with QSignalBlocker(self.transfer):
+            self.transfer.setRange(0, len(self.commands))
+            self.transfer.setValue(0)
+        self.show_transfer(0)
+
+    def change_metrics(self):
+        """Style changes preserve the selected transfer, pin, camera and call filters."""
+        previous = self.chip_map.heat_mode
+        self.apply_metrics(self.chip_map.map_data)
+        if self.chip_map.heat_mode != previous:
+            self.refresh_flow()
+        self.activate_chip()
+
+    def apply_metrics(self, data):
+        controls = self.map_controls
+        chip = self.chip_map
+        peaks = self.selection.run.stats.map_maxima(self.selection.indices) if data.tiles else {}
+        chip.configure_metrics(data, controls, peaks)
+
+    def show_transfer(self, pos):
+        chip = self.chip_map
+        count = len(self.commands)
+        self.tx_position.setText(f"{pos or 'All'} / {count}")
+        self.tx_prev.setEnabled(pos > 0)
+        self.tx_next.setEnabled(pos < count)
+        self.transfer.setEnabled(count > 0)
+        self.tx_all.setEnabled(pos > 0)
+        transfers = self.commands[pos - 1 : pos] if pos else self.commands
+        data = self.selection_data
+        if len(transfers) != self.selection_count:
+            data = self.selection.run.stats.chip_metrics(
+                self.selection.indices[self.selection.row], transfers
+            )
+        chip.set_transfers(transfers, data, single=bool(pos))
+        self.clear_core.setVisible(chip.pinned or bool(pos))
+        self.apply_metrics(data)
+        self.details_changed.emit(self, False)
+        self.refresh_flow()
+
+    def refresh_flow(self):
+        chip = self.chip_map
+        peaks = self.map_controls.peaks
+        self.flow_detail = self.flow_rates = ""
+        if chip.heat_mode == "combined" or not chip.group:
+            peaks.hide()
+        if not chip.chip or not self.selection.indices or self.selection.row < 0:
+            self.chip_title.display("")
+            self.flow.clear()
+            return
+        i = self.selection.indices[self.selection.row]
+        event = self.selection.run.events[i]
+        dispatch = f"#{event.get('dispatch_id', '—')}"
+        operation = short_op(event["operation"])
+        title = f"{operation}  ·  {dispatch}"
+        self.chip_title.display(title, f"{dispatch}  {operation}")
+        self.chip_title.setToolTip(f"{chip.chip.arch} / {title}")
+        self.flow.setTextFormat(Qt.TextFormat.RichText)
+        if chip.group:
+            reads, writes = transfer_bytes(chip.transfers)
+            nets = chip.group.summary(chip.transfers)["networks"]
+            rates = [rate_text(net["bytes_per_tick"], chip.clock) for net in nets]
+            if chip.selected_link:
+                mode = f"Pinned {link_name(chip.selected_link)}"
+            elif chip.mode != "endpoints":
+                shared = sum(use["shared"] for use in chip.loads.values())
+                mode = (
+                    f"<span style='color:{SHARED}'>{shared} shared</span> / {len(chip.loads)} links"
+                )
+            else:
+                mode = "Core I/O (KiB)" if chip.dense else "Source → destination"
+            detail = (
+                f"{len(chip.group.cores)} recorded cores   ·   {size_text(reads)} read   ·   "
+                f"{size_text(writes)} written   ·   {mode}"
+            )
+            if chip.heat_mode == "combined":
+                self.flow_rates = (
+                    f"<br><span style='color:{NETWORKS[0]}'>● NoC 0 &nbsp; {rates[0]}</span>  &nbsp; "
+                    f"<span style='color:{NETWORKS[1]}'>● NoC 1 &nbsp; {rates[1]}</span>"
+                )
+            else:
+                peaks.display(chip.map_data.peak_pressure(), rates)
+        else:
+            source = "Saved" if chip.chip.captured else "Local reference"
+            detail = f"{source} topology · No matching traffic"
+        self.flow_detail = detail
+        self.display_flow()
+
+    def display_flow(self):
+        summary = self.chip_map.flow_summary()
+        self.flow.setText((summary or self.flow_detail) + self.flow_rates)
+
+
+class ChipControls(QWidget):
+    """Wrap the chip controls as the user drags the workspace splitters."""
+
+    def __init__(self, filters, metrics):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(6, 4, 6, 2)
+        row.setSpacing(4)
+        row.addWidget(filters, 4)
+        row.addWidget(metrics, 5)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        direction = QBoxLayout.Direction
+        self.layout().setDirection(
+            direction.TopToBottom if self.width() < 700 else direction.LeftToRight
+        )

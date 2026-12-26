@@ -3,13 +3,13 @@
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QScrollArea, QSplitter, QTabBar, QVBoxLayout, QWidget
 
-from .checks_view import ChecksView
-from .chip_pane import ChipPane
-from .controls import combo
-from .graph_view import GraphView
-from .path_view import PathView
-from .performance import Performance
-from .source_view import SourceView
+from tt_explorer.chip.pane import ChipPane
+from tt_explorer.ui.controls import combo
+from tt_explorer.views.checks import ChecksView
+from tt_explorer.views.graph_view import GraphView
+from tt_explorer.views.path_view import PathView
+from tt_explorer.views.performance import Performance
+from tt_explorer.views.source import SourceView
 
 VIEWS = {
     "path": "Op path",

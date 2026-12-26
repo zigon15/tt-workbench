@@ -3,12 +3,12 @@
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from tt_explorer.checks_view import ChecksView
-from tt_explorer.chip_pane import ChipPane
-from tt_explorer.graph_view import GraphView
-from tt_explorer.path_view import PathView
+from tt_explorer.chip.pane import ChipPane
 from tt_explorer.selection import Selection
-from tt_explorer.source_view import SourceView
+from tt_explorer.views.checks import ChecksView
+from tt_explorer.views.graph_view import GraphView
+from tt_explorer.views.path_view import PathView
+from tt_explorer.views.source import SourceView
 
 
 @pytest.mark.parametrize("page", [ChecksView, ChipPane, GraphView, PathView, SourceView])

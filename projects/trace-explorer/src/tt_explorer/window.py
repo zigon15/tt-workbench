@@ -17,31 +17,26 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
+from tt_explorer.analysis.data import Run, run_choices
+from tt_explorer.chip.pane import ChipPane
+from tt_explorer.file_menu import FileMenu
+from tt_explorer.panes import Pane, Workspace
+from tt_explorer.profiling.job import CaptureController
+from tt_explorer.runs.dashboard import RunsPage
+from tt_explorer.selection import Selection
+from tt_explorer.ui.controls import MetricLabel, box, button, combo, label, split
+from tt_explorer.ui.formatting import link_name
+from tt_explorer.ui.help import help_button
+from tt_explorer.ui.rich_text import browser, update_in_place
+from tt_explorer.ui.style import STYLE, font, icon, palette
+from tt_explorer.views.graph_view import GraphView
+from tt_explorer.views.inspector import Inspector, RunStatus
+from tt_explorer.views.operations import OperationPanel
+from tt_explorer.views.path_view import PathView
+from tt_explorer.views.performance import ExportJob, Performance
+from tt_explorer.views.timeline import TimelinePanel
 from tt_trace.artifacts import load, run_id, step_counts
 from tt_trace.traffic import DEFAULT_CAPACITY
-
-from .chip import link_name
-from .chip_pane import ChipPane
-from .controls import MetricLabel, box, button, combo, label, split
-from .dashboard import RunsPage
-from .data import (
-    Run,
-    run_choices,
-)
-from .file_menu import FileMenu
-from .graph_view import GraphView
-from .help import (
-    help_button,
-)
-from .operations import OperationPanel
-from .panes import Pane, Workspace
-from .path_view import PathView
-from .performance import ExportJob, Performance
-from .profile_job import CaptureController
-from .selection import Selection
-from .style import STYLE, font, icon, palette
-from .timeline import TimelinePanel
-from .widgets import Inspector, RunStatus, browser, update_in_place
 
 
 class Viewer(QMainWindow):
