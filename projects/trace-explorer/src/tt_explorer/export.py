@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .data import dependency_graph, short_op
+from .path_data import MODES, path_rows, spans
 
 NOTES = [
     "Totals sum known values only. Nulls and blank CSV cells mean unavailable.",
@@ -50,6 +51,25 @@ def dataflow(run, indices):
         "events": [run.events[i] for i in indices],
         "associations": [a for i in indices for a in run.links[run.events[i]["id"]]],
     }
+
+
+def op_path(run, indices):
+    """Export every stage independently of pane visibility and local zoom."""
+    for mode in MODES:
+        _, rows = path_rows(run, indices, None, "model", mode)
+        for name, blocks in rows.items():
+            for block, start, width in spans(name, blocks):
+                yield {
+                    "mode": mode,
+                    "row": name,
+                    "stage": block.stage.name,
+                    "title": block.stage.title,
+                    "detail": block.stage.detail,
+                    "start": start,
+                    "width": width,
+                    "calls": len(block.indices),
+                    "event_ids": [run.events[i]["id"] for i in block.indices],
+                }
 
 
 def transfers(run, indices):
@@ -298,6 +318,10 @@ def write_report(archive, run, indices, clock):
     )
     # Stream large command lists twice to avoid retaining a second copy of the trace.
     streams = {
+        "op_path": (
+            lambda: op_path(run, indices),
+            "mode row stage title detail start width calls event_ids",
+        ),
         "transfers": (
             lambda: transfers(run, indices),
             "event_id device dispatch_id command timestamp noc kind bytes issuer proc source destinations vc src_addr dst_addr",

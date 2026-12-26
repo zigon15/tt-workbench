@@ -6,10 +6,10 @@ from shutil import copytree
 from zipfile import ZipFile
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, QSettings, QSize, Qt
-from PySide6.QtGui import QImage, QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, QSize, Qt
+from PySide6.QtGui import QHelpEvent, QImage, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QToolButton
+from PySide6.QtWidgets import QApplication, QComboBox, QFileDialog, QLabel, QToolButton, QToolTip
 
 from tt_explorer import command as cli
 from tt_explorer.chip import rate_text
@@ -795,6 +795,86 @@ def test_chip_camera_and_hit_testing(viewer, app):
     assert chip.layout_grid() == pytest.approx((x, y, scale))
 
 
+@pytest.mark.parametrize("filtered", [False, True])
+def test_model_paths_and_exports(trace, viewer, tmp_path, filtered):
+    events = trace / "reports/events.json"
+    links = trace / "reports/associations.json"
+    graph = trace / "graphs/tt_forward.json"
+    first, last = json.loads(events.read_text())
+    node = json.loads(graph.read_text())["nodes"][0]
+    modules = ["conv1", "relu", "conv1", "conv2"]
+    nodes = {m: dict(node, id=f"tt_forward:{m}", name=m, module=m) for m in modules}
+    graph.write_text(json.dumps({"nodes": list(nodes.values())}))
+    calls = [dict(first, id=f"op{i}", dispatch_id=20 + i) for i in range(len(modules))]
+    calls[0]["kernel_info"] = {
+        "compute_kernels": [{"source": "compute.cpp"}],
+        "datamovement_kernels": [{"source": "reader.cpp"}],
+    }
+    setup = dict(first, id="setup", attribution="compiler_generated")
+    events.write_text(json.dumps([setup, *calls, last]))
+    links.write_text(
+        json.dumps(
+            [
+                {"event_id": call["id"], "node_id": nodes[m]["id"], "module": m}
+                for call, m in zip(calls, modules)
+            ]
+        )
+    )
+    viewer.refresh(trace)
+    viewer.tabs.arrange("columns")
+    pane = viewer.tabs.panes[0]
+    assert pane.scope.currentData() == "model"
+    if filtered:
+        viewer.layer.setCurrentIndex(viewer.layer.findData("conv1"))
+    pipeline = pane.pipeline
+    pipeline.set_stage("Kernels", False)
+    pipeline.set_stage("TT-XLA", False)
+    path = tmp_path / "paths.zip"
+    export_run(viewer.run, path, viewer.indices if filtered else None)
+    with ZipFile(path) as archive:
+        data = json.loads(archive.read("report.json"))["op_path"]
+        records = list(csv.DictReader(StringIO(archive.read("op_path.csv").decode())))
+    for record, row in zip(records, data, strict=True):
+        assert json.loads(record.pop("event_ids")) == row["event_ids"]
+        assert record == {k: str(v) for k, v in row.items() if k != "event_ids"}
+
+    for mode in ("layered", "flame", "timeline"):
+        pane.path_mode.setCurrentIndex(pane.path_mode.findData(mode))
+        rows = pipeline.rows
+        assert list(rows)[:3] == ["Model", "Pass", "PyTorch"]
+        assert rows["Model"][0].stage.title == "cnn"
+        assert rows["Model"][0].indices == pipeline.order
+        assert [b.stage.title for b in rows["Pass"]] == (
+            ["Step 0 · Forward"] if filtered else ["Step 0 · Forward", "Step 1 · Backward"]
+        )
+        titles = [b.stage.title for b in rows["PyTorch"]]
+        if filtered:
+            assert pipeline.order == [1, 3]
+            assert [b.indices for b in rows["PyTorch"]] == [[1, 3]]
+        elif mode == "timeline":
+            assert pipeline.order == list(range(6))
+            assert titles == ["Compiler Generated", *modules, "Unresolved"]
+        else:
+            assert pipeline.order == [1, 3, 2, 4, 0, 5]
+            assert titles == ["conv1", "relu", "conv2", "Compiler Generated", "Unresolved"]
+        plotted = [(name, b) for name, blocks in rows.items() for b in blocks]
+        exported = [r for r in data if r["mode"] == mode]
+        for (name, block), row in zip(plotted, exported, strict=True):
+            assert (row["row"], row["stage"]) == (name, block.stage.name)
+            assert (row["title"], row["detail"]) == (block.stage.title, block.stage.detail)
+            assert row["event_ids"] == [viewer.run.events[i]["id"] for i in block.indices]
+            assert row["calls"] == len(block.indices)
+            if name == "Kernels":
+                assert row["width"] == 0.5 and row["start"] in (0, 0.5)
+            else:
+                assert (row["start"], row["width"]) == (block.start, len(block.indices))
+        pipeline.activate(rows["Pass"][0], 0)
+        assert pipeline.highlight == set(rows["Pass"][0].indices)
+        layer = next(b for b in rows["PyTorch"] if b.stage.title == "conv1")
+        pipeline.activate(layer, 0)
+        assert pipeline.highlight == {1, 3}
+
+
 def test_layer_expansion_and_shared_selection(trace, viewer, app):
     event_file = trace / "reports/events.json"
     events = json.loads(event_file.read_text())
@@ -819,6 +899,8 @@ def test_layer_expansion_and_shared_selection(trace, viewer, app):
     assert w.tabs.views == ["path", "chip", "graph", "source"]
     path, chip, graph, source = w.tabs.panes
     pipeline = path.pipeline
+    assert pipeline.scope == "model" and pipeline.order == [0, 1, 2]
+    path.scope.setCurrentIndex(path.scope.findData("layer"))
     calls = pipeline.rows["TT-Metal"]
     assert [c.stage.title for c in calls] == ["Tilize", "Matmul"]
     assert [pipeline.rows[k][0].stage.title for k in ("Compute", "Data", "Data 2")] == [
@@ -936,8 +1018,38 @@ def test_duplicate_panes_and_context_help(viewer, app):
         popup.close()
         return text
 
-    assert "Flame graph" in help_text(left, "Op path")
-    assert "Execution timeline" in help_text(right, "Op path")
+    def check_options(field):
+        role = Qt.ItemDataRole.ToolTipRole
+        tips = [field.itemData(i, role) for i in range(field.count())]
+        assert len(set(tips)) == field.count()
+        assert all(field.itemText(i) in tip and "<br>" in tip for i, tip in enumerate(tips))
+        assert field.toolTip() == tips[field.currentIndex()]
+
+    def hover_option(field, index):
+        selected = field.currentIndex()
+        field.showPopup()
+        app.processEvents()
+        view = field.view()
+        viewport = view.viewport()
+        pos = view.visualRect(view.model().index(index, 0)).center()
+        event = QHelpEvent(QEvent.Type.ToolTip, pos, viewport.mapToGlobal(pos))
+        app.sendEvent(viewport, event)
+        text = QToolTip.text()
+        QToolTip.hideText()
+        field.hidePopup()
+        assert field.currentIndex() == selected
+        return text
+
+    assert not left.pages["path"].findChildren(QToolButton, "help")
+    check_options(left.path_mode)
+    check_options(right.path_mode)
+    check_options(left.scope)
+    assert "Flame graph" in left.path_mode.toolTip()
+    assert "Execution timeline" in right.path_mode.toolTip()
+    assert "compiler stages" in hover_option(left.path_mode, 0)
+    assert "same step and pass" in hover_option(left.scope, 1)
+    assert left.stages_menu.toolTipsVisible()
+    assert all(a.toolTip() != a.text() for a in left.stages_menu.actions())
     assert "multiple metrics" in help_text(w, "Timeline")
     assert "NoC 0" in help_text(w.chart_scroll, "Timeline")
     w.series.setCurrentIndex(w.series.findData("logical"))
@@ -968,6 +1080,7 @@ def test_independent_source_and_graph_choices(trace, app, tmp_path):
     left, right = w.tabs.panes[:2]
     left.path_mode.setCurrentIndex(left.path_mode.findData("flame"))
     w.tabs.choose(1, "path")
+    right.scope.setCurrentIndex(right.scope.findData("layer"))
     right.path_mode.setCurrentIndex(right.path_mode.findData("timeline"))
     w.tabs.choose(0, "graph")
     w.tabs.choose(1, "graph")
@@ -992,6 +1105,7 @@ def test_independent_source_and_graph_choices(trace, app, tmp_path):
         for slot in (0, 1):
             restored.tabs.choose(slot, "path")
         assert a.pipeline.mode == "flame" and b.pipeline.mode == "timeline"
+        assert a.pipeline.scope == "model" and b.pipeline.scope == "layer"
     finally:
         restored.close()
 

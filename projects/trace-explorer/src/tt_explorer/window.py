@@ -51,9 +51,16 @@ from .data import (
     size_text,
 )
 from .graph import Diagram
-from .help import help_button
-from .op_path import COMPILER_STAGES, MODES, OperationPath
+from .help import (
+    PATH_SCOPES,
+    PATH_VIEWS,
+    STAGE_HELP,
+    explain_options,
+    help_button,
+)
+from .op_path import OperationPath
 from .panes import Pane, Workspace
+from .path_data import COMPILER_STAGES, MODES
 from .performance import ExportJob, Performance, TimelineSummary
 from .profile_job import ProfileButton
 from .style import ERROR, NETWORKS, SELECTED, SHARED, STYLE, SUB, TEXT, font, icon, palette
@@ -639,21 +646,25 @@ class PaneWidgets(Pane):
         self.path_mode = combo("Op path view")
         for key, name in MODES.items():
             self.path_mode.addItem(name, key)
+        explain_options(self.path_mode, PATH_VIEWS)
         mode = self.config.get("mode", "layered")
         self.path_mode.setCurrentIndex(max(0, self.path_mode.findData(mode)))
         self.path_mode.currentIndexChanged.connect(self.draw_path)
         row.addWidget(self.path_mode, 3)
         self.scope = combo("Scope")
-        for name, key in (("Layer", "layer"), ("Model", "model"), ("Operation", "operation")):
+        for name, key in (("Model", "model"), ("Layer", "layer"), ("Operation", "operation")):
             self.scope.addItem(name, key)
-        self.scope.setCurrentIndex(max(0, self.scope.findData(self.config.get("scope", "layer"))))
+        explain_options(self.scope, PATH_SCOPES)
+        self.scope.setCurrentIndex(max(0, self.scope.findData(self.config.get("scope", "model"))))
         self.scope.currentIndexChanged.connect(self.draw_path)
         row.addWidget(self.scope, 2)
         stages = button("stages", "Visible stages")
         menu = self.stages_menu = QMenu(stages)
+        menu.setToolTipsVisible(True)
         self.pipeline.hidden_stages = set(self.config.get("hidden", []))
         for name in (*COMPILER_STAGES, "Kernels"):
             action = menu.addAction(name)
+            action.setToolTip(STAGE_HELP[name])
             action.setCheckable(True)
             action.setChecked(name not in self.pipeline.hidden_stages)
             action.toggled.connect(
@@ -663,9 +674,14 @@ class PaneWidgets(Pane):
         stages.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         row.addWidget(stages)
         row.addWidget(button("minus", "Zoom out", lambda: self.pipeline.zoom(0.8)))
-        row.addWidget(button("fit", "Fit path", lambda: self.pipeline.fit(full=True)))
+        row.addWidget(
+            button(
+                "fit",
+                "Fit path · Drag to pan · Ctrl+wheel to zoom",
+                lambda: self.pipeline.fit(full=True),
+            )
+        )
         row.addWidget(button("plus", "Zoom in", lambda: self.pipeline.zoom(1.25)))
-        row.addWidget(help_button(self.path_mode.currentData, "Op path"))
         layout.addWidget(bar)
         layout.addWidget(self.pipeline)
         return path_page

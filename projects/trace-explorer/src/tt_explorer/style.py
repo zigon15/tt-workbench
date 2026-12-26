@@ -38,6 +38,8 @@ TILES = {
     "Harvested": EDGE,
 }
 STAGES = {
+    "Model": BLUE,
+    "Pass": PURPLE,
     "PyTorch": TEAL,
     "FX": TEAL,
     "AOTAutograd": TEAL,
