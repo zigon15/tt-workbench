@@ -18,6 +18,8 @@ and verify it with `uv run tt-profile smoke`.
 | `resnet18` | 32, 64, 224 | Native backward by default; training uses two images |
 | `residual_cnn` | 16, 8, 32 | Two padded convolutions with a skip connection |
 | `encoder_decoder_cnn` | 32, 16, 64 | RGB downsampling, nearest-neighbour upsampling and reconstruction |
+| `simple_transformer` | 64, 32, 128 features per token | One pre-norm encoder block with two attention heads over 32 tokens |
+| `vit` | 32 | RGB classifier with 4×4 patch embeddings, two encoder blocks, mean pooling and ten logits |
 
 For inference on any model, select **Inference only** or pass `--forward-only`.
 

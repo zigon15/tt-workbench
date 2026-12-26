@@ -8,8 +8,8 @@ from zipfile import ZipFile
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog
 
-from profiler.config import catalog
 from profiler.cli import parser, request_from_args
+from profiler.config import catalog
 from tt_explorer.analysis.data import Run
 from tt_explorer.exports.history import export_history
 from tt_explorer.exports.performance import export_run
@@ -26,7 +26,9 @@ def test_suite_editor(tmp_path, monkeypatch):
     dialog = ProfileDialog(None, schema, tmp_path)
     dialog.multi.setChecked(True)
     dialog.picker.choose(True)
-    assert len(dialog.picker.rows) == 6 and "single_conv" not in dialog.picker.rows
+    assert list(dialog.picker.rows) == schema["benchmarks"]
+    assert {"simple_transformer", "vit"} <= dialog.picker.rows.keys()
+    assert "single_conv" not in dialog.picker.rows
     assert dialog.submit_button.isEnabled()
     dialog.allow_dirty.setChecked(True)
     assert dialog.submit_button.isEnabled()

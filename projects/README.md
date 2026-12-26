@@ -57,7 +57,8 @@ Browsing and comparison work offline. Use **File → Saved runs**
 to switch runs or **File → Open run folder** (Ctrl+O) to browse for a run.
 **File → New profile**
 (Ctrl+N) opens the optional profiler. Enable **Select multiple models** for
-Tiny CNN, Tiny MLP, AlexNet, ResNet-18, Residual CNN and Encoder-decoder CNN.
+Tiny CNN, Tiny MLP, AlexNet, ResNet-18, Residual CNN, Encoder-decoder CNN,
+Simple Transformer and Vision Transformer (ViT).
 The profiler checks and builds the local stack once before launching isolated
 simulators. Captures require the profiler in the viewer's Python environment.
 The standalone viewer remains usable offline. Use one worker for host timing. Starting a capture closes

@@ -19,7 +19,8 @@ class ModelSpec:
     module: str
     class_name: str
     sizes: tuple[int, ...]
-    channels: int | None = None  # None denotes a vector of `size` features.
+    channels: int | None = None  # Images use `size` as their spatial extent.
+    tokens: int | None = None  # Sequences use `size` features per token.
     training_batch_size: int = 1
     backward_paths: tuple[str, ...] = ("native", "none")
     benchmark: bool = True
@@ -32,10 +33,14 @@ class ModelSpec:
 
     def input_shape(self, size, training):
         batch = self.training_batch_size if training else 1
+        if self.tokens is not None:
+            return (batch, self.tokens, size)
         return (batch, size) if self.channels is None else (batch, self.channels, size, size)
 
     def create(self, size):
         cls = getattr(import_module(f".{self.module}", __name__), self.class_name)
+        if self.tokens is not None:
+            return cls(size, self.tokens)
         return cls(size) if self.channels is None else cls()
 
 
@@ -87,6 +92,24 @@ MODELS = {
     ),
     "encoder_decoder_cnn": ModelSpec(
         "Encoder-decoder CNN", "encoder_decoder_cnn", "EncoderDecoderCNN", (32, 16, 64), channels=3
+    ),
+    "simple_transformer": ModelSpec(
+        "Simple Transformer",
+        "transformers",
+        "SimpleTransformer",
+        (64, 32, 128),
+        tokens=32,
+        training_help="Encode 32 tokens with two attention heads. Size selects features per token.",
+        policy=CapturePolicy(4, 1200, 8000),
+    ),
+    "vit": ModelSpec(
+        "Vision Transformer (ViT)",
+        "transformers",
+        "VisionTransformer",
+        (32,),
+        channels=3,
+        training_help="Classify an RGB image using 64 patches and two transformer blocks.",
+        policy=CapturePolicy(4, 1200, 8000),
     ),
     "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
 }
