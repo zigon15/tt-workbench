@@ -28,7 +28,9 @@ def test_dialog_cli_parity(tmp_path, app):
     assert not fields["fx_fusion"].isEnabled()
     assert resolve(tmp_path, dialog.configuration()) == resolve(tmp_path, {})
     select(fields["backend"], "ttsim")
+    assert not dialog.warning.isHidden()
     select(fields["experiment"], "resnet18")
+    assert dialog.warning.isHidden()
     assert not fields["backward"].isEnabled()
     select(fields["optimization_level"], 0)
     select(fields["const_eval"], False)
@@ -47,6 +49,33 @@ def test_dialog_cli_parity(tmp_path, app):
     assert resolve(tmp_path, dialog.configuration()) == expected
     fields["steps"].setText("0")
     assert dialog.validated() is None
+    dialog.close()
+
+
+def test_reference_fields(tmp_path, app):
+    path = tmp_path / "tiny_cnn/cpu"
+    path.mkdir(parents=True)
+    meta = {
+        "format": 1,
+        "backend": "cpu",
+        "status": "completed",
+        "experiment": "tiny_cnn",
+        "seed": 0,
+        "size": 16,
+        "steps": 3,
+        "backward": "none",
+    }
+    (path / "manifest.json").write_text(json.dumps(meta))
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    select(dialog.fields["reference"], str(path))
+    values = dialog.configuration()
+    assert "seed" not in values and "size" not in values
+    assert values["steps"] == 3 and values["backward"] == "none"
+    assert resolve(tmp_path, values).size == 16
+    dialog.populate(values)
+    assert values == dialog.configuration()
+    with pytest.raises(ValueError, match="training or inference"):
+        dialog.populate({**values, "backward": "native"})
     dialog.close()
 
 

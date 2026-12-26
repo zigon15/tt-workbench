@@ -5,7 +5,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -21,6 +20,7 @@ from PySide6.QtWidgets import (
 from .comparison import compare_runs, export_comparison
 from .data import Run, run_choices
 from .performance import number
+from .window import combo
 
 
 class CompareJob(QThread):
@@ -82,7 +82,7 @@ class CompareDialog(QDialog):
         row = QHBoxLayout()
         layout.addLayout(row)
         row.addWidget(QLabel("Baseline"))
-        self.choice = QComboBox()
+        self.choice = combo("Baseline capture")
         row.addWidget(self.choice, 1)
         runs = [
             (p, m)

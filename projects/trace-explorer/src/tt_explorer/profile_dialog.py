@@ -80,7 +80,7 @@ class ProfileDialog(QDialog):
     def __init__(self, parent, catalog, output, profile=None):
         super().__init__(parent)
         self.setWindowTitle("Duplicate profile" if profile else "New profile")
-        self.resize(580, 550)
+        self.resize(580, min(670, self.screen().availableGeometry().height() - 60))
         self.catalog, self.output = catalog, output
         self.fields = {}
         self.references = {
@@ -107,6 +107,13 @@ class ProfileDialog(QDialog):
             [False, True],
             "Records transfers and core activity. Adds instrumentation overhead.",
         )
+        self.warning = QLabel(
+            "Native 1×1 backward can fail on TT-Sim. Choose matmul to decompose the gradients, "
+            "or inference only to skip backward."
+        )
+        self.warning.setWordWrap(True)
+        self.warning.setObjectName("sub")
+        self.form.addRow(self.warning)
         self.page("Compiler")
         self.heading("TT-XLA")
         self.choice(
@@ -120,7 +127,7 @@ class ProfileDialog(QDialog):
                 stage = option["stage"]
                 self.heading(stage)
             self.choice(key, option["label"], [None, *option["choices"]], option["help"])
-        self.page("Checks & runtime")
+        self.page("Checks && runtime")
         self.heading("Numerical limits")
         for key, label in [
             ("atol", "Absolute"),
@@ -157,7 +164,7 @@ class ProfileDialog(QDialog):
         self.fields["experiment"].currentIndexChanged.connect(self.model_changed)
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
-        for key in ("noc", "precision", "const_eval"):
+        for key in ("noc", "precision", "const_eval", "backward"):
             self.fields[key].currentIndexChanged.connect(self.update_options)
         self.fields["tt_python"].textChanged.connect(self.update_options)
         self.populate(profile or {"version": 1})
@@ -184,9 +191,9 @@ class ProfileDialog(QDialog):
         self.form.addRow(label, edit)
 
     def choice(self, key, label, items=None, hint=""):
-        box = QComboBox()
-        box.setAccessibleName(label)
-        box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        from .window import combo
+
+        box = combo(label)
         box.setMinimumContentsLength(15)
         names = {
             "cpu": "CPU",
@@ -196,6 +203,14 @@ class ProfileDialog(QDialog):
             "bfloat16": "BF16",
             None: "Compiler default",
         }
+        if key == "optimization_level":
+            names.update(
+                {
+                    0: "0 · Baseline",
+                    1: "1 · Optimizer and fusion",
+                    2: "2 · Also optimize memory layouts",
+                }
+            )
         for value in self.catalog["choices"][key] if items is None else items:
             title = (
                 ("On" if value else "Off") if type(value) is bool else names.get(value, str(value))
@@ -245,6 +260,7 @@ class ProfileDialog(QDialog):
 
     def update_options(self):
         tt = self.value("backend") == "ttsim"
+        self.warning.setVisible(tt and self.value("backward") == "native")
         self.tabs.setTabEnabled(1, tt)
         for key in ("noc", "tt_python", "tt_mode"):
             self.fields[key].setEnabled(tt)
@@ -271,7 +287,10 @@ class ProfileDialog(QDialog):
         values = {**self.catalog["defaults"], **profile}
         if profile.get("reference"):
             path = resolve_run(self.output, profile["reference"])
-            self.references[str(path)] = load(path / "manifest.json")
+            meta = load(path / "manifest.json")
+            if meta.get("backend") != "cpu" or meta.get("status") != "completed":
+                raise ValueError("Choose a completed CPU reference")
+            self.references[str(path)] = meta
             values["reference"] = str(path)
             values.setdefault("experiment", self.references[str(path)]["experiment"])
             if "size" in profile or "seed" in profile:
@@ -305,6 +324,11 @@ class ProfileDialog(QDialog):
             and self.value("backward") != "none"
         ):
             raise ValueError("This model supports inference only")
+        reference = self.references.get(self.value("reference"))
+        if reference and (reference.get("backward") == "none") != (
+            self.value("backward") == "none"
+        ):
+            raise ValueError("Reference and candidate must use the same training or inference mode")
         self.message.clear()
 
     def configuration(self):
