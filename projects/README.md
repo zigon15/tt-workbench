@@ -16,8 +16,8 @@ uv run tt-profile run tiny_cnn --backend cpu
 uv run tt-profile suite --models tiny_cnn tiny_mlp --warmup 1 --steps 3 --workers 2
 ```
 
-Open `reports/summary.md` in the printed run directory. For an interactive
-menu, run `uv run tt-profile` in a terminal. To capture device kernels and
+Open `reports/summary.md` in the printed run directory. For command help,
+run `uv run tt-profile`. To capture device kernels and
 network transfers, complete the [simulator setup](../docs/reference.md#blackhole-simulator-and-binary-tt-xla)
 and run:
 

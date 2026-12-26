@@ -66,8 +66,7 @@ without the upstream repositories or a Tenstorrent card.
 
 ```bash
 uv sync --locked
-uv run tt-profile                         # Questionary menu in a terminal
-uv run tt-profile run -i                  # prompt for missing selections
+uv run tt-profile                         # command help
 uv run tt-profile run single_conv --backend cpu
 uv run tt-profile run tiny_cnn --backend cpu --seed 7 --steps 2 --size 8
 uv run tt-explorer-ui                     # open the Runs dashboard
@@ -167,11 +166,11 @@ their project or package.
 
 ## Trace Explorer
 
-Use **Visualize** from the Questionary menu or launch the viewer on the host.
+Launch the viewer on the host.
 The full workspace also supports `tt-profile visualize` for existing scripts.
 
 ```bash
-uv run tt-profile visualize -i
+uv run tt-profile visualize
 uv run tt-explorer-ui RUN_ID --step 1 --phase backward --module conv1
 uv run tt-explorer-ui /path/to/run --view chip
 ```

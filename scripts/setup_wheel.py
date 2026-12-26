@@ -23,7 +23,7 @@ def main():
     if not (VENV / "bin/python").exists():
         subprocess.run(["uv", "venv", "--python", "3.12", VENV], check=True)
     subprocess.run(
-        ["uv", "pip", "install", "--python", VENV / "bin/python", WHEEL, "questionary==2.1.1"],
+        ["uv", "pip", "install", "--python", VENV / "bin/python", WHEEL],
         check=True,
     )
     metal = VENV / "lib/python3.12/site-packages/pjrt_plugin_tt/tt-metal"

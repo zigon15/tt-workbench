@@ -90,15 +90,12 @@ def test_saved_inputs_and_matmul(cpu, tmp_path):
     assert not compare(other, cpu)["pass"]
 
 
-def test_questionary_and_explicit_options(tmp_path, monkeypatch):
-    answers = iter(["run", "cpu", "single_conv", "8", "float32", "native"])
-
-    class Menu:
-        def ask(self):
-            return next(answers)
-
-    monkeypatch.setattr(cli.questionary, "select", lambda *a, **kw: Menu())
-    assert cli.main(["-i", "--allow-dirty", "--output", str(tmp_path)]) == 0
+def test_explicit_options(tmp_path, capsys):
+    assert cli.main([]) == 0
+    assert "usage: tt-profile" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        cli.main(["run", "-i"])
+    assert cli.main(["run", "single_conv", "--allow-dirty", "--output", str(tmp_path)]) == 0
     run = next((tmp_path / "single").iterdir())
     assert len(compare(run)["tensors"]) == 6
     assert cli.main(["--output", str(tmp_path), "replay", run.name]) == 0
@@ -281,25 +278,14 @@ def test_resnet18_native_backward(tmp_path):
             torch.testing.assert_close(gradient, expected[name])
 
 
-def test_experiment_options(tmp_path, monkeypatch):
+def test_experiment_options(tmp_path):
     options = ["--output", str(tmp_path), "--allow-dirty"]
     assert cli.main(["run", "resnet18", "--size", "8", *options]) == 1
     assert cli.main(["run", "resnet18", "--backward", "matmul", *options]) == 1
     assert cli.main(["run", "tiny_cnn", "--size", "224", *options]) == 1
     assert not list(tmp_path.iterdir())
 
-    answers = iter(["cpu", "resnet18", "64", "float32", "none"])
-
-    def select(label, choices):
-        answer = next(answers)
-        assert answer in choices
-        if label == "Spatial size":
-            assert choices == ["32", "64", "224"]
-        if label == "Backward":
-            assert choices == ["native", "none"]
-        return answer
-
-    monkeypatch.setattr(cli, "choose", select)
-    assert cli.main(["run", "-i", "--steps", "1", *options]) == 0
+    args = ["run", "resnet18", "--size", "64", "--forward-only", "--steps", "1"]
+    assert cli.main([*args, *options]) == 0
     path = next((tmp_path / "single").iterdir())
     assert load(path / "manifest.json")["size"] == 64

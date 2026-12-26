@@ -86,7 +86,7 @@ if [[ ${1:-} == build || ${1:-} == refresh ]]; then
     if [[ ! -x venv/bin/python ]]; then python3.12 -m venv venv; fi
     source venv/activate
     if [[ $1 == build || ! -f build/CMakeCache.txt ]]; then
-        uv pip install -r python_package/requirements.txt questionary==2.1.1 \
+        uv pip install -r python_package/requirements.txt \
             'cmake==4.2.1' ninja setuptools wheel 'pip<26'
     fi
     cmake -G Ninja -B build -DTTMLIR_SOURCE_DIR_OVERRIDE="$mlir" \
