@@ -1,0 +1,62 @@
+diff --git a/test/eager/test_eager.py b/test/eager/test_eager.py
+index 552382a..a94b3cc 100644
+--- a/test/eager/test_eager.py
++++ b/test/eager/test_eager.py
+@@ -111,6 +111,20 @@ class Eager(unittest.TestCase):
+     self.assertIn('Data Shape: f32[16]',
+                   torch_xla._XLAC._get_xla_tensor_debug_info(m.running_mean))
+
++  def test_batch_norm_running_variance(self):
++    device = torch_xla.device()
++    for width in (1, 4):
++      with self.subTest(width=width):
++        x = torch.tensor([1, 3], dtype=torch.bfloat16).view(2, 1, 1, 1)
++        x = x.repeat(1, 32, 1, width)
++        cpu = nn.BatchNorm2d(32, momentum=1.).bfloat16()
++        model = nn.BatchNorm2d(32, momentum=1.).bfloat16().to(device)
++        expected = cpu(x)
++        actual = model(x.to(device))
++        torch.testing.assert_close(actual.cpu(), expected)
++        torch.testing.assert_close(model.running_mean.cpu(), cpu.running_mean)
++        torch.testing.assert_close(model.running_var.cpu(), cpu.running_var)
++
+   def test_svd_execute_once(self):
+     device = torch_xla.device()
+     a = torch.randn(5, 3).to(device)
+diff --git a/torch_xla/csrc/ops/native_batch_norm_forward.cpp b/torch_xla/csrc/ops/native_batch_norm_forward.cpp
+index a50ea06..1712376 100644
+--- a/torch_xla/csrc/ops/native_batch_norm_forward.cpp
++++ b/torch_xla/csrc/ops/native_batch_norm_forward.cpp
+@@ -1,9 +1,12 @@
+ #include "torch_xla/csrc/ops/native_batch_norm_forward.h"
+
+ #include "torch_xla/csrc/batch_norm.h"
++#include "torch_xla/csrc/helpers.h"
+ #include "torch_xla/csrc/lowering_context.h"
+ #include "torch_xla/csrc/ops/infer_output_shape.h"
+ #include "torch_xla/csrc/runtime/debug_macros.h"
++#include "torch_xla/csrc/shape_helper.h"
++#include "xla/hlo/builder/lib/constants.h"
+
+ namespace torch_xla {
+ namespace {
+@@ -18,7 +21,18 @@ std::vector<xla::XlaOp> LowerBatchNorm(xla::XlaOp input, xla::XlaOp weight,
+         BuildBatchNormTraining(input, weight, bias, eps);
+     values.push_back(std::move(batch_norm_output.output));
+     values.push_back(std::move(batch_norm_output.batch_mean));
+-    values.push_back(batch_norm_output.batch_variance);
++    // Only output 2 feeds the running variance update in native_batch_norm.
++    // Normalization and the saved inverse stddev use population variance.
++    auto dims = XlaHelpers::GetAllDimensions(ShapeHelper::ShapeOfXlaOp(input));
++    dims.erase(dims.begin() + 1);  // Exclude the feature dimension.
++    const auto type = XlaHelpers::TypeOfXlaOp(batch_norm_output.batch_variance);
++    const auto scale_type = type == xla::F64 ? xla::F64 : xla::F32;
++    auto count = xla::ConvertElementType(
++        XlaHelpers::GetDimensionsSize({input}, dims).size, scale_type);
++    auto one = xla::One(input.builder(), scale_type);
++    auto correction = count / xla::Max(count - one, one);
++    values.push_back(batch_norm_output.batch_variance *
++                     xla::ConvertElementType(correction, type));
+     values.push_back(
+         BatchNormVarianceInvert(batch_norm_output.batch_variance, eps));
+   } else {

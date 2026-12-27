@@ -492,11 +492,10 @@ python3 scripts/bootstrap.py --check
 ```
 
 The first command creates the workspace directories, fetches shallow checkouts
-from [revisions.lock](../revisions.lock) and initialises recursive submodules.
-It can be rerun after an interrupted download. `--check` verifies the origins,
-commits, tracked changes and submodule revisions offline. Both commands stop
-on a checkout that has diverged. Save local edits or switch back to the
-locked commit before bootstrapping again. Untracked files are ignored.
+from [revisions.lock](../revisions.lock), applies the [local patches](../patches/)
+and initialises recursive submodules. It can be rerun after an interrupted
+download. `--check` verifies origins, base revisions, patched trees, tracked
+changes and submodule revisions offline without changing the checkouts.
 
 | Checkout under `output/upstream/` | Role |
 | --- | --- |
@@ -509,59 +508,27 @@ locked commit before bootstrapping again. Untracked files are ignored.
 | `sfpi/` | Device compiler toolchain |
 | `tt-lang/` | Kernel generation |
 
-`output/upstream/` and `output/toolchains/` are local to each machine. To record changes to
-upstream code, commit them in the relevant checkout and make the new commits
-available before updating the lock.
+`output/upstream/` and `output/toolchains/` are local to each machine. Keep
+upstream revisions in the lock and Workbench changes in [patches/](../patches/).
 
 ### Local compiler and training fixes
 
-For a fresh checkout at the locked revisions, apply these patches once after
-bootstrap. Skip patches already present on a local branch. The next TT-Sim
-capture rebuilds the stack automatically.
+Bootstrap applies each repository's numbered patches in filename order and
+checks out a reproducible local commit with a detached HEAD. An existing
+branch based on the pin with the same patched tree is left in place. Rerun
+bootstrap after changing a patch. If a checkout has local edits or divergent
+commits, save your work and return to the locked revision first.
 
-- The [scatter patch](../scripts/tt-mlir-scatter.patch) keeps channels aligned
-  in the backward pass of nearest-neighbor upsampling.
-- The [convolution patch](../scripts/tt-mlir-conv-fp32.patch) enables L1
-  packer accumulation for BF16 convolutions with FP32 destination registers.
-  Eligible kernels keep partial sums in FP32 between blocks. An explicit
-  packer setting takes precedence.
-- [Reader buffer sizing](../scripts/tt-metal-conv-reader.patch) accounts for
-  each block header and start/end pair in the compressed reader indices.
-  This matters for narrow convolutions that compute weight gradients.
-- The [BatchNorm patch](../scripts/tt-mlir-batch-norm.patch) gives each
-  training layer private copies of shared statistics. This keeps the saved
-  means and variances available for that layer's backward pass.
-- [Block-sharded convolution](../scripts/tt-metal-conv-blocks.patch) counts
-  reduction blocks once so the buffer format matches the compute kernel
-  ([TT-Metal #57353, item 1](https://github.com/tenstorrent/tt-metal/issues/57353)).
-- [FP32 partials](../scripts/tt-metal-conv-partials.patch) adapts
-  [TT-Metal PR #61794](https://github.com/tenstorrent/tt-metal/pull/61794)
-  to the pinned Blackhole runtime. BF16 convolutions with FP32 destination
-  registers keep intermediate sums in FP32 when L1 allows, including
-  two-block reductions with no bias. Apply this after the block-count fix.
-- [Max-pool indices](../scripts/tt-metal-pool-ties.patch) select the first
-  tied maximum in row-major order on Blackhole so backward routes gradients
-  to the same positions as PyTorch for identical inputs.
-- [BatchNorm rounding](../scripts/tt-metal-batch-mean.patch) uses a
-  round-to-nearest-even BF16 cast for the training mean at 1×1 spatial
-  resolution on Blackhole. Centering and backward use the same saved mean.
+The [patch guide](../patches/README.md) lists each fix and explains how the
+BatchNorm running-variance correction works with TT-XLA's prebuilt PyTorch/XLA
+wheel. The next TT-Sim capture rebuilds the stack when its inputs change.
 
 ```bash
-git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-scatter.patch"
-git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-conv-fp32.patch"
-git -C output/upstream/tt-metal apply "$PWD/scripts/tt-metal-conv-reader.patch"
-git -C output/upstream/tt-mlir apply "$PWD/scripts/tt-mlir-batch-norm.patch"
-git -C output/upstream/tt-metal apply "$PWD/scripts/tt-metal-conv-blocks.patch"
-git -C output/upstream/tt-metal apply "$PWD/scripts/tt-metal-conv-partials.patch"
-git -C output/upstream/tt-metal apply "$PWD/scripts/tt-metal-pool-ties.patch"
-git -C output/upstream/tt-metal apply "$PWD/scripts/tt-metal-batch-mean.patch"
 uv run tt-profile suite --name default --description default \
   --models tiny_cnn tiny_mlp alexnet resnet18 residual_cnn encoder_decoder_cnn simple_transformer vit \
-  --backend ttsim --precision bfloat16 --backward native --steps 2 --seed 7 --noc --workers 4 --allow-dirty
+  --backend ttsim --precision bfloat16 --backward native --steps 2 --seed 7 --noc --workers 4
 ```
 
-The patches leave local changes in TT-MLIR and TT-Metal. `bootstrap.py --check`
-expects the clean pinned revisions.
 Models can still exceed the BF16 gradient tolerances when CPU and
 TT-Sim round near-zero activations to opposite sides of a ReLU threshold.
 

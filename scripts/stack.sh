@@ -81,7 +81,9 @@ cd "$xla"
 if [[ ${1:-} == build || ${1:-} == refresh ]]; then
     # TTMLIRVersion.cmake counts commits back to the v0.0 tag.
     if [[ $(git -C "$mlir" rev-parse --is-shallow-repository) == true ]]; then
-        git -C "$mlir" fetch --unshallow --tags origin "$(git -C "$mlir" rev-parse HEAD)"
+        # Bootstrap can add a local patch commit that origin does not have.
+        base=$(git -C "$mlir" rev-list --first-parent --max-parents=0 HEAD)
+        git -C "$mlir" fetch --unshallow --tags origin "$base"
     fi
     # Pre-create the venv to skip the large, unrelated model-test suite.
     if [[ ! -x venv/bin/python ]]; then python3.12 -m venv venv; fi

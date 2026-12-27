@@ -1,0 +1,2 @@
+# Keep patch hashes stable. A blank context line in a unified diff is a space.
+patches/**/*.patch -text whitespace=-blank-at-eol
