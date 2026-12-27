@@ -7,7 +7,7 @@ import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
-WORKSPACE = Path(__file__).resolve().parents[1]
+WORKSPACE = Path(__file__).resolve().parents[2]
 DEFAULT_BASELINE_RUN = (
     WORKSPACE / "output/runs/suites/2026-12-26_18-31-26Z_default_ff6484ca/models/resnet18"
 )

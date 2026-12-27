@@ -3,7 +3,7 @@
   "name": "ResNet-18 JIT reuse and confirmation concurrency",
   "stages": [
     {
-      "id": "temporary", "config": "resnet18-inference.json", "where": {"size": 64},
+      "id": "temporary", "config": "../presets/resnet18-inference.json", "where": {"size": 64},
       "screen": true, "workers": 1,
       "set": {
         "kernel_cache": "transient", "conv_multiply_fusion": true, "d2m_fusion": false,
@@ -16,8 +16,8 @@
     {"id": "warm", "from": "cold", "workers": 1},
     {"id": "repeat", "from": "cold", "workers": 1},
     {"id": "full-prime", "confirm": "cold", "workers": 1},
-    {"id": "full-1", "config": "resnet18-cache-peers.json", "workers": 1},
-    {"id": "full-3", "config": "resnet18-cache-peers.json", "workers": 3},
-    {"id": "full-6", "config": "resnet18-cache-peers.json", "workers": 6}
+    {"id": "full-1", "config": "../presets/resnet18-cache-peers.json", "workers": 1},
+    {"id": "full-3", "config": "../presets/resnet18-cache-peers.json", "workers": 3},
+    {"id": "full-6", "config": "../presets/resnet18-cache-peers.json", "workers": 6}
   ]
 }

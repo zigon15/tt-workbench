@@ -12,7 +12,7 @@ from tt_trace.artifacts import WORKSPACE
 
 
 def paired_stages(tmp_path, name):
-    _, stages = validate(WORKSPACE / f"investigation/residual-guard-{name}.json", tmp_path)
+    _, stages = validate(WORKSPACE / f"benchmarks/campaigns/residual-guard-{name}.json", tmp_path)
     assert list(stages) == ["standard", "guard"]
     assert not stages["standard"].get("performance_patches")
     assert stages["guard"]["performance_patches"] == ["p2-residual-guard"]
@@ -81,7 +81,7 @@ def test_combined_coverage_reuses_exact_resnet_inference_pair(tmp_path):
 
 
 def test_layout_safety_reproducers_match_affected_cases(tmp_path):
-    _, stages = validate(WORKSPACE / "investigation/layout-safety-validation.json", tmp_path)
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/layout-safety-validation.json", tmp_path)
     assert list(stages) == ["resnet18", "affected"]
     reference = [
         p

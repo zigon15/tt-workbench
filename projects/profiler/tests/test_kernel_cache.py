@@ -67,7 +67,7 @@ def test_shared_cache_publication_and_recovery(tmp_path):
 
 
 def test_cache_campaign(tmp_path):
-    _, stages = validate(WORKSPACE / "investigation/jit-cache-validation.json", tmp_path)
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/jit-cache-validation.json", tmp_path)
     assert stages["cold"]["profiles"] == stages["warm"]["profiles"] == stages["repeat"]["profiles"]
     for count in (1, 3, 6):
         stage = stages[f"full-{count}"]

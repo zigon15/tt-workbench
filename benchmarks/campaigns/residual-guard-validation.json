@@ -4,7 +4,7 @@
   "stages": [
     {
       "id": "standard",
-      "config": "resnet18-inference.json",
+      "config": "../presets/resnet18-inference.json",
       "patches": [],
       "workers": 6,
       "set": {
@@ -24,7 +24,7 @@
     },
     {
       "id": "guard",
-      "config": "resnet18-inference.json",
+      "config": "../presets/resnet18-inference.json",
       "patches": ["residual-guard"],
       "workers": 6,
       "set": {

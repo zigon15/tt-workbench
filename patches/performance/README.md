@@ -40,11 +40,11 @@ tests skipping halo buffer reallocation. The existing TT-NN operations and
 TT-MLIR legality checks remain in use. No custom fused halo kernel is added.
 
 ```bash
-uv run tt-profile suite --config investigation/resnet18-inference.json \
+uv run tt-profile suite --config benchmarks/presets/resnet18-inference.json \
   --compiler-sweep convolution --patch compiler-controls --patch phase4-controls
 ```
 
-Run these with the [matched suite presets](../../investigation/README.md#capture-and-compare).
+Run these with the [matched suite presets](../../benchmarks/README.md#capture-and-compare).
 These are independent experiments; verify the generated graph as well as timing.
 
 | Set | Change and expected trace signature |

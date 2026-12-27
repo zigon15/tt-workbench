@@ -14,10 +14,11 @@ After [TT-Sim setup](../../docs/profile-capture.md#choose-a-workload):
 
 ```sh
 uv run tt-profile patches
-uv run tt-profile suite --config investigation/resnet18-inference.json --candidate residual-guard --conv-multiply-fusion
+uv run tt-profile suite --config benchmarks/presets/resnet18-inference.json \
+  --candidate residual-guard --conv-multiply-fusion
 ```
 
-Use the [paired validation campaigns](../../investigation/README.md#validate-the-residual-guard)
+Use the [paired validation campaigns](../../benchmarks/README.md#validate-the-residual-guard)
 for correctness decisions. Keep each set in `<set>/<repo>/NN-description.patch`
 with tests. Names must be unique across both optional libraries. The original
 `p2-residual-guard` ID remains valid for cached builds and saved presets.

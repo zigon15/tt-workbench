@@ -28,9 +28,17 @@ def cpu():
     }
 
 
+@pytest.mark.parametrize(
+    "path", sorted((WORKSPACE / "benchmarks/presets").glob("*.json")), ids=lambda path: path.stem
+)
+def test_benchmark_presets_resolve_as_standalone_suites(path, tmp_path):
+    job = resolve_job(load(path), tmp_path)
+    assert job.suite is not None and job.profiles
+
+
 def test_campaign_memory_budget_and_worker_limit(tmp_path, monkeypatch):
     profiles = resolve_job(
-        load(WORKSPACE / "investigation/resnet18-cache-peers.json"), tmp_path
+        load(WORKSPACE / "benchmarks/presets/resnet18-cache-peers.json"), tmp_path
     ).profiles
     p = profiles[0]
     history = tmp_path / "suites/prior"
@@ -117,7 +125,7 @@ def test_campaign_validate_dependencies(tmp_path):
 
 
 def test_search_previews_and_selection(tmp_path, monkeypatch):
-    config = WORKSPACE / "investigation/resnet18-campaign.json"
+    config = WORKSPACE / "benchmarks/campaigns/resnet18-campaign.json"
     _, preview = validate(config, tmp_path)
     assert len(preview["spatial-full"]["profiles"]) == 4
     assert len(preview["input-full"]["profiles"]) == 2

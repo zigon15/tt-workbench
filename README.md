@@ -21,6 +21,8 @@ Start from a clean Git checkout. For a local experiment, explicitly pass
 Select a run on the dashboard, then choose a model and **Open trace**.
 
 - [Projects](projects/README.md) — how each program works and how to run it.
+- [Models](models/README.md) — PyTorch workloads, input shapes and capture policies.
+- [Benchmarks](benchmarks/README.md) — suite presets and campaigns for performance and correctness checks.
 - [Simulator setup](docs/reference.md#blackhole-simulator-and-tt-xla) — capture device kernels and network-on-chip traffic.
 - [Reference](docs/reference.md) — workspace layout, run files, viewer controls and build options.
 

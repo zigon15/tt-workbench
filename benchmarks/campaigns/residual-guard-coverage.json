@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "Residual guard affected convolution workloads",
+  "stages": [
+    {"id": "standard", "config": "../presets/residual-guard-workloads.json", "patches": []},
+    {"id": "guard", "config": "../presets/residual-guard-workloads.json", "patches": ["residual-guard"]}
+  ]
+}

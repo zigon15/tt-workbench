@@ -120,7 +120,7 @@ fi
 if [[ ! -x venv/bin/python ]]; then echo "Run bash scripts/stack.sh build first" >&2; exit 1; fi
 source venv/activate
 cd "$root"
-export PYTHONPATH="$root/projects/profiler/src:$root/experiments/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$PYTHONPATH"
+export PYTHONPATH="$root/projects/profiler/src:$root/models/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$PYTHONPATH"
 source scripts/blackhole-env.sh
 export PYTHONPYCACHEPREFIX="$root/output/cache/python"
 if [[ ${1:-} == worker || ${1:-} == check ]]; then

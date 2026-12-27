@@ -21,7 +21,10 @@ The [uv workspace](../pyproject.toml) shares one `uv.lock` and one set of
 | [tt-trace](../packages/tt-trace/) | Run formats, source attribution, IR indexing, Tracy readers, NoC accounting and benchmark measurements. |
 | [tt-topology](../packages/tt-topology/) | Physical tile coordinates, DRAM endpoints and directional routing. |
 | [tt-memory](../packages/tt-memory/) | Logical and padded tensor sizes, buffer lifetimes and peak usage. |
-| [Experiments](../experiments/) | Model registry, input shapes, supported passes, capture policies and lazy model construction. |
+| [Models](../models/README.md) | `tt-experiments` provides the model registry, input shapes, supported passes, capture policies and lazy model construction. |
+
+The [benchmarks directory](../benchmarks/README.md) contains the JSON suite
+presets and campaigns that run these models through the profiler.
 
 The [profiler roadmap](roadmaps/tenstorrent-profiler-roadmap.md) starts with
 two identical-shaped convolutions. A future placement project can use
@@ -132,8 +135,10 @@ Once started, a job returns a result with `code` 0 (completed), 1 (failed),
 fixtures and tensor comparison. CPU execution uses a host worker; TT-Sim uses a
 Podman worker. The GUI process never loads tensor files.
 
-To add a model, put its implementation in `experiments/src/tt_experiments/`
-and register a `ModelSpec` in the [catalogue](../experiments/src/tt_experiments/__init__.py).
+### Adding a model
+
+Put its implementation in `models/src/tt_experiments/` and register a
+`ModelSpec` in the [catalogue](../models/src/tt_experiments/__init__.py).
 Set `channels` for image inputs; vector models take the feature count in their
 constructor. The first size and backward path are the defaults. Use `CapturePolicy`
 for memory reservations, profiler buffers and training warnings. Set
@@ -598,8 +603,8 @@ TT-Sim round near-zero activations to opposite sides of a ReLU threshold.
 
 ## Experiment outputs
 
-Keep application code in `projects/` and version-controlled experiment definitions
-and fixtures in `experiments/`.
+Keep application code in `projects/`, model implementations in `models/`
+and benchmark configurations in `benchmarks/`.
 Each individual run gets a fresh `output/runs/single/<run-id>/` directory so its inputs,
 traces and reports stay together. For example:
 

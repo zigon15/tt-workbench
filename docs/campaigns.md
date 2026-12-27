@@ -1,14 +1,15 @@
 # Benchmark campaigns
 
-Run a sequence of suites in a single local background process. Save a version
-1 JSON file, for example `search.json` beside the `investigation` directory:
+Run a sequence of suites in a single local background process. Choose an
+[existing campaign](../benchmarks/README.md) or save a version 1 JSON file
+in `benchmarks/campaigns/`, for example `search.json`:
 
 ```json
 {
   "version": 1,
   "name": "ResNet-18 inference",
   "stages": [
-    {"id":"stock","config":"investigation/resnet18-inference.json","screen":true,"sweeps":["baseline"]},
+    {"id":"stock","config":"../presets/resnet18-inference.json","screen":true,"sweeps":["baseline"]},
     {"id":"full","confirm":"stock"},
     {"id":"followup","from":"full","sweeps":["executor","precision"],"screen":true},
     {"id":"verify","confirm":"followup","workers":1}
@@ -16,9 +17,11 @@ Run a sequence of suites in a single local background process. Save a version
 }
 ```
 
+Validate the file, then commit new configurations before starting captures.
+
 ```bash
-uv run tt-profile campaign validate search.json
-uv run tt-profile campaign run search.json --background
+uv run tt-profile campaign validate benchmarks/campaigns/search.json
+uv run tt-profile campaign run benchmarks/campaigns/search.json --background
 uv run tt-profile campaign list
 uv run tt-profile campaign status ID
 uv run tt-profile campaign watch ID
@@ -57,7 +60,7 @@ the runner but cannot produce device winners. Validation previews dependent
 stages before winners are known; the runner validates resolved settings again.
 Instead of `sweeps`, a stage can supply a `matrix` object using the sweep
 format below. Keep `screen` at stage level. Campaign matrices reject invalid
-or duplicate trials. See the [ResNet-18 campaign](../investigation/resnet18-campaign.json).
+or duplicate trials. See the [ResNet-18 campaign](../benchmarks/campaigns/resnet18-campaign.json).
 Duration estimates schedule historical median capture times using the worker
 limit, launch priority, RAM reservations and exclusive training rules. The
 runner refreshes each estimate after setup using the resolved profiles,
@@ -138,10 +141,10 @@ the estimated duration and storage, then use the variants in the normal
 editor, save a suite or append it to a campaign configuration. Unknown
 estimates mean matching history is incomplete.
 
-For a headless preview save this as `matrix.json`:
+For a headless preview save this as `matrix.json` in the repository root:
 
 ```json
-{"config":"investigation/resnet18-inference.json",
+{"config":"benchmarks/presets/resnet18-inference.json",
  "sweep":{"mode":"all","axes":{"aot_autograd":[false,true],"fx_fusion":[null,false]}}}
 ```
 
