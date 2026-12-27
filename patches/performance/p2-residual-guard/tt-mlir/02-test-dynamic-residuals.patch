@@ -1,0 +1,96 @@
+diff --git a/test/ttmlir/Dialect/TTIR/fusing/dynamic_residual_bias.mlir b/test/ttmlir/Dialect/TTIR/fusing/dynamic_residual_bias.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTIR/fusing/dynamic_residual_bias.mlir
+@@ -0,0 +1,91 @@
++// RUN: ttmlir-opt --ttir-fusing="ttnn-enable-conv2d-with-multiply-pattern=true" %s | FileCheck %s
++
++// Both convolution results look like channel biases. Neither is a parameter.
++// CHECK-LABEL: func.func @projected_skip(
++// CHECK: %[[MAIN:.*]] = "ttir.conv2d"(%arg0, %arg1)
++// CHECK: %[[SKIP:.*]] = "ttir.conv2d"(%arg2, %arg3)
++// CHECK: %[[SUM:.*]] = "ttir.add"(%[[MAIN]], %[[SKIP]])
++// CHECK: return %[[SUM]]
++func.func @projected_skip(%x: tensor<1x3x3x32xbf16>, %w: tensor<32x32x3x3xbf16>, %s: tensor<1x2x2x16xbf16>, %p: tensor<32x16x1x1xbf16>) -> tensor<1x1x1x32xbf16> {
++  %main = "ttir.conv2d"(%x, %w) <{stride = 1 : i32, padding = 0 : i32, dilation = 1 : i32, groups = 1 : i32}> : (tensor<1x3x3x32xbf16>, tensor<32x32x3x3xbf16>) -> tensor<1x1x1x32xbf16>
++  %skip = "ttir.conv2d"(%s, %p) <{stride = 2 : i32, padding = 0 : i32, dilation = 1 : i32, groups = 1 : i32}> : (tensor<1x2x2x16xbf16>, tensor<32x16x1x1xbf16>) -> tensor<1x1x1x32xbf16>
++  %sum = "ttir.add"(%main, %skip) : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  return %sum : tensor<1x1x1x32xbf16>
++}
++
++// CHECK-LABEL: func.func @reversed_skip(
++// CHECK: %[[CONV:.*]] = "ttir.conv2d"(%arg0, %arg1)
++// CHECK: %[[SUM:.*]] = "ttir.add"(%arg2, %[[CONV]])
++// CHECK: return %[[SUM]]
++func.func @reversed_skip(%x: tensor<1x3x3x32xbf16>, %w: tensor<32x32x3x3xbf16>, %skip: tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16> {
++  %main = "ttir.conv2d"(%x, %w) <{stride = 1 : i32, padding = 0 : i32, dilation = 1 : i32, groups = 1 : i32}> : (tensor<1x3x3x32xbf16>, tensor<32x32x3x3xbf16>) -> tensor<1x1x1x32xbf16>
++  %sum = "ttir.add"(%skip, %main) : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  return %sum : tensor<1x1x1x32xbf16>
++}
++
++// One dynamic dependency is enough, even through arithmetic with a parameter.
++// CHECK-LABEL: func.func @existing_bias(
++// CHECK: %[[CONV:.*]] = "ttir.conv2d"(%arg0, %arg1, %arg2)
++// CHECK: %[[SKIP:.*]] = "ttir.multiply"(%arg3, %arg2)
++// CHECK: %[[SUM:.*]] = "ttir.add"(%[[CONV]], %[[SKIP]])
++// CHECK: return %[[SUM]]
++func.func @existing_bias(%x: tensor<1x3x3x32xbf16>, %w: tensor<32x32x3x3xbf16>, %b: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<parameter>}, %s: tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16> {
++  %main = "ttir.conv2d"(%x, %w, %b) <{stride = 1 : i32, padding = 0 : i32, dilation = 1 : i32, groups = 1 : i32}> : (tensor<1x3x3x32xbf16>, tensor<32x32x3x3xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  %skip = "ttir.multiply"(%s, %b) : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  %sum = "ttir.add"(%main, %skip) : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  return %sum : tensor<1x1x1x32xbf16>
++}
++
++// CHECK-LABEL: func.func @constant_bias(
++// CHECK: %[[CONV:.*]] = "ttir.conv2d"(%arg0, %arg1, %arg2)
++// CHECK-NOT: "ttir.add"
++// CHECK: return %[[CONV]]
++func.func @constant_bias(%x: tensor<1x3x3x32xbf16>, %w: tensor<32x32x3x3xbf16>, %b: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<constant>}) -> tensor<1x1x1x32xbf16> {
++  %main = "ttir.conv2d"(%x, %w) <{stride = 1 : i32, padding = 0 : i32, dilation = 1 : i32, groups = 1 : i32}> : (tensor<1x3x3x32xbf16>, tensor<32x32x3x3xbf16>) -> tensor<1x1x1x32xbf16>
++  %sum = "ttir.add"(%main, %b) : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  return %sum : tensor<1x1x1x32xbf16>
++}
++
++// CHECK-LABEL: func.func @derived_parameter(
++// CHECK: %[[BIAS:.*]] = "ttir.multiply"(%arg2, %arg3)
++// CHECK: %[[CONV:.*]] = "ttir.conv2d"(%arg0, %arg1, %[[BIAS]])
++// CHECK-NOT: "ttir.add"
++// CHECK: return %[[CONV]]
++func.func @derived_parameter(%x: tensor<1x3x3x32xbf16>, %w: tensor<32x32x3x3xbf16>, %b: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<parameter>}, %scale: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<constant>}) -> tensor<1x1x1x32xbf16> {
++  %main = "ttir.conv2d"(%x, %w) <{stride = 1 : i32, padding = 0 : i32, dilation = 1 : i32, groups = 1 : i32}> : (tensor<1x3x3x32xbf16>, tensor<32x32x3x3xbf16>) -> tensor<1x1x1x32xbf16>
++  %bias = "ttir.multiply"(%b, %scale) : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  %sum = "ttir.add"(%main, %bias) : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  return %sum : tensor<1x1x1x32xbf16>
++}
++
++// Decomposed BatchNorm must still fold when the output has one spatial element.
++// CHECK-LABEL: func.func @inference_batch_norm(
++// CHECK: %[[CONV:.*]] = "ttir.conv2d"(%arg0, %{{[^,]+}}, %{{[^)]+}})
++// CHECK-NOT: "ttir.batch_norm_inference"
++// CHECK-NOT: "ttir.add"
++// CHECK: return %[[CONV]]
++func.func @inference_batch_norm(%x: tensor<1x3x3x32xbf16>, %w: tensor<32x32x3x3xbf16> {ttcore.argument_type = #ttcore.argument_type<parameter>}, %a: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<constant>}, %b: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<constant>}, %m: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<constant>}, %v: tensor<1x1x1x32xbf16> {ttcore.argument_type = #ttcore.argument_type<constant>}) -> tensor<1x1x1x32xbf16> {
++  %main = "ttir.conv2d"(%x, %w) <{stride = 1 : i32, padding = 0 : i32, dilation = 1 : i32, groups = 1 : i32}> : (tensor<1x3x3x32xbf16>, tensor<32x32x3x3xbf16>) -> tensor<1x1x1x32xbf16>
++  %norm = "ttir.batch_norm_inference"(%main, %a, %b, %m, %v) <{dimension = 3 : i32, epsilon = 1.0e-5 : f32}> : (tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>, tensor<1x1x1x32xbf16>) -> tensor<1x1x1x32xbf16>
++  return %norm : tensor<1x1x1x32xbf16>
++}
++
++// CHECK-LABEL: func.func @transpose_skip(
++// CHECK: %[[CONV:.*]] = "ttir.conv_transpose2d"(%arg0, %arg1)
++// CHECK: %[[SUM:.*]] = "ttir.add"(%[[CONV]], %arg2)
++// CHECK: return %[[SUM]]
++func.func @transpose_skip(%x: tensor<1x32x1x1xbf16>, %w: tensor<32x32x1x1xbf16>, %s: tensor<1x32x1x1xbf16>) -> tensor<1x32x1x1xbf16> {
++  %main = "ttir.conv_transpose2d"(%x, %w) <{stride = array<i32: 1, 1>, padding = array<i32: 0, 0, 0, 0>, output_padding = array<i32: 0, 0>, dilation = array<i32: 1, 1>, groups = 1 : i32, batch_dim = 0 : i64, channel_dim = 1 : i64, height_dim = 2 : i64, width_dim = 3 : i64}> : (tensor<1x32x1x1xbf16>, tensor<32x32x1x1xbf16>) -> tensor<1x32x1x1xbf16>
++  %sum = "ttir.add"(%main, %s) : (tensor<1x32x1x1xbf16>, tensor<1x32x1x1xbf16>) -> tensor<1x32x1x1xbf16>
++  return %sum : tensor<1x32x1x1xbf16>
++}
++
++// CHECK-LABEL: func.func @volume_skip(
++// CHECK: %[[CONV:.*]] = "ttir.conv3d"(%arg0, %arg1)
++// CHECK: %[[SUM:.*]] = "ttir.add"(%[[CONV]], %arg2)
++// CHECK: return %[[SUM]]
++func.func @volume_skip(%x: tensor<1x3x3x3x32xbf16>, %w: tensor<32x32x3x3x3xbf16>, %s: tensor<1x1x1x1x32xbf16>) -> tensor<1x1x1x1x32xbf16> {
++  %main = "ttir.conv3d"(%x, %w) <{stride = array<i32: 1, 1, 1>, padding = array<i32: 0, 0, 0>, groups = 1 : i32, padding_mode = "zeros"}> : (tensor<1x3x3x3x32xbf16>, tensor<32x32x3x3x3xbf16>) -> tensor<1x1x1x1x32xbf16>
++  %sum = "ttir.add"(%main, %s) : (tensor<1x1x1x1x32xbf16>, tensor<1x1x1x1x32xbf16>) -> tensor<1x1x1x1x32xbf16>
++  return %sum : tensor<1x1x1x1x32xbf16>
++}

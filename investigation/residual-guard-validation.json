@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "name": "ResNet-18 dynamic residual bias validation",
+  "stages": [
+    {
+      "id": "standard",
+      "config": "resnet18-inference.json",
+      "patches": [],
+      "screen": true,
+      "set": {
+        "fx_fusion": true, "composite_ops": true, "const_eval": true,
+        "const_eval_cpu": true, "permute_matmul_fusion": true,
+        "d2m_fusion": false, "dram_saving": false
+      },
+      "matrix": {
+        "mode": "explicit",
+        "variants": [
+          {"variant": "control", "optimization_level": 2, "conv_multiply_fusion": false},
+          {"variant": "native", "optimization_level": 2, "conv_multiply_fusion": true},
+          {"variant": "native-o1", "optimization_level": 1, "conv_multiply_fusion": true}
+        ]
+      }
+    },
+    {
+      "id": "guard",
+      "config": "resnet18-inference.json",
+      "patches": ["p2-residual-guard"],
+      "screen": true,
+      "set": {
+        "fx_fusion": true, "composite_ops": true, "const_eval": true,
+        "const_eval_cpu": true, "permute_matmul_fusion": true,
+        "d2m_fusion": false, "dram_saving": false
+      },
+      "matrix": {
+        "mode": "explicit",
+        "variants": [
+          {"variant": "control", "optimization_level": 2, "conv_multiply_fusion": false},
+          {"variant": "native", "optimization_level": 2, "conv_multiply_fusion": true},
+          {"variant": "native-o1", "optimization_level": 1, "conv_multiply_fusion": true}
+        ]
+      }
+    },
+    {"id": "standard-full", "confirm": "standard", "workers": 1},
+    {"id": "guard-full", "confirm": "guard", "workers": 1}
+  ]
+}

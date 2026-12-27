@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "Residual guard affected convolution workloads",
+  "stages": [
+    {"id": "standard", "config": "residual-guard-workloads.json", "patches": [], "screen": true},
+    {"id": "guard", "config": "residual-guard-workloads.json", "patches": ["p2-residual-guard"], "screen": true},
+    {"id": "standard-full", "confirm": "standard", "workers": 1},
+    {"id": "guard-full", "confirm": "guard", "workers": 1},
+    {
+      "id": "standard-training", "config": "residual-guard-workloads.json", "patches": [],
+      "set": {"backward": "native", "conv_multiply_fusion": false}, "workers": 1
+    },
+    {
+      "id": "guard-training", "config": "residual-guard-workloads.json", "patches": ["p2-residual-guard"],
+      "set": {"backward": "native", "conv_multiply_fusion": false}, "workers": 1
+    }
+  ]
+}

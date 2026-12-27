@@ -55,6 +55,33 @@ with NoC tracing used about 12 GiB. In **Runs**, right-click a model and choose
 **Compare with variant**. Check numerical results, source changes, kernel
 settings and timing coverage before comparing cycles.
 
+## Validate the residual guard
+
+The [ResNet-18 validation campaign](residual-guard-validation.json) isolates
+the TT-MLIR guard. Both builds use the same 32, 64 and 224 pixel inputs,
+native folding at levels 1 and 2, and a level 2 control without folding.
+Both screens request six workers. Each confirmation uses one worker, one
+warm-up and three measured full-trace steps. A failed screen has no
+corresponding full measurement.
+
+```bash
+uv run tt-profile campaign validate investigation/residual-guard-validation.json
+uv run tt-profile campaign run investigation/residual-guard-validation.json --background
+uv run tt-profile leaderboard --campaign ID --include-excluded
+uv run tt-profile analyse RUN_ID --module layer4.0.downsample.0
+```
+
+Check matching model and fixture hashes, patch identities, CPU BF16 agreement,
+fallbacks and timing coverage. Inspect both final residual additions in the
+TTNN graph. A passing candidate where the standard build failed establishes
+compatibility; compute timing changes only for passing pairs.
+
+The [broader campaign](residual-guard-coverage.json) is separate and requires
+approval after reviewing ResNet-18. It checks five CNNs, including native
+backward with one worker. Review gradient quality even when compared runs
+both fail. The isolated convolution cases are in the
+[compiler regression](../patches/performance/p2-residual-guard/tt-mlir/02-test-dynamic-residuals.patch).
+
 ## Earlier exploratory work
 
 The original [single captures](../output/investigation/resnet18_runs/) open with

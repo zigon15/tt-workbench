@@ -1,8 +1,8 @@
 # Optimisation overview
 
 For ResNet-18 inference on Blackhole TT-Sim, start with **native Conv + BatchNorm
-fusion** at 64×64 and 224×224. At 32×32, use native fusion at level 1
-for the standard build baseline. The level 2 patched build uses the residual guard.
+fusion** at level 1 for 32×32 and 224×224 and level 2 for 64×64.
+At 32×32 the level 2 patched build uses the residual guard.
 Keep BF16, HiFi4 and FP32 accumulation fixed when comparing runs.
 
 ## Native compiler optimisations
@@ -46,7 +46,7 @@ standard build. The suite shares the resulting patched build.
 | Patch or control | What it changes | Evidence |
 |---|---|---|
 | `compiler-controls` | Exposes existing TT-NN double buffering and TT-MLIR activation fusion via `--conv-tuning both-buffers --eltwise-activation-fusion`. | At 64×64, buffering alone saved 34.2% of device span, activation fusion alone 2.9%, and both together 36.8% versus native fusion. Larger buffers use more local L1. |
-| `p2-residual-guard` | Prevents a dynamic 1×1 skip connection from being prepared as a constant convolution bias. | Resolved the 32×32 shard error. |
+| `p2-residual-guard` | Candidate TT-MLIR correctness fix: keep dynamic 1×1 skip connections out of bias preparation. | Resolved the 32×32 shard error in combination with other patches. [Independent validation](../investigation/README.md#validate-the-residual-guard) pending. |
 | `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
 | `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
 | `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |
@@ -100,6 +100,23 @@ at 590,370 cycles and level 2 without transpose/matmul fusion at 760,040.
 Both passed CPU BF16 checks (max relative L2 below 0.70%) with zero fallbacks
 and all 124 and 77 dispatches timed per step, respectively. The control and
 device-constants confirmation are missing; no matched control gain is available.
+
+### Standard build confirmation before guard validation
+
+Campaign `5740e31c` was cancelled after the standard build confirmation
+(`8632dd43`) and executor/precision screen. All ten confirmed ResNet-18
+inference captures passed CPU BF16 checks without fallbacks. Batch 1,
+seed 7, HiFi4, FP32 accumulation, full NoC, six requested workers, one
+warm-up and three measured steps. Median device span in cycles:
+
+| Input | Level 2 control | Fastest confirmed native folding | Span | Saved | Max relative L2 |
+|---|---:|---|---:|---:|---:|
+| 32×32 | 1,100,008 | Level 1 | 358,083 | 67.45% | 1.13% |
+| 64×64 | 1,299,104 | Level 2 | 378,085 | 70.90% | 0.91% |
+| 224×224 | 1,885,731 | Level 1 | 590,370 | 68.69% | 0.70% |
+
+The initial screen (`3a1e3d27`) again failed all six 32×32 level 2
+folding variants. Their full-trace measurements are unavailable.
 
 ## Next checks
 

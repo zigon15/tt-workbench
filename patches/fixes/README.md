@@ -58,6 +58,32 @@ case without the patch and the affected workloads still pass. Renumber the
 remaining series, verify it offline and retain the previous capture records.
 See [measured results and limitations](../../docs/optimisations.md).
 
+## Candidate: dynamic residual additions
+
+TT-MLIR `c282803f8` accepts a batch-one 1×1 skip connection in `ConvAddBias`
+because it has the same shape as a bias. Native folding at level 2 exposes
+the case on ResNet-18 32×32. Converting the shortcut for bias preparation
+fails the 32×32 tile check with physical shards of 1×64. Level 1 uses an
+interleaved layout and can still prepare a dynamic bias without crashing.
+
+The [candidate guard](../performance/p2-residual-guard/tt-mlir/01-preserve-dynamic-residuals.patch)
+uses the compiler's constant/parameter argument metadata only when the
+shapes coincide. Untagged inputs conservatively keep the add. The pinned
+frontend exposes Conv + scale folding but no switch for this narrower check.
+
+The [FileCheck cases](../performance/p2-residual-guard/tt-mlir/02-test-dynamic-residuals.patch)
+exercise projected and reversed shortcuts, a mixed dependency with an
+existing bias, ConvTranspose2D, Conv3D, constants, parameter expressions
+and inference BatchNorm. Five dynamic cases failed on the standard compiler
+and all eight passed on the cached `compiler-controls` + guard build. Run
+the same test and `conv2d_bias_fusing.mlir`, `convolution_bias_fusing.mlir`
+and `conv2d_batchnorm.mlir` on the isolated candidate. Keep the guard opt-in
+pending [matched device validation](../../investigation/README.md#validate-the-residual-guard).
+Retire it when upstream handles the dynamic path and preserves constant
+fusion across the affected operations. [TT-MLIR #3912](https://github.com/tenstorrent/tt-mlir/issues/3912)
+and [TT-Metal #24510](https://github.com/tenstorrent/tt-metal/issues/24510)
+report related alignment errors with different shard shapes.
+
 ## BatchNorm and upgrades
 
 PyTorch normalizes using population variance and updates `running_var` with
