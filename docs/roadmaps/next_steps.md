@@ -48,3 +48,52 @@ layout conversions and dispatch gaps before proposing new fusion work.
   compiler change. Consider custom kernels only after checking native support.
 - **Phase 6 · Validation:** test trained weights, real inputs, accuracy,
   multi-step convergence and physical hardware before making deployment claims.
+
+## TT-Crank and aligned TT-XLA
+
+### Before merging `feat/tt-crank` into `main`
+
+1. Let reference campaign `73db3593` finish the 224×224 ResNet-18 training
+   report. Review native gradients, CPU checks, fallbacks and peak RSS against
+   the reservation. Preserve the results and keep the campaign paused before
+   `reference-folding` starts.
+2. Bring the staged `batchnorm_check` diagnostic into `feat/tt-crank` and
+   merge the latest `main` into the branch. Preserve capture history, the
+   default TT-XLA stack and `revisions.lock`. Keep aligned TT-XLA and TT-Crank
+   on matching TT-MLIR and TT-Metal revisions with separate builds and Python
+   environments. Keep precision patches opt-in.
+3. Complete the focused check below. Run host tests and lint, validate the
+   campaigns and verify stack selection in Workbench and Trace Explorer.
+   Then merge and repeat the [integration checks](#integration) on `main`.
+
+### BatchNorm: at most two new simulator captures
+
+Run the CPU regression first. Use one worker and one native backward step
+without warm-up, device timing or NoC capture. Use BF16, HiFi4, FP32
+accumulation and optimisation level 0. Keep precision patches off.
+
+1. Run `batchnorm_check` on aligned TT-XLA without optional patches. For both
+   layers (batch 2, 32 channels, 1×1), compare training output, saved mean and
+   inverse standard deviation, running buffers, evaluation output and gradients
+   against eager CPU. Inspect the generated IR for shared writable buffers
+   and check for CPU fallbacks. **Stop if it passes.**
+2. Only if the variance defect reproduces, repeat once with an isolated
+   [candidate](../../patches/README.md) and identical settings. Preserve
+   population variance for normalisation and backward, apply Bessel’s correction
+   once to running variance and retain public TT-NN behaviour. Keep the fix
+   opt-in until regression tests and a later affected workload pass.
+
+Skip a new reference-stack capture. Defer full-model runs, batch-size sweeps
+and performance confirmation. The CNN investigation continues separately.
+
+### TT-Crank training priorities
+
+1. Load custom PyTorch models through Workbench and run complete eager
+   training loops. Check loss, gradients and parameter updates against CPU
+   across multiple optimiser steps.
+2. Prioritise native BatchNorm training and convolution backward. Report
+   unsupported operators, CPU fallbacks and graph breaks in Trace Explorer.
+3. Extend optional regional `torch.compile` execution around Python control
+   flow. Resolve source attribution for compiled dispatches and verify
+   automatic fusion in compiler IR and device traces. Consider deferred
+   eager execution only if measured gaps remain.
