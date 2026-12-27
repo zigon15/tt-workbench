@@ -1,0 +1,80 @@
+diff --git a/runtime/lib/ttnn/operations/normalization/batch_norm.cpp b/runtime/lib/ttnn/operations/normalization/batch_norm.cpp
+index 418e97dc2..72f794fc5 100644
+--- a/runtime/lib/ttnn/operations/normalization/batch_norm.cpp
++++ b/runtime/lib/ttnn/operations/normalization/batch_norm.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "operations/normalization/batch_norm.h"
+ #include "tt/runtime/detail/ttnn/operations/utils.h"
++#include "ttnn/operations/normalization/batch_norm/batch_norm_training.hpp"
+ 
+ namespace tt::runtime::ttnn::operations::batch_norm {
+ void run(const ::tt::target::ttnn::BatchNormInferenceOp *op,
+@@ -60,9 +61,17 @@ void run(const ::tt::target::ttnn::BatchNormTrainingOp *op,
+         utils::createDeviceComputeKernelConfig(op->compute_config());
+   }
+ 
+-  ::ttnn::Tensor output = ::ttnn::batch_norm(
+-      input, runningMean, runningVar, true, epsilon, momentum, weight, bias,
+-      /*output=*/std::nullopt, /*memory_config=*/std::nullopt, computeConfig);
++  // StableHLO lowering uses unit momentum and returns these buffers as
++  // batch_mean and batch_variance. Backward needs the same population
++  // variance as the forward kernel. Keep ordinary running updates intact.
++  ::ttnn::Tensor output =
++      momentum == 1.0f
++          ? ::ttnn::batch_norm_with_saved_stats(input, runningMean, runningVar,
++                                                epsilon, weight, bias,
++                                                computeConfig)
++          : ::ttnn::batch_norm(input, runningMean, runningVar, true, epsilon,
++                               momentum, weight, bias, /*output=*/std::nullopt,
++                               /*memory_config=*/std::nullopt, computeConfig);
+ 
+   tensorPool.insertTTNNTensorAndValidate(op->out(), output);
+ }
+diff --git a/test/python/golden/test_stablehlo_ops.py b/test/python/golden/test_stablehlo_ops.py
+index aa44f8194..4a556ad93 100644
+--- a/test/python/golden/test_stablehlo_ops.py
++++ b/test/python/golden/test_stablehlo_ops.py
+@@ -1773,6 +1773,42 @@ def module_batch_norm_training(builder: StableHLOBuilder):
+         )
+ 
+ 
++def module_batch_norm_population_variance(builder: StableHLOBuilder):
++    @builder.func([(2, 32, 1, 1), (32,), (32,)], [torch.bfloat16] * 3)
++    def batch_norm_population_variance(
++        operand: Operand,
++        scale: Operand,
++        offset: Operand,
++        builder: StableHLOBuilder,
++        unit_attrs: Optional[List[str]] = None,
++    ):
++        builder.set_graph_level_check(True)
++        # Two samples make the sample variance exactly twice the population
++        # variance. Alternate channel scales so every result has nonzero spread.
++        delta = torch.tensor([1, 2], dtype=torch.bfloat16).repeat(16)
++        x = torch.stack((4 - delta, 4 + delta)).reshape(2, 32, 1, 1)
++        x[:, 1::2] += 2
++        builder.set_goldens(
++            {operand: x, scale: torch.ones_like(delta), offset: torch.zeros_like(delta)}
++        )
++        return builder.batch_norm_training(
++            operand, scale, offset, epsilon=1e-5, feature_index=1
++        )
++
++
++def test_batch_norm_population_variance(request, device):
++    # PCC alone cannot detect a uniform rescaling of the saved variance.
++    kwargs = get_request_kwargs(request)
++    kwargs["check_atol"] = True
++    compile_and_execute_shlo(
++        module_batch_norm_population_variance,
++        **kwargs,
++        target="ttnn",
++        device=device,
++        atol=0.01,
++    )
++
++
+ def module_batch_norm_inference(builder: StableHLOBuilder):
+     @builder.func(
+         [(1, 32, 64, 64), (64,), (64,), (64,), (64,)],

@@ -139,6 +139,16 @@ These results used static scheduling. Adaptive throughput remains unmeasured.
 
 ## Correctness and training
 
+### Aligned BatchNorm
+
+The [two-layer diagnostic](stack-alignment.md#matched-validation) on aligned
+TT-XLA (`5ed32399`) matched both BF16 training outputs but failed saved
+statistics, running buffers, evaluation and native backward against eager
+CPU. Both `ttnn.batch_norm_training` calls wrote `%1` and `%0`. The first
+running variance was 4 instead of 2; the second saved mean was 2 instead
+of 4. Parameter gradient cosine was 0.940126, norm ratio 1.090551. No CPU
+fallbacks, no device timing. Peak host RSS was 0.80/3 GiB.
+
 ### Isolated residual guard
 
 [Campaign `6919d40e`](../benchmarks/campaigns/residual-guard-validation.json)

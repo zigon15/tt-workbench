@@ -1,0 +1,105 @@
+diff --git a/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
+index 3bdc9ea9..135e4e49 100644
+--- a/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
++++ b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
+@@ -3,6 +3,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ #include "batch_norm.hpp"
++#include "batch_norm_training.hpp"
+ 
+ #include "device/batch_norm_device_operation.hpp"
+ #include "ttnn/operations/data_movement/clone/clone.hpp"
+@@ -29,7 +30,9 @@ inline Tensor mean_NHW(
+ 
+ namespace ttnn {
+ 
+-Tensor batch_norm(
++enum class VarianceOutput { Running, Saved };
++
++static Tensor batch_norm_impl(
+     const Tensor& input,
+     std::optional<Tensor> running_mean,
+     std::optional<Tensor> running_var,
+@@ -40,7 +43,8 @@ Tensor batch_norm(
+     const std::optional<Tensor>& bias,
+     const std::optional<Tensor>& output,
+     const std::optional<MemoryConfig>& memory_config,
+-    const std::optional<DeviceComputeKernelConfig>& compute_kernel_config) {
++    const std::optional<DeviceComputeKernelConfig>& compute_kernel_config,
++    VarianceOutput variance_output) {
+     TT_FATAL(
+         input.logical_shape().rank() >= 4,
+         "batch_norm not supported for tensors with rank < 4. (rank={})",
+@@ -130,7 +134,7 @@ Tensor batch_norm(
+     // Skip when neither running stat is provided: the return value is discarded.
+     if (training && (running_mean.has_value() || running_var.has_value())) {
+         Tensor var_for_running_stats = batch_var;
+-        if (running_var.has_value()) {
++        if (variance_output == VarianceOutput::Running && running_var.has_value()) {
+             const auto& shape = input.logical_shape();
+             const float m = static_cast<float>(shape[0] * shape[-2] * shape[-1]);
+             if (m > 1.0f) {
+@@ -151,4 +155,36 @@ Tensor batch_norm(
+     return output_tensor;
+ }
+ 
++Tensor batch_norm(
++    const Tensor& input,
++    std::optional<Tensor> running_mean,
++    std::optional<Tensor> running_var,
++    bool training,
++    float eps,
++    float momentum,
++    const std::optional<Tensor>& weight,
++    const std::optional<Tensor>& bias,
++    const std::optional<Tensor>& output,
++    const std::optional<MemoryConfig>& memory_config,
++    const std::optional<DeviceComputeKernelConfig>& compute_kernel_config) {
++    return batch_norm_impl(
++        input, running_mean, running_var, training, eps, momentum, weight, bias, output, memory_config,
++        compute_kernel_config, VarianceOutput::Running);
++}
++
++Tensor batch_norm_with_saved_stats(
++    const Tensor& input,
++    Tensor& saved_mean,
++    Tensor& saved_variance,
++    float eps,
++    const Tensor& weight,
++    const Tensor& bias,
++    const std::optional<DeviceComputeKernelConfig>& compute_kernel_config) {
++    // Use the existing unit-momentum write to store the two raw reductions.
++    // Undoing Bessel's correction after a BF16 write would round twice.
++    return batch_norm_impl(
++        input, saved_mean, saved_variance, true, eps, 1.0f, weight, bias, std::nullopt, std::nullopt,
++        compute_kernel_config, VarianceOutput::Saved);
++}
++
+ }  // namespace ttnn
+diff --git a/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm_training.hpp b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm_training.hpp
+new file mode 100644
+index 00000000..e006fb69
+--- /dev/null
++++ b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm_training.hpp
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: Apache-2.0
++
++#pragma once
++
++#include "batch_norm.hpp"
++
++namespace ttnn {
++
++// StableHLO needs the population variance used by normalization, even when
++// PyTorch will later update its running state with the sample variance.
++Tensor batch_norm_with_saved_stats(
++    const Tensor& input,
++    Tensor& saved_mean,
++    Tensor& saved_variance,
++    float eps,
++    const Tensor& weight,
++    const Tensor& bias,
++    const std::optional<DeviceComputeKernelConfig>& compute_kernel_config);
++
++}  // namespace ttnn

@@ -74,14 +74,26 @@ def test_alignment_campaign_is_one_unpatched_diagnostic(tmp_path):
     }
 
 
-def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch):
-    suite = {"patches": ["aligned-cnn"]}
+def test_batchnorm_candidate_requires_aligned_stack():
+    profile = ProfileRequest(backend="ttsim", experiment="batchnorm_check").preset()
+    suite = {"version": 1, "profiles": [profile], "patches": ["aligned-batchnorm"]}
+    with pytest.raises(ValueError, match="requires --stack aligned"):
+        resolve_job(suite)
+    profile["stack"] = "aligned"
+    assert resolve_job(suite).suite["performance_patches"] == ["aligned-batchnorm"]
+    with pytest.raises(ValueError, match="both include"):
+        resolve_job({**suite, "patches": ["aligned-batchnorm", "aligned-cnn"]})
+
+
+@pytest.mark.parametrize("name,count", [("aligned-cnn", 8), ("aligned-batchnorm", 3)])
+def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count):
+    suite = {"patches": [name]}
     folder = tmp_path / "suites/original"
     folder.mkdir(parents=True)
     kinds = {}
     info = patches.archive(suite, tmp_path, folder, kinds=kinds)
-    assert len(info["files"]) == 8
-    assert kinds == {"aligned-cnn": "candidate"}
+    assert len(info["files"]) == count
+    assert kinds == {name: "candidate"}
     save(
         folder / "suite.json",
         {
@@ -112,12 +124,15 @@ def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
 @pytest.mark.skipif(
     not (ALIGNED_ROOT / "upstream/tt-metal/.git").exists(), reason="requires aligned bootstrap"
 )
-def test_port_and_overlay_against_actual_sources(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "sets", [("aligned-cnn", "residual-guard", "layout-safety"), ("aligned-batchnorm",)]
+)
+def test_port_against_actual_sources(tmp_path, sets):
     for repo in ("tt-metal", "tt-mlir"):
         root = ALIGNED_ROOT / "upstream" / repo
         sha = patches.git(root, "rev-parse", "HEAD")
         files = []
-        for name in ("aligned-cnn", "residual-guard", "layout-safety"):
+        for name in sets:
             _, series = patches.read_series({"patches": [name]}, tmp_path)
             for rel, contents in series.items():
                 if Path(rel).parent.name == repo:
@@ -129,6 +144,11 @@ def test_port_and_overlay_against_actual_sources(tmp_path, monkeypatch):
             root, "rev-parse", "HEAD^{tree}"
         )
 
+
+@pytest.mark.skipif(
+    not (ALIGNED_ROOT / "upstream/tt-metal/.git").exists(), reason="requires aligned bootstrap"
+)
+def test_overlay_against_actual_sources(tmp_path, monkeypatch):
     for key in ("TT_METAL_RUNTIME_ROOT", "TT_PJRT_PLUGIN_DIR", "TTMLIR_DISABLE_MOCK_DEVICE"):
         monkeypatch.delenv(key, raising=False)
     metal = ALIGNED_ROOT / "upstream/tt-metal"

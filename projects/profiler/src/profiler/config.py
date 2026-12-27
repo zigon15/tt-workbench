@@ -363,8 +363,11 @@ def resolve_suite_config(output, data):
     if profiles[0].frontend == "crank" and data.get("performance_patches"):
         raise ValueError("Optional patches require the TT-XLA stack")
     validate_selection(data)
-    if "aligned-cnn" in data.get("performance_patches", []) and profiles[0].stack != "aligned":
-        raise ValueError("The aligned-cnn candidate requires --stack aligned")
+    aligned = {"aligned-cnn", "aligned-batchnorm"}.intersection(data.get("performance_patches", []))
+    if aligned and profiles[0].stack != "aligned":
+        raise ValueError(f"The {min(aligned)} candidate requires --stack aligned")
+    if len(aligned) > 1:
+        raise ValueError("aligned-cnn and aligned-batchnorm both include TT-MLIR fix 03")
     if data.get("performance_patches") and profiles[0].backend != "ttsim":
         raise ValueError("Optional patches require a TT-Sim suite")
     return profiles

@@ -4,6 +4,7 @@ Use `--candidate SET` to test a proposed fix in an [isolated build](../README.md
 
 | Set | Scope |
 |---|---|
+| [aligned-batchnorm](aligned-batchnorm/README.md) | Separate saved population statistics from running variance and isolate writable buffers on aligned TT-XLA. |
 | [aligned-cnn](aligned-cnn/README.md) | Test reference CNN corrections on aligned TT-XLA, including ported FP32 convolution partials. |
 | [residual-guard](../fixes/README.md#candidate-dynamic-residual-additions) | Keep input-dependent 1×1 residual additions out of bias preparation. |
 | [layout-safety](layout-safety/README.md) | Reject empty matmul tiles and overflowing grids; deshard unaligned gradient readback. |
