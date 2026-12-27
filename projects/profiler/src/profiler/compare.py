@@ -98,7 +98,12 @@ def compare(run, reference=None):
             names = [
                 key
                 for key in eager
-                if (key == "y" or key.startswith("probe:") and key.endswith((":input", ":output")))
+                if (
+                    key == "y"
+                    or key.startswith("bn:")
+                    or key.startswith("probe:")
+                    and key.endswith((":input", ":output"))
+                )
                 == (phase == "forward")
             ]
             expected = {key: eager[key] for key in names}
@@ -119,7 +124,14 @@ def compare(run, reference=None):
                     "tensor": name,
                     **tensor_error(ref, value, cfg["tolerances"]),
                 }
-                if name.startswith("probe:"):
+                if name.startswith("bn:") and "reason" not in row:
+                    # Every channel in the fixed diagnostic gets the same two examples.
+                    # Retain the first value for diagnosis; the gate checks every element.
+                    row.update(
+                        reference_first=ref.flatten()[0].item(),
+                        actual_first=value.flatten()[0].item(),
+                    )
+                elif name.startswith("probe:"):
                     probe_check(row, ref, value, actual, masks)
                 elif gradients is not None:
                     gradients.record(row, ref, value)

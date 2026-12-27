@@ -16,9 +16,9 @@ and estimates.
 
 ## Capture and compare
 
-The [stack alignment campaigns](../docs/stack-alignment.md#matched-validation)
-compare reference TT-XLA, aligned TT-XLA and TT-Crank on the same ResNet-18
-input sizes. Choose the matching worker environment before launching.
+The [stack alignment checks](../docs/stack-alignment.md#matched-validation)
+isolate BatchNorm on reference and aligned TT-XLA. Use the single-step
+64×64 ResNet-18 preset for end-to-end verification. No sweep is required.
 
 The [ResNet-18 campaign](campaigns/resnet18-campaign.json) screens compiler
 settings, precision, input layouts, convolution and sharding options. It

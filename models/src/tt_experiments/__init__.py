@@ -158,6 +158,17 @@ MODELS = {
         policy=CapturePolicy(4, 8000),
     ),
     "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
+    "batchnorm_check": ModelSpec(
+        "BatchNorm statistics check",
+        "batchnorm_check",
+        "BatchNormCheck",
+        (1,),
+        channels=32,
+        training_batch_size=2,
+        backward_paths=("native",),
+        benchmark=False,
+        training_help="Compare two layers' saved statistics, updates, evaluation and native gradients.",
+    ),
     "dynamic_mlp": ModelSpec(
         "Dynamic MLP",
         "dynamic_mlp",

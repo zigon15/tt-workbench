@@ -45,6 +45,17 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     dialog.close()
 
 
+def test_batchnorm_isolated_preset(tmp_path, app):
+    from tt_trace.artifacts import WORKSPACE, load
+
+    data = load(WORKSPACE / "benchmarks/presets/alignment-batchnorm.json")
+    dialog = ProfileDialog(None, catalog(), tmp_path, data)
+    assert resolve_job(dialog.validated()).profiles == resolve_job(data).profiles
+    dialog.populate({"version": 1, "experiment": "tiny_mlp"})
+    assert "batchnorm_check" not in dialog.picker.rows
+    dialog.close()
+
+
 def test_crank_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     dialog.multi.setChecked(False)

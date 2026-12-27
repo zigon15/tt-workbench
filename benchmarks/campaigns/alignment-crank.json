@@ -1,8 +1,0 @@
-{
-  "version": 1,
-  "name": "ResNet-18 TT-Crank aligned",
-  "stages": [
-    {"id":"crank-compiled", "config":"../presets/alignment-resnet18.json", "workers":1, "patches":[],
-     "set":{"frontend":"crank", "stack":"aligned", "execution":"compiled", "noc":false}}
-  ]
-}

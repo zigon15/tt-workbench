@@ -230,7 +230,7 @@ class ModelPicker(QWidget):
             size.setToolTip("Input features")
             size.short_names = {n: str(n) for n in spec["sizes"]}
         steps = QSpinBox()
-        steps.setRange(1, 100000)
+        steps.setRange(1, 1 if experiment == "batchnorm_check" else 100000)
         steps.setValue(self.catalog["defaults"]["steps"])
         for n in spec["sizes"]:
             size.addItem(f"{n} features" if spec["vector"] else f"{n} × {n}", n)
@@ -291,7 +291,7 @@ class ModelPicker(QWidget):
 
     def group_rows(self):
         """Keep copies next to their model, including after a preset reload."""
-        ranks = {model: i for i, model in enumerate(self.catalog["benchmarks"])}
+        ranks = {model: i for i, model in enumerate(self.catalog["models"])}
         order = sorted(self.rows, key=lambda name: ranks[name.partition("--")[0]])
         self.rows = {name: self.rows[name] for name in order}
         for row, name in enumerate(order, 1):
@@ -412,6 +412,9 @@ class ModelPicker(QWidget):
     def populate(self, suite, resolved):
         profiles = suite["profiles"]
         for spec in resolved:
+            if spec.experiment not in self.rows:
+                # The diagnostic can appear only on its own, with one validated step.
+                continue
             steps = self.rows[spec.experiment][3]
             if not steps.minimum() <= spec.steps <= steps.maximum():
                 raise ValueError(f"Invalid step count for {spec.experiment}")
@@ -426,6 +429,8 @@ class ModelPicker(QWidget):
         )
         for p, spec in zip(profiles, resolved, strict=True):
             name = spec.key
+            if spec.experiment not in self.rows:
+                self.add_row(spec.experiment)
             if spec.variant:
                 self.add_row(spec.experiment, spec.variant)
             check, size, mode, steps, _ = self.rows[name]

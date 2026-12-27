@@ -204,6 +204,18 @@ def resolve(output, options):
         raise ValueError(f"Unsupported stack {stack} for {frontend}")
     if experiment == "dynamic_mlp" and execution == "compiled":
         raise ValueError("Dynamic MLP reads a Python scalar. Choose regional or eager execution.")
+    if experiment == "batchnorm_check" and "steps" not in request:
+        values["steps"] = 1
+    if experiment == "batchnorm_check" and (
+        frontend == "crank"
+        or execution != "compiled"
+        or values["steps"] != 1
+        or values.get("warmup", 0)
+        or values.get("probe_relu")
+    ):
+        raise ValueError(
+            "BatchNorm check requires one compiled CPU or TT-XLA step without warm-up or ReLU probes"
+        )
     tt = backend == "ttsim"
     if values.get("probe_relu") and (
         backward != "native"
@@ -336,7 +348,9 @@ def resolve_suite_config(output, data):
         raise ValueError("Invalid fail_fast")
     validate_scheduling(data)
     profiles = [resolve(output, preset(item)) for item in data["profiles"]]
-    if not {p.experiment for p in profiles}.issubset(benchmark_names()):
+    if not {p.experiment for p in profiles}.issubset(benchmark_names()) and not (
+        len(profiles) == 1 and profiles[0].experiment == "batchnorm_check"
+    ):
         raise ValueError("Choose benchmark models for suites")
     if len({p.key for p in profiles}) != len(profiles):
         raise ValueError("Give repeated benchmark models distinct variant names")

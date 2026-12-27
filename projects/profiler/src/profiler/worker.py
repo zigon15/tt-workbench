@@ -117,6 +117,8 @@ def capture_steps(run, cfg, graphs, runtime, emit):
                 ):
                     if phase == "forward":
                         y = forward(x)
+                        if cfg["experiment"] == "batchnorm_check":
+                            y, observations = y
                     else:
                         y.backward(dy)
                     results = runtime.synchronize(partial(phase_results, phase, y, x, model))
@@ -134,6 +136,8 @@ def capture_steps(run, cfg, graphs, runtime, emit):
             # Save forward data before attempting backward, including on unsupported targets.
             if results is None:
                 results = phase_results(phase, y, x, model)
+            if cfg["experiment"] == "batchnorm_check" and phase == "forward":
+                results.update(model.statistics(observations))
             if graphs.probes:
                 results.update(graphs.probes.collect())
             torch.save(

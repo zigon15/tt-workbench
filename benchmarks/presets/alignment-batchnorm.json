@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "BatchNorm saved statistics and evaluation",
+  "workers": 1,
+  "profiles": [
+    {
+      "version": 1, "experiment": "batchnorm_check", "size": 1,
+      "backend": "ttsim", "frontend": "xla", "stack": "aligned",
+      "execution": "compiled", "tt_mode": "metadata",
+      "precision": "bfloat16", "seed": 7, "backward": "native",
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "d2m_fusion": false, "warmup": 0, "steps": 1, "device_timing": false, "noc": false
+    }
+  ]
+}

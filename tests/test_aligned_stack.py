@@ -10,7 +10,7 @@ from profiler.campaign import validate
 from profiler.capture import manifest
 from profiler.cli import parser, request_from_args
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
-from tt_trace.artifacts import OUTPUT, WORKSPACE, save, saved_profile
+from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
 from tt_trace.ranking import workload
 
@@ -61,39 +61,26 @@ def test_campaign_pairs(tmp_path):
     def stages(name):
         return validate(WORKSPACE / f"benchmarks/campaigns/alignment-{name}.json", tmp_path)[1]
 
-    ref, new, crank = map(stages, ("reference", "xla", "crank"))
-    for suffix in ("", "-folding"):
-        a = ref["reference" + suffix]
-        b = new["aligned" + suffix]
-        c = new["candidate" + suffix]
-        assert a["workers"] == b["workers"] == c["workers"] == 1
-        assert [{**p, "stack": "aligned"} for p in a["profiles"]] == b["profiles"] == c["profiles"]
-        assert not a.get("performance_patches") and not b.get("performance_patches")
-        assert c["performance_patches"] == ["aligned-cnn"]
-        assert all(p["noc"] and p["device_timing"] for p in a["profiles"])
-    expected = {(size, mode) for size in (32, 64, 224) for mode in ("native", "none")}
-    assert {(p["size"], p["backward"]) for p in new["aligned"]["profiles"]} == expected
-    for xla, other in zip(
-        new["frontend-comparison"]["profiles"], crank["crank-compiled"]["profiles"], strict=True
-    ):
-        assert other["frontend"] == "crank"
-        assert not xla["noc"] and xla["device_timing"]
-        for k in (
-            "size",
-            "backward",
-            "stack",
-            "execution",
-            "precision",
-            "seed",
-            "steps",
-            "warmup",
-            "noc",
-            "device_timing",
-            "atol",
-            "rtol",
-            "relative_l2",
-        ):
-            assert xla[k] == other[k]
+    ref = stages("reference")
+    new = stages("xla")
+    assert list(ref) == ["reference"] and list(new) == ["aligned"]
+    reference, aligned = ref["reference"], new["aligned"]
+    resnet = load(WORKSPACE / "benchmarks/presets/alignment-resnet18.json")
+    for suite in (reference, aligned, resnet):
+        assert suite["workers"] == 1 and not suite.get("performance_patches")
+        (p,) = resolve_job(suite).profiles
+        assert (p.steps, p.warmup, p.noc, p.device_timing) == (1, 0, False, False)
+        assert p.backward == "native" and p.precision == "bfloat16"
+        assert p.optimizations == {
+            "optimization_level": 0,
+            "math_fidelity": "hifi4",
+            "fp32_acc": True,
+            "d2m_fusion": False,
+        }
+    assert reference["profiles"][0]["stack"] == "reference"
+    assert {**reference["profiles"][0], "stack": "aligned"} == aligned["profiles"][0]
+    assert aligned["profiles"][0]["experiment"] == "batchnorm_check"
+    assert (p.experiment, p.stack, p.size) == ("resnet18", "aligned", 64)
 
 
 def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch):

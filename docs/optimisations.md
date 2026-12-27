@@ -225,6 +225,11 @@ upstream operations produced the differences. Minimal capture peaks were
 
 ## Next checks
 
+Use the [focused BatchNorm check](stack-alignment.md#matched-validation)
+before more aligned-stack training. Compare saved statistics separately from
+running variance on the two TT-XLA stacks. Keep precision patches off.
+Use only 64×64 for the matched ResNet-18 correctness comparison.
+
 Investigate convolution and BatchNorm rounding before ReLU and validate
 the [large filter campaign](../benchmarks/campaigns/large-filter-validation.json).
 Both incomplete backward traces in `134a4dda` logged dropped profiler

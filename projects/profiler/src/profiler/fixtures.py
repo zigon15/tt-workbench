@@ -38,9 +38,12 @@ def fixture_and_reference(
         fixture = reference_tensors(reference, experiment, backward)
         model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     else:
-        x = torch.randn(*MODELS[experiment].input_shape(size, training))
+        if experiment == "batchnorm_check":
+            inputs = model.fixture()
+        else:
+            inputs = {"x": torch.randn(*MODELS[experiment].input_shape(size, training))}
         # Preserve the original BatchNorm buffers across eager reference execution.
-        fixture = {**model.state_dict(), "x": x}
+        fixture = {**model.state_dict(), **inputs}
         if training:
             fixture.update({k: v.clone() for k, v in model.named_buffers()})
     # Keep the fixture in its original precision. Cast only the operands used
@@ -58,15 +61,20 @@ def fixture_and_reference(
                 return fixture, {"y": model(x)}
         probes = eager_probes(model, probe_relu) if probe_relu else {}
         y = model(x)
+        stats = {}
+        if experiment == "batchnorm_check":
+            y, observations = y
+            stats = model.statistics(observations)
         if probe_relu and not probes:
             raise ValueError(f"No ReLU modules matched {probe_relu!r}")
-        if not reference:
+        if not reference and "dy" not in fixture:
             # Sampling directly in BF16 would change the seeded gradient.
             fixture["dy"] = torch.randn_like(y, dtype=torch.float32)
         y.backward(fixture["dy"].to(dtype))
     finally:
         torch.set_num_threads(threads)
     expected = {"y": y.detach(), "x.grad": x.grad}
+    expected.update(stats)
     expected.update({f"{k}.grad": v.grad for k, v in model.named_parameters()})
     expected.update(probes)
     return fixture, expected

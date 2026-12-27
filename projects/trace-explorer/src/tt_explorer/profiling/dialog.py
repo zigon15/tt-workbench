@@ -386,6 +386,9 @@ class ProfileDialog(QDialog):
 
     def model_changed(self, *, reference=None):
         model = self.catalog["models"][self.value("experiment")]
+        if self.value("experiment") == "batchnorm_check":
+            self.fields["steps"].setText("1")
+            self.fields["warmup"].setText("0")
         sizes = self.fields["size"]
         sizes.clear()
         self.labels["size"].setText("Input features" if model["vector"] else "Image size")
@@ -466,6 +469,9 @@ class ProfileDialog(QDialog):
         dynamic = model_box.findData("dynamic_mlp")
         if dynamic >= 0:
             model_box.view().setRowHidden(dynamic, xla)
+        batchnorm = model_box.findData("batchnorm_check")
+        if batchnorm >= 0:
+            model_box.view().setRowHidden(batchnorm, crank)
         for key, choices in (
             (
                 "frontend",

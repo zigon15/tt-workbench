@@ -117,41 +117,55 @@ is excluded from the unmodified frontend comparison.
 
 ## Matched validation
 
-Use the matching source stack for each campaign. Validate before launching
-and review retention before large runs. Run one campaign at a time.
+Budget: **at most five new simulator captures**. The old full-trace campaign
+`73db3593` supplies historical evidence. Its saved configuration still contains
+a folding stage. Do not resume it for this check. Defer Crank, other sizes,
+larger batches, timing and NoC sweeps.
+
+1. Run the one-case [reference campaign](../benchmarks/campaigns/alignment-reference.json).
+2. Run the same [aligned check](../benchmarks/campaigns/alignment-xla.json).
+3. Only if the aligned check reproduces a statistics defect, repeat it once
+   with the targeted candidate. Inspect the mismatch before proceeding.
+4. Use the [64×64 ResNet-18 control](../benchmarks/presets/alignment-resnet18.json).
+5. If justified, repeat that control with only the tested corrections.
+
+Each capture uses BF16, HiFi4, FP32 accumulation, optimization level 0,
+seed 7, batch 2, native backward and one measured step without warm-up.
+Run one worker with strict CPU checks, no optional precision changes, no
+device timing and no NoC. Stop if the reference cannot establish the
+expected statistics or if a candidate fails a component check. Do not retry
+an expected numerical mismatch automatically.
 
 ```sh
-uv run tt-profile archive --superseded --dry-run
 uv run tt-profile campaign validate benchmarks/campaigns/alignment-reference.json
 uv run tt-profile campaign validate benchmarks/campaigns/alignment-xla.json
-uv run tt-profile campaign validate benchmarks/campaigns/alignment-crank.json
-uv run tt-profile campaign run benchmarks/campaigns/alignment-xla.json --background
+uv run tt-profile campaign run benchmarks/campaigns/alignment-reference.json --background
 uv run tt-profile campaign status ID
 uv run tt-profile campaign export ID --destination results.zip
 uv run tt-profile archive --superseded --dry-run
 ```
 
-Compare the following stages using the same [ResNet-18 fixtures](../benchmarks/presets/alignment-resnet18.json).
-Record run IDs and verify data and model hashes. Use BF16, seed 7, one worker,
-one warm-up and three measured steps. Inference batch 1; native backward
-batch 2. All stages use 32, 64 and 224 pixel RGB inputs. Training here
-checks gradients and leaves optimizer updates outside the workload.
+Repeat the campaign command for `alignment-xla.json` after checking the
+reference. The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel.patch)
+into one graph with two 32-channel BatchNorm layers. Each sees two values per
+channel. The first sees `[1, 3]` with unit momentum. The second sees `[2, 6]`
+with momentum 0.25 and epsilon 12 so its inverse standard deviation is
+exactly representable and the input gradient is nonzero.
 
-| Pair | What varies | Device measurements |
-|---|---|---|
-| `reference` vs `candidate` | Compiler/runtime revisions with corresponding CNN fixes, level 0 | Pending |
-| `reference-folding` vs `candidate-folding` | Same comparison for level 2 folded inference | Pending |
-| `aligned` vs `candidate`, and their folding stages | Same aligned build inputs, CNN fixes off/on | Pending |
-| `frontend-comparison` vs `crank-compiled` | Pristine aligned compiler sources, timing without NoC | Pending |
+| Layer | Mean | Population variance | Saved inverse std. dev. (BF16) | Updated running variance |
+|---|---:|---:|---:|---:|
+| First | 2 | 1 | 1 | 2 |
+| Second | 4 | 4 | 0.25 | 2.75 |
 
-The XLA controls request HiFi4, FP32 accumulation and D2M off. Confirm
-effective Crank defaults in IR and device dispatches before comparing.
-Crank timing includes readback and training BatchNorm is a known gap.
-Unmatched settings or missing timings preclude a speedup claim.
+The Checks view and `reports/comparison.json` include both layers' normalized
+outputs, saved means and inverse standard deviations, running buffers,
+evaluation with the updated buffers, and gradients. `implied_variance` is
+reconstructed on the host as `1 / invstd² − epsilon` after readback and
+includes rounding of the saved value. `reference_first` and `actual_first`
+show one example; all elements participate in the checks.
 
-Use `tt-profile compilation ID --json` for compiler time, peak RSS and
-reservation, `tt-profile analyse ID` for IR and dispatch evidence, and
-Trace Explorer for source links, device span, NoC and gradient diagnostics.
-Report failures, fallbacks and incomplete coverage alongside medians.
-Require passing CPU checks, parameter-gradient gates and complete timing
-before promotion. Retain controls, failures and historical references.
+Check model and fixture hashes, fallbacks, `tt-profile compilation ID --json`
+for peak RSS versus reservation and `tt-profile analyse ID` for compiler
+evidence. A campaign can pause when its only capture has a mismatch.
+These checks measure correctness; performance comparisons require separate
+matched instrumentation. Keep the reference default pending broader validation.
