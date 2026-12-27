@@ -12,6 +12,8 @@ to an isolated build. Only select trusted patches.
 | [large-filter-gradient](large-filter-gradient/README.md) | Lower the oversized AlexNet filter-gradient convolution to a packed matrix multiplication in TT-MLIR. |
 | [training-forward](training-forward/README.md) | Test ordered FP32 convolution sums and explicit BF16 rounding in training while preserving native backward. |
 | [reduction-shards](reduction-shards/README.md) | Use the generic height reduction when input and output width shards own different tiles. |
+| [ordered-gradients](ordered-gradients/README.md) | Test ordered native convolution and classifier gradient reductions after `training-forward`. |
+| [wide-forward](wide-forward/README.md) | Extend `training-forward` to larger batch-one convolution and classifier shapes. |
 
 After [TT-Sim setup](../../docs/profile-capture.md#choose-a-workload):
 

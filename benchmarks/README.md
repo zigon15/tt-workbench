@@ -136,3 +136,7 @@ It probes native backward with BF16 inputs, one worker and no timing.
 The [reduction shard campaign](campaigns/reduction-shards-validation.json)
 checks [AlexNet bias gradients](../patches/candidates/reduction-shards/README.md)
 and device timing without detailed NoC on the large filter workloads.
+The [native gradient campaign](campaigns/native-gradient-validation.json)
+includes those same three stages, an unprobed ResNet-18 forward precision
+control and the combined native-gradient tests. Run it once for both
+investigations.

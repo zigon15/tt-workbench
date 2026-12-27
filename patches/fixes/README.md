@@ -124,6 +124,19 @@ reader/writer for incompatible shards. Device validation is pending; no
 upstream issue is known for this case. Retire the guard once upstream routes
 the same cases correctly without it.
 
+## Candidates: ordered gradients and wide forward
+
+On the same pins, [ordered-gradients](../candidates/ordered-gradients/README.md)
+tests the remaining nine strict ResNet-18 failures after `training-forward`.
+[Wide forward](../candidates/wide-forward/README.md) extends the experiment to
+AlexNet. Both require `training-forward` first. The standard TT-MLIR compiler
+failed all three new ordered-contraction rewrite cases as expected; the
+batch-one control passed. Verify both changes in the
+[matched campaign](../../benchmarks/campaigns/native-gradient-validation.json)
+before considering promotion. Their cost and sensitivity to the CPU kernel
+limit reuse. No upstream issues are known for these specific cases. Retire
+each when the native path passes independently.
+
 ## BatchNorm and upgrades
 
 PyTorch normalizes using population variance and updates `running_var` with

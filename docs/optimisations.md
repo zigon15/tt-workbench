@@ -70,6 +70,7 @@ copy of the standard build. The suite shares the resulting patched build.
 | `large-filter-gradient` | Candidate TT-MLIR rewrite of the oversized AlexNet weight-gradient convolution. | [Compiler tests and TT-Sim compilation](../patches/candidates/large-filter-gradient/README.md#validation-results) passed. Gradients failed. |
 | `training-forward` | TT-XLA ordered FP32 convolution sums, BatchNorm statistics and residual add rounding; TT-MLIR cast guards. | [Three CNN training passes](../patches/candidates/training-forward/README.md#results); nine ResNet-18 tensors still fail. |
 | `reduction-shards` | TT-NN height reduction checks width-shard ownership before using local writers. | [AlexNet bias reproducer](../patches/candidates/reduction-shards/README.md). Device validation pending. |
+| `ordered-gradients` and `wide-forward` | TT-MLIR ordered native convolution reductions and TT-XLA precision changes for classifier gradients and large images. | [Combined campaign](../benchmarks/campaigns/native-gradient-validation.json). CPU shape tests passed; device validation pending. |
 | `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
 | `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
 | `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |

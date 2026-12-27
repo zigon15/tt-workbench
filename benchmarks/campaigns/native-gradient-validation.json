@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "Native gradient and reduction validation",
+  "adaptive_workers": true, "workers": 1, "ram_target": 80,
+  "stages": [
+    {
+      "id": "standard", "config": "../presets/large-filter-workloads.json",
+      "patches": [],
+      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
+    },
+    {
+      "id": "filter", "config": "../presets/large-filter-workloads.json",
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient"],
+      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
+    },
+    {
+      "id": "shards", "config": "../presets/large-filter-workloads.json",
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards"],
+      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
+    },
+    {
+      "id": "forward", "config": "../presets/large-filter-workloads.json",
+      "where": {"experiment": "resnet18"},
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards", "training-forward"],
+      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
+    },
+    {
+      "id": "ordered", "config": "../presets/large-filter-workloads.json",
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards", "training-forward", "ordered-gradients", "wide-forward"],
+      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
+    }
+  ]
+}

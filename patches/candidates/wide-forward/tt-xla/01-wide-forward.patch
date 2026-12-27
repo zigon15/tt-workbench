@@ -1,0 +1,102 @@
+diff --git a/python_package/tt_torch/backend/backend.py b/python_package/tt_torch/backend/backend.py
+--- a/python_package/tt_torch/backend/backend.py
++++ b/python_package/tt_torch/backend/backend.py
+@@ -813,8 +813,10 @@
+         # training forward. AOTAutograd's native backward stays intact.
+         if torch._guards.TracingContext.get().fw_metadata.is_train:
+             from .training_forward import rewrite_training_forward
++            from .wide_forward import rewrite_wide_forward
+ 
+             rewrite_training_forward(fw_gm)
++            rewrite_wide_forward(fw_gm)
+         return make_boxed_func(
+             fw_compiler(fw_gm, fw_example_inputs, options, signature)
+         )
+diff --git a/python_package/tt_torch/backend/wide_forward.py b/python_package/tt_torch/backend/wide_forward.py
+new file mode 100644
+--- /dev/null
++++ b/python_package/tt_torch/backend/wide_forward.py
+@@ -0,0 +1,59 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Bounded BF16 training contractions for large batch-one CNNs."""
++
++import torch
++
++from .training_forward import _bf16, _four_lane_dot, _windows
++
++
++def _blocked_conv(
++    x, weight, bias, stride, padding, dilation, transposed, output_padding, groups
++):
++    patches, oh, ow = _windows(x, weight.shape[2:], stride, padding)
++    # Split only the independent output channels, never the reduction.
++    blocks = [
++        _four_lane_dot(patches, weight[i : i + 32])
++        for i in range(0, weight.size(0), 32)
++    ]
++    out = torch.cat(blocks, dim=1)
++    if bias is not None:
++        out = out + bias.float()
++    return out.bfloat16().reshape(1, oh, ow, -1).permute(0, 3, 1, 2).contiguous()
++
++
++def _vector_mm(a, b):
++    # AOT addmm decomposition promotes the inputs to FP32. Preserve
++    # the promoted bias add and the original cast at the layer boundary.
++    return (b.T * a).sum(1).reshape(1, b.size(1))
++
++
++def rewrite_wide_forward(module):
++    aten = torch.ops.aten
++    for node in module.graph.nodes:
++        if node.op != "call_function" or node.kwargs:
++            continue
++        if node.target is aten.convolution.default and len(node.args) == 9:
++            x, weight, bias, stride, padding, dilation, transposed, extra, groups = node.args
++            if not (_bf16(x, 4) and _bf16(weight, 4) and _bf16(node, 4)):
++                continue
++            if bias is not None and not _bf16(bias, 1):
++                continue
++            if transposed or groups != 1 or any(extra) or tuple(dilation) != (1, 1):
++                continue
++            if tuple(stride) not in ((1, 1), (4, 4)) or len(padding) != 2 or min(padding) < 0:
++                continue
++            n, oc, h, w = node.meta["val"].shape
++            _, c, kh, kw = weight.meta["val"].shape
++            if n != 1 or oc % 32 or oc > 384 or (kh, kw) not in ((3, 3), (5, 5), (11, 11)):
++                continue
++            if h * w * c * kh * kw > 1_200_000:
++                continue
++            if any(user.target is aten.relu.default for user in node.users):
++                node.target = _blocked_conv
++        elif node.target is aten.mm.default and len(node.args) == 2:
++            a, b = (arg.meta.get("val") for arg in node.args)
++            if all(isinstance(t, torch.Tensor) and t.dtype == torch.float32 for t in (a, b)):
++                if a.size(0) == 1 and b.numel() <= 40_000_000:
++                    node.target = _vector_mm
++    module.graph.lint()
++    module.recompile()
+diff --git a/tests/torch/training/test_wide_forward.py b/tests/torch/training/test_wide_forward.py
+new file mode 100644
+--- /dev/null
++++ b/tests/torch/training/test_wide_forward.py
+@@ -0,0 +1,19 @@
++# SPDX-License-Identifier: Apache-2.0
++import torch
++
++from tt_torch.backend.wide_forward import _blocked_conv, _vector_mm
++
++
++def test_blocked_forward():
++    x = (torch.arange(3 * 32 * 32) % 5 - 2).reshape(1, 3, 32, 32).bfloat16()
++    w = (torch.arange(64 * 3 * 11 * 11) % 3 - 1).reshape(64, 3, 11, 11).bfloat16()
++    bias = torch.arange(64).bfloat16()
++    result = _blocked_conv(x, w, bias, (4, 4), (2, 2), (1, 1), False, (0, 0), 1)
++    expected = torch.nn.functional.conv2d(x, w, bias, stride=4, padding=2)
++    torch.testing.assert_close(result, expected, rtol=0, atol=0)
++
++
++def test_classifier_vector():
++    a = torch.arange(64).reshape(1, 64).float()
++    b = (torch.arange(64 * 32) % 7).reshape(64, 32).float()
++    torch.testing.assert_close(_vector_mm(a, b), a @ b, rtol=0, atol=0)
