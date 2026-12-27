@@ -1,0 +1,64 @@
+# Blackhole simulator and TT-XLA setup
+
+For CPU profiling, the [workspace quick start](../README.md#quick-start)
+is sufficient. TT-Sim also requires Git 2.43+, a C++20 compiler, CMake,
+Ninja, pkg-config, FreeType development headers and rootless Podman.
+Run setup from the repository root. The workspace uses Python 3.12 and
+[uv.lock](../uv.lock); [revisions.lock](../revisions.lock) pins the TT stack.
+
+**Keep `output/` intact when cleaning builds.** It contains source checkouts,
+local changes, toolchains, patched builds and saved runs. Review
+[run retention](../AGENTS.md#run-retention) before reclaiming space.
+
+## Bootstrap
+
+```bash
+python3 scripts/bootstrap.py
+python3 scripts/bootstrap.py --check
+```
+
+Bootstrap (Python 3.9+) fetches pinned repositories and recursive submodules,
+applies [standard fixes](../patches/fixes/README.md) and creates reproducible
+detached commits. It accepts branches with the same tree based on the pin.
+Save divergent work first. Rerun bootstrap after changing a standard fix.
+`--check` verifies origins, revisions, patched trees and submodules offline.
+[Optional patches](../patches/README.md#isolated-builds) use isolated builds.
+
+## Ubuntu 24.04 source build
+
+```bash
+uv run tt-profile build simulator
+uv run tt-profile build tracy
+uv run tt-profile smoke
+```
+
+The first build needs substantial disk space and network access for the CI
+image, SFPI and Python wheels. [The stack build](../scripts/stack.sh) uses
+TT-XLA's pinned CI image and its LLVM/MLIR to build TT-Metal, TT-MLIR and
+TT-XLA with profiling and runtime debug enabled. `JOBS` limits build
+concurrency (default 16) independently of capture workers. A local LLVM
+build requires a fresh tree and `LOCAL_LLVM=1` for subsequent builds and runs.
+
+The simulator build verifies PCI ID `1e52:b140` and stages `libttsim.so`
+beside `soc_descriptor.yaml`. Leave `TT_METAL_RUNTIME_ROOT` and
+`TT_PJRT_PLUGIN_DIR` unset for managed captures. The runner sets simulator
+paths, slow dispatch and SFPLOADMACRO in the child process.
+
+The smoke test checks a synchronised 32×32 addition element by element.
+Smoke tests and captures refresh the stack when build inputs change.
+`output/build/profile-stack.json` records inputs and binary hashes; workers
+verify loaded libraries. Local regression tests use `uv run pytest -q`.
+Set `TEST_TTSIM=1` only for intentional simulator tests.
+
+## Compatibility
+
+At optimisation levels 1 and 2, workers reconcile the compiler's 12-column
+mock grid with the 13-column simulator descriptor. Timed captures override
+BRISC firmware to flush profiler buffers before completion. Both overrides
+require recognised source hashes and leave installed files unchanged.
+
+When updating pins, follow `third_party/CMakeLists.txt` from TT-XLA through
+TT-MLIR to TT-Metal, then `tt_metal/{ttsim,sfpi}-version`. Match PyTorch/XLA
+and TT-Lang to their wheel revisions. Keep TT-Lang's TT-Metal submodule
+pinned independently. TT-XLA's `scripts/build_torch_xla.sh` defaults to a
+moving branch and can bypass the pins. Recheck [wheel-specific fixes](../patches/fixes/README.md#batchnorm-and-upgrades).

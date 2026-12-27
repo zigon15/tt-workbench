@@ -1,6 +1,6 @@
 # Standard build correctness fixes
 
-[Bootstrap](../../docs/reference.md#get-the-source) starts from [revisions.lock](../../revisions.lock) and applies
+[Bootstrap](../../docs/setup.md#bootstrap) starts from [revisions.lock](../../revisions.lock) and applies
 `patches/fixes/<GitHub repository name>/NN-description.patch` in order,
 starting at `01` with no gaps or repeated numbers. For example,
 `pytorch-xla/` targets `output/upstream/pytorch/xla/`. It checks the complete
@@ -93,7 +93,7 @@ sample variance. For `N` values per channel, multiply only the new batch's
 variance by `N / (N - 1)` before blending it with the previous running value.
 The saved inverse standard deviation for backward must use population variance.
 
-The [default build](../../docs/reference.md#ubuntu-2404-source-build) installs
+The [default build](../../docs/setup.md#ubuntu-2404-source-build) installs
 a binary PyTorch/XLA wheel. The TT-XLA patch handles its functional BatchNorm
 calls in both compiler modes. It checks the wheel's exact Git revision to
 avoid double correction on a new source build. It does not change eager calls

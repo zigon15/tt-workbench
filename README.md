@@ -16,16 +16,14 @@ uv run tt-profile suite --models tiny_cnn tiny_mlp --backend cpu --workers 2
 uv run tt-explorer-ui
 ```
 
-Start from a clean Git checkout. For a local experiment, explicitly pass
-`--allow-dirty` or enable **Allow dirty working trees** in **New run** (Ctrl+N).
-Select a run on the dashboard, then choose a model and **Open trace**.
+Start from a clean Git checkout. `--allow-dirty` permits local changes for
+one invocation. Review saved diffs before sharing.
 
 ## Guides
 
-- [Capture a profile](docs/profile-capture.md) · [Models and input sizes](models/README.md) · [Simulator setup](docs/reference.md#blackhole-simulator-and-tt-xla)
-- [Use Trace Explorer](docs/reference.md#trace-explorer) · [Interpret metrics and exports](docs/profile-analysis.md)
-- [Run campaigns](docs/campaigns.md) · [Benchmark presets](benchmarks/README.md) · [Optimisation results](docs/optimisations.md)
-- [Projects](projects/README.md) · [Build and API reference](docs/reference.md) · [Compiler patches](patches/README.md)
+- [Simulator setup](docs/setup.md) · [Projects](projects/README.md) · [Models and input sizes](models/README.md)
+- [Campaigns](docs/campaigns.md) · [Measurement limits](docs/campaigns.md#measurement-limits) · [Benchmark presets](benchmarks/README.md)
+- [Optimisations and results](docs/optimisations.md) · [Compiler patches](patches/README.md)
 - [Next steps](docs/roadmaps/next_steps.md)
 
 ![Trace Explorer showing network traffic from a simulated Blackhole run](docs/images/blackhole-noc.png)

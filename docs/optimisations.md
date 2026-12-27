@@ -1,8 +1,8 @@
 # Optimisation overview
 
 These measurements use the [pinned stack](../revisions.lock) on Blackhole
-TT-Sim. Start with [native settings](reference.md#compiler-settings), then
-compare [optional patches](profile-capture.md#test-optional-patches) against
+TT-Sim. Start with [native settings](#compiler-settings), then
+compare [optional patches](../patches/README.md#isolated-builds) against
 a matched standard build. Simulator cycles exclude host preparation.
 
 ## Measured ResNet-18 inference
@@ -12,7 +12,7 @@ buffers and binary activation fusion (`compiler-controls`), plus the
 `residual-guard` candidate at 32 and 224. The traces show nine ReLUs fused
 into convolutions and eight into residual adds per step.
 
-Median [device span](profile-analysis.md#runs-dashboard-and-history-chart)
+Median [device span](campaigns.md#measurement-limits)
 in cycles, including gaps. Level 2, D2M off, BF16, HiFi4, FP32 accumulation,
 batch 1, seed 7, full NoC, one worker, one warm-up and two measured steps.
 Control disables folding. All timed results passed eager CPU BF16 checks with
@@ -29,12 +29,52 @@ Suite suffixes: control `0e9e211b`, native `e08aada1` and `591521a8`,
 combined `48790883` and `2a061289`. These early captures lack peak host RSS
 and reservation records.
 
+## Compiler settings
+
+Workbench verifies requested settings against the TT-XLA backend and PJRT
+plugin. Check emitted IR and device dispatches: graph shape, tile alignment
+and sharding determine which transformations take effect.
+
+| Native capability | Defaults and constraints on the pinned stack |
+|---|---|
+| Optimisation level | Level 0 still permits pattern fusion. Level 1 adds convolution weight preparation; level 2 adds memory layout analysis. |
+| Execution | Workbench defaults to the metadata interpreter for source attribution through StableHLO, TTIR, TT-NN and Tracy. Fusion can lose markers. `--tt-mode default` selects the ordinary executor. |
+| Autograd | AOTAutograd defaults on. Disabling it requires inference. Lazy execution defaults off and requires metadata-mode inference. |
+| Frontend fusion | FX fusion, composite handling and transpose/matmul fusion default on. `--conv-multiply-fusion` enables inference BatchNorm decomposition and channel-scale folding; it defaults off. |
+| Constant evaluation | Constant subgraphs run on CPU by default. Moving constant inputs to system memory requires constant evaluation. |
+| D2M | Generates kernels for eligible elementwise chains at levels 1 and 2. Off by default; see [simulator failures](#standard-build-confirmation). |
+| Memory and weights | Experimental TT-NN DRAM saving can add transfers. Block-float weight conversion requires BF16 inference and eligible matrix or linear tiles. |
+
+Level 0 requests HiFi4 and FP32 accumulation. Levels 1 and 2 can defer to
+individual operations. Match both explicitly. LoFi through HiFi4 use one
+to four matrix multiply phases. FP32 destination registers still allow
+kernel-dependent reloads and rounding: the [Blackhole matrix engine](https://github.com/tenstorrent/tt-metal/blob/d04395ed862b4c65eb6877000c40200f456cb74e/docs/source/tt-metalium/tt_metal/advanced_topics/fp32_accuracy.rst)
+aligns products in groups of eight.
+
+### Workbench overrides
+
+- `--maximum-performance` selects level 2, HiFi4, FP32 accumulation, FX
+  fusion, composites, CPU constant evaluation, transpose/matmul, Conv + scale
+  and D2M fusion. Explicit options override the preset.
+- `--nhwc-input` packs images on CPU for inference and restores logical NCHW
+  inside the graph. Host packing time is separate from device span.
+- [Compiler controls](../patches/performance/README.md) expose binary activation
+  fusion at all levels and layout diagnostics at levels 1 and 2. At level 2,
+  layout search defaults to 64 legal layouts and a 95% tensor L1 cap.
+  Full inner dimension requires block shards. Activation reuse requires
+  height shards and a split reader, and disables double buffering.
+- `phase4-controls` extends level 2 with combined full-inner and double
+  buffering, block heights, width divisors, height-shard reader splitting,
+  halo reallocation and layout beam width (default 8). `auto-grid` ranks
+  layouts by estimated tile work and reshard cost. It requires BF16 and
+  explicit HiFi4. Verify actual blocks and grids.
+
 ## Native compiler optimisations
 
 ### Standard build confirmation
 
 Use `--conv-multiply-fusion --const-eval --const-eval-cpu --no-d2m-fusion`.
-The [baseline sweep](profile-capture.md#find-the-fastest-unpatched-baseline)
+The [baseline sweep](../benchmarks/campaigns/resnet18-campaign.json)
 confirmed these standard build choices in `5740e31c`, suite `8632dd43`.
 Same model, inputs and precision as above, **six requested workers and three
 measured steps**. Compare within this table. All ten confirmations passed
@@ -46,13 +86,13 @@ with zero fallbacks. The campaign stopped after the executor/fidelity screen.
 | 64×64 | 1,299,104 | Level 2 | 378,085 | 70.90% | 0.91% |
 | 224×224 | 1,885,731 | Level 1 | 590,370 | 68.69% | 0.70% |
 
-- **Folding:** TT-XLA defaults it off. Native folding matched custom P2 at
+- **Folding:** Native folding matched custom P2 at
   64 and 224. Six level 2 variants failed the 32×32 shard check (`3a1e3d27`).
 - **Constants:** at 64×64, device vs CPU evaluation took 378,084 vs 378,086
   cycles with 74 dispatches each, but capture time including warm-up was
   697 vs 93 s (`d0e1959d`, `d2883f2d`). Disabling evaluation timed out at
   32 and 64. The 224 full trace peaked at 19.00 GiB with device constants
-  and 8.06 GiB without folding; see [current reservations](profile-capture.md#profile-a-suite).
+  and 8.06 GiB without folding; see [current reservations](../models/src/tt_experiments/__init__.py).
 - **D2M:** both 64×64 trials failed with grid or coordinate errors.
 - **Executor and fidelity:** five 64×64 screens passed (`3e41ceb8`).
   Both executor modes recorded 209,085 cycles; HiFi3 and HiFi2 showed no

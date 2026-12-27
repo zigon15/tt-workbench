@@ -1,6 +1,6 @@
 # Performance experiments
 
-Use [matched TT-Sim suites](../../docs/profile-capture.md#test-optional-patches).
+Use [matched TT-Sim suites](../README.md#isolated-builds).
 The first patched build copies sources and build objects to `output/cache/performance/`
 using copy-on-write where available. Allow space for a full stack per build.
 Suites retain their own patch snapshots.
@@ -8,7 +8,7 @@ Suites retain their own patch snapshots.
 `compiler-controls` exposes TT-MLIR options through TT-XLA and applies
 the same convolution settings during layout validation, weight preparation
 and TT-NN execution. Check actual dispatches against a control with overrides
-omitted. See [settings](../../docs/reference.md#compiler-settings) and
+omitted. See [settings](../../docs/optimisations.md#compiler-settings) and
 [measured results](../../docs/optimisations.md#workbench-optimisations).
 
 `phase4-controls` extends `compiler-controls` for level 2 convolution and

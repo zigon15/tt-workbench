@@ -1,6 +1,6 @@
 # Candidate correctness fixes
 
-Use `--candidate SET` to test a proposed fix in an [isolated suite](../../docs/profile-capture.md#test-optional-patches).
+Use `--candidate SET` to test a proposed fix in an [isolated build](../README.md#isolated-builds).
 
 | Set | Scope |
 |---|---|

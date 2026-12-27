@@ -13,8 +13,8 @@ starting workers:
 uv run tt-profile campaign validate benchmarks/campaigns/resnet18-campaign.json
 ```
 
-For execution, see [simulator setup](../docs/reference.md#blackhole-simulator-and-tt-xla)
-and [campaign commands](../docs/campaigns.md). Check the
+See [simulator setup](../docs/setup.md)
+and [campaign rules](../docs/campaigns.md). Check the
 [measured results](../docs/optimisations.md) before repeating a search.
 
 ## Campaigns
@@ -26,7 +26,7 @@ and [campaign commands](../docs/campaigns.md). Check the
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine fixed ResNet-18 inference cases per build. Check the 32×32 level 2 shard failure and both final residual adds. |
 | [Residual guard coverage](campaigns/residual-guard-coverage.json) | Other affected CNN inference and native backward cases. Count the shared 64×64 inference pair once. |
 | [Layout safety](campaigns/layout-safety-validation.json) | Residual guard plus layout candidates; [reproducers and results](../patches/candidates/layout-safety/README.md). |
-| [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/profile-analysis.md#relu-probes) without device timing. |
+| [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
 | [Large filter](campaigns/large-filter-validation.json) | Standard, layout and AlexNet filter-gradient builds; check lost timing markers. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | Isolate the AlexNet bias reduction with timing and no detailed NoC. |
 | [Training forward](campaigns/training-forward-validation.json) | `layout` → `roundtrip` isolates the BF16 cast guard; `roundtrip` → `precise` adds optional arithmetic. Probes only. |

@@ -1,5 +1,7 @@
 # Commit guidelines
 
+- Avoid automatically committing after each user request.
+- Group related work across multiple requests into a single commit.
 - Prefer one commit per completed feature, fix or investigation milestone.
   Include related tests, documentation, configuration and `AGENTS.md` updates.
 - Avoid separate commits for intermediate steps, minor corrections, formatting
@@ -19,6 +21,8 @@
 
 - Keep all documentation concise and current. Give each topic one home;
   link to it instead of repeating instructions, flag lists or results.
+- Skip routine usage covered by CLI help or UI tooltips. Focus on architecture,
+  setup, technical decisions, limitations and reproducibility.
 - Keep plans, phase breakdowns, priorities and next steps in `docs/roadmaps/`.
   Update [next steps](docs/roadmaps/next_steps.md) as priorities change.
   Keep plans out of patch READMEs, usage guides and results summaries.
@@ -30,8 +34,6 @@
   notes. Check links and examples when moving or removing sections.
 
 # Model profiling
-
-Read only as needed: [Capture and export a model profile](docs/profile-capture.md) · [Interpret a profile and compare optimizations](docs/profile-analysis.md).
 
 ## Benchmark investigations
 
@@ -90,7 +92,7 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
 
 ## Screening and confirmation
 
-- Follow [screening and confirmation](docs/profile-capture.md#screen-and-confirm-inference-variants)
+- Follow [screening and confirmation](docs/campaigns.md#screening-and-confirmation)
   for TT-Sim inference. Use `tt-profile suite --screen`, then `--confirm SUITE_ID`
   with parallel workers for device cycles. Keep strict checks and the RAM budget.
   Use `--workers 1` for isolated verification, host timings and heavy training.
@@ -108,7 +110,7 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   proposed reservation, safety margin and expected effect on concurrency.
   **Get explicit user approval before reducing any RAM reservation.** Keep
   the system safety margin and exclusive training rules in place.
-- [Adaptive workers](docs/profile-capture.md#adaptive-workers) are opt-in.
+- [Adaptive workers](docs/campaigns.md#worker-memory) are opt-in.
   Match the mode, RAM target and worker cap for comparisons. Review actual
   concurrency, swap and pressure events in `resources.csv`. Adaptive
   admission does not authorise a permanent reservation change.
@@ -143,7 +145,7 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   promising patches on all benchmark models. Wait for explicit approval
   before launching the full suite.
 - Run a baseline suite with `--no-patches`, then reuse its configuration for
-  a [separate patched suite](docs/profile-capture.md#test-optional-patches)
+  a [separate patched suite](patches/README.md#isolated-builds)
   with the selected sets in dependency order.
 - Keep base revisions, model code, inputs, seeds, precision, compiler settings,
   instrumentation, workers, step counts and numerical limits matched. Check
@@ -159,9 +161,9 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
 ## Run retention
 
 - Before large sweeps, after each benchmark campaign and when disk space is
-  low, review `uv run tt-profile archive --superseded --dry-run`. Use
-  [Archive](docs/profile-capture.md#archive-saved-runs) to keep results in
-  Trace Explorer. Do not delete whole runs for routine cleanup.
+  low, review `uv run tt-profile archive --superseded --dry-run`. Archive
+  results to keep them in Trace Explorer. Do not delete whole runs for
+  routine cleanup.
 - Archive older runs when a newer, fully timed, matching capture passes the
   same checks without fallbacks and improves median device span by at least
   5%. Normally keep seven days of full traces. Inspect the suggested pairs
@@ -171,12 +173,17 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   fastest passing results per workload, and diagnostic or unresolved failure
   cases. Preserve unpatched references independently of patched candidates.
   Leave active runs alone. Report the IDs archived and actual space freed.
+- Archiving verifies `reports/measurements.zip` and records its SHA-256 before
+  **permanently removing raw profiles, output tensors and redundant generated
+  files**. IDs, fixtures, patch snapshots, checks, history, trace inspection
+  and exports remain available. Replay and raw tensor comparisons require
+  the discarded files.
 
 ## Chart changes
 
 When changing Trace Explorer charts, include every plotted metric and series
 in both JSON and CSV performance exports, even when hidden. Test chart and
 export values against the same full and filtered runs. Update the
-[metric guide](docs/profile-analysis.md#metric-meanings) with chart names,
-fields, units, calculations and missing-data behavior, and keep the
+[measurement limits](docs/campaigns.md#measurement-limits) when definitions,
+units, calculations or missing-data behaviour change. Keep the
 [projects README](projects/README.md#trace-explorer) in sync.
