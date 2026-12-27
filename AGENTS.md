@@ -89,8 +89,17 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   training. Match instrumentation, step counts and worker settings. Verify
   unpatched references separately from patches.
 - Worker deadlines are optional. Inspect stage, log activity and peak host
-  RSS before cancelling a quiet worker. Record measured memory before changing
-  reservations. Review [retention](#run-retention) after each sweep.
+  RSS before cancelling a quiet worker. Review [retention](#run-retention)
+  after each sweep.
+- Whenever reviewing runs, compare each capture's peak host RSS with its
+  recorded RAM reservation (`tt-profile compilation ID --json`). Flag overruns
+  and missing measurements. Compare like workloads, including input size,
+  precision, training mode, compiler settings and instrumentation. Check
+  completed captures across repeats; a cancelled run may miss the peak.
+- If a reservation looks too conservative, report the observed maximum,
+  proposed reservation, safety margin and expected effect on concurrency.
+  **Get explicit user approval before reducing any RAM reservation.** Keep
+  the system safety margin and exclusive training rules in place.
 
 ### Correctness fixes and performance experiments
 
