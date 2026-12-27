@@ -109,6 +109,7 @@ def tracy_messages(path):
     """Pair TTNN operations with the enclosing location as in TTRT, within step boundaries."""
     cache = {}
     step = phase = None
+    aten = None
     location = ""
     events, runtime = [], []
     with path.open(newline="") as stream:
@@ -122,8 +123,17 @@ def tracy_messages(path):
             if message.startswith("TTP_STEP:"):
                 _, number, phase = message.split(":")
                 step, location = int(number), ""
+                aten = None
             elif message == "TTP_END":
                 step = phase = None
+                aten = None
+                location = ""
+            elif message.startswith("TTP_ATEN:"):
+                node = message.removeprefix("TTP_ATEN:")
+                aten = node if node.startswith(f"{phase}_{step}:op_") else None
+                location = ""
+            elif message == "TTP_ATEN_END":
+                aten = None
                 location = ""
             elif message.startswith("MLIR_OP_LOCATION;"):
                 location = message.partition(";")[2]
@@ -142,7 +152,7 @@ def tracy_messages(path):
                     "phase": phase,
                     "csv_line": rows.line_num,
                     "location": location,
-                    "nodes": markers(location),
+                    "nodes": [aten] if aten else markers(location),
                     "runtime_index": len(runtime) - 1 if location else None,
                 }
                 try:

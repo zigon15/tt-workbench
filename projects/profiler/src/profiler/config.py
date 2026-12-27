@@ -11,6 +11,7 @@ from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, validate_variant
 from tt_trace.ranking import TOLERANCES
 
+from .frontends import FRONTENDS, selection
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
 from .patches import patch_catalog, validate_selection
 
@@ -22,6 +23,8 @@ SCHEDULING = ("workers", "adaptive_workers", "ram_target")
 DEFAULTS = {"seed": 7, "steps": 2, "timeout": None, "tt_mode": "metadata"}
 CHOICES = {
     "backend": list(PRECISION),
+    "frontend": list(FRONTENDS),
+    "execution": list(dict.fromkeys(m for f in FRONTENDS.values() for m in f.execution)),
     "precision": list(TOLERANCES),
     "backward": list(dict.fromkeys(p for m in MODELS.values() for p in m.backward_paths)),
     "tt_mode": ["metadata", "default"],
@@ -53,6 +56,7 @@ def catalog():
                 for k, m in MODELS.items()
             },
             "defaults": DEFAULTS,
+            "frontends": {name: asdict(spec) for name, spec in FRONTENDS.items()},
             "default_workers": DEFAULT_WORKERS,
             "adaptive_workers": ADAPTIVE_WORKERS,
             "default_ram_target": DEFAULT_RAM_TARGET,
@@ -107,6 +111,8 @@ class Profile:
     name: str | None
     experiment: str
     backend: str
+    frontend: str
+    execution: str
     steps: int
     seed: int
     size: int
@@ -182,12 +188,22 @@ def resolve(output, options):
             f"Unsupported backward path for {experiment}. Choose {', '.join(model.backward_paths)}"
         )
     precision = values.get("precision", PRECISION[backend])
+    frontend, execution = selection(backend, request, precision)
+    if experiment == "dynamic_mlp" and execution == "compiled":
+        raise ValueError("Dynamic MLP reads a Python scalar. Choose regional or eager execution.")
     tt = backend == "ttsim"
     noc = values.get("noc", False)
     timing = values.get("device_timing", noc)
     if noc and not timing:
         raise ValueError("NoC capture requires device timing")
     overrides = {k: request[k] for k in OPTIONS if k in request}
+    if frontend == "crank":
+        if "tt_mode" in request or overrides:
+            raise ValueError("TT-Crank uses level 0; remove TT-XLA executor and compiler settings")
+        if backward == "matmul":
+            raise ValueError("TT-Crank requires native backward or inference")
+        if noc:
+            raise ValueError("TT-Crank NoC capture is unverified; use minimal or benchmark mode")
     if overrides.get("aot_autograd") is False and backward != "none":
         raise ValueError("Disabling AOTAutograd requires inference")
     if overrides.get("lazy_execution") and (values["tt_mode"] != "metadata" or backward != "none"):
@@ -239,6 +255,8 @@ def resolve(output, options):
         kernel_cache=values.get("kernel_cache"),
         refresh_fixture=values.get("refresh_fixture"),
         backend=backend,
+        frontend=frontend,
+        execution=execution,
         steps=values["steps"],
         seed=values["seed"],
         size=size,
@@ -247,7 +265,7 @@ def resolve(output, options):
         tolerances={k: values.get(k, v) for k, v in TOLERANCES[precision].items()},
         reference=reference,
         timeout=values["timeout"],
-        tt_mode=values["tt_mode"] if tt else None,
+        tt_mode=values["tt_mode"] if frontend == "xla" else None,
         optimizations=overrides,
         profiler_program_support_count=count,
         noc=noc,
@@ -305,6 +323,10 @@ def resolve_suite_config(output, data):
         raise ValueError("Give repeated benchmark models distinct variant names")
     if len({p.backend for p in profiles}) != 1:
         raise ValueError("Suite models must share the same backend")
+    if len({p.frontend for p in profiles}) != 1:
+        raise ValueError("Suite models must share the same frontend")
+    if profiles[0].frontend == "crank" and data.get("performance_patches"):
+        raise ValueError("Optional patches require the TT-XLA stack")
     validate_selection(data)
     if data.get("performance_patches") and profiles[0].backend != "ttsim":
         raise ValueError("Optional patches require a TT-Sim suite")

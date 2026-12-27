@@ -127,6 +127,12 @@ def compare_metric(before, after, phase, key, threshold):
         first.get(k) != second.get(k) for k in ("adaptive_workers", "ram_target", "workers")
     ):
         reasons.append("adaptive scheduling")
+    if before.get("backend") == after.get("backend") == "ttsim" and (
+        before.get("frontend", "xla") != after.get("frontend", "xla")
+    ):
+        reasons.append("frontend")
+    if before.get("execution", "compiled") != after.get("execution", "compiled"):
+        reasons.append("execution")
     if step_counts(before) != step_counts(after):
         reasons.append("step counts")
     if before.get("device_timing", bool(before.get("noc"))) != after.get(

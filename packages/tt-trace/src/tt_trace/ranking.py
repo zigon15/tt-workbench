@@ -53,6 +53,12 @@ def workload(meta):
     )
     return {
         **{k: meta.get(k) for k in fields},
+        # Preserve the fingerprint of pre-frontend leaderboards and pinned baselines.
+        **(
+            {"frontend": "crank", "execution": meta["execution"]}
+            if meta.get("frontend") == "crank"
+            else {}
+        ),
         "steps": step_counts(meta),
         "device_timing": meta.get("device_timing", bool(meta.get("noc"))),
         "workers": info.get("workers", 1),

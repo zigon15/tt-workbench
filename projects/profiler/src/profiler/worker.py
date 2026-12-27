@@ -3,16 +3,13 @@
 import ctypes
 import faulthandler
 import hashlib
-import importlib
 import importlib.metadata as packages
-import importlib.util
 import os
 import platform
 import resource
 import time
-from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
-from unittest.mock import patch
 
 import torch
 
@@ -20,14 +17,14 @@ from tt_experiments import make_model
 from tt_trace.artifacts import append, load, save
 
 from .activity import worker_memory
-from .graphs import Graphs, pointwise_backward
-from .optimizations import compiler_options, worker_environment
+from .frontends.runtime import open_frontend
+from .graphs import Graphs
 from .tensors import read_tensors
 
 
 def versions():
     info = {"python": platform.python_version(), "torch": torch.__version__}
-    for package in ("torch-xla", "pjrt-plugin-tt", "tt-lang"):
+    for package in ("torch-xla", "pjrt-plugin-tt", "tt-lang", "tt-crank"):
         try:
             info[package] = packages.version(package)
         except packages.PackageNotFoundError:
@@ -38,7 +35,7 @@ def versions():
 
 
 def tracy_marker():
-    """Use the same libtracy instance as PJRT (TracyCMessage, Tracy 0.13.3)."""
+    """Use the loaded runtime's libtracy instance (TracyCMessage, Tracy 0.13.3/0.14.1)."""
     if "TRACY_PORT" not in os.environ:
         return None
     paths = {
@@ -81,7 +78,8 @@ def image_input(model, x, run):
     return from_nhwc, packed
 
 
-def capture_steps(run, cfg, graphs, device, backend, sync, emit):
+def capture_steps(run, cfg, graphs, runtime, emit):
+    device = runtime.device
     fixture = read_tensors(run / "inputs/fixture.pt")
     model = make_model(cfg["experiment"], cfg["size"])
     model.load_state_dict({k: fixture[k] for k in model.state_dict()})
@@ -96,12 +94,12 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
     phases = ("forward", "backward") if training else ("forward",)
     if training:
         dy = fixture["dy"].to(dtype).to(device)
-    compiled = torch.compile(forward, backend=backend, fullgraph=True, dynamic=False)
+    forward = runtime.prepare(forward)
     if cfg["backend"] == "ttsim":
         # Install after loading the native libraries. Report fatal signals to
         # the coordinator even if Tracy stalls handling the re-raised signal.
         faulthandler.enable()
-    sync()
+    runtime.synchronize()
     for step in range(cfg["total_steps"]):
         graphs.step = step
         if training:
@@ -109,21 +107,22 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
             x.grad = None
         for phase in phases:
             print(f"step={step} phase={phase}", flush=True)
-            if emit:
-                emit(f"TTP_STEP:{step}:{phase}")
-            start = time.perf_counter_ns()
-            with (
-                torch.set_grad_enabled(training),
-                torch.profiler.record_function(f"step{step}/{phase}"),
-            ):
-                if phase == "forward":
-                    y = compiled(x)
-                else:
-                    y.backward(dy)
-                sync()
-            elapsed = time.perf_counter_ns() - start
-            if emit:
-                emit("TTP_END")
+            with runtime.phase(model, step, phase, emit):
+                if emit:
+                    emit(f"TTP_STEP:{step}:{phase}")
+                start = time.perf_counter_ns()
+                with (
+                    torch.set_grad_enabled(training),
+                    torch.profiler.record_function(f"step{step}/{phase}"),
+                ):
+                    if phase == "forward":
+                        y = forward(x)
+                    else:
+                        y.backward(dy)
+                    results = runtime.synchronize(partial(phase_results, phase, y, x, model))
+                elapsed = time.perf_counter_ns() - start
+                if emit:
+                    emit("TTP_END")
             append(
                 run / "traces/phases.jsonl",
                 {
@@ -132,16 +131,19 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
                     "synchronised_host_ns": elapsed,
                 },
             )
-            if phase == "forward":
-                results = {"y": y}
-            else:
-                results = {"x.grad": x.grad}
-                results.update({f"{name}.grad": p.grad for name, p in model.named_parameters()})
             # Save forward data before attempting backward, including on unsupported targets.
+            if results is None:
+                results = phase_results(phase, y, x, model)
             torch.save(
                 {k: v.detach().cpu().clone() for k, v in results.items() if v is not None},
                 run / f"tensors/{step}_{phase}.pt",
             )
+
+
+def phase_results(phase, y, x, model):
+    if phase == "forward":
+        return {"y": y}
+    return {"x.grad": x.grad, **{f"{name}.grad": p.grad for name, p in model.named_parameters()}}
 
 
 def verify_libraries(run, provenance):
@@ -173,80 +175,6 @@ def verify_libraries(run, provenance):
         raise ValueError(f"Could not verify runtime libraries: {sorted(missing)}")
 
 
-def simulate(run, cfg, graphs):
-    stats = {"jit_forced": "TT_METAL_FORCE_JIT_COMPILE" in os.environ}
-    save(run / "logs/compilation.json", stats)
-    # One isolated process per profile. The patched TT-MLIR op model and
-    # runtime must make the same choice, including during weight preparation.
-    for key, value in worker_environment(cfg.get("optimizations", {})).items():
-        if value is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = value
-
-    import torch_xla
-    import torch_xla.runtime as xr
-    from torch_xla.debug import metrics
-
-    xr.set_device_type("TT")
-    device = torch_xla.device()
-    verify_libraries(run, cfg.get("provenance", {}))
-    if xr.device_type() != "TT" or device.type != "xla":
-        raise RuntimeError(f"Unexpected device: {device} / {xr.device_type()}")
-    backend = importlib.import_module("tt_torch.backend.backend")
-    tagged = cfg["tt_mode"] == "metadata"
-    fx, pjrt = compiler_options(cfg.get("optimizations", {}), run)
-    fx = {"tt_legacy_compile": tagged, **fx}
-    save(
-        run / "traces/compiler_options.json",
-        {
-            "FX": fx,
-            "PJRT": pjrt,
-            "environment": {
-                k: v
-                for k, v in worker_environment(cfg.get("optimizations", {})).items()
-                if v is not None
-            },
-        },
-    )
-    options = {
-        **pjrt,
-        "export_path": str(run / "graphs"),
-        "export_model_name": cfg["experiment"],
-    }
-    torch_xla.set_custom_compile_options(options)
-
-    def compile_fx(gm, inputs):
-        graphs.capture(gm, "fx")
-        return backend.tt_backend(gm, inputs, options=fx.copy())
-
-    compiler = graphs.tt_compiler(backend.fw_compiler, tagged)
-    decompose = nullcontext()
-    if graphs.pointwise:
-        table = dict(backend.populate_decompositions())
-        table[torch.ops.aten.convolution_backward.default] = pointwise_backward
-        decompose = patch.object(backend, "populate_decompositions", return_value=table)
-    with patch.object(backend, "fw_compiler", compiler), decompose:
-        try:
-            capture_steps(
-                run,
-                cfg,
-                graphs,
-                device,
-                compile_fx,
-                lambda: torch_xla.sync(wait=True),
-                tracy_marker(),
-            )
-        finally:
-            save(run / "traces/fallbacks.json", metrics.executed_fallback_ops())
-            (run / "logs/xla-metrics.txt").write_text(metrics.metrics_report())
-            # The text report rounds each component separately. Keep raw XLA nanoseconds.
-            for metric in ("Compile", "Execute"):
-                if data := metrics.metric_data(metric + "Time"):
-                    stats[f"xla_{metric.lower()}_s"] = data[1] / 1e9
-            save(run / "logs/compilation.json", stats)
-
-
 def main(cfg=None):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     run = Path.cwd()
@@ -256,31 +184,18 @@ def main(cfg=None):
         os.environ.update(TT_METAL_LOGGER_LEVEL="TRACE", TT_LOGGER_LEVEL="TRACE")
     info = versions()
     provenance = cfg.get("provenance", {})
-    if cfg["backend"] == "ttsim" and provenance.get("build_id"):
-        spec = importlib.util.find_spec("pjrt_plugin_tt")
-        plugin = Path(spec.origin).parent / "pjrt_plugin_tt.so"
-        with plugin.open("rb") as stream:
-            info["plugin_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
-        save(run / "logs/versions.json", info)
-        if info["plugin_sha256"] != provenance["plugin_sha256"]:
-            raise ValueError("Worker plugin differs from verified build")
     save(run / "logs/versions.json", info)
     torch.manual_seed(cfg["seed"])
     torch.set_num_threads(1)
     graphs = Graphs(run, cfg.get("backward") == "matmul")
-    cpu = cfg["backend"] == "cpu"
-    profile = (
-        torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU], record_shapes=True)
-        if cpu
-        else nullcontext()
-    )
-    with profile:
-        if cpu:
-            capture_steps(run, cfg, graphs, "cpu", graphs.cpu_backend, lambda: None, None)
-        else:
-            simulate(run, cfg, graphs)
-    if cpu:
-        profile.export_chrome_trace(str(run / "traces/host.json"))
+    with open_frontend(run, cfg, graphs) as runtime:
+        emit = None
+        if cfg["backend"] == "ttsim":
+            verify_libraries(run, provenance)
+            emit = tracy_marker()
+            if cfg.get("frontend") == "crank" and emit is None:
+                raise RuntimeError("No unique Tracy library for TT-Crank phase markers")
+        capture_steps(run, cfg, graphs, runtime, emit)
 
 
 if __name__ == "__main__":

@@ -143,6 +143,15 @@ MODELS = {
         policy=CapturePolicy(4, 8000),
     ),
     "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
+    "dynamic_mlp": ModelSpec(
+        "Dynamic MLP",
+        "dynamic_mlp",
+        "DynamicMLP",
+        (32, 64, 128),
+        training_batch_size=32,
+        benchmark=False,
+        training_help="Branch on the input mean in Python. Use eager or regional execution.",
+    ),
 }
 
 

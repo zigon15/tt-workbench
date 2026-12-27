@@ -67,6 +67,8 @@ def saved_profile(meta):
         "experiment",
         "variant",
         "backend",
+        "frontend",
+        "execution",
         "precision",
         "backward",
         "tt_mode",

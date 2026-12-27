@@ -19,7 +19,7 @@ from .events import Progress
 from .optimizations import OPTIONS, supported
 from .patches import CACHE, prepare_sources, verify_stack
 from .process import run_stage
-from .provenance import STACK, UPSTREAM, digest, inspect_sources, require_clean
+from .provenance import CRANK_ROOT, STACK, UPSTREAM, digest, inspect_sources, require_clean
 
 STACK_SCRIPT = WORKSPACE / "scripts/stack.sh"
 BUILD_RECORD = OUTPUT / "build/profile-stack.json"
@@ -88,11 +88,15 @@ def build_lock(tt, wait=None):
 
 
 def stack_command(root, *args):
+    if root == CRANK_ROOT:
+        return ["bash", WORKSPACE / "scripts/crank.sh", *args]
     prefix = ["--performance-stack", root] if root != OUTPUT else []
     return ["bash", STACK_SCRIPT, *prefix, *args]
 
 
 def stack_root(provenance):
+    if provenance.get("runtime") == "crank":
+        return CRANK_ROOT
     key = provenance.get("performance_stack")
     return CACHE / key if key else OUTPUT
 
@@ -173,9 +177,22 @@ def tool(name):
     return Path(installed) if installed else None
 
 
-def prepare_tracy(folder, notify, cancelled):
+def prepare_tracy(folder, notify, cancelled, *, crank=False):
     """Resolve host tools once per job. Only the version goes into run manifests."""
-    capture, export = tool("capture"), tool("csvexport")
+    if crank:
+        directory = CRANK_ROOT / "toolchains/tracy"
+        capture, export = directory / "tracy-capture", directory / "tracy-csvexport"
+        if not capture.is_file() or not export.is_file():
+            run_stage(
+                folder,
+                ["bash", "scripts/build_tracy.sh", "crank"],
+                "Building Crank Tracy tools",
+                notify,
+                cancelled,
+                {**os.environ, "JOBS": os.environ.get("JOBS", "2")},
+            )
+    else:
+        capture, export = tool("capture"), tool("csvexport")
     if not capture or not export:
         run_stage(
             folder, ["bash", "scripts/build_tracy.sh"], "Building Tracy tools", notify, cancelled
@@ -187,14 +204,17 @@ def prepare_tracy(folder, notify, cancelled):
         [capture, "--help"], check=False, capture_output=True, text=True, timeout=10
     )
     version = result.stdout.partition("\n")[0]
-    if not version.startswith("tracy-capture 0.13.3 "):
+    expected = "0.14.1" if crank else "0.13.3"
+    if not version.startswith(f"tracy-capture {expected} "):
         raise ValueError(f"Unsupported Tracy version: {version}")
-    return TracyTools(capture, export, tool("memory"), version)
+    return TracyTools(capture, export, None if crank else tool("memory"), version)
 
 
 def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     if profiles[0].backend == "cpu":
         return {"runtime": "cpu"}, None
+    if profiles[0].frontend == "crank":
+        return prepare_crank(folder, repos, notify, cancelled)
     record = ensure_stack(folder, repos, notify, cancelled, patches)
     root = stack_root(record)
     requested = {key for profile in profiles for key in profile.optimizations}
@@ -236,17 +256,38 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     return provenance, tracy
 
 
-def smoke_test(output, allow_dirty, notify):
-    profile = resolve(output, {"backend": "ttsim"})
+def prepare_crank(folder, repos, notify, cancelled):
+    from .crank_stack import crank_build
+
+    record = crank_build(repos)
+    tracy = prepare_tracy(folder, notify, cancelled, crank=True)
+    identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+    save(folder / "build.json", record)
+    env = {**os.environ, "TT_METAL_CACHE": str(CRANK_ROOT / "cache" / identity / "smoke")}
+    run_stage(
+        folder,
+        stack_command(CRANK_ROOT, "check", folder),
+        "Checking TT-Crank on Blackhole TT-Sim",
+        notify,
+        cancelled,
+        env,
+    )
+    return {"runtime": "crank", "build_id": identity, "artifacts": record["artifacts"]}, tracy
+
+
+def smoke_test(output, allow_dirty, notify, frontend="xla"):
+    profile = resolve(output, {"backend": "ttsim", "frontend": frontend})
+    source_stack = "crank" if frontend == "crank" else True
     with build_lock(True):
-        repos, _ = inspect_sources(True, output)
+        repos, _ = inspect_sources(source_stack, output)
         require_clean(repos, allow_dirty)
-        folder = OUTPUT / "cache/smoke"
+        folder = stack_root({"runtime": frontend}) / "cache/smoke"
         (folder / "logs").mkdir(parents=True, exist_ok=True)
         (folder / "logs/container.id").unlink(missing_ok=True)
         info, _ = prepare_stack(folder, [profile], repos, notify, lambda: False)
-        if inspect_sources(True, output)[0] != repos:
+        if inspect_sources(source_stack, output)[0] != repos:
             raise ValueError("Sources changed during smoke test")
-        save(BUILD_RECORD, load(folder / "build.json"))
+        if frontend == "xla":
+            save(BUILD_RECORD, load(folder / "build.json"))
         notify(Progress(f"Blackhole addition passed · {info['runtime']} · {info['build_id'][:12]}"))
     return 0

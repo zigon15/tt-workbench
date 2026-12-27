@@ -79,7 +79,9 @@ def run_job(
     output, profiles, notify, cancelled, *, allow_dirty=False, suite=None, rerun=None, campaign=None
 ):
     tt = profiles[0].backend == "ttsim"
-    repos, source_diffs = inspect_sources(tt, output, preview=True)
+    crank = profiles[0].frontend == "crank"
+    source_stack = "crank" if crank else tt
+    repos, source_diffs = inspect_sources(source_stack, output, preview=True)
     if "error" in repos["workbench"]:
         raise ValueError(repos["workbench"]["error"])
     missing = [info["error"] for info in repos.values() if "error" in info]
@@ -99,6 +101,8 @@ def run_job(
         provenance.update(
             adaptive_workers=True, ram_target=suite.get("ram_target", DEFAULT_RAM_TARGET)
         )
+    if not suite:
+        provenance["reservation_gib"] = scheduler.reservation(profiles[0])
     # A rejected request can save its diagnostic without waiting on a live TT job.
     with build_lock(tt and not missing, campaign.waiting if campaign else None):
         if campaign:
@@ -155,9 +159,8 @@ def run_job(
             if cancelled():
                 raise KeyboardInterrupt
             if missing:
-                raise ValueError(
-                    "Missing TT sources. Run python3 scripts/bootstrap.py. " + "; ".join(missing)
-                )
+                setup = "tt-profile build crank" if crank else "python3 scripts/bootstrap.py"
+                raise ValueError(f"Missing TT sources. Run {setup}. " + "; ".join(missing))
             patches = None
             if suite and suite.get("performance_patches"):
                 kinds = {}
@@ -176,7 +179,7 @@ def run_job(
             if tt:
                 provenance["stack_prepare_s"] = time.monotonic() - started
             provenance.update(stack)
-            if tt and inspect_sources(tt, output)[0] != repos:
+            if tt and inspect_sources(source_stack, output)[0] != repos:
                 raise ValueError("Sources changed during setup. Start a new run.")
             if provenance["runtime"] == "source":
                 record = BUILD_RECORD
@@ -219,7 +222,7 @@ def run_job(
                 record_failure(folder, first, provenance, error, cancelled=code == 130)
                 notify(RunStarted(folder))
         try:
-            changed = not missing and repos != inspect_sources(tt, output)[0]
+            changed = not missing and repos != inspect_sources(source_stack, output)[0]
             if "patched_trees" in provenance:
                 verify_stack(stack_root(provenance), provenance["patched_trees"])
         except (OSError, ValueError):

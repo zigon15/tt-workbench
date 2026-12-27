@@ -1,0 +1,4 @@
+# Isolated worker, independent of the TT-XLA source and binary caches.
+tt-mlir tenstorrent/tt-mlir 7dfb85863cb481b0ff32476ad47ee984f671acff
+tt-metal tenstorrent/tt-metal cffd17520cdfc45dc85c1c47cc2aa49f6bff15c0
+ttsim tenstorrent/ttsim v1.10.8

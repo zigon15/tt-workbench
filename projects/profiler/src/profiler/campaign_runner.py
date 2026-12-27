@@ -286,7 +286,8 @@ class Runner(Cancellation):
 
     def before_start(self, repos):
         self.check()
-        if self.state["status"] == "waiting" and inspect_sources(True, self.output)[0] != repos:
+        stack = "crank" if "tt-xla" not in repos else True
+        if self.state["status"] == "waiting" and inspect_sources(stack, self.output)[0] != repos:
             raise Paused("Sources changed while waiting for the TT stack")
         if any(self.state["sources"].get(k) != v for k, v in repos.items()):
             raise Paused("Campaign sources changed")
@@ -463,7 +464,12 @@ class Runner(Cancellation):
             self.checkpoint(status="running", reason=None, archive_suggestions=[])
             try:
                 sources = self.state["sources"]
-                repos = inspect_sources("tt-xla" in sources, self.output)[0]
+                stack = (
+                    "crank"
+                    if "tt-mlir" in sources and "tt-xla" not in sources
+                    else "tt-xla" in sources
+                )
+                repos = inspect_sources(stack, self.output)[0]
                 require_clean(repos, self.allow_dirty)
                 if sources != repos:
                     raise Paused("Campaign sources changed; restore the original checkout")

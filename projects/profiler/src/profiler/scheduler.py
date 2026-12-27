@@ -88,6 +88,9 @@ def inference_priority(profile):
 
 
 def worker_count(profiles, requested, *, adaptive=False):
+    if profiles and profiles[0].frontend == "crank":
+        # The native binary cache writes directly to its final path.
+        return 1
     if requested == "auto":
         cap = ADAPTIVE_WORKERS if adaptive else DEFAULT_WORKERS
         requested = min(cap, max(1, len(os.sched_getaffinity(0)) // 2))

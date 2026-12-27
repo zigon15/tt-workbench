@@ -11,8 +11,9 @@ below from the repository root.
 ## Workspace
 
 Each project and package has its own `pyproject.toml` and uses `uv_build`.
-The [uv workspace](../pyproject.toml) shares one `uv.lock` and one set of
-[upstream revisions](../revisions.lock).
+The [uv workspace](../pyproject.toml) shares one `uv.lock`. TT-XLA uses the
+[standard revisions](../revisions.lock). The experimental
+[TT-Crank frontend](crank.md) uses a separate source tree and environment.
 
 | Member | Purpose |
 |---|---|

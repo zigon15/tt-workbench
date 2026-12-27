@@ -23,8 +23,10 @@ from .provenance import digest
 
 
 def prepare(run, cfg, tracy: TracyTools | None):
-    if (WORKSPACE / "revisions.lock").exists():
-        shutil.copyfile(WORKSPACE / "revisions.lock", run / "inputs/revisions.lock")
+    crank = cfg.get("frontend") == "crank"
+    lock = WORKSPACE / ("revisions.crank.lock" if crank else "revisions.lock")
+    if lock.exists():
+        shutil.copyfile(lock, run / "inputs/revisions.lock")
     source = MODELS[cfg["experiment"]].source
     copied = run / "inputs" / source.name
     shutil.copyfile(source, copied)
@@ -35,8 +37,13 @@ def prepare(run, cfg, tracy: TracyTools | None):
         cfg["simulator_sha256"] = cfg["provenance"]["artifacts"]["libttsim.so"]
         root = stack_root(cfg["provenance"])
         simulator = SIMULATOR if root == OUTPUT else root / "toolchains/ttsim/blackhole"
+        if crank:
+            from .crank_stack import SIMULATOR as crank_simulator
+
+            simulator = crank_simulator
         shutil.copyfile(simulator / "soc_descriptor.yaml", run / "inputs/soc_descriptor.yaml")
-        prepare_runtime(run, cfg, root / "upstream/tt-metal")
+        if not crank:
+            prepare_runtime(run, cfg, root / "upstream/tt-metal")
     save(run / "manifest.json", cfg)
 
 

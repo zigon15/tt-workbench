@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Build and run the pinned Blackhole TT-Crank worker in TT-MLIR's CI image.
+set -eo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+stack="$root/output/stacks/crank"
+mlir="$stack/upstream/tt-mlir"
+metal="$stack/upstream/tt-metal"
+sim=$(awk '$1=="ttsim" {print $3}' revisions.crank.lock)
+if [[ $1 == build ]]; then
+    mkdir -p "$stack/upstream" "$stack/home"
+    while read -r name repo sha; do
+        [[ $name == tt-mlir || $name == tt-metal ]] || continue
+        dir="$stack/upstream/$name"
+        if [[ ! -d $dir/.git ]]; then
+            git init -q "$dir"
+            git -C "$dir" remote add origin "https://github.com/$repo.git"
+            git -C "$dir" fetch --depth=1 origin "$sha"
+            git -C "$dir" checkout -q --detach "$sha"
+        fi
+        if [[ $(git -C "$dir" rev-parse HEAD) != "$sha" || -n $(git -C "$dir" status --porcelain) ]]; then
+            echo "Expected a clean $name checkout at $sha in $dir" >&2
+            exit 1
+        fi
+    done < revisions.crank.lock
+    if [[ $(git -C "$mlir" rev-parse --is-shallow-repository) == true ]]; then
+        git -C "$mlir" fetch --unshallow --tags origin "$(git -C "$mlir" rev-parse HEAD)"
+    fi
+    git -C "$metal" submodule update --init --recursive --depth 1
+fi
+if [[ $1 != --inside ]]; then
+    image="ghcr.io/tenstorrent/tt-mlir/tt-mlir-ci-ubuntu-24-04:$(cd "$mlir" && bash .github/get-docker-tag.sh)"
+    args=()
+    if [[ $1 == worker || $1 == check ]]; then
+        args+=(--network=host --cidfile "$2/logs/container.id")
+        if [[ $2 != "$root/"* ]]; then args+=(-v "$2:$2"); fi
+        for key in TRACY_PORT TMPDIR TT_METAL_CACHE TT_METAL_MEM_PROFILER TT_METAL_PROFILER_DIR \
+            TT_METAL_DEVICE_PROFILER TT_METAL_PROFILER_MID_RUN_DUMP \
+            TT_METAL_PROFILER_DISABLE_PUSH_TO_TRACY TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT \
+            TT_METAL_PROFILER_NO_CACHE_OP_INFO TTNN_OP_PROFILER OMP_NUM_THREADS; do
+            if [[ -v "$key" ]]; then args+=(-e "$key"); fi
+        done
+    fi
+    if [[ $1 == build ]]; then
+        args+=(--cpus="${JOBS:-2}" --memory="${CRANK_BUILD_MEMORY:-10g}")
+        podman image exists "$image" || podman pull "$image"
+        podman image inspect --format '{{.Id}}' "$image" > "$stack/image.id"
+    fi
+    exec podman run --rm -v "$root:$root" -w "$root" "${args[@]}" \
+        -e HOME="$stack/home" -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-2}" \
+        -e CCACHE_MAXSIZE=8G -e UV_HTTP_TIMEOUT=300 --entrypoint bash \
+        "$(cat "$stack/image.id")" scripts/crank.sh --inside "$@"
+fi
+shift
+cd "$mlir"
+export TTMLIR_VENV_DIR="$stack/venv"
+if [[ $1 == build && ! -x $TTMLIR_VENV_DIR/bin/python ]]; then
+    python3.12 -m venv "$TTMLIR_VENV_DIR"
+    # Inherit CI's MLIR Python modules while keeping Crank's torch and numpy local.
+    echo /opt/ttmlir-toolchain/venv/lib/python3.12/site-packages \
+        > "$TTMLIR_VENV_DIR/lib/python3.12/site-packages/toolchain.pth"
+fi
+source env/activate
+if [[ $1 == build ]]; then
+    python -m pip install -r tt-crank/requirements.txt pytest 'nanobind>=2.2'
+    cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DTTMLIR_ENABLE_CRANK=ON \
+        -DTT_RUNTIME_ENABLE_PERF_TRACE=ON -DTT_CRANK_BUILD_TESTS=OFF \
+        -DTTMLIR_TTMETAL_SOURCE_DIR="$metal" -DTT_CRANK_SIM_ARCH=bh \
+        -DTT_CRANK_TTSIM_VERSION="$sim"
+    cmake --build build --target tt_crank_python
+    cmake --install build --component tt_crank_python
+    python -m pip freeze > "$stack/requirements.lock"
+    exit
+fi
+export PYTHONPATH="$root/projects/profiler/src:$root/experiments/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$mlir/tt-crank/python:$PYTHONPATH"
+export TT_CRANK_USE_SIMULATOR=1
+export TT_CRANK_COMPILE_CACHE_DIR="${TT_METAL_CACHE:?}/crank/"
+cd "$2"
+if [[ $1 == check ]]; then exec python -m profiler.frontends.crank; fi
+exec python -u -m profiler.worker

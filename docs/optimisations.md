@@ -26,6 +26,11 @@ reduced-fidelity comparisons are separate experiments.
 
 ## Workbench optimisations
 
+[TT-Crank](crank.md) adds experimental eager dispatch and regional or
+full-graph compilation at level 0. Only compiled regions expose adjacent
+operations to TT-MLIR. Fusion, correctness and performance on Blackhole
+TT-Sim are unverified; keep these captures separate from TT-XLA baselines.
+
 For [inference screens](profile-capture.md#screen-and-confirm-inference-variants),
 Workbench enables TT-Metal device timing without `PROFILE_NOC_EVENTS`. Both
 flags are native to the pinned stack. This changes instrumentation. Compare

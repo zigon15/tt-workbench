@@ -161,6 +161,8 @@ def trial_group(row, *, separate_sweeps=True):
         row.get(k)
         for k in (
             "experiment",
+            "frontend",
+            "execution",
             "size",
             "seed",
             "reference",

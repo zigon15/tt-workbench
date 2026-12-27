@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dest=output/toolchains/tracy
+base=output
+if [[ ${1:-} == crank ]]; then base=output/stacks/crank; fi
+dest="$base/toolchains/tracy"
 mkdir -p "$dest"
 for tool in capture csvexport; do
-    dir="output/build/tracy/$tool"
+    dir="$base/build/tracy/$tool"
     targets=("tracy-$tool")
     options=()
-    if [[ $tool == csvexport ]]; then
+    if [[ $tool == csvexport && $base == output ]]; then
         options+=("-DCMAKE_PROJECT_tracy-csvexport_INCLUDE=$PWD/scripts/tracy-memory.cmake")
         targets+=(tracy-memory)
     fi
-    cmake -G Ninja -S "output/upstream/tt-metal/tt_metal/third_party/tracy/$tool" -B "$dir" \
+    cmake -G Ninja -S "$base/upstream/tt-metal/tt_metal/third_party/tracy/$tool" -B "$dir" \
         -DCMAKE_BUILD_TYPE=Release -DNO_FILESELECTOR=ON -DNO_LTO=ON \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${options[@]}"
     cmake --build "$dir" --target "${targets[@]}" -j "${JOBS:-16}"

@@ -88,6 +88,16 @@ def capture_summary(cfg, traffic):
         f"- {cfg['precision']} · {shape} · batch {cfg.get('batch_size', 1)} · seed {cfg['seed']}",
         f"- Backward: {cfg.get('backward', 'native')} · warm-up: {warmup} · measured steps: {measured}",
     ]
+    if cfg.get("frontend"):
+        lines.append(f"- Frontend: {cfg['frontend']} · execution: {cfg['execution']}")
+    if cfg.get("frontend") == "crank":
+        lines.append("- Crank host timing includes blocking output or gradient readback.")
+        stats = cfg.get("compilation", {})
+        if "crank_graphs" in stats:
+            lines.append(
+                f"- Crank graph compilations: {stats['crank_graphs']} requests, "
+                f"{stats['crank_cache_hits']} cache hits · {stats['crank_compile_s']:.3f} s"
+            )
     if peak := cfg.get("peak_host_rss_bytes"):
         lines.append(f"- Peak host RSS: {peak / 1024**2:.1f} MiB (largest individual stage)")
     if cfg.get("training_quality"):
@@ -127,7 +137,7 @@ def capture_summary(cfg, traffic):
                 artifacts.append(f"[{kind}: {path.rsplit('/', 1)[-1]}]({path})")
         lines.append(f"- Compiler mock dispatches excluded: {cfg['mock_dispatches']}")
         if cfg["fallbacks"]:
-            lines.append(f"- XLA fallbacks: `{cfg['fallbacks']}`")
+            lines.append(f"- CPU fallbacks: `{cfg['fallbacks']}`")
         artifacts.extend(["[Kernels](kernels.json)", "[Mock dispatches](mock_dispatches.json)"])
     if traffic is not None:
         timed = sum(bool(row["ticks"]) for row in traffic)
@@ -170,6 +180,13 @@ def report(run):
     # The coordinator keeps the run active until this report is published.
     publishing = cfg.pop("stage", None) == "report"
     if publishing:
+        if (
+            cfg.get("frontend") == "crank"
+            and events
+            and not any(e["step"] is not None and "dispatch_id" in e for e in events)
+            and not cfg.get("error")
+        ):
+            cfg["error"] = "No TT-Crank dispatches recorded inside a phase. Check Tracy markers."
         if not events and not cfg.get("error"):
             cfg["error"] = (
                 "No device records. Check logs/tracy.log and run tt-profile build tracy."

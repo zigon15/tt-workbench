@@ -234,6 +234,14 @@ def validate(path, output):
         # variant, however, may qualify even if it is outside that projection.
         source = estimates if "confirm" in stage else previews
         estimates[stage["id"]] = materialize(stage, output, source, preview=True, estimate=True)
+    frontends = {
+        p.get("frontend", "xla")
+        for data in estimates.values()
+        for p in data["profiles"]
+        if p["backend"] == "ttsim"
+    }
+    if len(frontends) > 1:
+        raise ValueError("Campaign stages must share one TT frontend")
     return spec, estimates
 
 
@@ -243,7 +251,8 @@ def create(path, output, *, allow_dirty=False):
 
     spec, previews = validate(path, output)
     tt = any(data["profiles"][0]["backend"] == "ttsim" for data in previews.values())
-    repos = inspect_sources(tt, output)[0]
+    crank = any(data["profiles"][0].get("frontend") == "crank" for data in previews.values())
+    repos = inspect_sources("crank" if crank else tt, output)[0]
     require_clean(repos, allow_dirty)
     stages = []
     if (output / "campaigns").is_symlink():

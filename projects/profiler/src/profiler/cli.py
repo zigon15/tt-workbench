@@ -39,6 +39,7 @@ BUILDS = {
     "tracy": ["bash", "scripts/build_tracy.sh"],
     "llvm": ["bash", "scripts/stack.sh", "llvm"],
     "stack": ["bash", "scripts/stack.sh", "build"],
+    "crank": ["bash", "scripts/crank.sh", "build"],
 }
 
 
@@ -116,7 +117,8 @@ def parser():
     sets.add_argument("--json", action="store_true")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS)
-    smoke = subs.add_parser("smoke", help="run a TT-XLA addition using the simulator")
+    smoke = subs.add_parser("smoke", help="run a Blackhole addition using the simulator")
+    smoke.add_argument("--frontend", choices=("xla", "crank"), default="xla")
     smoke.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     run = argparse.ArgumentParser(add_help=False)
@@ -136,6 +138,13 @@ def parser():
     )
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("--backend", choices=CHOICES["backend"])
+    run.add_argument("--frontend", choices=CHOICES["frontend"], help="PyTorch integration")
+    run.add_argument(
+        "--execution",
+        choices=CHOICES["execution"],
+        help="Crank: eager (default), regional (allow graph breaks), or compiled (full graph). "
+        "CPU also supports regional execution. TT-XLA captures use compiled graphs.",
+    )
     run.add_argument(
         "--refresh-fixture",
         action=argparse.BooleanOptionalAction,
@@ -697,12 +706,12 @@ def main(argv=None):
             return 0
         if args.command == "build":
             target = args.target
-            with build_lock(target in ("stack", "llvm", "simulator", "tracy")):
+            with build_lock(target in ("stack", "crank", "llvm", "simulator", "tracy")):
                 return subprocess.run(BUILDS[target], cwd=WORKSPACE, check=False).returncode
         if args.command == "smoke":
             from .build import smoke_test
 
-            return smoke_test(args.output, args.allow_dirty, terminal)
+            return smoke_test(args.output, args.allow_dirty, terminal, args.frontend)
         if args.command in ("run", "suite"):
             return run_experiment(args)
         if args.command == "compare":

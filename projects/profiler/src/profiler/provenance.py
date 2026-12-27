@@ -7,6 +7,7 @@ import subprocess
 from tt_trace.artifacts import OUTPUT, WORKSPACE
 
 UPSTREAM = OUTPUT / "upstream"
+CRANK_ROOT = OUTPUT / "stacks/crank"
 STACK = ("tt-xla", "tt-mlir", "tt-metal", "ttsim")
 
 
@@ -75,8 +76,10 @@ def repository(path, exclude=()):
 
 def inspect_sources(tt, output, *, preview=False):
     repos, patches = {}, {}
-    for name in ("workbench", *(STACK if tt else ())):
-        path = WORKSPACE if name == "workbench" else UPSTREAM / name
+    upstream = CRANK_ROOT / "upstream" if tt == "crank" else UPSTREAM
+    sources = ("tt-mlir", "tt-metal") if tt == "crank" else STACK if tt else ()
+    for name in ("workbench", *sources):
+        path = WORKSPACE if name == "workbench" else upstream / name
         exclude = []
         if output.resolve().is_relative_to(path):
             base = output.resolve().relative_to(path)
