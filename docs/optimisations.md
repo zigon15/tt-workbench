@@ -16,6 +16,9 @@ stack without performance patches.
 | Conv + BatchNorm + ReLU | `--conv-multiply-fusion` folds fixed channel scales and offsets into convolution weights and biases. TT-MLIR can then fuse ReLU. | Off by default in TT-XLA. Matched custom P2 at 64×64 and 224×224. |
 | Constant evaluation | `--const-eval --const-eval-cpu` precomputes fixed expressions for reuse. | On by default. Disabling evaluation timed out at 32×32 and 64×64. Moving evaluation to TT-Sim had a high warm-up cost at 64×64. |
 | D2M elementwise fusion | `--d2m-fusion` groups compatible elementwise operations into generated kernels. | Both 64×64 trials failed with grid or coordinate errors. Use `--no-d2m-fusion` on this simulator. |
+| Executor | `--no-aot-autograd` uses the forward compiler directly. `--lazy-execution` skips the legacy executor's internal sync. | Inference only in Workbench; lazy execution requires metadata mode. The profiler still synchronizes step boundaries. Routing tested; timings unavailable. |
+| Constant inputs | `--no-const-eval-inputs-to-system-memory` disables TT-MLIR's post-hoisting input placement pass. | Requires constant evaluation. Timing and memory effects unmeasured. |
+| Weight conversion | `--weight-dtype bfp_bf8` or `bfp_bf4` requests TT-MLIR conversion of eligible matmul and linear weights. | Separate precision groups. TT-NN tile restrictions apply. Accuracy and timings unverified. |
 
 Use the [baseline sweep](profile-capture.md#find-the-fastest-unpatched-baseline)
 to select a passing unpatched HiFi4 reference. Executor, input packing and

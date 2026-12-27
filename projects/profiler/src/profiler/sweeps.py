@@ -114,6 +114,8 @@ def expand_sweep(data, mode):
         if any(p.get(k) for k in ("compiler_perf_metrics", "optimizer_decision_trace")):
             raise ValueError("Collect diagnostics in a separate suite after timing")
         if mode in ("stock", "baseline"):
+            if p.get("weight_dtype"):
+                raise ValueError("Keep reduced weights separate from BF16 reference sweeps")
             if p.get("nhwc_input"):
                 raise ValueError("Use the separate input sweep for host-packed images")
             settings = STOCK if mode == "stock" else BASELINE

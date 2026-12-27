@@ -20,6 +20,20 @@ class Option:
 
 
 OPTIONS = {
+    "aot_autograd": Option(
+        "PyTorch FX",
+        "tt_use_aot_autograd",
+        "AOTAutograd",
+        "Use TT-XLA's AOTAutograd path (default on). Disable only for inference.",
+        experimental=True,
+    ),
+    "lazy_execution": Option(
+        "PyTorch FX",
+        "tt_lazy_execution",
+        "Lazy execution",
+        "Defer legacy executor synchronisation until the profiler step boundary. Requires metadata mode.",
+        experimental=True,
+    ),
     "fx_fusion": Option(
         "PyTorch FX",
         "tt_enable_torch_fx_fusion_pass",
@@ -65,6 +79,22 @@ OPTIONS = {
         "The compiled model still targets TT-Sim.",
         tradeoff="Higher precision during precomputation can change rounding and add compile time.",
     ),
+    "const_eval_inputs_to_system_memory": Option(
+        "TT-MLIR",
+        "enable_const_eval_inputs_to_system_memory",
+        "Constant inputs in system memory",
+        "Move inputs of constant evaluation functions to system memory (default on).",
+        experimental=True,
+    ),
+    "weight_dtype": Option(
+        "TT-MLIR",
+        "experimental_weight_dtype",
+        "Matrix weight precision",
+        "Convert eligible matrix and linear weights to block float for BF16 inference.",
+        choices=("bfp_bf8", "bfp_bf4"),
+        experimental=True,
+        tradeoff="Compare separately from BF16 weights. Tile support and accuracy vary.",
+    ),
     "permute_matmul_fusion": Option(
         "TT-MLIR",
         "experimental_enable_permute_matmul_fusion",
@@ -87,7 +117,7 @@ OPTIONS = {
         "enable_create_d2m_subgraphs",
         "D2M elementwise fusion",
         "Compile compatible elementwise subgraphs together at optimization level 1 or 2.",
-        tradeoff="Generated kernels can change rounding, compile time and L1 pressure.",
+        tradeoff="Generated kernels can change rounding, compile time and L1 pressure. Known grid failures on Blackhole TT-Sim.",
         experimental=True,
         min_level=1,
     ),

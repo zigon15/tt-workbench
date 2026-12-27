@@ -157,6 +157,10 @@ class ProfileDialog(QDialog):
         )
         self.maximum_performance.clicked.connect(self.apply_maximum_performance)
         self.form.addRow(self.maximum_performance)
+        self.sweep = QPushButton("Design sweep…")
+        self.sweep.setAutoDefault(False)
+        self.sweep.clicked.connect(self.design_sweep)
+        self.form.addRow(self.sweep)
         self.reset_compiler = QPushButton("Reset compiler settings")
         self.reset_compiler.setAutoDefault(False)
         self.reset_compiler.clicked.connect(self.restore_compiler)
@@ -346,6 +350,15 @@ class ProfileDialog(QDialog):
             field.restore()
             self.shared_changed(key)
 
+    def design_sweep(self):
+        from .sweep import SweepDialog
+
+        if data := self.validated():
+            editor = SweepDialog(self, data)
+            if editor.exec():
+                self.populate(editor.result_data["suite"])
+            editor.deleteLater()
+
     def apply_maximum_performance(self):
         for key, value in self.catalog["maximum_performance"].items():
             select(self.fields[key], value)
@@ -419,6 +432,7 @@ class ProfileDialog(QDialog):
         self.warning.setVisible(bool(warning))
         self.compiler_notice.setVisible(not tt)
         self.maximum_performance.setEnabled(tt and bool(self.catalog.get("maximum_performance")))
+        self.sweep.setEnabled(tt)
         self.picker.show_fidelity(tt and "math_fidelity" in self.compiler)
         suite_tt = tt and self.multi.isChecked()
         self.patch_button.setVisible(suite_tt)

@@ -87,3 +87,27 @@ leave gains and remaining cycles blank. The default target is a 90% reduction.
 The ZIP contains `report.json` and `results.csv`. Pinning the same capture
 again clears the selection. A `from` stage can specify `"selection":"preferred"`
 or `"selection":"baseline"` to require those pins in its source suite.
+
+## Design a compiler sweep
+
+Choose **New run → Compiler → Design sweep** with TT-Sim inference selected.
+Choose one setting at a time (includes a control), all combinations, an
+existing template, or explicit JSON overrides. Preview exclusions, inspect
+the estimated duration and storage, then use the variants in the normal
+editor, save a suite or append it to a campaign configuration. Unknown
+estimates mean matching history is incomplete.
+
+For a headless preview save this as `matrix.json`:
+
+```json
+{"config":"investigation/resnet18-inference.json",
+ "sweep":{"mode":"all","axes":{"aot_autograd":[false,true],"fx_fusion":[null,false]}}}
+```
+
+`uv run tt-profile sweep matrix.json --save suite.json` prints JSON and
+writes an ordinary suite of eligible profiles. Modes are `one`, `all`,
+`explicit` (use `variants` with a list of overrides) and `template` (use
+`templates` with a list of compiler sweep names). `null` restores the
+compiler default. The preview excludes duplicates among generated settings
+and bounds the search to 4096 trials. Templates retain labelled controls.
+Set `screen` to `false` to preserve existing timed instrumentation.

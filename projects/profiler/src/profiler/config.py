@@ -177,6 +177,14 @@ def resolve(output, options):
     if noc and not timing:
         raise ValueError("NoC capture requires device timing")
     overrides = {k: request[k] for k in OPTIONS if k in request}
+    if overrides.get("aot_autograd") is False and backward != "none":
+        raise ValueError("Disabling AOTAutograd requires inference")
+    if overrides.get("lazy_execution") and (values["tt_mode"] != "metadata" or backward != "none"):
+        raise ValueError("Lazy execution requires metadata mode and inference")
+    if "weight_dtype" in overrides and (precision != "bfloat16" or backward != "none"):
+        raise ValueError("Weight conversion requires BF16 inference")
+    if overrides.get("const_eval") is False and "const_eval_inputs_to_system_memory" in overrides:
+        raise ValueError("Constant input placement requires constant evaluation")
     if overrides.get("nhwc_input") and (backward != "none" or model.channels is None):
         raise ValueError("NHWC input packing requires image inference")
     if "conv_full_inner" in overrides and overrides.get("conv_tuning") in ("reuse", "full-inner"):

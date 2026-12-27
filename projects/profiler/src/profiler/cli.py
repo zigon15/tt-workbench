@@ -68,6 +68,10 @@ def parser():
     from .campaign_cli import add_commands
 
     add_commands(subs)
+    sweep = subs.add_parser("sweep", help="preview or save a compiler sweep matrix")
+    sweep.add_argument("matrix", type=Path)
+    sweep.add_argument("--save", type=Path, metavar="SUITE_JSON")
+    sweep.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     board = subs.add_parser("leaderboard", help="rank comparable device spans across saved suites")
     board.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     board.add_argument("--model")
@@ -530,6 +534,20 @@ def main(argv=None):
             return dispatch(args)
         if args.command == "leaderboard":
             return leaderboard_command(args)
+        if args.command == "sweep":
+            from .matrix import preview
+
+            matrix = load(args.matrix)
+            data = matrix["config"]
+            if isinstance(data, str):
+                data = load(args.matrix.parent / data)
+            result = preview(data, matrix["sweep"], args.output)
+            print(json.dumps(result, indent=2))
+            if not result["suite"]["profiles"]:
+                return 1
+            if args.save:
+                save(args.save, result["suite"])
+            return 0
         if args.command == "options":
             print(json.dumps(catalog()))
             return 0
