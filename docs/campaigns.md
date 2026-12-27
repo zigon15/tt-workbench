@@ -36,8 +36,9 @@ Use `variant` with `from` to require a specific passing variant, including a
 control. `where` filters the original profile fields before ranking, for
 example `{"size":224,"optimization_level":2}`. A missing qualifying
 reference pauses execution. `set` applies profile overrides; `patches` replaces the ordered patch
-list, with `[]` selecting the stock build. Only use trusted configurations
-and patches. A confirmation allows only `workers` as an override.
+list, with `[]` selecting the [standard build](../patches/performance/README.md).
+Only use trusted configurations and patches. A confirmation allows only
+`workers` as an override.
 
 Stages run in order. Put independent `sweeps` in one stage to share the build
 and worker pool. [Screening and confirmation](profile-capture.md#screen-and-confirm-inference-variants)
@@ -58,8 +59,10 @@ After a crash, check for orphan workers before resuming. A changed checkout
 requires restoring the original sources or starting a new campaign. Repeat
 `--allow-dirty` explicitly at launch and resume for uncommitted sources.
 
-Set `min_free_gib` (default 24) and `build_free_gib` (36 for a new private
-stack) in the campaign JSON. Low disk space pauses work. Review
+The campaign pauses below `min_free_gib` (default 24 GiB). Before the first
+use of each patched build in the campaign, it also checks `build_free_gib`
+(default 36 GiB), even if the build is cached. These are free-space thresholds;
+actual storage use depends on the build and filesystem. Review
 `tt-profile archive --superseded --dry-run`; no automatic cleanup is performed.
 
 `output/runs/campaigns/ID/` contains the frozen configuration, `campaign.json`,
@@ -85,13 +88,14 @@ uv run tt-profile leaderboard --preset RUN_ID > winner.json
 
 Only the current attempt of each capture is ranked. Group IDs match the
 workload, fixture, precision, execution path, layout, base stack, worker
-count and instrumentation. Each group ranks stock and patched trials
+count and instrumentation. Each group ranks standard and patched builds
 separately by median full-step span. Excluded rows explain failures.
 Screen results are provisional. Use matched full traces to report gains.
 
-Saved percentages use the first eligible stock `control` in ID order or your
-pinned baseline, and the fastest eligible stock trial. Missing references
-leave gains and remaining cycles blank. The default target is a 90% reduction.
+Saved percentages use the first eligible `control` on the standard build
+in ID order or your pinned baseline, and the fastest eligible trial on the
+standard build. Missing references leave gains and remaining cycles blank.
+The default target is a 90% reduction.
 The ZIP contains `report.json` and `results.csv`. Pinning the same capture
 again clears the selection. A `from` stage can specify `"selection":"preferred"`
 or `"selection":"baseline"` to require those pins in its source suite.

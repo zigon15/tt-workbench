@@ -1,4 +1,4 @@
-"""Ordered, suite-wide experiments on private copies of the source build."""
+"""Prepare an isolated patched build for all variants in a suite."""
 
 import hashlib
 import json
@@ -172,11 +172,11 @@ def verify_stack(root, trees):
             or git(repo, "diff", "--name-only", "--ignore-submodules=none")
             or git(repo, "ls-files", "--others", "--exclude-standard")
         ):
-            raise ValueError(f"Changed private sources: {repo}. Clear this performance cache.")
+            raise ValueError(f"Patched build sources changed: {repo}. Clear this build's cache.")
 
 
 def prepare_sources(folder, inputs, info, notify, cancelled):
-    """Keep private build objects at their original paths inside the container."""
+    """Keep patched build objects at their original paths inside the container."""
     paths = {name: [] for name in STACK}
     for entry in info["files"]:
         path = Path(entry["path"])
@@ -214,14 +214,14 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
         run_stage(
             folder,
             ["cp", "-a", "--reflink=auto", *(UPSTREAM / name for name in STACK), upstream],
-            "Copying the TT stack for performance testing",
+            "Copying the standard build for performance patching",
             notify,
             cancelled,
         )
         for name, series in paths.items():
             repo = upstream / name
             if git(repo, "rev-parse", "--show-toplevel") != str(repo):
-                raise ValueError(f"Unexpected private checkout location: {repo}")
+                raise ValueError(f"Unexpected checkout location for patched build: {repo}")
             git(repo, "update-index", "--refresh")
             for path in series:
                 git(repo, "apply", "--index", "--whitespace=error", path)

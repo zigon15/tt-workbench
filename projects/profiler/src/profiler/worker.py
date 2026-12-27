@@ -169,7 +169,7 @@ def verify_libraries(run, provenance):
 
 
 def simulate(run, cfg, graphs):
-    # One isolated process per profile. The private TT-MLIR op model and
+    # One isolated process per profile. The patched TT-MLIR op model and
     # runtime must make the same choice, including during weight preparation.
     for key, value in worker_environment(cfg.get("optimizations", {})).items():
         if value is None:

@@ -1,4 +1,4 @@
-"""Expand ordinary suite profiles and select a reproducible stock reference."""
+"""Expand ordinary suite profiles and select a reproducible standard build reference."""
 
 from tt_trace.artifacts import load, model_path, profile_key, saved_profile, suite_profile
 from tt_trace.benchmarks import compare_metric
@@ -15,7 +15,7 @@ STOCK = {
 }
 
 
-# D2M remains in the compatibility sweep. These trials exercise stock options
+# D2M remains in the compatibility sweep. These trials exercise native options
 # that can run on the pinned simulator without changing precision or inputs.
 BASELINE = {
     "control": {"conv_multiply_fusion": False},
@@ -241,7 +241,7 @@ def stock_reference(folder):
         or config.get("performance_patches")
         or state.get("provenance", {}).get("performance_patches")
     ):
-        raise ValueError("Choose an inactive, stable, unpatched stock sweep")
+        raise ValueError("Choose an inactive sweep with stable sources and the standard build")
     groups = {}
     for row in config["profiles"]:
         prefix, _, label = row.get("variant", "").rpartition("--")
@@ -289,7 +289,7 @@ def stock_reference(folder):
             ):
                 continue
             if first and first["provenance"]["build_id"] != info["build_id"]:
-                raise ValueError("Stock builds differ")
+                raise ValueError("Standard build IDs differ")
             comparison = compare_metric(first or meta, meta, "step", "span_cycles", 5)
             if comparison["warnings"] or not comparison["candidate"]:
                 continue
@@ -302,7 +302,7 @@ def stock_reference(folder):
         selections.append({**winner, "variant": prefix})
     return {
         "version": 1,
-        "name": f"Best stock · {folder.name}",
+        "name": f"Best standard build preset · {folder.name}",
         "workers": 1,
         "profiles": selections,
     }

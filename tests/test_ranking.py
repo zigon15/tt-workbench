@@ -87,6 +87,8 @@ def test_board_cli_and_desktop(tmp_path, capsys):
     pin(tmp_path, rows[1], "preferred")
     assert winners(folder, selections=pins(tmp_path), role="preferred")[1] == [rows[1]["run_id"]]
     args = ["--output", str(tmp_path), "leaderboard", "--model", "resnet18"]
+    assert main(args) == 0
+    assert "standard" in capsys.readouterr().out
     assert main([*args, "--preset", rows[0]["run_id"]]) == 0
     assert resolve_job(json.loads(capsys.readouterr().out)).profiles[0].variant == "winner"
     path = tmp_path / "results.zip"
@@ -98,6 +100,7 @@ def test_board_cli_and_desktop(tmp_path, capsys):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     host = Viewer(tmp_path)
     board = Leaderboard(host.runs_page)
+    assert board.results.topLevelItem(0).text(4) == "Standard"
     assert [r["run_id"] for r in board.visible] == [r["run_id"] for r in cli]
     board.excluded.setChecked(True)
     assert len(board.visible) == 3

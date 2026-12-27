@@ -2,13 +2,13 @@
 
 For ResNet-18 inference on Blackhole TT-Sim, start with **native Conv + BatchNorm
 fusion** at 64×64 and 224×224. At 32×32, use native fusion at level 1
-for the unpatched baseline. The level 2 private build uses the residual guard.
+for the standard build baseline. The level 2 patched build uses the residual guard.
 Keep BF16, HiFi4 and FP32 accumulation fixed when comparing runs.
 
 ## Native compiler optimisations
 
-These [compiler settings](reference.md#compiler-settings) are available on the bootstrapped
-stack without performance patches.
+These [compiler settings](reference.md#compiler-settings) are available on the
+standard build, which includes the bootstrap correctness fixes.
 
 | Technique | How it works | Status |
 |---|---|---|
@@ -40,7 +40,8 @@ counts and NoC instrumentation preclude a speedup claim. The comparison
 tables below use full traces.
 
 The [suite runner](profile-capture.md#test-performance-patches) applies each
-[patch set](../patches/performance/README.md) to a private build.
+[patch set](../patches/performance/README.md) to an isolated copy of the
+standard build. The suite shares the resulting patched build.
 
 | Patch or control | What it changes | Evidence |
 |---|---|---|
@@ -53,7 +54,7 @@ The [suite runner](profile-capture.md#test-performance-patches) applies each
 | `p6-split-k` | Splits channel reductions for wide 1×1 feature maps across four batched products. | Passed at 32×32 but increased device span by 1.4% versus the control. |
 | Activation reuse | `--conv-tuning reuse` requests reuse on height shards. | 224×224 passed but switched to block sharding. Reuse remained off and span rose 19.6% versus native fusion. |
 | `phase4-controls` | Exposes per-layer grid scoring, blocking, full inner dimension with double buffering, readers, beam width and halo placement. | Experimental. Verify effective settings in traces. |
-| `--nhwc-input` | Prepares channels-last images for the first convolution using the installed stack. | Account for host packing separately. |
+| `--nhwc-input` | Prepares channels-last images for the first convolution using the standard build. | Account for host packing separately. |
 
 ## Measured ResNet-18 inference
 

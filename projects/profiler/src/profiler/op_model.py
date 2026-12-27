@@ -24,7 +24,7 @@ def _matches(path, expected):
 
 
 def prepare_runtime(run, cfg, metal=None):
-    """Apply private replacements to known file contents only."""
+    """Apply per-worker replacements to known file contents only."""
     metal = metal or METAL
     grid = (
         cfg["optimizations"].get("optimization_level")

@@ -161,7 +161,7 @@ for explanations.
 | `--const-eval-inputs-to-system-memory` | TT-MLIR defaults to moving constant function inputs to system memory when constant evaluation is enabled. |
 | `--weight-dtype bfp_bf8/bfp_bf4` | Experimental block float weights on eligible matrix operations for BF16 inference. Omit for unchanged precision. |
 | `--optimization-level 0/1/2` | Select baseline, optimizer with convolution weight preparation, or additional memory layout optimization. |
-| `--maximum-performance` | Try the stock level 2 preset with HiFi4, FP32 accumulation, FX fusion, composites, CPU constant evaluation, transpose/matmul, Conv + scale and D2M fusion. Explicit flags override it. This is a candidate; verify speed and checks. |
+| `--maximum-performance` | Try the native level 2 preset with HiFi4, FP32 accumulation, FX fusion, composites, CPU constant evaluation, transpose/matmul, Conv + scale and D2M fusion. Explicit flags override it. This is a candidate; verify speed and checks. |
 | `--conv-multiply-fusion` | Enable TT-XLA's experimental convolution scale folding and inference BatchNorm decomposition. TT-XLA defaults this off even at level 2. |
 | `--d2m-fusion` | Compile eligible elementwise groups together (level 1 or 2). |
 | `--compiler-perf-metrics` | Save compiler estimates under `reports/compiler/estimates_*.json`. Compare measured cycles separately. |

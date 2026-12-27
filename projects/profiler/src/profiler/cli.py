@@ -159,7 +159,7 @@ def parser():
     run.add_argument(
         "--maximum-performance",
         action="store_true",
-        help="try level 2, HiFi4, FP32, constant evaluation and stock fusion passes; "
+        help="try level 2, HiFi4, FP32, constant evaluation and native fusion passes; "
         "explicit flags take precedence; check numerical results",
     )
     for name, option in OPTIONS.items():
@@ -222,10 +222,13 @@ def parser():
         dest="performance_patches",
         action="append",
         metavar="SET",
-        help="apply patches/performance/SET to the entire TT-Sim suite (repeat in order)",
+        help="use one patched build for the TT-Sim suite with patches/performance/SET "
+        "(repeat in order)",
     )
     patches.add_argument(
-        "--no-patches", action="store_true", help="clear a preset's performance patches"
+        "--no-patches",
+        action="store_true",
+        help="clear performance patches and use the standard build",
     )
     run = subs.add_parser("run", parents=[run], help="capture a training or inference experiment")
     run.add_argument("experiment", choices=MODELS, nargs="?")
@@ -235,7 +238,7 @@ def parser():
     diff.add_argument("candidate")
     replay = subs.add_parser("replay", help="rebuild reports offline from a run ID or path")
     replay.add_argument("run_id")
-    best = subs.add_parser("best", help="print the fastest passing stock sweep preset as JSON")
+    best = subs.add_parser("best", help="print the fastest passing standard build preset as JSON")
     best.add_argument("suite_id")
     cancel = subs.add_parser("cancel", help="stop selected queued or running captures in a suite")
     cancel.add_argument("suite_id")
@@ -517,12 +520,12 @@ def leaderboard_command(args):
     if args.json:
         print(json.dumps(rows))
     else:
-        print("Group      Trace    Stack     Rank  Span (cycles)  Saved     Capture")
+        print("Group      Trace    Build     Rank  Span (cycles)  Saved     Capture")
         for r in rows:
             saved = r["baseline_saved_pct"]
             pct = f"{saved:.2f}%" if saved is not None else "—"
             print(
-                f"{r['group'][:9]}  {r['capture']:7}  {'patched' if r['patches'] else 'stock':8}  "
+                f"{r['group'][:9]}  {r['capture']:7}  {'patched' if r['patches'] else 'standard':8}  "
                 f"{r['rank'] or '—':>4}  {r['span_cycles'] or '—':>13}  {pct:>7}   {r['run_id']}  "
                 + ", ".join(r["excluded"])
             )

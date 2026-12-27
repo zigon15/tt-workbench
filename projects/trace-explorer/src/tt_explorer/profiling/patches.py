@@ -28,8 +28,8 @@ class PatchPicker(QWidget):
         self.locked = False
         layout = QVBoxLayout(self)
         intro = QLabel(
-            "Select trusted patches in application order. Every model and variant uses the same "
-            "private build. Leave all boxes clear to use the installed stack."
+            "Leave all boxes clear to use the standard build. Select trusted patches in "
+            "application order to create one isolated patched build for the entire suite."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -118,11 +118,11 @@ class PatchPicker(QWidget):
         self.down.setEnabled(not self.locked and 0 <= row < self.sets.count() - 1)
         self.remove.setEnabled(not self.locked and bool(item and item.text() in names))
         if "patch_snapshot" in config:
-            message = "Saved patches · " + self.snapshot["sha256"][:12]
+            message = "Patched build · Saved patches · " + self.snapshot["sha256"][:12]
         elif names:
-            message = "Local patches · " + " → ".join(names)
+            message = "Patched build · Local patches · " + " → ".join(names)
         else:
-            message = "No performance patches selected."
+            message = "Standard build · No performance patches selected."
         self.status.setText(message)
         self.changed.emit()
         if not item:

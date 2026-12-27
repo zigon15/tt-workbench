@@ -58,11 +58,11 @@ class Leaderboard(QDialog):
                 "Variant",
                 "Group",
                 "Trace",
-                "Stack",
+                "Build",
                 "Rank",
                 "Span (cycles)",
                 "Saved %",
-                "vs native %",
+                "vs standard %",
                 "Target cycles",
                 "Remaining",
                 "Checks",
@@ -127,7 +127,7 @@ class Leaderboard(QDialog):
                 ("★ " if r["preferred"] else "") + (r["variant"] or "default"),
                 r["group"][:9],
                 r["capture"],
-                " + ".join(r["patches"]) or "stock",
+                "Patched · " + " + ".join(r["patches"]) if r["patches"] else "Standard",
                 *[
                     value(r[k])
                     for k in (

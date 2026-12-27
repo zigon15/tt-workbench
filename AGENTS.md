@@ -93,6 +93,8 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
 
 ### Performance patch experiments
 
+- Call the installed stack with bootstrap fixes the **standard build**.
+  Call an isolated copy with optional performance patches a **patched build**.
 - Test each patch or patch combination on ResNet-18 first, using the input
   sizes and inference or training modes relevant to the change.
 - If the ResNet-18 results show a speedup, summarize the measured gains,

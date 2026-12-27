@@ -52,7 +52,7 @@ BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 In **Runs → Campaigns** load a [campaign](../docs/campaigns.md), monitor
 stages and worker activity, open a suite, pause, resume or export. Closing
 the viewer leaves background campaigns running.
-**Leaderboard** ranks comparable stock and patched trials separately. Pin
+**Leaderboard** ranks comparable trials on standard and patched builds separately. Pin
 a reference, inspect exclusions, export a winner or rerun it.
 **Compiler → Design sweep** previews combinations and exclusions before
 creating an ordinary suite or appending it to a campaign.
@@ -65,7 +65,7 @@ See the [optimisation overview](../docs/optimisations.md) for native compiler
 settings, Workbench patches and measured ResNet-18 results.
 
 Use `tt-profile suite --compiler-sweep baseline --screen` to
-[search the unpatched stack](../docs/profile-capture.md#find-the-fastest-unpatched-baseline).
+[search the standard build](../docs/profile-capture.md#find-the-fastest-unpatched-baseline).
 **Compiler → Maximum performance** also enables experimental D2M fusion,
 which failed on the pinned Blackhole simulator. `tt-profile best SUITE_ID`
 prints a reusable preset for the fastest passing variants. Requested compiler
@@ -112,9 +112,10 @@ fidelity** on each TT-Sim row or use **Options…** for precision and compiler s
 Right-click a result and choose **Compare with variant**. The
 [CLI and UI](../docs/profile-capture.md#compare-variants-of-a-model) share
 presets, variant IDs, rerun history and exports.
-Use [Performance patches](../docs/profile-capture.md#test-performance-patches)
-to build a private TT stack once for every model in a suite. Compare a separate
-baseline suite with the same settings. **Runs** shows patch names and hashes.
+Select [Performance patches](../docs/profile-capture.md#test-performance-patches)
+to share one isolated patched build across the suite. Compare it with a
+baseline suite on the standard build using the same settings. **Runs** shows
+patch names and hashes.
 See [profile presets](../docs/profile-capture.md#capture-from-trace-explorer).
 
 Select an operation to see its graph, source and numerical checks.

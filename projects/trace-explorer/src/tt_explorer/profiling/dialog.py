@@ -252,7 +252,9 @@ class ProfileDialog(QDialog):
     def patch_summary(self):
         names = self.patches.configuration().get("performance_patches", [])
         self.patch_button.setText(f"Performance patches: {len(names)}…")
-        self.patch_button.setToolTip(" → ".join(names) or "Use the installed stack")
+        self.patch_button.setToolTip(
+            "Patched build: " + " → ".join(names) if names else "Use the standard build"
+        )
 
     def shared_changed(self, key):
         if self.multi.isChecked():

@@ -1,7 +1,11 @@
 # Performance patch sets
 
-The TT-Sim suite runner applies these optional changes on top of the
-bootstrapped sources. Every model and variant uses one private build.
+The **standard build** uses the installed TT stack with the correctness
+fixes applied by [bootstrap](../README.md). Select it with `--no-patches`.
+
+With `--patch SET`, the TT-Sim suite runner applies the selected performance
+patches to an isolated copy of the standard build. All models and variants
+in the suite share this **patched build**. The installed sources stay unchanged.
 
 With a clean TT stack, run:
 
@@ -14,16 +18,16 @@ Blackhole convolutions. It is experimental and does not establish a speedup.
 
 ## ResNet-18 experiments
 
-`compiler-controls` exposes existing TT-MLIR controls through the private
+`compiler-controls` exposes existing TT-MLIR controls through the patched
 TT-XLA plugin. The profiler sets the convolution policy in the isolated worker
 so the compiler's operation model and TT-NN execution use the same settings.
-Use a control row with all overrides omitted to test the private build itself.
+Use a control row with all overrides omitted to test the patched build itself.
 The [sweep workflow](../../docs/profile-capture.md#search-compiler-settings)
-keeps these experiments separate from the stock search.
+keeps these experiments separate from the standard build search.
 
 ### Phase 4
 
-`phase4-controls` extends `compiler-controls` in the same private build.
+`phase4-controls` extends `compiler-controls` in the same patched build.
 P7 combines full inner dimension with buffering. P8 exposes block heights
 and width divisors. P9 controls split readers on height shards. P10 ranks
 legal sharded layouts per convolution, retaining the original ordering for
@@ -64,8 +68,10 @@ Use repository-relative paths (`git diff` format). Targets are `tt-metal`,
 names, starting with a letter or digit. The runner applies sets in selection
 order and files in filename order within each repository. Only run trusted code.
 
-The first build copies sources and build objects to `output/cache/performance/`
-using GNU `cp` with copy-on-write where supported. Allow space for a full
-stack per distinct build on other filesystems. After all jobs finish, unused
-cache directories can be removed. Saved suites keep their own patch copies.
+The first patched build copies sources and build objects to
+`output/cache/performance/` using GNU `cp` with copy-on-write where supported.
+Later suites can reuse a cached build when its inputs and patch hashes match.
+Allow space for a full stack per distinct build on other filesystems. After
+all jobs finish, unused cache directories can be removed. Saved suites keep
+their own patch copies.
 See the [comparison workflow](../../docs/profile-capture.md#test-performance-patches).

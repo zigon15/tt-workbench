@@ -265,7 +265,9 @@ class Runner(Cancellation):
             and self.stage["patch"] not in self.state.get("builds", {})
             and shutil.disk_usage(self.output).free < self.spec["build_free_gib"] * 2**30
         ):
-            raise Paused("Low disk space for private build")
+            raise Paused(
+                f"Low disk space: the patched build requires at least {self.spec['build_free_gib']} GiB free"
+            )
         self.checkpoint(status="running", reason=None)
 
     def prepared(self, info):

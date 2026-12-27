@@ -154,7 +154,7 @@ def stack(tmp_path, monkeypatch, library):
     return stages, captures, repos
 
 
-def test_one_private_build_and_pinned_reruns(stack, tmp_path, library):
+def test_one_patched_build_and_pinned_reruns(stack, tmp_path, library):
     stages, captures, _ = stack
     result = run_profile(request("first", "second"), output=tmp_path)
     assert result.code == 0, load(result.path / "suite.json").get("error")
@@ -231,13 +231,12 @@ def test_edited_cache_rejected(stack, tmp_path):
     root = build.stack_root(captures[0])
     (root / "upstream/tt-metal/value").write_text("unexpected\n")
     result = run_profile(request("first"), output=tmp_path)
-    assert (
-        result.code == 1 and "Changed private sources" in load(result.path / "suite.json")["error"]
-    )
+    assert result.code == 1
+    assert "Patched build sources changed" in load(result.path / "suite.json")["error"]
     assert len(captures) == 2 and stages == ["refresh", "check"]
 
 
-def test_worker_uses_private_stack(stack, tmp_path, monkeypatch):
+def test_worker_uses_patched_build(stack, tmp_path, monkeypatch):
     _, captures, _ = stack
     config = request("first")
     assert run_profile(config, output=tmp_path).code == 0
@@ -246,12 +245,12 @@ def test_worker_uses_private_stack(stack, tmp_path, monkeypatch):
     root = build.stack_root(info)
     simulator = root / "toolchains/ttsim/blackhole"
     simulator.mkdir()
-    (simulator / "soc_descriptor.yaml").write_text("private")
+    (simulator / "soc_descriptor.yaml").write_text("patched")
     run = new_run(tmp_path, profile.experiment, "ttsim")
     cfg = manifest(run, profile, info)
     tools = build.TracyTools(None, None, None, "test")
     runner.prepare(run, cfg, tools)
-    assert (run / "inputs/soc_descriptor.yaml").read_text() == "private"
+    assert (run / "inputs/soc_descriptor.yaml").read_text() == "patched"
 
     def launch(command, **kwargs):
         assert command == ["bash", build.STACK_SCRIPT, "--performance-stack", root, "worker", run]

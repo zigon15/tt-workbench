@@ -152,7 +152,7 @@ different builds or earlier winners separately. A new compiler sweep requests
 six workers even when the starting preset specifies one; pass `--workers`
 to set a different limit. Ordinary preset replays keep their saved limit.
 
-The **Maximum performance** button on the Compiler tab requests the stock fusion
+The **Maximum performance** button on the Compiler tab requests the native fusion
 preset. Use **Reset compiler settings** to return to defaults. Compiler options
 also appear in each suite row's editor. See [options and prerequisites](reference.md#compiler-settings).
 
@@ -172,7 +172,7 @@ median measured forward device span per workload with complete timing, a
 passing comparison, no CPU fallbacks and stable sources. It fails if a
 workload has no qualifying result. Keep the sweep for failed captures too.
 
-The tuning sweep includes the reference settings on the private build, plus
+The tuning sweep includes the reference settings on the patched build, plus
 activation fusion, row-major layouts, a larger candidate count, lower L1
 budget and five convolution policies. Some policies only apply to certain
 shard layouts. Match the final candidate to a separate reference suite with
@@ -221,8 +221,10 @@ Git diff into a new [patch set](../patches/performance/README.md).
 **Remove** clears its selection and keeps the file. Only use trusted patches:
 build scripts and workers can execute their code.
 
-Every model and variant uses the same patched build. For an A/B test, run the
-baseline with all sets cleared. Choose **Duplicate and edit**, select the
+The **standard build** includes the bootstrap correctness fixes. Selecting
+performance patches creates an isolated **patched build** shared by the
+entire suite. For an A/B test, run the baseline on the standard build with
+all sets cleared. Choose **Duplicate and edit**, select the
 patches, and set **Compare against** to the baseline. The CLI equivalent is:
 
 ```bash
@@ -235,7 +237,7 @@ uv run tt-profile suite --config output/runs/suites/BASELINE_ID/configuration.js
 Replace `BASELINE_ID` with the first suite's ID. Repeat `--patch SET` in
 dependency order. These flags replace a preset's top-level `performance_patches`
 list; `--no-patches` clears it. The suite runner validates every diff against
-the current clean upstream checkouts, applies the series to a private copy
+the current clean upstream checkouts, applies the series to an isolated copy
 and builds once before starting any worker. `--allow-dirty` can authorize
 Workbench changes but cannot override this upstream cleanliness check.
 An invalid patch stops the suite before compilation.
@@ -405,7 +407,7 @@ See [compiler settings](reference.md#compiler-settings) for the available contro
 On the pinned Blackhole stack, levels 1 and 2 use a compiler mock board.
 Its default 12-column grid conflicts with the simulator's 13-column system
 descriptor. For the verified source files and simulator pair the profiler gives the
-compiler a private copy of `blackhole_P150.yaml` with one column harvested.
+compiler a per-worker copy of `blackhole_P150.yaml` with one column harvested.
 The simulator, installed files and level 0 are unchanged. The run records
 `op_model` in the manifest and the descriptor under `inputs/`. Other builds
 with different descriptor hashes keep their own descriptors.
@@ -466,7 +468,7 @@ The TinyCNN BF16 example can exit 2. Preserve the run for diagnosis and
 report the failed checks before drawing performance conclusions.
 
 For Benchmark and Full on the pinned Blackhole simulator and compatible source build, the profiler
-uses a private `inputs/brisc.cc` and a separate TT-Metal cache. The firmware
+uses a per-worker copy of `inputs/brisc.cc` and a separate TT-Metal cache. The firmware
 signals host completion after flushing the profiler buffers. Earlier captures
 could lose traffic or stop with `noc_at_len_be=0` if the host reset those
 buffers during a write. Recapture affected runs to recover complete records.
@@ -514,9 +516,10 @@ the discarded files.
 `--superseded` selects older TT-Sim results only when a newer matching full
 trace improves median full-step device span by at least 5%. The default age is
 seven days. The policy checks fixture, model, mode, precision, instrumentation,
-timing coverage, numerical checks, training quality and fallbacks. Stock and
-patched captures are considered separately. Review every suggestion and use
-`--keep ID` repeatedly to exclude extra controls before adding `--yes`.
+timing coverage, numerical checks, training quality and fallbacks. Captures
+from standard and patched builds are considered separately. Review every
+suggestion and use `--keep ID` repeatedly to exclude extra controls before
+adding `--yes`.
 
 ## Export a saved run
 

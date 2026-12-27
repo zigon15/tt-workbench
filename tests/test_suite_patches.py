@@ -35,8 +35,12 @@ def test_patch_editor_and_import(tmp_path, monkeypatch):
     dialog.patch_button.click()
     panel = dialog.patches
     assert dialog.tabs.currentWidget() is panel
+    assert "Standard build" in panel.status.text()
+    assert "standard build" in dialog.patch_button.toolTip()
     assert "+after" in panel.preview.toPlainText()
     panel.sets.item(0).setCheckState(Qt.CheckState.Checked)
+    assert "Patched build" in panel.status.text()
+    assert dialog.patch_button.toolTip() == "Patched build: base"
     config = dialog.validated()
     assert config["performance_patches"] == ["base"]
     assert len(config["profiles"]) == 1

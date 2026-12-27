@@ -195,6 +195,17 @@ def test_disk_pause_and_cancel(tmp_path, monkeypatch):
     assert status(folder)["status"] == "cancelled"
 
 
+def test_patched_build_disk_warning_reports_configured_threshold(tmp_path, monkeypatch):
+    runner = campaign_runner.Runner(tmp_path / "campaigns" / "example")
+    runner.state = {"status": "running", "sources": {}}
+    runner.spec = {"min_free_gib": 24, "build_free_gib": 40}
+    runner.stage = {"patch": "test"}
+    usage = campaign_runner.shutil.disk_usage(tmp_path)._replace(free=30 * 2**30)
+    monkeypatch.setattr(campaign_runner.shutil, "disk_usage", lambda _: usage)
+    with pytest.raises(campaign_runner.Paused, match="patched build.*40 GiB free"):
+        runner.before_start({})
+
+
 def test_waiting_for_stack_can_be_cancelled(tmp_path, monkeypatch):
     monkeypatch.setattr(build, "BUILD_RECORD", tmp_path / "build.json")
 
