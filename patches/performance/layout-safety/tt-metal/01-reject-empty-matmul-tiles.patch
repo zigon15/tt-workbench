@@ -1,0 +1,41 @@
+diff --git a/ttnn/cpp/ttnn/operations/matmul/device/config/matmul_program_config.cpp b/ttnn/cpp/ttnn/operations/matmul/device/config/matmul_program_config.cpp
+index 442a557..f82e460 100644
+--- a/ttnn/cpp/ttnn/operations/matmul/device/config/matmul_program_config.cpp
++++ b/ttnn/cpp/ttnn/operations/matmul/device/config/matmul_program_config.cpp
+@@ -1114,6 +1114,9 @@ MatmulProgramConfig create_simple_matmul_program_config(
+     const auto Mt = utilities::get_M_dim(a_shape_padded, in0_tile, /*fuse_batch=*/false);
+     const auto Kt = utilities::get_K_dim(a_shape_padded, in0_tile);
+     const auto Nt = utilities::get_N_dim(b_shape_padded, in1_tile);
++    // The auto-picker runs before device-op validation. A speculative row-major
++    // operand can have less than one tile, making the per-core divisor zero.
++    TT_FATAL(Mt != 0 && Nt != 0, "Matmul requires nonzero M and N tile counts, got M={} N={}", Mt, Nt);
+     uint32_t in0_block_w = 2;
+ 
+     TT_FATAL(input_tensor_a.storage_type() == StorageType::DEVICE, "input tensor needs to be on device");
+diff --git a/tests/ttnn/unit_tests/operations/matmul/test_matmul.py b/tests/ttnn/unit_tests/operations/matmul/test_matmul.py
+index f37cfec..e8ad9d0 100644
+--- a/tests/ttnn/unit_tests/operations/matmul/test_matmul.py
++++ b/tests/ttnn/unit_tests/operations/matmul/test_matmul.py
+@@ -1954,6 +1954,22 @@ def test_matmul_same_shape_but_invalid(device, input_a, input_b, expect_error):
+         ttnn.matmul(input_tensor_a, input_tensor_b)
+ 
+ 
++@pytest.mark.parametrize("m,n", [(1, 64), (64, 16)])
++def test_matmul_rejects_incomplete_output_tiles(device, expect_error, m, n):
++    # The automatic program selector must reject these layouts before its
++    # block-count divisions. In particular, a one-row linear input has Mt=0.
++    a = torch.ones((m, 64), dtype=torch.bfloat16)
++    b = torch.ones((64, n), dtype=torch.bfloat16)
++    lhs = ttnn.from_torch(a, layout=ttnn.ROW_MAJOR_LAYOUT if m < 32 else ttnn.TILE_LAYOUT, device=device)
++    rhs = ttnn.from_torch(b, layout=ttnn.ROW_MAJOR_LAYOUT if n < 32 else ttnn.TILE_LAYOUT, device=device)
++    with expect_error(RuntimeError, "Matmul requires nonzero M and N tile counts"):
++        ttnn.matmul(lhs, rhs)
++
++    lhs = ttnn.from_torch(a, layout=ttnn.TILE_LAYOUT, device=device)
++    rhs = ttnn.from_torch(b, layout=ttnn.TILE_LAYOUT, device=device)
++    torch.testing.assert_close(ttnn.to_torch(ttnn.matmul(lhs, rhs)), a @ b)
++
++
+ def test_tutorial_matmul(device):
+     torch.manual_seed(0)
+ 

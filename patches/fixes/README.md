@@ -75,10 +75,10 @@ The [FileCheck cases](../performance/p2-residual-guard/tt-mlir/02-test-dynamic-r
 exercise projected and reversed shortcuts, a mixed dependency with an
 existing bias, ConvTranspose2D, Conv3D, constants, parameter expressions
 and inference BatchNorm. Five dynamic cases failed on the standard compiler
-and all eight passed on the cached `compiler-controls` + guard build. Run
-the same test and `conv2d_bias_fusing.mlir`, `convolution_bias_fusing.mlir`
-and `conv2d_batchnorm.mlir` on the isolated candidate. Keep the guard opt-in
-pending [matched device validation](../../investigation/README.md#validate-the-residual-guard).
+and all eight passed on the guard-only build, along with five existing fusion
+files. [Matched validation](../../docs/optimisations.md#isolated-residual-guard)
+passed ResNet-18 inference but exposed [other failures](../performance/layout-safety/README.md).
+Keep the guard opt-in until the affected workloads pass.
 Retire it when upstream handles the dynamic path and preserves constant
 fusion across the affected operations. [TT-MLIR #3912](https://github.com/tenstorrent/tt-mlir/issues/3912)
 and [TT-Metal #24510](https://github.com/tenstorrent/tt-metal/issues/24510)

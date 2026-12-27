@@ -1,0 +1,51 @@
+diff --git a/lib/OpModel/TTNN/TTNNOpModel.cpp b/lib/OpModel/TTNN/TTNNOpModel.cpp
+index 40fd432..e63d010 100644
+--- a/lib/OpModel/TTNN/TTNNOpModel.cpp
++++ b/lib/OpModel/TTNN/TTNNOpModel.cpp
+@@ -354,6 +354,14 @@ namespace detail {
+ llvm::Expected<::tt::tt_metal::TensorSpec>
+ convertToTensorSpec(::tt::tt_metal::distributed::MeshDevice *device,
+                     llvm::ArrayRef<int64_t> shape, TTNNLayoutAttr layout) {
++  // Reshard queries can re-use a producer layout with a different logical
++  // shape. TensorSpec throws on grid overflow before the backend query's
++  // exception handler runs. Reject just this candidate using Metal's check.
++  if (layout.hasShardedTensorMemoryLayout() &&
++      !::tt::tt_metal::can_shape_fits_shard_grid(
++          conversion::getTensorLayout(layout), conversion::getShape(shape))) {
++    return llvm::createStringError("Input shape does not fit the shard grid");
++  }
+   const ::tt::tt_metal::TensorSpec spec =
+       conversion::getTensorSpec(shape, layout);
+   if (conversion::validateTensorSpec(
+diff --git a/test/unittests/OpModel/TTNN/Lib/TestOpModelLibMockDevice.cpp b/test/unittests/OpModel/TTNN/Lib/TestOpModelLibMockDevice.cpp
+index 5c2433e..4f9dfa6 100644
+--- a/test/unittests/OpModel/TTNN/Lib/TestOpModelLibMockDevice.cpp
++++ b/test/unittests/OpModel/TTNN/Lib/TestOpModelLibMockDevice.cpp
+@@ -64,6 +64,27 @@ public:
+   }
+ };
+ 
++TEST_F(OpModelLibMockDeviceBase, RejectReshardWithTooFewRows) {
++  setupMockDevice(1, 1);
++  const llvm::SmallVector<int64_t> producer = {256, 64};
++  const llvm::SmallVector<int64_t> requested = {288, 64};
++  const auto input = CreateTiledLayout(producer, BufferType::L1,
++                                       TensorMemoryLayout::BlockSharded,
++                                       llvm::SmallVector<int64_t>{8, 2});
++  const auto target = CreateTiledLayout(requested, BufferType::L1,
++                                        TensorMemoryLayout::Interleaved);
++  auto result = OpModel<ToMemoryConfigOp>::getOpConstraints(requested, input,
++                                                           target);
++  ASSERT_FALSE(static_cast<bool>(result));
++  EXPECT_EQ(llvm::toString(result.takeError()),
++            "Input shape does not fit the shard grid");
++
++  // Rejection must leave the device usable for the next valid candidate.
++  auto valid = OpModel<ToMemoryConfigOp>::getOpConstraints(producer, input,
++                                                          target);
++  EXPECT_TRUE(static_cast<bool>(valid)) << llvm::toString(valid.takeError());
++}
++
+ // --- MeshPartitionOp tests ---
+ 
+ // Param: {meshRows, meshCols, dim, clusterAxis}

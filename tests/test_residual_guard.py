@@ -73,3 +73,32 @@ def test_combined_coverage_reuses_exact_resnet_inference_pair(tmp_path):
         assert {p.experiment: p.size for p in [shared, *inference]} == workloads
         assert all(p.optimizations == shared.optimizations for p in inference)
         assert all(p.tt_mode == shared.tt_mode for p in inference)
+
+
+def test_layout_safety_reproducers_match_affected_cases(tmp_path):
+    _, stages = validate(WORKSPACE / "investigation/layout-safety-validation.json", tmp_path)
+    assert list(stages) == ["resnet18", "affected"]
+    reference = [
+        p
+        for name in ("validation", "coverage")
+        for p in paired_stages(tmp_path, name)["guard"]["profiles"]
+    ]
+    assert [len(s["profiles"]) for s in stages.values()] == [2, 5]
+    for key, suite in stages.items():
+        assert suite["performance_patches"] == ["p2-residual-guard", "layout-safety"]
+        for p in suite["profiles"]:
+            assert (p["experiment"] == "resnet18") == (key == "resnet18")
+            assert (p["warmup"], p["steps"]) == (0, 1)
+            assert any(
+                {**r, "variant": p["variant"], "warmup": 0, "steps": 1} == p for r in reference
+            )
+    _, files = read_series(stages["resnet18"], tmp_path)
+    candidates = {name: data for name, data in files.items() if name.startswith("layout-safety/")}
+    assert len(candidates) == 3
+    for name, data in candidates.items():
+        assert b"+++ b/test" in data
+        subprocess.run(
+            ["git", "apply", "--numstat", WORKSPACE / "patches/performance" / name],
+            check=True,
+            cwd=tmp_path,
+        )

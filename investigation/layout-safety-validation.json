@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "name": "Layout safety failure reproducers",
+  "stages": [
+    {
+      "id": "resnet18",
+      "patches": ["p2-residual-guard", "layout-safety"],
+      "config": {
+        "version": 1,
+        "workers": 1,
+        "profiles": [
+          {"version": 1, "experiment": "resnet18", "variant": "infer", "size": 32, "backend": "ttsim", "backward": "none", "conv_multiply_fusion": true},
+          {"version": 1, "experiment": "resnet18", "variant": "train", "size": 64, "backend": "ttsim", "backward": "native", "conv_multiply_fusion": false}
+        ]
+      },
+      "set": {
+        "precision": "bfloat16", "seed": 7, "noc": true, "device_timing": true, "warmup": 0, "steps": 1,
+        "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+        "fx_fusion": true, "composite_ops": true, "const_eval": true,
+        "const_eval_cpu": true, "permute_matmul_fusion": true,
+        "d2m_fusion": false, "dram_saving": false
+      }
+    },
+    {
+      "id": "affected",
+      "patches": ["p2-residual-guard", "layout-safety"],
+      "config": {
+        "version": 1,
+        "workers": 4,
+        "profiles": [
+          {"version": 1, "experiment": "tiny_cnn", "variant": "train", "size": 8, "backend": "ttsim", "backward": "native", "conv_multiply_fusion": false},
+          {"version": 1, "experiment": "encoder_decoder_cnn", "variant": "train", "size": 32, "backend": "ttsim", "backward": "native", "conv_multiply_fusion": false},
+          {"version": 1, "experiment": "residual_cnn", "variant": "train", "size": 16, "backend": "ttsim", "backward": "native", "conv_multiply_fusion": false},
+          {"version": 1, "experiment": "alexnet", "variant": "infer", "size": 224, "backend": "ttsim", "backward": "none", "conv_multiply_fusion": true},
+          {"version": 1, "experiment": "alexnet", "variant": "train", "size": 224, "backend": "ttsim", "backward": "native", "conv_multiply_fusion": false}
+        ]
+      },
+      "set": {
+        "precision": "bfloat16", "seed": 7, "noc": true, "device_timing": true, "warmup": 0, "steps": 1,
+        "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+        "fx_fusion": true, "composite_ops": true, "const_eval": true,
+        "const_eval_cpu": true, "permute_matmul_fusion": true,
+        "d2m_fusion": false, "dram_saving": false
+      }
+    }
+  ]
+}

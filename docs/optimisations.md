@@ -58,7 +58,8 @@ standard build. The suite shares the resulting patched build.
 | Patch or control | What it changes | Evidence |
 |---|---|---|
 | `compiler-controls` | Exposes existing TT-NN double buffering and TT-MLIR activation fusion via `--conv-tuning both-buffers --eltwise-activation-fusion`. | At 64×64, buffering alone saved 34.2% of device span, activation fusion alone 2.9%, and both together 36.8% versus native fusion. Larger buffers use more local L1. |
-| `p2-residual-guard` | Candidate TT-MLIR correctness fix: keep dynamic 1×1 skip connections out of bias preparation. | Resolved the 32×32 shard error in combination with other patches. [Independent validation](../investigation/README.md#validate-the-residual-guard) pending. |
+| `p2-residual-guard` | Candidate TT-MLIR correctness fix: keep dynamic 1×1 skip connections out of bias preparation. | Passed all nine ResNet-18 inference cases. Broader training failures block promotion; see below. |
+| `layout-safety` | TT-NN matmul tile validation and TT-MLIR gradient readback and grid checks. | [Opt-in reproducers and diagnostics](../patches/performance/layout-safety/README.md); device validation pending. |
 | `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
 | `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
 | `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |
@@ -130,6 +131,30 @@ warm-up and three measured steps. Median device span in cycles:
 
 The initial screen (`3a1e3d27`) again failed all six 32×32 level 2
 folding variants. Their full-trace measurements are unavailable.
+
+### Isolated residual guard
+
+Campaign `6919d40e`, suites `331c3ca1` and `4b207fa0`: same full-trace
+settings as above. Median ResNet-18 inference device span in cycles:
+
+| Input | Control, both builds | Level 1 standard → guard | Level 2 standard → guard |
+|---|---:|---:|---:|
+| 32×32 | 1,100,008 | 358,083 → 356,864 | Shard failure → 339,962 |
+| 64×64 | 1,299,104 | 433,872 → 433,872 | 378,085 → 378,085 |
+| 224×224 | 1,885,731 | 590,370 → 590,370 | 760,024 → 760,024 |
+
+All 17 successful captures passed CPU BF16 checks without fallbacks and with
+complete measured timing. At 32×32 both guarded graphs retained the two final
+residual adds and all 20 BatchNorm folds. Relative L2 rose from 1.131% to
+1.158% at level 1. The failing standard level 2 run has no speedup baseline.
+The largest observed worker RSS was 8.26 GiB against 9 reserved.
+
+Broader campaign `4a01ddf8` matched inference tensors and cycles on both
+builds for tiny (47,348), residual (64,604) and encoder-decoder (58,098)
+CNNs. No fallbacks; CPU BF16 relative L2 below 0.25%. AlexNet inference
+and all five native training workloads failed or stalled after a crash on
+both builds. Gradient quality and training speedups are unavailable.
+Small CNNs exceeded 3 GiB reservations, reaching 4.08 GiB in backward.
 
 ## Next checks
 
