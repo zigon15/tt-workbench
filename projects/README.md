@@ -39,7 +39,8 @@ uv run tt-profile run resnet18 --backend ttsim --steps 1 --noc --forward-only
 uv run tt-explorer-ui --view chip
 ```
 
-Suites request six workers within the memory budget. TT-Sim runs AlexNet
+Suites request six workers within the memory budget. For [adaptive scheduling](../docs/profile-capture.md#adaptive-workers)
+add `--adaptive-workers --workers 10 --ram-target 80`. TT-Sim runs AlexNet
 and ResNet-18 training alone. Leave the worker timeout blank for unlimited
 execution. Use `--workers 1` for final verification and comparable host
 times. New profiles default to native backward. For ResNet-18, run
@@ -52,6 +53,9 @@ BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 In **Runs → Campaigns** load a [campaign](../docs/campaigns.md), monitor
 stages and worker activity, open a suite, pause, resume or export. Closing
 the viewer leaves background campaigns running.
+In **New run**, enable **Adaptive workers** and set the RAM target and
+concurrency cap. The capture window and campaign monitor show live CPU
+and RAM usage, worker counts and scheduling decisions.
 **Leaderboard** ranks comparable trials on standard and patched builds separately. Pin
 a reference, inspect exclusions, export a winner or rerun it.
 **Compiler → Design sweep** previews combinations and exclusions before

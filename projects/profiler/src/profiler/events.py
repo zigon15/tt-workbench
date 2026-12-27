@@ -46,6 +46,12 @@ class Activity(Event):
 
 
 @dataclass(frozen=True)
+class Resources(Event):
+    event = "resources"
+    sample: dict
+
+
+@dataclass(frozen=True)
 class Failure(Event):
     event = "error"
     message: str

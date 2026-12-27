@@ -156,7 +156,7 @@ class ModelPicker(QWidget):
             "Maximum simultaneous captures within the memory budget. Heavy TT-Sim training "
             "runs alone. Choose one worker for final verification and host timings."
         )
-        for n in range(1, len(self.rows) + 1):
+        for n in range(1, max(catalog["adaptive_workers"], len(self.rows)) + 1):
             self.workers.addItem(str(n), n)
         if self.rows:
             select(self.workers, min(default, len(self.rows)))
@@ -165,6 +165,23 @@ class ModelPicker(QWidget):
         self.continue_on_error = QCheckBox("Continue after failure")
         self.continue_on_error.setChecked(True)
         grid.addWidget(self.continue_on_error, bottom + 1, 2, 1, 2)
+        self.adaptive = QCheckBox("Adaptive workers")
+        self.adaptive.setToolTip(
+            "Use live RAM and historical peaks to start queued workers gradually. "
+            "Concurrent workers remains a hard cap. Heavy training still runs alone."
+        )
+        self.ram_target = QSpinBox()
+        self.ram_target.setAccessibleName("RAM target")
+        self.ram_target.setRange(1, 90)
+        self.ram_target.setSuffix("%")
+        self.ram_target.setValue(catalog["default_ram_target"])
+        self.ram_target.setEnabled(False)
+        self.adaptive.toggled.connect(self.adaptive_changed)
+        self.explicit_workers = False
+        self.workers.activated.connect(self.mark_workers)
+        grid.addWidget(self.adaptive, bottom + 2, 0, 1, 2)
+        grid.addWidget(QLabel("RAM target"), bottom + 2, 2)
+        grid.addWidget(self.ram_target, bottom + 2, 3)
         self.baseline = QComboBox()
         self.baseline.setMinimumContentsLength(18)
         self.baseline.setSizeAdjustPolicy(
@@ -180,10 +197,20 @@ class ModelPicker(QWidget):
                     )
             except (ValueError, OSError, AttributeError):
                 continue
-        grid.addWidget(QLabel("Compare against"), bottom + 2, 0)
-        grid.addWidget(self.baseline, bottom + 2, 1, 1, 3)
+        grid.addWidget(QLabel("Compare against"), bottom + 3, 0)
+        grid.addWidget(self.baseline, bottom + 3, 1, 1, 3)
         self.initial = {}
         self.retry_of = None
+
+    def mark_workers(self):
+        self.explicit_workers = True
+
+    def adaptive_changed(self, enabled):
+        self.ram_target.setEnabled(enabled)
+        limit = self.catalog["adaptive_workers" if enabled else "default_workers"]
+        self.workers.setItemText(0, f"Auto · up to {limit}")
+        if not self.explicit_workers and self.workers.currentData() != "auto":
+            select(self.workers, limit)
 
     def add_row(self, experiment, variant=None):
         name = suite_key(experiment, variant)
@@ -378,6 +405,8 @@ class ModelPicker(QWidget):
             self.set_row_options(name, profile)
         self.initial.clear()
         self.retry_of = None
+        self.explicit_workers = False
+        self.adaptive.setChecked(False)
 
     def populate(self, suite, resolved):
         profiles = suite["profiles"]
@@ -407,7 +436,13 @@ class ModelPicker(QWidget):
             steps.setValue(spec.steps)
             self.set_row_options(name, p)
             self.overrides[name] = {**p, "experiment": spec.experiment}
-        workers = suite.get("workers", self.catalog["default_workers"])
+        adaptive = suite.get("adaptive_workers", False)
+        self.explicit_workers = "workers" in suite
+        self.adaptive.setChecked(adaptive)
+        self.ram_target.setValue(suite.get("ram_target", self.catalog["default_ram_target"]))
+        workers = suite.get(
+            "workers", self.catalog["adaptive_workers" if adaptive else "default_workers"]
+        )
         if self.workers.findData(workers) < 0:
             self.workers.addItem(str(workers), workers)
         select(self.workers, workers)
@@ -464,7 +499,9 @@ class ModelPicker(QWidget):
         ]
         if not profiles:
             raise ValueError("Choose at least one model")
-        if len(profiles) == 1 and not (self.initial or patches or profiles[0].get("variant")):
+        if len(profiles) == 1 and not (
+            self.initial or patches or profiles[0].get("variant") or self.adaptive.isChecked()
+        ):
             return profiles[0]
         result = {
             "version": 1,
@@ -473,6 +510,8 @@ class ModelPicker(QWidget):
             "fail_fast": not self.continue_on_error.isChecked(),
             **patches,
         }
+        if self.adaptive.isChecked():
+            result.update(adaptive_workers=True, ram_target=self.ram_target.value())
         for k in ("name", "description"):
             if base.get(k):
                 result[k] = base[k]

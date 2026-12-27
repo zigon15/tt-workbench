@@ -86,6 +86,26 @@ def test_saved_suite_keeps_selection_and_execution_settings(tmp_path):
     app.processEvents()
 
 
+def test_adaptive_worker_controls(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    picker = dialog.picker
+    assert not picker.ram_target.isEnabled()
+    picker.adaptive.setChecked(True)
+    assert picker.workers.currentData() == 10 and picker.ram_target.isEnabled()
+    picker.ram_target.setValue(78)
+    select(picker.workers, 1)
+    config = dialog.validated()
+    assert config["adaptive_workers"] and config["workers"] == 1 and config["ram_target"] == 78
+    dialog.populate(config)
+    assert dialog.validated() == config
+    picker.adaptive.setChecked(False)
+    assert "ram_target" not in dialog.validated()
+    assert dialog.validated()["workers"] == 1
+    dialog.close()
+    app.processEvents()
+
+
 def test_desktop_suite(tmp_path):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     w = Viewer(tmp_path)

@@ -10,6 +10,23 @@ from .artifacts import load
 from .ranking import fingerprint
 
 
+def resource_summary(sample):
+    def gib(name):
+        value = sample.get(name)
+        return "—" if value is None else f"{value / 2**30:.1f}"
+
+    cpu = sample.get("cpu_pct")
+    wait = sample.get("wait_s", 0)
+    return (
+        f"Adaptive · RAM {gib('used_bytes')} / {gib('total_bytes')} GiB "
+        f"({sample['ram_target']}% target) · available {gib('available_bytes')} GiB · "
+        f"peak {gib('peak_used_bytes')} GiB · CPU {f'{cpu:.0f}%' if cpu is not None else '—'} · "
+        f"{sample['active']}/{sample['workers']} workers · {sample['queued']} queued · "
+        + sample["reason"]
+        + (f" ({wait:.0f}s)" if wait else "")
+    )
+
+
 def store_path(output, kind, name):
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
         raise ValueError(f"Invalid {kind} ID")

@@ -8,7 +8,15 @@ from pathlib import Path
 from tt_trace.artifacts import DEFAULT_RUNS, SuiteRerun, saved_profile, suite_lock
 from tt_trace.patches import patch_id
 
-from .config import Profile, catalog, preset, resolve, resolve_suite_config
+from .config import (
+    DEFAULT_RAM_TARGET,
+    Profile,
+    catalog,
+    default_workers,
+    preset,
+    resolve,
+    resolve_suite_config,
+)
 from .events import Cancellation, Event, Progress, Result
 from .optimizations import OPTIONS
 from .patches import normalize_selection
@@ -88,6 +96,9 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
         request = normalize_selection(request)
         profiles = resolve_suite_config(output, request)
         suite = {k: v for k, v in request.items() if k != "profiles"}
+        if suite.get("adaptive_workers"):
+            suite.setdefault("workers", default_workers(suite))
+            suite.setdefault("ram_target", DEFAULT_RAM_TARGET)
         if "performance_patches" in suite and "patch_snapshot" not in suite:
             suite["performance_patches"] = list(map(patch_id, suite["performance_patches"]))
     else:

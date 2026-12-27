@@ -64,14 +64,14 @@ accumulation](reference.md#precision-on-blackhole) are separate settings.
 **Save preset** writes a version 1 suite with a `profiles` array of individual
 presets. Choose **Compare against** to remember a baseline. Selecting just
 one original row for a new run makes a single capture unless you select
-optional patches. Reopening an existing suite
+optional patches or adaptive workers. Reopening an existing suite
 preserves its suite identity and any per-model overrides. The editor lists
 fields that differ; changing a shared field applies its new value to the selection.
 
 Each simulator runs in its own process with its own Tracy connection, temporary
 files and profiling outputs. The CLI and desktop default to six worker
 slots. `--workers auto` uses half the available logical CPUs, capped at six.
-The scheduler checks available RAM once before scheduling, leaves 1 GiB spare
+The default scheduler checks available RAM once before scheduling, leaves 1 GiB spare
 and uses static reservations. One capture can always start. AlexNet and
 ResNet-18 training run alone on TT-Sim, including in mixed suites.
 
@@ -118,6 +118,47 @@ during shutdown. Recoverable TT-Metal layout diagnostics do not stop it.
 `--json` emits `activity` events. Trace export and shutdown
 retain their separate time limits.
 
+### Adaptive workers
+
+Enable **Adaptive workers** in the suite editor, or run:
+
+```bash
+uv run tt-profile suite --config investigation/resnet18-inference.json \
+  --compiler-sweep baseline --screen --adaptive-workers --workers 10 --ram-target 80
+```
+
+The default remains static scheduling. Adaptive mode defaults to a cap of
+ten workers when the suite has no explicit cap. `--workers auto` uses half
+the available logical CPUs up to ten. `--workers 1` stays serial. To clear
+adaptive settings from a preset, use `--no-adaptive-workers`.
+
+- Start up to six captures using their full reservations. Sample Linux
+  `MemAvailable`, cgroup v2 limits, CPU use, swap activity and memory
+  pressure once a second. The target (1–90%, default 80%) is soft. Before
+  each launch leave at least 4 GiB and 10% free on the host and within
+  each limited cgroup. A single launch can cross the soft target. The
+  scheduler waits if the next capture needs more headroom. If no queued
+  capture can fit even on an idle machine, it reports a safety margin error.
+- Once usage stabilises within 512 MiB for 15 seconds, add one worker at a
+  time, waiting 20 seconds between increases. Vacant slots from the initial
+  batch can refill sooner within the target. Swap or memory pressure suspends
+  admission. Healthy workers keep running. Missing telemetry allows only a
+  single worker. Heavy training remains exclusive.
+- Allow for future growth using the larger of each new worker's reservation
+  and its historical high-water mark plus 10% (at least 512 MiB extra).
+  For active workers with two passing matches and a recent anonymous RSS
+  sample, use that padded peak, deducting memory already resident. Unknown
+  or stale readings retain the full estimate. These are projections; live
+  workloads can exceed them. This does not change stored reservations.
+  `tt-profile compilation SUITE_ID --json` shows `history_samples` (passing
+  matches) and `historical_peak_bytes` (including higher failed attempts).
+  Matches require the same model source, build, input size, precision,
+  training mode, compiler settings, instrumentation and step counts.
+
+The progress window and **Runs → Campaigns** show live resources and
+admission decisions. See [metrics](profile-analysis.md#metric-meanings) for
+fields and [campaigns](campaigns.md) for JSON settings and exports.
+
 ### CPU fixtures and kernel cache
 
 Matching captures share the CPU fixture and eager results in
@@ -146,7 +187,7 @@ uv run tt-profile suite --config investigation/resnet18-inference.json \
 uv run tt-profile suite --confirm SCREEN_SUITE_ID
 ```
 
-`--screen` requests six workers, one warm-up and one measured step. It
+By default, `--screen` requests six workers, one warm-up and one measured step. It
 overrides preset instrumentation and counts; explicit `--workers`, `--warmup`
 and `--steps` take precedence. Sweeps without preset instrumentation default
 to benchmark mode. To screen manually in **New run**, choose TT-Sim inference,
@@ -160,7 +201,9 @@ three. It requires stable sources, matching build and fixtures, complete
 timing, default numerical limits, passing checks and zero fallbacks.
 Precision, math fidelity, accumulation, input layout and execution path
 are grouped separately. The confirmation reuses any pinned patch snapshot,
-requests six workers and runs one warm-up and three measured steps.
+requests six workers by default and runs one warm-up and three measured steps.
+An [adaptive](#adaptive-workers) screen keeps its configured cap and RAM
+target for confirmation unless overridden.
 Override concurrency with `--workers N`, `--workers auto` or **Concurrent
 workers** in the desktop. Use parallel confirmation for device cycles. For
 isolated reference verification or comparable host timings run

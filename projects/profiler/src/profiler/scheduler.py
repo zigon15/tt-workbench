@@ -9,11 +9,12 @@ from pathlib import Path
 
 from tt_experiments import MODELS
 from tt_trace.archive import disk_usage
-from tt_trace.artifacts import load, new_run, run_id, save
+from tt_trace.artifacts import append, load, new_run, run_id, save
 
+from . import resources
 from .capture import CAPTURE_ERRORS, capture
-from .config import DEFAULT_WORKERS
-from .events import STATUS, Failure, ModelStatus
+from .config import ADAPTIVE_WORKERS, DEFAULT_RAM_TARGET, DEFAULT_WORKERS
+from .events import STATUS, Failure, ModelStatus, Resources
 
 
 def request_cancel(folder, models):
@@ -86,9 +87,10 @@ def inference_priority(profile):
     return slow, math.prod(shape) * (profile.warmup + profile.steps)
 
 
-def worker_count(profiles, requested):
+def worker_count(profiles, requested, *, adaptive=False):
     if requested == "auto":
-        requested = min(DEFAULT_WORKERS, max(1, len(os.sched_getaffinity(0)) // 2))
+        cap = ADAPTIVE_WORKERS if adaptive else DEFAULT_WORKERS
+        requested = min(cap, max(1, len(os.sched_getaffinity(0)) // 2))
     return min(requested, max(1, sum(not serial_training(p) for p in profiles)))
 
 
@@ -107,10 +109,11 @@ def next_profile(pending, costs, budget, running):
     return next((p for p in pending if not used or costs[p.key] <= budget - used), None)
 
 
-def estimate_seconds(profiles, workers, budget, durations):
+def estimate_seconds(profiles, workers, budget, durations, *, running=None):
     """Advance to each estimated completion and fill the released slots and RAM."""
     pending, costs = work_queue(profiles, workers, budget)
-    finish = {}
+    finish = dict(running or {})
+    pending = [p for p in pending if p.key not in finish]
     elapsed = 0
     while pending or finish:
         while pending and len(finish) < workers:
@@ -131,6 +134,18 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
     slots = list(range(provenance["workers"]))
     budget = provenance.get("memory_budget_gib") or memory_budget()
     pending, costs = work_queue(profiles, len(slots), budget)
+    controller = None
+    if provenance.get("adaptive_workers"):
+        peaks = resources.historical_peaks(output, profiles, provenance)
+        controller = resources.Admission(
+            provenance.get("ram_target", DEFAULT_RAM_TARGET),
+            len(slots),
+            budget,
+            {p.key: reservation(p) for p in profiles},
+            {p.key for p in profiles if serial_training(p)},
+            peaks,
+        )
+        start_time = time.monotonic()
     stop = False
 
     def stopped(name):
@@ -145,6 +160,9 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
             "reservation_gib": costs[name],
             "attempt": jobs[name].get("attempt", 1),
         }
+        if controller:
+            count, peak = peaks[name]
+            info.update(history_samples=count, historical_peak_bytes=peak or None)
         return capture(
             profile,
             lambda event: notify(replace(event, model=name)),
@@ -160,6 +178,30 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
         save(folder / "suite.json", state)
         notify(ModelStatus(model=name, status=status, **data))
 
+    def launch(p):
+        pending.remove(p)
+        if stopped(p.key):
+            update(p.key, "cancelled")
+            return False
+        slot = slots.pop(0)
+        run = new_run(output, p.key, p.backend, suite=folder)
+        update(p.key, "running", run_id=run_id(run))
+        active[pool.submit(worker, p, slot, run)] = (p, slot, run, time.monotonic())
+        return True
+
+    def publish(sample, now):
+        sample.update(
+            elapsed_s=round(now - start_time, 3),
+            suite=state["suite_id"],
+            attempt=folder.name,
+            active=len(active),
+            queued=len(pending),
+            running={p.key: round(now - start, 3) for p, _, _, start in active.values()},
+        )
+        state["resources"] = sample
+        append(folder / "resources.jsonl", sample)
+        notify(Resources(sample))
+
     with ThreadPoolExecutor(max_workers=len(slots)) as pool:
         while active or pending:
             for p in pending.copy():
@@ -170,26 +212,40 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                 for p in pending:
                     update(p.key, "cancelled" if cancelled() else "skipped")
                 pending.clear()
-            while pending and slots:
-                if pause and pause():
-                    for p in pending:
-                        update(p.key, "skipped")
-                    pending.clear()
-                    break
-                p = next_profile(pending, costs, budget, (x[0].key for x in active.values()))
-                if not p:
-                    break
-                pending.remove(p)
-                if stopped(p.key):
-                    update(p.key, "cancelled")
-                    continue
-                slot = slots.pop(0)
-                run = new_run(output, p.key, p.backend, suite=folder)
-                update(p.key, "running", run_id=run_id(run))
-                active[pool.submit(worker, p, slot, run)] = (p, slot, run, time.monotonic())
+            if pending and pause and pause():
+                for p in pending:
+                    update(p.key, "skipped")
+                pending.clear()
+            if controller:
+                now = time.monotonic()
+                if now >= controller.next_sample:
+                    running = {
+                        p.key: resources.private_bytes(run, now) for p, _, run, _ in active.values()
+                    }
+                    batch, sample = controller.decide(pending, running, now, resources.sample())
+                    sample["started"] = []
+                    for p in batch:
+                        if cancelled() or (pause and pause()):
+                            break
+                        if launch(p):
+                            sample["started"].append(p.key)
+                    publish(sample, time.monotonic())
+            else:
+                while pending and slots:
+                    if cancelled() or (pause and pause()):
+                        break
+                    p = next_profile(pending, costs, budget, (x[0].key for x in active.values()))
+                    if not p:
+                        break
+                    launch(p)
+            timeout = 0.25
+            if controller:
+                timeout = min(timeout, max(0, controller.next_sample - time.monotonic()))
             if not active:
-                break
-            for future in wait(active, return_when=FIRST_COMPLETED, timeout=0.25).done:
+                if pending:
+                    time.sleep(timeout)
+                continue
+            for future in wait(active, return_when=FIRST_COMPLETED, timeout=timeout).done:
                 p, slot, run, start = active.pop(future)
                 slots.append(slot)
                 data = {"elapsed_s": round(time.monotonic() - start, 3)}
@@ -211,6 +267,10 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                     pass
                 update(p.key, status, **data)
                 stop |= bool(code and fail_fast)
+    if controller and "resources" in state:
+        now = time.monotonic()
+        _, final = controller.decide([], {}, now, resources.sample())
+        publish({**final, "reason": "Queue drained"}, now)
     statuses = {entry["status"] for entry in jobs.values()}
     if cancelled():
         return 130

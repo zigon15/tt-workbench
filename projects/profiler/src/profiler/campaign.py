@@ -8,7 +8,7 @@ from tt_trace.leaderboard import pins
 from tt_trace.ranking import fingerprint, matches, winners
 
 from .api import resolve_job
-from .config import DEFAULT_WORKERS, TOLERANCES
+from .config import SCHEDULING, TOLERANCES, default_workers, validate_scheduling
 from .jobs import now
 from .matrix import preview as preview_matrix
 from .patches import read_series
@@ -20,7 +20,11 @@ def normalize(data, output):
     job = resolve_job(data, output)
     if job.suite is None:
         raise ValueError("Campaign stages require a suite preset")
-    return {"workers": DEFAULT_WORKERS, **job.suite, "profiles": [p.preset() for p in job.profiles]}
+    return {
+        "workers": default_workers(job.suite),
+        **job.suite,
+        "profiles": [p.preset() for p in job.profiles],
+    }
 
 
 def forecast(rows, confirm):
@@ -50,7 +54,9 @@ def materialize(stage, output, previous, *, preview=False, record=None, estimate
                 raise ValueError("Confirmation needs a TT-Sim inference screen")
             data = {
                 **screen,
-                "workers": DEFAULT_WORKERS,
+                "workers": screen["workers"]
+                if screen.get("adaptive_workers")
+                else default_workers(screen),
                 "profiles": [
                     {**p, "steps": 3, "warmup": 1, "noc": True} for p in screen["profiles"]
                 ],
@@ -114,10 +120,20 @@ def materialize(stage, output, previous, *, preview=False, record=None, estimate
             if result["rejected"]:
                 raise ValueError(f"Invalid campaign matrix: {result['rejected'][0]}")
             data = result["suite"]
-        if stage.get("sweeps") or stage.get("screen") or "matrix" in stage:
-            data["workers"] = DEFAULT_WORKERS
-    if "workers" in stage:
-        data = {**data, "workers": stage["workers"]}
+    if "from" in stage:
+        # A saved winner is a serial reference. A follow-up uses its own policy.
+        data = {k: v for k, v in data.items() if k not in SCHEDULING}
+        data["workers"] = 1
+    inherited = data.get("adaptive_workers", False)
+    if stage.get("adaptive_workers") is False:
+        data.pop("ram_target", None)
+    data.update({k: stage[k] for k in SCHEDULING if k in stage})
+    search = stage.get("screen") or stage.get("sweeps") or "matrix" in stage
+    mode_changed = data.get("adaptive_workers", False) != inherited
+    if "workers" not in stage and (
+        (search and not data.get("adaptive_workers")) or (mode_changed and "config" not in stage)
+    ):
+        data["workers"] = default_workers(data)
     return normalize({**data, "name": stage["id"]}, output)
 
 
@@ -128,11 +144,13 @@ def validate(path, output):
     if (
         not isinstance(spec, dict)
         or spec.get("version") != 1
-        or spec.keys() - {"version", "name", "stages", "min_free_gib", "build_free_gib"}
+        or spec.keys()
+        - {"version", "name", "stages", "min_free_gib", "build_free_gib", *SCHEDULING}
     ):
         raise ValueError("Expected a version 1 campaign")
     if not isinstance(spec.get("name"), str) or not spec["name"].strip():
         raise ValueError("Campaign needs a name")
+    validate_scheduling(spec)
     for key, default in (("min_free_gib", 24), ("build_free_gib", 36)):
         value = spec.setdefault(key, default)
         if type(value) is not int or value < 0:
@@ -149,7 +167,7 @@ def validate(path, output):
             "selection",
             "confirm",
             "screen",
-            "workers",
+            *SCHEDULING,
             "sweeps",
             "patches",
             "set",
@@ -161,15 +179,22 @@ def validate(path, output):
         validate_variant(key)
         if key in previews or len(stage.keys() & {"config", "from", "confirm"}) != 1:
             raise ValueError("Use unique stage IDs and exactly one of config, from or confirm")
+        for field in SCHEDULING:
+            if field in spec and not (
+                field == "ram_target" and stage.get("adaptive_workers") is False
+            ):
+                stage.setdefault(field, spec[field])
         if "config" in stage:
             data = stage["config"]
             if isinstance(data, str):
                 data = load(path.parent / data)
+            if isinstance(data, dict) and "workers" not in data and "adaptive_workers" in stage:
+                data = {**data, "workers": default_workers(stage)}
             stage["config"] = normalize(data, output)
         elif stage.get("confirm", stage.get("from")) not in previews:
             raise ValueError("Choose an earlier stage")
-        if "confirm" in stage and stage.keys() - {"id", "confirm", "workers"}:
-            raise ValueError("Only workers may override a confirmation")
+        if "confirm" in stage and stage.keys() - {"id", "confirm", *SCHEDULING}:
+            raise ValueError("Only scheduling may override a confirmation")
         if "variant" in stage:
             validate_variant(stage["variant"])
             if "from" not in stage:
@@ -231,7 +256,9 @@ def create(path, output, *, allow_dirty=False):
             else None
         )
         job = resolve_job(data, output)
-        workers = worker_count(job.profiles, data["workers"])
+        workers = worker_count(
+            job.profiles, data["workers"], adaptive=data.get("adaptive_workers", False)
+        )
         stages.append(
             {
                 "id": key,

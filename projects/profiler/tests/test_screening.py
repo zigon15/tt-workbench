@@ -239,6 +239,19 @@ def test_confirmation_selects_top_three_and_control(tmp_path):
         confirmation(folder)
 
 
+def test_adaptive_confirmation_keeps_explicit_cap(tmp_path):
+    flags = ["suite", "--models", "resnet18", "--backend", "ttsim", "--forward-only", "--screen"]
+    job = resolve_job(request(*flags, "--adaptive-workers", "--ram-target", "75", "--workers", "2"))
+    save_screen(tmp_path, job)
+    confirm = ["suite", "--output", str(tmp_path), "--confirm", "screen"]
+    for args in ([], ["--adaptive-workers"]):
+        full = resolve_job(request(*confirm, *args))
+        assert full.suite["workers"] == 2 and full.suite["ram_target"] == 75
+    assert request(*confirm, "--workers", "1")["workers"] == 1
+    static = request(*confirm, "--no-adaptive-workers")
+    assert static["workers"] == 6 and "ram_target" not in static
+
+
 def test_combined_sweeps_share_slots_and_keep_separate_shortlists(tmp_path, monkeypatch):
     args = ["suite", "--models", "resnet18", "--backend", "ttsim", "--forward-only", "--screen"]
     flags = ["--compiler-sweep", "baseline", "--compiler-sweep", "stock"]

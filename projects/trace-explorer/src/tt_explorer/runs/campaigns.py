@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.ui.controls import label
-from tt_trace.campaigns import campaigns, store_path
+from tt_trace.campaigns import campaigns, resource_summary, store_path
 from tt_trace.compilation import summary
 from tt_trace.patches import selection_label
 
@@ -43,6 +43,10 @@ class CampaignDialog(QDialog):
         self.summary = label("")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
+        self.resources = label("")
+        self.resources.setWordWrap(True)
+        self.resources.hide()
+        layout.addWidget(self.resources)
         self.bar = QProgressBar()
         layout.addWidget(self.bar)
         self.stages = table(["Stage", "Status", "Captures", "Workers", "Suite"])
@@ -161,9 +165,13 @@ class CampaignDialog(QDialog):
 
     def show_workers(self, item, *_):
         self.workers.clear()
+        self.resources.hide()
         self.actions["open"].setEnabled(bool(item and item.text(4)))
         if item:
             stage = self.state["stages"][self.stages.indexOfTopLevelItem(item)]
+            if sample := stage.get("resources"):
+                self.resources.setText(resource_summary(sample))
+                self.resources.show()
             for key, m in stage.get("models", {}).items():
                 peak = m.get("peak_host_rss_bytes")
                 reserved = m.get("reservation_gib")

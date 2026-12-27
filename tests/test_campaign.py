@@ -1,4 +1,6 @@
+import csv
 import json
+from io import StringIO
 from zipfile import ZipFile
 
 import pytest
@@ -238,6 +240,66 @@ def test_cpu_campaign_cli(tmp_path, capsys):
         assert metrics["peak_host_rss_bytes"] > 0
         assert "compilation.csv" in archive.namelist()
         assert "samples.csv" in archive.namelist()
+
+
+def test_adaptive_eta_tracks_active_elapsed_and_concurrency(tmp_path):
+    runner = campaign_runner.Runner(tmp_path / "campaigns" / "test")
+    data = cpu()
+    data["profiles"] += [{**data["profiles"][0], "variant": str(i)} for i in range(2)]
+    runner.profiles = resolve_job(data).profiles
+    runner.durations = {p.key: 60 for p in runner.profiles}
+    estimate = {"memory_budget_gib": 8}
+    runner.stage = {
+        "models": {p.key: {"status": "queued"} for p in runner.profiles},
+        "estimate": estimate,
+    }
+    runner.update_eta({"running": {}, "peak_workers": 0})
+    assert estimate["seconds"] is None
+    runner.stage["models"]["tiny_mlp"]["status"] = "running"
+    runner.update_eta({"running": {"tiny_mlp": 20}, "peak_workers": 1})
+    assert estimate["seconds"] == 160
+    runner.stage["models"]["tiny_mlp--0"]["status"] = "running"
+    runner.update_eta({"running": {"tiny_mlp": 20, "tiny_mlp--0": 0}, "peak_workers": 2})
+    assert estimate["seconds"] == 100
+    runner.update_eta({"running": {"tiny_mlp": 61, "tiny_mlp--0": 41}, "peak_workers": 2})
+    assert estimate["seconds"] is None
+
+
+def test_adaptive_campaign_exports_decisions(tmp_path, monkeypatch):
+    from profiler import resources
+
+    monkeypatch.setattr(
+        resources, "sample", lambda: resources.Sample(32 * 2**30, 24 * 2**30, 0, False, (100, 50))
+    )
+    data = cpu()
+    data["profiles"] += [{**data["profiles"][0], "variant": "again"}]
+    path = spec(tmp_path, {"id": "base", "config": data}, adaptive_workers=True, workers=2)
+    folder = create(path, tmp_path, allow_dirty=True)
+
+    def fake(profile, notify, cancelled, *, run, provenance, tracy):
+        assert provenance["adaptive_workers"] and provenance["ram_target"] == 80
+        save(
+            run / "manifest.json",
+            {**manifest(run, profile, provenance), "status": "completed", "numeric_pass": True},
+        )
+        return 0
+
+    monkeypatch.setattr(scheduler, "capture", fake)
+    assert launch(folder, background=False, allow_dirty=True) == 0
+    stage = status(folder)["stages"][0]
+    assert stage["resources"]["peak_workers"] == 2
+    assert stage["resources"]["active"] == 0
+    with ZipFile(folder / "exports/base.zip") as archive:
+        rows = json.loads(archive.read("report.json"))["resources"]
+        csv_rows = list(csv.DictReader(StringIO(archive.read("resources.csv").decode())))
+    assert len(rows) == len(csv_rows) >= 2
+    assert (
+        rows[0]["started"] == json.loads(csv_rows[0]["started"]) == ["tiny_mlp", "tiny_mlp--again"]
+    )
+    assert rows[0]["available_bytes"] == int(csv_rows[0]["available_bytes"]) == 24 * 2**30
+    assert rows[-1]["reason"] == csv_rows[-1]["reason"] == "Queue drained"
+    saved = load(tmp_path / "suites" / stage["suite"] / "configuration.json")
+    assert saved["adaptive_workers"] and saved["workers"] == 2
 
 
 def test_disk_pause_and_cancel(tmp_path, monkeypatch):

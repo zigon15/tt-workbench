@@ -6,7 +6,7 @@ from math import prod
 from tt_trace.ranking import fingerprint
 
 from .api import resolve_job
-from .config import DEFAULT_WORKERS, TOLERANCES
+from .config import TOLERANCES, default_workers
 from .optimizations import OPTIONS
 from .patches import normalize_selection
 from .scheduler import worker_count
@@ -56,7 +56,7 @@ def preview(data, spec, output, *, estimate=True):
         elif not p.device_timing:
             raise ValueError("Choose Benchmark or Full capture for a timed sweep")
         rows.append(row)
-    base = {**data, "profiles": rows, "workers": data.get("workers", DEFAULT_WORKERS)}
+    base = {**data, "profiles": rows, "workers": data.get("workers", default_workers(data))}
     if spec["mode"] == "template":
         if not spec.get("templates"):
             raise ValueError("Choose a sweep template")
@@ -103,5 +103,8 @@ def preview(data, spec, output, *, estimate=True):
         if estimate:
             from .campaign_runner import estimates
 
-            cost = estimates(output, job.profiles, worker_count(job.profiles, suite["workers"]))
+            workers = worker_count(
+                job.profiles, suite["workers"], adaptive=suite.get("adaptive_workers", False)
+            )
+            cost = estimates(output, job.profiles, workers)
     return {"suite": suite, "generated": len(generated), "rejected": rejected, "estimate": cost}

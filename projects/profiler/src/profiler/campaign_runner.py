@@ -1,5 +1,6 @@
 """One local coordinator per campaign. Suite manifests own the per-capture journal."""
 
+import json
 import shutil
 import threading
 from collections import Counter
@@ -24,10 +25,10 @@ from tt_trace.ranking import candidates, fingerprint, winners
 from tt_trace.reports import bundle
 from tt_trace.retention import superseded
 
-from . import scheduler
+from . import resources, scheduler
 from .api import resolve_job
 from .campaign import checked_suite, identity, materialize
-from .events import Cancellation, ModelStatus, SuiteStarted
+from .events import Cancellation, ModelStatus, Resources, SuiteStarted
 from .jobs import now, publish_rerun, run_job
 from .patches import read_series
 from .provenance import inspect_sources, require_clean
@@ -76,7 +77,21 @@ def export(folder, destination, stages=None):
         "gradient_steps": [],
         "suites": {},
         "shortlists": [],
+        "resources": [],
     }
+    selected = {s["id"] for s in stages or state["stages"]}
+    events = folder / "events.jsonl"
+    if events.is_file() and not events.is_symlink():
+        with events.open() as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue  # A concurrent checkpoint may have a partial final line.
+                if event.get("event") == "resources" and event["stage_id"] in selected:
+                    report["resources"].append(
+                        {"stage": event["stage_id"], "time": event["time"], **event["sample"]}
+                    )
     for stage in stages or state["stages"]:
         if not stage.get("suite"):
             continue
@@ -102,11 +117,19 @@ def export(folder, destination, stages=None):
     bundle(
         destination,
         report,
-        ("captures", "compilation", "samples", "checks", "gradient_steps", "shortlists"),
+        (
+            "captures",
+            "compilation",
+            "samples",
+            "checks",
+            "gradient_steps",
+            "shortlists",
+            "resources",
+        ),
     )
 
 
-def estimates(output, profiles, workers, *, budget=None):
+def estimates(output, profiles, workers, *, budget=None, durations=None):
     """Median prior elapsed and allocated bytes for matching captures, with coverage."""
 
     def key(meta):
@@ -126,19 +149,10 @@ def estimates(output, profiles, workers, *, budget=None):
         ) + (meta.get("optimizations", {}).get("const_eval_cpu") is False,)
 
     history = {}
-    for marker in Path(output).glob("suites/*/suite.json"):
-        try:
-            for name, job in load(marker)["models"].items():
-                if job["status"] != "passed" or not job.get("elapsed_s"):
-                    continue
-                path = model_path(marker.parent, name, job)
-                if path.resolve() != path.absolute():
-                    continue
-                meta = load(path / "manifest.json")
-                size = job.get("bytes") or meta.get("archive", {}).get("before_bytes")
-                history.setdefault(key(meta), []).append((job["elapsed_s"], size))
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
+    for meta, job in resources.history(output):
+        if job.get("elapsed_s"):
+            size = job.get("bytes") or meta.get("archive", {}).get("before_bytes")
+            history.setdefault(key(meta), []).append((job["elapsed_s"], size))
     times, sizes = {}, []
     for p in profiles:
         samples = history.get(
@@ -150,6 +164,8 @@ def estimates(output, profiles, workers, *, budget=None):
                 sizes.append(median(known))
     if budget is None:
         budget = scheduler.memory_budget()
+    if durations is not None:
+        durations.update(times)
     seconds = None
     if len(times) == len(profiles):
         seconds = scheduler.estimate_seconds(profiles, workers, budget, times)
@@ -233,6 +249,9 @@ class Runner(Cancellation):
                     self.stage["batch"] = event.rerun_path.name
             elif isinstance(event, ModelStatus):
                 self.stage.setdefault("models", {})[event.model] = data
+            elif isinstance(event, Resources):
+                self.stage["resources"] = event.sample
+                self.update_eta(event.sample)
             elif event.model and event.event in ("activity", "progress", "error"):
                 self.stage.setdefault("models", {}).setdefault(event.model, {}).update(data)
             self.checkpoint()
@@ -290,12 +309,40 @@ class Runner(Cancellation):
         if build and self.state.setdefault("builds", {}).setdefault(key, build) != build:
             raise ValueError("Campaign build changed")
         self.stage["build_id"] = build
+        self.profiles = profiles
+        self.durations = {}
         # Resolve the actual shortlist and current budget after waiting for the stack.
         self.stage["estimate"] = estimates(
-            self.output, profiles, info["workers"], budget=info["memory_budget_gib"]
+            self.output,
+            profiles,
+            info["workers"],
+            budget=info["memory_budget_gib"],
+            durations=self.durations,
         )
         self.stage["estimate"]["as_of"] = now()
         self.checkpoint()
+
+    def update_eta(self, sample):
+        """Re-estimate unfinished adaptive captures at the observed concurrency."""
+        estimate = self.stage["estimate"]
+        unfinished = [
+            p
+            for p in self.profiles
+            if self.stage["models"][p.key]["status"] in ("running", "queued")
+        ]
+        elapsed = sample["running"]
+        remaining = None
+        if elapsed and all(p.key in self.durations for p in unfinished):
+            running = {key: self.durations[key] - seconds for key, seconds in elapsed.items()}
+            if min(running.values()) > 0:
+                remaining = scheduler.estimate_seconds(
+                    unfinished,
+                    sample["peak_workers"],
+                    estimate["memory_budget_gib"],
+                    self.durations,
+                    running=running,
+                )
+        estimate.update(seconds=remaining, as_of=now())
 
     def capture(self, data, existing):
         stage = self.stage

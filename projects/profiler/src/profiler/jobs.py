@@ -8,7 +8,7 @@ from tt_trace.artifacts import load, model_path, new_folder, new_run, save
 from . import scheduler
 from .build import BUILD_RECORD, build_lock, prepare_stack, stack_root
 from .capture import CAPTURE_ERRORS, capture, record_failure
-from .config import DEFAULT_WORKERS
+from .config import DEFAULT_RAM_TARGET, default_workers
 from .events import Failure, Preparing, Result, RunStarted, SuiteReport, SuiteStarted
 from .patches import archive, verify_stack
 from .provenance import dirty_names, inspect_sources, require_clean, save_patches
@@ -85,9 +85,9 @@ def run_job(
     missing = [info["error"] for info in repos.values() if "error" in info]
     repos = {name: info for name, info in repos.items() if "error" not in info}
     require_clean(repos, allow_dirty)
-    workers = scheduler.worker_count(
-        profiles, suite.get("workers", DEFAULT_WORKERS) if suite else 1
-    )
+    adaptive = bool(suite and suite.get("adaptive_workers"))
+    requested = suite.get("workers", default_workers(suite)) if suite else 1
+    workers = scheduler.worker_count(profiles, requested, adaptive=adaptive)
     provenance = {
         "repositories": repos,
         "dirty": bool(dirty_names(repos)),
@@ -95,6 +95,10 @@ def run_job(
         "workers": workers,
         "started_at": now(),
     }
+    if adaptive:
+        provenance.update(
+            adaptive_workers=True, ram_target=suite.get("ram_target", DEFAULT_RAM_TARGET)
+        )
     # A rejected request can save its diagnostic without waiting on a live TT job.
     with build_lock(tt and not missing, campaign.waiting if campaign else None):
         if campaign:
@@ -110,7 +114,7 @@ def run_job(
             if rerun:
                 provenance["rerun_id"] = folder.name
             config = {
-                "workers": DEFAULT_WORKERS,
+                "workers": requested,
                 **suite,
                 "profiles": [p.preset() for p in profiles],
             }

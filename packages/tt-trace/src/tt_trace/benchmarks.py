@@ -122,6 +122,11 @@ def compare_metric(before, after, phase, key, threshold):
     a = metric(before, phase, key).get("median")
     b = metric(after, phase, key).get("median")
     reasons = []
+    first, second = (m.get("provenance", {}) for m in (before, after))
+    if (first.get("adaptive_workers") or second.get("adaptive_workers")) and any(
+        first.get(k) != second.get(k) for k in ("adaptive_workers", "ram_target", "workers")
+    ):
+        reasons.append("adaptive scheduling")
     if step_counts(before) != step_counts(after):
         reasons.append("step counts")
     if before.get("device_timing", bool(before.get("noc"))) != after.get(

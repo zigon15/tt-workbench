@@ -227,6 +227,21 @@ only have its last sample. Missing values display as a dash. These figures
 exclude other processes, including compiler children and Tracy, and cannot
 be summed to obtain concurrent system usage.
 
+**Adaptive workers** in the capture window and **Runs → Campaigns** shows
+the latest resource sample. Suites save `resources.jsonl`; campaign exports
+include `resources` in JSON and the same rows in `resources.csv`. Each row
+identifies its stage, time, suite and attempt. `elapsed_s` is time in the
+scheduler. `source` identifies the host or tightest cgroup. `used_bytes` is
+`total_bytes` minus `available_bytes`; `peak_used_bytes` is the largest
+sampled value. `growth_bytes` estimates additional memory for active workers
+when deciding whether another can start. `cpu_pct` uses host CPU tick deltas
+excluding idle and I/O wait. `swapping` indicates new swap-ins or swap-outs;
+`pressure` uses Linux memory stall averages. `active`, `peak_workers`,
+`workers` (cap), `queued`, `started` (new capture keys), `running` (elapsed
+seconds per key), `ram_target` (percent), `reason` and `wait_s` describe the
+decision. The wait is a minimum, subject to stability. Unavailable readings
+are omitted or blank. Static suites have no resource samples.
+
 History metrics and samples include the current `run_id` and `attempt` (one
 for the original capture). Metrics use that attempt's `started_at`, `commits`,
 `dirty` and `build_id`. Missing capture details are left empty.

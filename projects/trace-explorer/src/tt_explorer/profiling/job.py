@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QMessageBox
 from tt_explorer.profiling.dialog import ProfileDialog
 from tt_explorer.profiling.progress import CaptureProgress
 from tt_trace.artifacts import SuiteRerun, saved_profile
+from tt_trace.campaigns import resource_summary
 
 
 class CaptureThread(QThread):
@@ -126,6 +127,9 @@ class CaptureController(QObject):
             self.progress.watch_build(update.path)
         elif update.event == "model":
             self.progress.model_event(update)
+        elif update.event == "resources":
+            self.progress.resources.setText(resource_summary(update.sample))
+            self.progress.resources.show()
         elif update.event == "activity":
             self.progress.show_activity(update)
         elif update.event == "run":

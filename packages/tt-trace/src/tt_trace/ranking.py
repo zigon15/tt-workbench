@@ -56,6 +56,11 @@ def workload(meta):
         "steps": step_counts(meta),
         "device_timing": meta.get("device_timing", bool(meta.get("noc"))),
         "workers": info.get("workers", 1),
+        **(
+            {"adaptive_workers": True, "ram_target": info.get("ram_target")}
+            if info.get("adaptive_workers")
+            else {}
+        ),
         "stack": {
             k: {field: v.get(field) for field in ("commit", "patch_sha256", "untracked")}
             for k, v in info.get("repositories", {}).items()

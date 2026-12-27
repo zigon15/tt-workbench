@@ -108,6 +108,11 @@ class CaptureProgress(QWidget):
         self.queue.setMaximumHeight(260)
         self.queue.hide()
         layout.addWidget(self.queue)
+        self.resources = QLabel()
+        self.resources.setTextFormat(Qt.TextFormat.PlainText)
+        self.resources.setWordWrap(True)
+        self.resources.hide()
+        layout.addWidget(self.resources)
         self.models = {}
 
         tools = QHBoxLayout()
@@ -284,6 +289,8 @@ class CaptureProgress(QWidget):
 
     def start(self, profile):
         self.activity.clear()
+        self.resources.clear()
+        self.resources.hide()
         self.queue.clear()
         self.queue.hide()
         self.models.clear()

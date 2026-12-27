@@ -16,6 +16,9 @@ from .patches import patch_catalog, validate_selection
 
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULT_WORKERS = 6
+ADAPTIVE_WORKERS = 10
+DEFAULT_RAM_TARGET = 80
+SCHEDULING = ("workers", "adaptive_workers", "ram_target")
 DEFAULTS = {"seed": 7, "steps": 2, "timeout": None, "tt_mode": "metadata"}
 CHOICES = {
     "backend": list(PRECISION),
@@ -51,6 +54,8 @@ def catalog():
             },
             "defaults": DEFAULTS,
             "default_workers": DEFAULT_WORKERS,
+            "adaptive_workers": ADAPTIVE_WORKERS,
+            "default_ram_target": DEFAULT_RAM_TARGET,
             "precision": PRECISION,
             "tolerances": TOLERANCES,
             "choices": {"experiment": list(MODELS), **CHOICES},
@@ -252,12 +257,29 @@ def resolve(output, options):
     )
 
 
+def default_workers(data):
+    return ADAPTIVE_WORKERS if data.get("adaptive_workers") else DEFAULT_WORKERS
+
+
+def validate_scheduling(data):
+    n = data.get("workers", "auto")
+    if n != "auto" and (type(n) is not int or n < 1):
+        raise ValueError("Workers must be auto or a positive integer")
+    if type(data.get("adaptive_workers", False)) is not bool:
+        raise ValueError("adaptive_workers must be a boolean")
+    if "ram_target" in data:
+        if type(data["ram_target"]) is not int or not 1 <= data["ram_target"] <= 90:
+            raise ValueError("ram_target must be an integer from 1 to 90 percent")
+        if not data.get("adaptive_workers"):
+            raise ValueError("ram_target requires adaptive_workers")
+
+
 def resolve_suite_config(output, data):
     check_version(data, "suite")
     unknown = data.keys() - {
         "version",
         "profiles",
-        "workers",
+        *SCHEDULING,
         "fail_fast",
         "name",
         "description",
@@ -275,9 +297,7 @@ def resolve_suite_config(output, data):
             raise ValueError(f"Invalid suite {key}")
     if type(data.get("fail_fast", False)) is not bool:
         raise ValueError("Invalid fail_fast")
-    n = data.get("workers", "auto")
-    if n != "auto" and (type(n) is not int or n < 1):
-        raise ValueError("Workers must be auto or a positive integer")
+    validate_scheduling(data)
     profiles = [resolve(output, preset(item)) for item in data["profiles"]]
     if not {p.experiment for p in profiles}.issubset(benchmark_names()):
         raise ValueError("Choose benchmark models for suites")

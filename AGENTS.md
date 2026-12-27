@@ -100,6 +100,10 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   proposed reservation, safety margin and expected effect on concurrency.
   **Get explicit user approval before reducing any RAM reservation.** Keep
   the system safety margin and exclusive training rules in place.
+- [Adaptive workers](docs/profile-capture.md#adaptive-workers) are opt-in.
+  Match the mode, RAM target and worker cap for comparisons. Review actual
+  concurrency, swap and pressure events in `resources.csv`. Adaptive
+  admission does not authorise a permanent reservation change.
 
 ### Correctness fixes and performance experiments
 

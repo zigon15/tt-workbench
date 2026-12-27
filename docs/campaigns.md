@@ -40,8 +40,15 @@ list of [candidate fixes](../patches/candidates/README.md) and
 [performance experiments](../patches/performance/README.md). Use `[]` for
 the [standard build](../patches/fixes/README.md) or e.g.
 `"patches": ["residual-guard", "layout-safety"]` to test both candidates.
-Only use trusted configurations and patches. A confirmation allows only
-`workers` as an override.
+Only use trusted configurations and patches. Confirmations accept scheduling
+overrides only.
+
+Set `"adaptive_workers": true, "workers": 10, "ram_target": 80` at the
+campaign root or on an individual stage to enable [adaptive scheduling](profile-capture.md#adaptive-workers).
+Stage overrides take priority. A stage can set `"adaptive_workers": false`
+to opt out. An adaptive screen passes its settings to confirmation by default.
+Keep worker settings matched when comparing results. Frozen campaigns retain
+the settings they were launched with.
 
 Stages run in order. Put independent `sweeps` in one stage to share the build
 and worker pool. [Screening and confirmation](profile-capture.md#screen-and-confirm-inference-variants)
@@ -57,6 +64,11 @@ runner refreshes each estimate after setup using the resolved profiles,
 remaining attempts and available RAM. Build time, lock contention and cache
 state can affect elapsed time. Missing duration history leaves the ETA unknown.
 The campaign worker table shows peak host RSS beside reserved RAM in GiB.
+Adaptive stages refresh the ETA using the observed peak concurrency, active
+elapsed times and historical durations of unfinished work. The ETA remains
+unknown while waiting for memory with no active worker or when a capture
+exceeds its historical duration. `campaign status`, `watch` and Trace
+Explorer show the last memory sample and reason for holding or launching.
 
 Pause drains active captures. Resume checks the source fingerprint, saved
 settings, patch identity and builds, reuses completed stages and appends new
@@ -77,6 +89,8 @@ actual storage use depends on the build and filesystem. Review
 Each ZIP includes `report.json` and CSV tables for captures, samples, checks
 and gradient steps. After export failure, resume retries export without
 recapturing. Original suites remain in `suites/`.
+For adaptive captures the [resource history](profile-analysis.md#metric-meanings)
+is included in `report.json` and `resources.csv`, including earlier attempts.
 Use `tt-profile compilation ID [--json]` with a campaign, suite or run ID
 to inspect warm-up and measured host times, XLA compilation, TT-Metal JIT
 source hits and CPU reference reuse. Completed workers show the summary in

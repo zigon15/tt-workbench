@@ -247,10 +247,11 @@ def simulate(run, cfg, graphs):
             save(run / "logs/compilation.json", stats)
 
 
-def main():
+def main(cfg=None):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     run = Path.cwd()
-    cfg = load(run / "manifest.json")
+    if cfg is None:
+        cfg = load(run / "manifest.json")
     if cfg.get("jit_diagnostics"):
         os.environ.update(TT_METAL_LOGGER_LEVEL="TRACE", TT_LOGGER_LEVEL="TRACE")
     info = versions()
@@ -283,5 +284,6 @@ def main():
 
 
 if __name__ == "__main__":
-    with worker_memory(Path.cwd()):
-        main()
+    config = load(Path.cwd() / "manifest.json")
+    with worker_memory(Path.cwd(), adaptive=config.get("provenance", {}).get("adaptive_workers")):
+        main(config)

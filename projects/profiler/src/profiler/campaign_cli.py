@@ -10,7 +10,14 @@ from collections import Counter
 from pathlib import Path
 
 from tt_trace.artifacts import save, suite_lock
-from tt_trace.campaigns import active, campaigns, read_campaign, status, store_path
+from tt_trace.campaigns import (
+    active,
+    campaigns,
+    read_campaign,
+    resource_summary,
+    status,
+    store_path,
+)
 from tt_trace.patches import selection_label
 
 from .campaign import create, validate
@@ -133,6 +140,8 @@ def display(state, as_json):
             f"  {stage['id']}  {stage['status']}  {stage.get('suite', '')}  {counts}{selection}",
             flush=True,
         )
+        if sample := stage.get("resources"):
+            print("    " + resource_summary(sample), flush=True)
         for row in stage.get("shortlist", []):
             if row["screen_rank"] != row["full_rank"]:
                 print(f"    {row['key']}: rank {row['screen_rank']} → {row['full_rank']}")

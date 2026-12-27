@@ -22,11 +22,12 @@ from tt_trace.artifacts import (
     saved_profile,
     suite_profile,
 )
+from tt_trace.campaigns import resource_summary
 from tt_trace.patches import selection_label
 
 from .api import PROFILE_KEYS, Cancellation, SuiteRerun, catalog, run_profile
 from .build import build_lock
-from .config import CHOICES, DEFAULT_WORKERS
+from .config import ADAPTIVE_WORKERS, CHOICES, DEFAULT_WORKERS, SCHEDULING, default_workers
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
 from .patches import local_set, normalize_selection, patch_catalog
 from .sweeps import SWEEPS, confirmation, expand_sweeps, stock_reference
@@ -243,7 +244,18 @@ def parser():
     )
     suite.add_argument(
         "--workers",
-        help=f"concurrent captures (auto or positive integer; default {DEFAULT_WORKERS})",
+        help=f"concurrency cap (auto or positive integer; default {DEFAULT_WORKERS}, adaptive {ADAPTIVE_WORKERS})",
+    )
+    suite.add_argument(
+        "--adaptive-workers",
+        action=argparse.BooleanOptionalAction,
+        help="use live RAM, swap pressure and past peaks to admit queued captures",
+    )
+    suite.add_argument(
+        "--ram-target",
+        type=positive,
+        metavar="PERCENT",
+        help="adaptive RAM target (1–90, default 80)",
     )
     suite.add_argument("--fail-fast", action=argparse.BooleanOptionalAction, default=None)
     suite.add_argument("--retry", help="retry unfinished or failed models from a suite")
@@ -319,6 +331,8 @@ def parser():
 def terminal(update, statuses=None):
     prefix = f"{update.model}: " if update.model else ""
     match update.event:
+        case "resources":
+            print(resource_summary(update.sample), flush=True)
         case "suite":
             print(f"Suite: {update.path}", flush=True)
             print(f"{len(update.models)} queued · up to {update.workers} workers", flush=True)
@@ -408,7 +422,15 @@ def request_from_args(args):
     ):
         raise ValueError("Reruns and retries reuse saved patches; start a new suite to change them")
     if args.command == "suite" and args.rerun is not None:
-        options = (args.config, args.retry, args.workers, args.fail_fast, args.baseline)
+        options = (
+            args.config,
+            args.retry,
+            args.workers,
+            args.adaptive_workers,
+            args.ram_target,
+            args.fail_fast,
+            args.baseline,
+        )
         if not args.models or args.no_timeout or values or any(v is not None for v in options):
             raise ValueError("Use --rerun SUITE_ID with --models and no configuration overrides")
         return SuiteRerun(args.rerun, tuple(args.models))
@@ -445,7 +467,10 @@ def request_from_args(args):
         data.pop("performance_patches", None)
         if args.performance_patches:
             data["performance_patches"] = args.performance_patches
-    for key in ("name", "description", "workers", "fail_fast", "baseline"):
+    was_adaptive = data.get("adaptive_workers", False)
+    if args.adaptive_workers is False:
+        data.pop("ram_target", None)
+    for key in ("name", "description", *SCHEDULING, "fail_fast", "baseline"):
         value = getattr(args, key)
         values.pop(key, None)
         if value is not None:
@@ -456,10 +481,14 @@ def request_from_args(args):
         values.update(device_timing=True, noc=False)
         values.setdefault("warmup", 1)
         values.setdefault("steps", 1)
-    if (args.screen or args.compiler_sweep) and args.workers is None:
+    if (
+        (args.screen or args.compiler_sweep or args.confirm)
+        and args.workers is None
+        and (not data.get("adaptive_workers") or (args.confirm and not was_adaptive))
+    ):
         # An input preset can be a single-worker reference. New searches use
         # the suite default unless the caller requests a limit for this search.
-        data["workers"] = DEFAULT_WORKERS
+        data["workers"] = default_workers(data)
     data["profiles"] = [override(p) for p in data["profiles"]]
     if args.screen and any(
         p.get("backend") != "ttsim" or p.get("backward") != "none" for p in data["profiles"]
@@ -475,13 +504,20 @@ def run_experiment(args):
     lock = threading.Lock()
     cancelled = Cancellation()
     statuses = {}
+    last_reason = None
 
     def emit(update):
+        nonlocal last_reason
         with lock:
             if args.json:
                 data = {k: v for k, v in asdict(update).items() if v is not None}
                 print(json.dumps({"event": update.event, **data}, default=str), flush=True)
             else:
+                if update.event == "resources":
+                    reason = update.sample["reason"]
+                    if reason == last_reason and not update.sample["started"]:
+                        return
+                    last_reason = reason
                 terminal(update, statuses)
 
     previous = {

@@ -4,7 +4,7 @@ from tt_trace.artifacts import load, model_path, profile_key, saved_profile, sui
 from tt_trace.benchmarks import compare_metric
 from tt_trace.ranking import exclusions
 
-from .config import DEFAULT_WORKERS, TOLERANCES
+from .config import DEFAULT_WORKERS, SCHEDULING, TOLERANCES
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
 
 STOCK = {
@@ -226,6 +226,7 @@ def confirmation(folder):
         "version": 1,
         "name": f"Confirm · {folder.name}",
         "workers": DEFAULT_WORKERS,
+        **{k: config[k] for k in SCHEDULING if config.get("adaptive_workers") and k in config},
         "profiles": selections,
     }
 

@@ -3,6 +3,7 @@
 import resource
 import time
 from contextlib import contextmanager, suppress
+from pathlib import Path
 from threading import Event, Thread
 
 from tt_trace.artifacts import load, save
@@ -24,16 +25,28 @@ def record_peak(cfg, stage, peak):
 
 
 @contextmanager
-def worker_memory(run):
+def worker_memory(run, *, adaptive=False):
     # The host Popen PID belongs to Podman. Measure in the actual Python worker.
     stop = Event()
 
     def publish():
         with suppress(OSError):
             save(run / "logs/worker-rss.json", peak_rss())
+        if adaptive:
+            with suppress(OSError, ValueError):
+                for line in Path("/proc/self/status").read_text().splitlines():
+                    if line.startswith("RssAnon:"):
+                        save(
+                            run / "logs/worker-memory.json",
+                            {
+                                "anonymous_bytes": int(line.split()[1]) * 1024,
+                                "sampled_at": time.monotonic(),
+                            },
+                        )
+                        break
 
     def sample():
-        while not stop.wait(5):
+        while not stop.wait(1 if adaptive else 5):
             publish()
 
     thread = Thread(target=sample, daemon=True)
@@ -44,6 +57,9 @@ def worker_memory(run):
         stop.set()
         thread.join()
         publish()
+        if adaptive:
+            with suppress(OSError):
+                (run / "logs/worker-memory.json").unlink(missing_ok=True)
 
 
 class Monitor:
