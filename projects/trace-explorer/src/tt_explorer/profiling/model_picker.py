@@ -55,12 +55,13 @@ class VariantDialog(QDialog):
         self.options = {}
         backend = profile.get("backend", "cpu")
         precision = combo("Input precision")
-        for value in picker.catalog["choices"]["precision"]:
+        crank = profile.get("frontend") == "crank"
+        for value in ["bfloat16"] if crank else picker.catalog["choices"]["precision"]:
             precision.addItem(PRECISIONS.get(value, value), value)
         select(precision, profile.get("precision", picker.catalog["precision"][backend]))
         self.options["precision"] = precision
         form.addRow("Input precision", precision)
-        if backend == "ttsim":
+        if backend == "ttsim" and not crank:
             path = combo("Execution path")
             for value in picker.catalog["choices"]["tt_mode"]:
                 path.addItem(value.capitalize(), value)
@@ -470,6 +471,16 @@ class ModelPicker(QWidget):
         for key in (self.initial.keys() - base.keys()) | set(self.option_keys):
             p.pop(key, None)
         p.update(self.row_options[name])
+        if base.get("frontend") == "crank":
+            for key in ("tt_mode", *self.catalog["optimizations"]):
+                p.pop(key, None)
+            p["precision"] = "bfloat16"
+        else:
+            if base.get("backend") == "cpu" and base.get("execution") == "regional":
+                p["execution"] = "regional"
+            else:
+                p.pop("execution", None)
+            p.pop("frontend", None)
         if p.get("backend") != "ttsim":
             for key in ("noc", "device_timing", "tt_mode", *self.catalog["optimizations"]):
                 p.pop(key, None)

@@ -639,6 +639,8 @@ class Viewer(QMainWindow):
         self.show_project(name)
         config = values.get("profiles", [values])[0]
         backend = "TT-Sim" if config.get("backend") == "ttsim" else "CPU"
+        if config.get("frontend") == "crank":
+            backend += f" · Crank {config.get('execution', 'eager')}"
         precision = {"float32": "FP32", "bfloat16": "BF16"}.get(config.get("precision"))
         self.badge.setText(f"{backend}   ·   {precision}" if precision else backend)
         self.badge.setToolTip("")
@@ -668,6 +670,8 @@ class Viewer(QMainWindow):
         self.setWindowTitle(f"{meta['experiment']}  ·  {run_id(r.path)}  —  Trace Explorer")
         dtype = {"float32": "FP32", "bfloat16": "BF16"}.get(meta.get("precision"), "")
         backend = "CPU" if r.cpu else "TT-Sim"
+        if meta.get("frontend") == "crank":
+            backend += f" · Crank {meta['execution']}"
         self.badge.setText(f"{backend}   ·   {dtype}" if dtype else backend)
         excluded = meta.get("mock_dispatches")
         self.badge.setToolTip(

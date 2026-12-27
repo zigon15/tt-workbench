@@ -108,6 +108,8 @@ class ProfileDialog(QDialog):
         self.text("name", "Profile name", "Optional")
         self.text("description", "Description", "What changed?")
         self.choice("backend", "Backend")
+        self.choice("frontend", "Frontend")
+        self.choice("execution", "Execution")
         self.multi = QCheckBox("Select multiple models")
         self.multi.setEnabled(bool(catalog["benchmarks"]))
         selection = QHBoxLayout()
@@ -231,6 +233,7 @@ class ProfileDialog(QDialog):
         self.multi.toggled.connect(self.mode_changed)
         self.fields["experiment"].currentIndexChanged.connect(self.model_changed)
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
+        self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
         for key in self.picker.option_keys:
             shared = self.fields[key]
@@ -324,6 +327,7 @@ class ProfileDialog(QDialog):
         names = {
             "cpu": "CPU",
             "ttsim": "TT-Sim · Blackhole",
+            **{k: v["label"] for k, v in self.catalog["frontends"].items()},
             "none": "Inference only",
             **PRECISIONS,
             None: "Compiler default",
@@ -417,15 +421,57 @@ class ProfileDialog(QDialog):
         select(backward, default)
 
     def backend_changed(self):
+        with QSignalBlocker(self.fields["frontend"]):
+            select(
+                self.fields["frontend"], "xla" if self.value("backend") == "ttsim" else "pytorch"
+            )
+        select(self.fields["execution"], "compiled")
         select(self.fields["noc"], self.value("backend") == "ttsim" and self.tt_noc)
         select(self.fields["precision"], self.catalog["precision"][self.value("backend")])
         self.shared_changed("precision")
         self.sync_options()
 
+    def frontend_changed(self):
+        crank = self.value("frontend") == "crank"
+        select(
+            self.fields["execution"],
+            self.catalog["frontends"][self.value("frontend")]["execution"][0],
+        )
+        if crank:
+            select(self.fields["noc"], False)
+            select(self.fields["precision"], "bfloat16")
+            self.shared_changed("precision")
+            if self.value("backward") == "matmul":
+                select(self.fields["backward"], "native")
+        self.update_options()
+
     def update_options(self):
         tt = self.value("backend") == "ttsim"
-        if tt:
+        frontend = self.value("frontend")
+        crank = frontend == "crank"
+        xla = tt and not crank
+        if xla:
             self.tt_noc = self.value("noc")
+        model_box = self.fields["experiment"]
+        dynamic = model_box.findData("dynamic_mlp")
+        if dynamic >= 0:
+            model_box.view().setRowHidden(dynamic, xla)
+        for key, choices in (
+            (
+                "frontend",
+                [
+                    k
+                    for k, f in self.catalog["frontends"].items()
+                    if f["target"] == self.value("backend")
+                ],
+            ),
+            ("execution", self.catalog["frontends"][frontend]["execution"]),
+            ("precision", self.catalog["frontends"][frontend]["precision"]),
+            ("noc", [False, "benchmark"] if crank else [False, "benchmark", True]),
+        ):
+            box = self.fields[key]
+            for i in range(box.count()):
+                box.model().item(i).setEnabled(box.itemData(i) in choices)
         warning = ""
         if tt and self.value("backward") == "native":
             warning = self.catalog["models"][self.value("experiment")]["training_warning"]
@@ -435,24 +481,31 @@ class ProfileDialog(QDialog):
                 if tt
                 else ""
             )
+        if crank:
+            warning = "Experimental TT-Crank · BF16 · level 0 · one worker. CPU fallbacks stop the run. Host timing includes output readback."
         self.warning.setText(warning)
         self.warning.setVisible(bool(warning))
-        self.compiler_notice.setVisible(not tt)
-        self.maximum_performance.setEnabled(tt and bool(self.catalog.get("maximum_performance")))
-        self.sweep.setEnabled(tt)
-        self.picker.show_fidelity(tt and "math_fidelity" in self.compiler)
-        suite_tt = tt and self.multi.isChecked()
+        self.compiler_notice.setText(
+            "TT-Crank uses level 0 on TT-Sim."
+            if crank
+            else "Select TT-Sim on the Workload tab to edit compiler settings."
+        )
+        self.compiler_notice.setVisible(not xla)
+        self.maximum_performance.setEnabled(xla and bool(self.catalog.get("maximum_performance")))
+        self.sweep.setEnabled(xla)
+        self.picker.show_fidelity(xla and "math_fidelity" in self.compiler)
+        suite_tt = xla and self.multi.isChecked()
         self.patch_button.setVisible(suite_tt)
         self.tabs.setTabVisible(self.patch_tab, suite_tt)
         self.update_profile_fields()
         for key, field in self.compiler.items():
             reason = ""
-            if not tt:
+            if not xla:
                 reason = self.compiler_notice.text()
             elif key == "const_eval_cpu" and self.value("const_eval") is False:
                 reason = "Constant evaluation is Off. Select On or Compiler default first."
             field.refresh(self.labels[key], reason, self.value("backward") == "none")
-        self.reset_compiler.setEnabled(tt and any(f.modified for f in self.compiler.values()))
+        self.reset_compiler.setEnabled(xla and any(f.modified for f in self.compiler.values()))
         precision = self.value("precision")
         for key in ("atol", "rtol", "relative_l2"):
             default = self.catalog["tolerances"][precision][key] if precision else "per run"
@@ -462,6 +515,10 @@ class ProfileDialog(QDialog):
         model, backend = self.value("experiment"), self.value("backend")
         reference = self.references.get(self.value("reference"))
         disabled = {}
+        if backend == "cpu":
+            disabled["frontend"] = "CPU captures use PyTorch."
+        if self.value("frontend") == "xla":
+            disabled["execution"] = "Select TT-Crank or CPU for regional execution."
         if self.catalog["models"][model]["forward_only"]:
             disabled["backward"] = "This model supports inference only."
         elif reference and reference.get("backward") == "none":
@@ -518,6 +575,8 @@ class ProfileDialog(QDialog):
                 "Mixed · per model" if multi and "timeout" in self.picker.mixed else "Unlimited"
             )
             select(self.fields["backend"], spec.backend)
+            select(self.fields["frontend"], spec.frontend)
+            select(self.fields["execution"], spec.execution)
             select(self.fields["experiment"], spec.experiment)
             self.model_changed(reference=reference)
             self.fields["steps"].setText(str(spec.steps))
@@ -567,6 +626,8 @@ class ProfileDialog(QDialog):
 
     def configuration(self):
         result = self.form_values()
+        if result.get("frontend") == "crank" and self.patches.locked and self.patches.original:
+            raise ValueError("Retry this patched suite with TT-XLA.")
         if (
             self.patches.locked
             and self.patches.original
@@ -575,7 +636,7 @@ class ProfileDialog(QDialog):
             raise ValueError("Retry this patched suite with TT-Sim and Select multiple models.")
         if not self.multi.isChecked():
             return result
-        patches = self.patches.configuration() if result["backend"] == "ttsim" else {}
+        patches = self.patches.configuration() if result.get("frontend") == "xla" else {}
         return self.picker.configuration(result, patches)
 
     def validated(self):

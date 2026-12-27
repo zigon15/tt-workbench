@@ -50,6 +50,12 @@ BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 
 ## Trace Explorer
 
+For experimental [TT-Crank captures](../docs/crank.md), select **TT-Sim →
+TT-Crank** in **New run**. Choose eager, regional or compiled execution.
+Search Runs by frontend or execution mode. The Op path shows ATen calls
+when eager dispatches have source markers. Both JSON and CSV exports include
+these calls.
+
 In **Runs → Campaigns** load a [campaign](../docs/campaigns.md), monitor
 stages and worker activity, open a suite, pause, resume or export. Closing
 the viewer leaves background campaigns running.

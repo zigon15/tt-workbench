@@ -8,7 +8,7 @@ from tt_explorer.analysis.data import DIALECTS, Stage, kernel_document
 from tt_explorer.analysis.operations import kernels
 
 MODES = {"layered": "Layered graph", "flame": "Flame graph", "timeline": "Execution timeline"}
-COMPILER_STAGES = ("FX", "AOTAutograd", "TT-XLA", "StableHLO", "TTIR", "TT-NN IR")
+COMPILER_STAGES = ("ATen", "FX", "AOTAutograd", "TT-XLA", "StableHLO", "TTIR", "TT-NN IR")
 STAGES_ORDER = ("Model", "Pass", "PyTorch", *COMPILER_STAGES, "TT-NN", "Runtime", "TT-Metal", "CPU")
 
 

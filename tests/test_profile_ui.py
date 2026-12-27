@@ -24,6 +24,31 @@ def app():
     return QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
 
 
+def test_crank_dialog_and_suite_round_trip(tmp_path, app):
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
+    fields = dialog.fields
+    select(fields["experiment"], "tiny_mlp")
+    select(fields["frontend"], "crank")
+    assert dialog.value("execution") == "eager"
+    assert not fields["tt_mode"].isEnabled()
+    assert not fields["optimization_level"].isEnabled()
+    assert not fields["noc"].model().item(fields["noc"].findData(True)).isEnabled()
+    select(fields["execution"], "regional")
+    for multi in (False, True):
+        dialog.multi.setChecked(multi)
+        data = dialog.validated()
+        assert data, dialog.message.text()
+        for p in resolve_job(data).profiles:
+            assert (p.frontend, p.execution, p.tt_mode) == ("crank", "regional", None)
+        dialog.populate(data)
+        assert resolve_job(dialog.configuration()).profiles == resolve_job(data).profiles
+    select(fields["frontend"], "xla")
+    assert fields["tt_mode"].isEnabled()
+    assert all(p.frontend == "xla" for p in resolve_job(dialog.configuration()).profiles)
+    dialog.close()
+
+
 def test_dialog_cli_parity(tmp_path, app, monkeypatch):
     schema = catalog()
     dialog = ProfileDialog(None, schema, tmp_path)

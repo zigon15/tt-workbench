@@ -13,6 +13,35 @@ from tt_explorer.views.op_path import PathCard, path_rows
 
 
 @pytest.mark.parametrize("filtered", [False, True])
+def test_crank_eager_path(trace, viewer, tmp_path, filtered):
+    manifest = trace / "manifest.json"
+    meta = json.loads(manifest.read_text())
+    meta.update(frontend="crank", execution="eager")
+    manifest.write_text(json.dumps(meta))
+    graph = trace / "graphs/tt_forward.json"
+    node = json.loads(graph.read_text())["nodes"][0]
+    graph.unlink()
+    node["id"] = "forward_0:op_0"
+    (trace / "graphs/forward_0.json").write_text(json.dumps({"nodes": [node]}))
+    links = trace / "reports/associations.json"
+    links.write_text(json.dumps([{**json.loads(links.read_text())[0], "node_id": node["id"]}]))
+    viewer.refresh(trace)
+    run = viewer.run
+    stages = run.stages(0)
+    assert [s.name for s in stages] == ["PyTorch", "ATen", "TT-Metal"]
+    assert "aten.mm.default" in stages[1].documents[0].read(trace)
+    path = tmp_path / "eager.zip"
+    export_run(run, path, [0] if filtered else None)
+    with ZipFile(path) as archive:
+        records = list(csv.DictReader(StringIO(archive.read("op_path.csv").decode())))
+        data = json.loads(archive.read("report.json"))["op_path"]
+    assert "ATen" in str(data) and "TT-XLA" not in str(data)
+    for record, row in zip(records, data, strict=True):
+        assert json.loads(record.pop("event_ids")) == row["event_ids"]
+        assert record == {k: str(v) for k, v in row.items() if k != "event_ids"}
+
+
+@pytest.mark.parametrize("filtered", [False, True])
 def test_model_paths_and_exports(trace, viewer, tmp_path, filtered):
     events = trace / "reports/events.json"
     links = trace / "reports/associations.json"

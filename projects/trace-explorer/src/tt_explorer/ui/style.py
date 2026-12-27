@@ -52,6 +52,7 @@ STAGES = {
     "AOTAutograd": TEAL,
     "CPU": TEAL,
     "TT-XLA": BLUE,
+    "ATen": BLUE,
     "StableHLO": PURPLE,
     "TTIR": PURPLE,
     "TT-NN": PURPLE,

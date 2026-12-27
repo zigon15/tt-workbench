@@ -52,7 +52,7 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
         paths += "\nInference only: runs the model in evaluation mode with gradients disabled."
     elif reference.get("backward") != "none":
         paths += "\nThe selected CPU reference requires a backward pass."
-    steps = "The first step can include compilation. Later steps reuse the compiled graph."
+    steps = "The first step can include compilation. Later steps can reuse cached programs."
     if backward != "none":
         steps += " Each step clears gradients. The profiler never updates the weights."
     noc = (
@@ -75,6 +75,14 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
             "CPU: records individual PyTorch graph operations and host timings.\n"
             "TT-Sim: compiles for Blackhole and records simulated device kernels. "
             "Host time includes simulation overhead."
+        ),
+        "frontend": (
+            "TT-XLA runs graphs through PyTorch/XLA. Experimental TT-Crank dispatches "
+            "PyTorch operations directly or compiles regions on Blackhole TT-Sim."
+        ),
+        "execution": (
+            "Eager dispatches individual PyTorch operations. Regional permits Dynamo graph "
+            "breaks. Compiled requires a full graph. Unsupported Crank lowerings can still fail."
         ),
         "reference": (
             "A saved CPU run supplies its input, weights and training mode. The profiler "

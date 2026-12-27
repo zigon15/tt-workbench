@@ -486,6 +486,11 @@ class RunsPage(QScrollArea):
             ]
             if entry.meta.get("mixed_revisions"):
                 info.insert(0, "Mixed revisions · see each model’s attempt for source details")
+            modes = sorted(
+                {m["execution"] for _, m in entry.models.values() if m.get("frontend") == "crank"}
+            )
+            if modes:
+                info.insert(0, "TT-Crank · " + ", ".join(modes))
             if entry.patch_label:
                 info.insert(0, "Optional patches: " + entry.patch_label)
             info.append(entry.description)

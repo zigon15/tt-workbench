@@ -83,6 +83,8 @@ def dependency_graph(run, file):
     if file.endswith(".json"):
         graph = Path(file).stem
         stage_name = {"fx": "FX", "tt": "TT-XLA"}.get(graph.partition("_")[0], "AOTAutograd")
+        if run.meta.get("frontend") == "crank" and run.meta.get("execution") == "eager":
+            stage_name = "ATen"
         for node in run.nodes.values():
             if node["id"].partition(":")[0] != graph:
                 continue
@@ -304,6 +306,8 @@ class Run:
                 stages.append(self.node_stage("FX", fx))
             if self.cpu:
                 stages.append(self.node_stage("AOTAutograd", nodes))
+            elif self.meta.get("frontend") == "crank":
+                stages.append(self.node_stage("ATen", nodes))
             else:
                 aot = [
                     self.nodes[k]
@@ -358,13 +362,22 @@ class Run:
         docs = []
         for node in nodes:
             graph, value = node["id"].split(":", 1)
-            path = f"graphs/{graph}.py"
+            path = f"graphs/{graph}.json" if name == "ATen" else f"graphs/{graph}.py"
             doc = Document(node["id"], path)
             if path not in self._lines:
                 self._lines[path] = doc.read(self.path).splitlines()
             lines = self._lines[path]
             line = next(
-                (i for i, s in enumerate(lines, 1) if s.strip().startswith(value + " =")), 0
+                (
+                    i
+                    for i, s in enumerate(lines, 1)
+                    if (
+                        f'"{node["id"]}"' in s
+                        if name == "ATen"
+                        else s.strip().startswith(value + " =")
+                    )
+                ),
+                0,
             )
             docs.append(Document(node["id"], path, line))
         title = " + ".join(

@@ -147,6 +147,10 @@ class Entry:
                     for name, info in self.provenance(model).get("repositories", {}).items()
                 ),
                 *(str(meta.get("backend", "")) for _, meta in self.models.values()),
+                *(
+                    f"{m.get('frontend', '')} {m.get('execution', '')}"
+                    for _, m in self.models.values()
+                ),
                 self.description,
                 self.patch_label,
             ]

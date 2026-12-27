@@ -320,6 +320,13 @@ calls stay separate from attributed layers. Missing compiler and kernel stages
 are omitted; unmatched runtime calls show an index or `Unresolved`.
 Counts repeat across stages and views. Widths do not measure duration.
 
+For [TT-Crank eager](crank.md) the `ATen` row in layered and flame views
+groups device calls by the enclosing ATen invocation within the step and
+phase. `calls` and `width` count dispatches, including repeated calls.
+`op_path.csv` and `op_path[]` retain hidden rows for the selected events.
+Missing markers or module attribution leave the dispatch unresolved.
+Crank host durations include blocking tensor readback and instrumentation.
+
 ### Chip / NoC arrows and heat
 
 `links[]`, `endpoint_pairs[]`, `tiles[]`, `flows[]` and `transfers[]` in `report.json`
