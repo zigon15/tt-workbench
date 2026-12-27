@@ -33,6 +33,26 @@ The [registry](../models/src/tt_experiments/__init__.py) also retains
 Training steps reuse the same inputs, weights and output gradient, clearing
 gradients each step. There is no optimizer update.
 
+### Trace ReLU gradients
+
+In **New run → Checks & runtime → ReLU probes**, enter an exact module name
+or a shell pattern such as `layer4.*`. Leave blank for ordinary captures.
+For example, from the repository root:
+
+```bash
+uv run tt-profile run tiny_cnn --backend cpu --steps 1 --probe-relu '*'
+uv run tt-profile analyse RUN_ID --probes
+```
+
+Probes require native training and, on TT-Sim, the metadata executor. They
+support out-of-place `nn.ReLU` modules. The eager CPU reference uses local
+autograd hooks. The compiled worker adds graph outputs for the same values
+and returns the original outputs to autograd. Repeated calls to one module
+are numbered in forward order; backward uses the autograd sequence number.
+Missing or ambiguous probes fail the diagnostic. Extra outputs can change
+fusion, layout, timing and memory use. Rerun without probes for independent
+validation. See [probe metrics](profile-analysis.md#relu-probes).
+
 ## Profile a suite
 
 Start from a clean Workbench checkout. TT-Sim also checks the local TT-XLA,

@@ -140,6 +140,7 @@ def estimates(output, profiles, workers, *, budget=None, durations=None):
                 "backend",
                 "size",
                 "backward",
+                "probe_relu",
                 "precision",
                 "device_timing",
                 "noc",

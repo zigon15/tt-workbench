@@ -123,6 +123,8 @@ def compare_metric(before, after, phase, key, threshold):
     b = metric(after, phase, key).get("median")
     reasons = []
     first, second = (m.get("provenance", {}) for m in (before, after))
+    if before.get("probe_relu") or after.get("probe_relu"):
+        reasons.append("ReLU diagnostics")
     if (first.get("adaptive_workers") or second.get("adaptive_workers")) and any(
         first.get(k) != second.get(k) for k in ("adaptive_workers", "ram_target", "workers")
     ):

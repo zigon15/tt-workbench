@@ -34,6 +34,9 @@ TENSORS = [
     ("pass", "Strict"),
     *METRICS,
     ("gradient_quality", "Gradient"),
+    ("mask_changes", "Mask changes"),
+    ("gate_errors", "Gate errors"),
+    ("mask_error_pct", "Error at changed masks %"),
 ]
 STEPS = [
     ("step", "Step"),
@@ -155,6 +158,8 @@ class ChecksView(QWidget):
         )
         if len(rows) != len(run.checks):
             title += f"   /   {len(rows)} shown"
+        if meta.get("probe_relu"):
+            title += f"   /   ReLU diagnostics: {meta['probe_relu']} · excluded from rankings"
         self.check_title.setText(title)
         status = results["training_quality"]
         self.quality.setVisible(bool(steps))
@@ -168,8 +173,9 @@ class ChecksView(QWidget):
         header = self.gradient_steps.horizontalHeader().sizeHint().height()
         height = self.gradient_steps.verticalHeader().defaultSectionSize()
         self.gradient_steps.setFixedHeight(header + min(len(steps), 3) * height + 6)
-        for column in range(5, len(TENSORS)):
-            self.checks.setColumnHidden(column, not steps)
+        for column, (key, _) in enumerate(TENSORS[5:], 5):
+            probe = key in ("mask_changes", "gate_errors", "mask_error_pct")
+            self.checks.setColumnHidden(column, not (meta.get("probe_relu") if probe else steps))
         self.checks.populate(rows)
         if new_run:
             log = "setup" if meta.get("stage") == "setup" else "worker"

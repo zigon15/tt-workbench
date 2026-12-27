@@ -24,6 +24,20 @@ def app():
     return QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
 
 
+def test_relu_probe_settings(tmp_path, app):
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
+    select(dialog.fields["experiment"], "resnet18")
+    dialog.fields["probe_relu"].setText("layer4.*")
+    settings = dialog.validated()
+    assert settings["probe_relu"] == "layer4.*"
+    dialog.populate(settings)
+    assert dialog.fields["probe_relu"].text() == "layer4.*"
+    dialog.fields["probe_relu"].clear()
+    assert "probe_relu" not in dialog.validated()
+    dialog.close()
+
+
 def test_dialog_cli_parity(tmp_path, app, monkeypatch):
     schema = catalog()
     dialog = ProfileDialog(None, schema, tmp_path)

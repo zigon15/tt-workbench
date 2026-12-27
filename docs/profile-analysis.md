@@ -189,6 +189,30 @@ ZIP, `history.json` and both check CSVs include `run`, `model`, `run_id` and
 `attempt` to identify each current capture. `history.csv` includes its overall
 `training_quality`.
 
+### ReLU probes
+
+[Capture probes](profile-capture.md#trace-relu-gradients) and inspect **Checks**
+or run `tt-profile analyse RUN_ID --probes --module layer4.1.relu`. Filter
+with `--phase` or `--step` and use `--export probes.zip` for JSON and CSV.
+Rows follow graph execution order. `probe` identifies the module and its
+one-based call. `role` is `input` or `output` in forward, then `grad_out`
+(incoming gradient) or `grad_in` (gradient passed back to the input).
+
+- **Mask changes** (`mask_changes`): number of output positions where
+  `output > 0` differs from the CPU reference, out of `elements` positions.
+- **Gate errors** (`gate_errors`): positions where the recorded `grad_in`
+  differs from `grad_out` masked by the worker's own positive output.
+- **Error at changed masks %** (`mask_error_pct`): percentage of total
+  squared `grad_in` error at changed mask positions. Blank for zero total
+  error. This measures overlap; earlier operations can also contribute.
+
+Fields are blank on other rows or when required values are unavailable.
+Probe tensors use the same strict limits as the original capture, with zero
+mask changes and gate errors required. They stay outside the parameter
+gradient aggregate. Diagnostic runs are excluded from timing comparisons,
+rankings and automatic archiving. Trace and history exports include probe
+rows in `checks.csv` and JSON.
+
 ### Runs dashboard and history chart
 
 Choose a saved baseline and a candidate. Each model row and its history chart

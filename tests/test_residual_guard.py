@@ -80,6 +80,21 @@ def test_combined_coverage_reuses_exact_resnet_inference_pair(tmp_path):
         assert all(p.tt_mode == shared.tt_mode for p in inference)
 
 
+def test_relu_diagnostics_preserve_native_training(tmp_path):
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/relu-diagnostics.json", tmp_path)
+    assert list(stages) == ["resnet18", "affected"]
+    probes = []
+    for suite in stages.values():
+        assert suite["performance_patches"] == ["p2-residual-guard", "layout-safety"]
+        for profile in resolve_job(suite, tmp_path).profiles:
+            if profile.probe_relu:
+                assert profile.backward == "native" and profile.probe_relu == "*"
+                assert profile.tolerances == TOLERANCES["bfloat16"]
+                assert not profile.noc and not profile.device_timing
+                probes.append(profile.experiment)
+    assert probes == ["resnet18", "tiny_cnn", "encoder_decoder_cnn", "residual_cnn"]
+
+
 def test_layout_safety_reproducers_match_affected_cases(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/layout-safety-validation.json", tmp_path)
     assert list(stages) == ["resnet18", "affected"]

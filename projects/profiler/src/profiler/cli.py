@@ -93,6 +93,9 @@ def parser():
     analysis.add_argument("--step", type=int)
     analysis.add_argument("--phase", choices=("forward", "backward"))
     analysis.add_argument("--module")
+    analysis.add_argument(
+        "--probes", action="store_true", help="show saved ReLU checks in execution order"
+    )
     analysis.add_argument("--export", type=Path)
     analysis.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     sweep = subs.add_parser("sweep", help="preview or save a compiler sweep matrix")
@@ -145,6 +148,12 @@ def parser():
         "--kernel-cache",
         choices=CHOICES["kernel_cache"],
         help="TT-Metal cache scope: shared (default), isolated by slot, campaign or transient overlay control",
+    )
+    run.add_argument(
+        "--probe-relu",
+        metavar="PATTERN",
+        help="compare native training activations and gradients at matching ReLU modules "
+        "(e.g. 'layer4.*' or '*'); excludes this diagnostic run from ranking",
     )
     run.add_argument(
         "--jit-diagnostics",
@@ -643,7 +652,24 @@ def main(argv=None):
 
             filters = {"step": args.step, "phase": args.phase, "module": args.module}
             path = resolve_run(args.output, args.run_id)
-            result = inspect_capture(path, **filters)
+            if args.probes:
+                from tt_trace.checks import read_checks
+
+                if args.baseline:
+                    raise ValueError("ReLU probes cannot be used for timing comparisons")
+                checks = read_checks(path).get("tensors", [])
+                result = {
+                    "probes": [
+                        row
+                        for row in checks
+                        if row.get("probe")
+                        and all(v is None or row.get(k) == v for k, v in filters.items())
+                    ]
+                }
+                if not result["probes"]:
+                    raise ValueError("No matching ReLU checks. Capture with --probe-relu PATTERN")
+            else:
+                result = inspect_capture(path, **filters)
             if args.baseline:
                 from tt_trace.bottlenecks import differences
                 from tt_trace.ranking import exclusions, workload

@@ -93,7 +93,7 @@ def preset(data):
             valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
         elif key == "tt_python":
             raise ValueError("Remove tt_python from this preset to use the source-built TT stack")
-        elif key in ("reference", "name", "description"):
+        elif key in ("reference", "name", "description", "probe_relu"):
             valid = isinstance(value, str) and value.strip() and "\0" not in value
         else:
             raise ValueError(f"Unknown preset field: {key}")
@@ -124,6 +124,7 @@ class Profile:
     description: str | None = None
     variant: str | None = None
     jit_diagnostics: bool | None = None
+    probe_relu: str | None = None
     kernel_cache: str | None = None
     refresh_fixture: bool | None = None
 
@@ -183,6 +184,10 @@ def resolve(output, options):
         )
     precision = values.get("precision", PRECISION[backend])
     tt = backend == "ttsim"
+    if values.get("probe_relu") and (
+        backward != "native" or (tt and values["tt_mode"] != "metadata")
+    ):
+        raise ValueError("ReLU probes require native training and the metadata executor on TT-Sim")
     noc = values.get("noc", False)
     timing = values.get("device_timing", noc)
     if noc and not timing:
@@ -236,6 +241,7 @@ def resolve(output, options):
         experiment=experiment,
         variant=values.get("variant"),
         jit_diagnostics=values.get("jit_diagnostics"),
+        probe_relu=values.get("probe_relu"),
         kernel_cache=values.get("kernel_cache"),
         refresh_fixture=values.get("refresh_fixture"),
         backend=backend,

@@ -137,6 +137,8 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
             else:
                 results = {"x.grad": x.grad}
                 results.update({f"{name}.grad": p.grad for name, p in model.named_parameters()})
+            if graphs.probes:
+                results.update(graphs.probes.collect())
             # Save forward data before attempting backward, including on unsupported targets.
             torch.save(
                 {k: v.detach().cpu().clone() for k, v in results.items() if v is not None},
@@ -267,7 +269,7 @@ def main(cfg=None):
     save(run / "logs/versions.json", info)
     torch.manual_seed(cfg["seed"])
     torch.set_num_threads(1)
-    graphs = Graphs(run, cfg.get("backward") == "matmul")
+    graphs = Graphs(run, cfg.get("backward") == "matmul", cfg.get("probe_relu"))
     cpu = cfg["backend"] == "cpu"
     profile = (
         torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU], record_shapes=True)

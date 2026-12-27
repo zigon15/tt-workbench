@@ -190,6 +190,7 @@ class ProfileDialog(QDialog):
         ]:
             self.text(key, label)
         self.heading("Execution")
+        self.text("probe_relu", "ReLU probes", "Off · module pattern, e.g. layer4.*")
         self.text("timeout", "Timeout (seconds)", "Unlimited")
         self.text("profiler_program_support_count", "Profiler buffer (programs)", "Automatic")
         self.directory = QLabel(str(output.resolve()))
@@ -557,7 +558,7 @@ class ProfileDialog(QDialog):
             text = field.text().strip()
             if not text and key not in ("steps", "seed"):
                 continue
-            if key in ("name", "description", "variant"):
+            if key in ("name", "description", "variant", "probe_relu"):
                 result[key] = text
             elif key in ("atol", "rtol", "relative_l2"):
                 result[key] = float(text)

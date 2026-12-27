@@ -114,3 +114,9 @@ The [layout safety campaign](campaigns/layout-safety-validation.json) combines
 the residual guard and layout fixes. It runs ResNet-18 first, then five
 affected CNN cases. See the [candidate guide](../patches/candidates/layout-safety/README.md)
 for the failure mechanisms, validation commands and outstanding issues.
+
+The [ReLU diagnostic campaign](campaigns/relu-diagnostics.json) uses the same
+candidate pair and seed with [activation and gradient probes](../docs/profile-capture.md#trace-relu-gradients).
+It starts with the ResNet-18 inference check and native training, then probes
+the three small CNNs. Device timing and NoC collection are disabled. Inspect
+`uv run tt-profile analyse RUN_ID --probes` even when the strict checks fail.

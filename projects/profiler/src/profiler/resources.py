@@ -175,6 +175,7 @@ def _key(data, build, model):
                     "device_timing",
                     "profiler_program_support_count",
                     "jit_diagnostics",
+                    "probe_relu",
                     "kernel_cache",
                     "warmup_steps",
                     "measured_steps",

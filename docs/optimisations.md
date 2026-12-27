@@ -184,8 +184,13 @@ training measurements cover one step; longer runs may need more memory.
 
 ## Next checks
 
-Isolate the first diverging gradients and the AlexNet circular buffer limit
-before promoting either candidate. Preserve native backward and strict checks.
+In `134a4dda`, ResNet-18 `fc.bias.grad` passed but `fc.weight.grad` failed
+elementwise checks (3.48% relative L2). Relative L2 reached 10.76% on the
+last BatchNorm bias and 49.04% on the input. The
+[ReLU diagnostics](../benchmarks/campaigns/relu-diagnostics.json) compare
+forward masks with the incoming and outgoing native gradients. Isolate
+divergences and the AlexNet circular buffer limit before promoting either
+candidate. Preserve native backward and strict checks.
 Validate trained weights and physical hardware. Repeat the [stock compiler
 search](profile-capture.md#search-compiler-settings) after stack upgrades,
 especially for D2M and small residuals. Track training separately: its batch

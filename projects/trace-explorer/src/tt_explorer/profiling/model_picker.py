@@ -453,7 +453,7 @@ class ModelPicker(QWidget):
         base = dict(profiles[0])
         base.pop("variant", None)
         base.pop("reference", None)
-        for key in ("timeout", "profiler_program_support_count"):
+        for key in ("timeout", "profiler_program_support_count", "probe_relu"):
             if key in self.mixed:
                 base.pop(key, None)
         for key in ("name", "description"):

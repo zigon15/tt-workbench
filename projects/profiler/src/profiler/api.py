@@ -56,6 +56,7 @@ class ProfileRequest:
     noc: bool | None = None
     device_timing: bool | None = None
     jit_diagnostics: bool | None = None
+    probe_relu: str | None = None
     kernel_cache: str | None = None
     refresh_fixture: bool | None = None
     profiler_program_support_count: int | None = None
