@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from pathlib import Path
 from threading import Lock
 
 from tt_experiments import MODELS
@@ -17,6 +16,7 @@ from tt_trace.artifacts import OUTPUT, SIMULATOR, WORKSPACE, save
 
 from .build import TracyTools, stack_command, stack_root
 from .events import Progress
+from .kernel_cache import cache_path, use_cache
 from .op_model import prepare_runtime, runtime_root
 from .provenance import digest
 
@@ -41,7 +41,7 @@ def prepare(run, cfg, tracy: TracyTools | None):
 
 def simulator_env(run, cfg, port):
     provenance = cfg["provenance"]
-    cache = OUTPUT / "cache/profiles" / provenance["build_id"]
+    metal = stack_root(provenance) / "upstream/tt-metal"
     env = os.environ.copy()
     env.update(
         PJRT_DEVICE="TT",
@@ -50,7 +50,7 @@ def simulator_env(run, cfg, port):
         TMPDIR=str(run / "logs"),
         OMP_NUM_THREADS="1",
         TRACY_PORT=port,
-        TT_METAL_CACHE=str(cache / str(provenance.get("slot", 0))),
+        TT_METAL_CACHE=str(cache_path(cfg, metal)),
         TT_METAL_LOGGER_LEVEL="INFO",
         TT_METAL_MEM_PROFILER="1",
         TTNN_OP_PROFILER="1",
@@ -87,8 +87,6 @@ def simulator_env(run, cfg, port):
             TT_METAL_DEVICE_PROFILER_NOC_EVENTS="1",
             TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH=str(folder),
         )
-    elif cfg.get("device_timing"):
-        env["TT_METAL_CACHE"] = str(Path(env["TT_METAL_CACHE"]) / "timing")
     return env
 
 
@@ -223,15 +221,20 @@ def execute(run, cfg, notify, cancelled, tracy: TracyTools | None):
     with tracy_port() as port, (run / "logs/tracy.log").open("w") as log:
         env = simulator_env(run, cfg, port)
         metal = stack_root(cfg["provenance"]) / "upstream/tt-metal"
-        with runtime_root(run, cfg, env, metal):
+        with runtime_root(run, cfg, env, metal), use_cache(cfg, env):
+            stats = cfg["compilation"]
+            stats["runtime_root"] = env.get("TT_METAL_RUNTIME_ROOT", str(metal))
             capture = subprocess.Popen(
                 [tracy.capture, "-a", "127.0.0.1", "-p", port, "-o", trace],
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
             try:
+                launched = time.monotonic()
                 run_worker(run, cfg, notify, cancelled, env=env)
             finally:
+                finished = time.monotonic()
+                stats["worker_s"] = finished - launched
                 # A failed worker can still leave a useful partial trace.
                 if cancelled() and capture.poll() is None:
                     capture.kill()
@@ -243,3 +246,4 @@ def execute(run, cfg, notify, cancelled, tracy: TracyTools | None):
                 if capture.returncode == 0 and trace.is_file() and not cancelled():
                     notify(Progress("Processing Tracy records"))
                     export_tracy(trace, tracy, log)
+                stats["trace_processing_s"] = time.monotonic() - finished

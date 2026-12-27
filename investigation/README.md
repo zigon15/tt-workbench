@@ -55,12 +55,22 @@ with NoC tracing used about 12 GiB. In **Runs**, right-click a model and choose
 **Compare with variant**. Check numerical results, source changes, kernel
 settings and timing coverage before comparing cycles.
 
+## Validate kernel reuse and concurrency
+
+Run `uv run tt-profile campaign validate investigation/jit-cache-validation.json`,
+then `uv run tt-profile campaign run investigation/jit-cache-validation.json --background`.
+Inspect `uv run tt-profile compilation ID --json`. This uses new cache directories
+per campaign. Compare repeated 64×64 screens with temporary and stable paths.
+The verbose diagnostic is separate. A full trace primes a second namespace
+before six identical trials at each concurrency. Compare stage elapsed time,
+CPU checks, device coverage, cycle variation, RSS and hit counts.
+
 ## Validate the residual guard
 
 The [ResNet-18 validation campaign](residual-guard-validation.json) isolates
 the TT-MLIR guard. Both builds use the same 32, 64 and 224 pixel inputs,
 native folding at levels 1 and 2, and a level 2 control without folding.
-Both screens request six workers. Each confirmation uses one worker, one
+Screens and confirmations request six workers. Each confirmation uses one
 warm-up and three measured full-trace steps. A failed screen has no
 corresponding full measurement.
 

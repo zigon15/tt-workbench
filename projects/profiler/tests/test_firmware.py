@@ -1,6 +1,7 @@
 """Exercise the runtime overlay without needing an installed TT toolchain."""
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ def runtime(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     metal = tmp_path / "tt-metal"
     monkeypatch.setattr(op_model, "METAL", metal)
+    monkeypatch.setattr(op_model, "RUNTIME_CACHE", tmp_path / "cache/runtime")
     (tmp_path / "logs").mkdir()
     for path, text, module, key in (
         (tmp_path / "inputs/soc_descriptor.yaml", "soc", op_model, "SOC_SHA256"),
@@ -62,7 +64,6 @@ def test_worker_overlays(tmp_path, runtime, noc, level):
         if noc:
             digest = hashlib.sha256(source.encode()).hexdigest()
             assert cfg["noc_firmware"]["sha256"] == digest
-            assert env["TT_METAL_CACHE"] == str(tmp_path / "cache/ttsim-noc" / digest)
             assert source.count("RUN_MSG_DONE") == 2
             assert source.index("DISPATCH_MODE_DEV") < source.index("RUN_MSG_DONE")
             assert source.index("RUN_MSG_DONE") < source.index("notify_dispatch_core_done")
@@ -71,9 +72,29 @@ def test_worker_overlays(tmp_path, runtime, noc, level):
         else:
             assert env["TT_METAL_CACHE"] == str(tmp_path / "cache")
             assert source == SOURCE
-    assert not root.exists()
+    assert root.exists()
     assert (op_model.METAL / firmware.BRISC).read_text() == SOURCE
     assert (tmp_path / "inputs/brisc.cc").exists() == noc
+
+
+def test_stable_overlay_is_independent_of_capture(tmp_path, runtime):
+    op_model.prepare_runtime(tmp_path, runtime)
+
+    def open_overlay(cfg):
+        env = {}
+        with op_model.runtime_root(tmp_path, cfg, env):
+            return Path(env["TT_METAL_RUNTIME_ROOT"])
+
+    with ThreadPoolExecutor(6) as pool:
+        roots = set(pool.map(open_overlay, [runtime] * 6))
+    (root,) = roots
+    assert root != open_overlay({**runtime, "provenance": {"build_id": "other"}})
+    assert not open_overlay({**runtime, "kernel_cache": "transient"}).exists()
+    (tmp_path / "inputs/brisc.cc").unlink()
+    assert open_overlay(runtime) == root and (root / firmware.BRISC).is_file()
+    (root / firmware.BRISC).write_text("damaged")
+    with pytest.raises(ValueError, match="Damaged"):
+        open_overlay(runtime)
 
 
 @pytest.mark.parametrize(

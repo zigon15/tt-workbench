@@ -122,6 +122,11 @@ def parser():
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("--backend", choices=CHOICES["backend"])
     run.add_argument(
+        "--kernel-cache",
+        choices=CHOICES["kernel_cache"],
+        help="TT-Metal cache scope: shared (default), isolated by slot, campaign or transient overlay control",
+    )
+    run.add_argument(
         "--jit-diagnostics",
         action=argparse.BooleanOptionalAction,
         help="request verbose TT-Metal cache logs; excludes the capture from ranking",

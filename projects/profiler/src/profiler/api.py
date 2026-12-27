@@ -46,6 +46,7 @@ class ProfileRequest:
     noc: bool | None = None
     device_timing: bool | None = None
     jit_diagnostics: bool | None = None
+    kernel_cache: str | None = None
     profiler_program_support_count: int | None = None
     atol: float | None = None
     rtol: float | None = None

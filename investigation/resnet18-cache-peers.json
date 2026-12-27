@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "profiles": [
+    {"version": 1, "experiment": "resnet18", "variant": "peer-1", "backend": "ttsim", "size": 64, "backward": "none", "kernel_cache": "campaign",
+     "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true, "noc": true, "warmup": 1, "steps": 3},
+    {"version": 1, "experiment": "resnet18", "variant": "peer-2", "backend": "ttsim", "size": 64, "backward": "none", "kernel_cache": "campaign",
+     "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true, "noc": true, "warmup": 1, "steps": 3},
+    {"version": 1, "experiment": "resnet18", "variant": "peer-3", "backend": "ttsim", "size": 64, "backward": "none", "kernel_cache": "campaign",
+     "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true, "noc": true, "warmup": 1, "steps": 3},
+    {"version": 1, "experiment": "resnet18", "variant": "peer-4", "backend": "ttsim", "size": 64, "backward": "none", "kernel_cache": "campaign",
+     "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true, "noc": true, "warmup": 1, "steps": 3},
+    {"version": 1, "experiment": "resnet18", "variant": "peer-5", "backend": "ttsim", "size": 64, "backward": "none", "kernel_cache": "campaign",
+     "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true, "noc": true, "warmup": 1, "steps": 3},
+    {"version": 1, "experiment": "resnet18", "variant": "peer-6", "backend": "ttsim", "size": 64, "backward": "none", "kernel_cache": "campaign",
+     "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true, "noc": true, "warmup": 1, "steps": 3}
+  ]
+}

@@ -69,7 +69,7 @@ preserves its suite identity and any per-model overrides. The editor lists
 fields that differ; changing a shared field applies its new value to the selection.
 
 Each simulator runs in its own process with its own Tracy connection, temporary
-files and compilation cache slot. The CLI and desktop default to six worker
+files and profiling outputs. The CLI and desktop default to six worker
 slots. `--workers auto` uses half the available logical CPUs, capped at six.
 The scheduler checks available RAM once before scheduling, leaves 1 GiB spare
 and uses static per-model estimates. One capture can always start. A 30 GiB
@@ -101,6 +101,18 @@ elapsed time, last activity and peak host RSS appear during capture. After
 five minutes without observed progress or log changes the profiler warns
 and continues. `--json` emits `activity` events. Trace export and shutdown
 retain their separate time limits.
+
+### Kernel cache
+
+Workbench keeps stable runtime paths in `output/cache/runtime/` and shared
+TT-Metal artifacts in `output/cache/kernels/`. Only matching builds, runtime
+overrides, precision, instrumentation and profiler buffer settings share a
+directory. TT-Metal checks recipes and source dependencies and publishes by
+atomic rename. Workbench checks binary fingerprints between worker groups.
+Interrupted or altered directories are set aside as `unverified-*` for inspection.
+Use `--kernel-cache isolated` for per-slot caches. `campaign` scopes reuse to
+one campaign (otherwise one suite or run). `transient` also isolates slots and
+recreates the old temporary runtime paths for the [controlled comparison](../investigation/jit-cache-validation.json).
 
 ### Screen and confirm inference variants
 
