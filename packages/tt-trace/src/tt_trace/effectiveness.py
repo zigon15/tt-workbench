@@ -218,10 +218,34 @@ def evidence(path, meta, events, ir, indices=None):
     }
 
 
-def inspect_capture(path):
-    from .traces import lowering
+def inspect_capture(path, *, step=None, phase=None, module=None):
+    from .bottlenecks import analyse
+    from .cycles import read_kernel_cycles
+    from .noc import read_traffic, topology_for_run
+    from .traces import lowering, separate_mock_dispatches
 
     report = path / "reports"
     ir = load(report / "lowering.json") if (report / "lowering.json").exists() else lowering(path)
     events = load(report / "events.json") if (report / "events.json").exists() else []
-    return evidence(path, load(path / "manifest.json"), events, ir)
+    meta = load(path / "manifest.json")
+    links = load(report / "associations.json") if (report / "associations.json").exists() else []
+    separate_mock_dispatches(path, meta, events, links)
+    names = defaultdict(dict)
+    for link in links:
+        if link.get("module"):
+            names[link["event_id"]][link["module"]] = None
+    modules = [list(names[e["id"]]) for e in events]
+    selected = [
+        i
+        for i, e in enumerate(events)
+        if (step is None or e["step"] == step)
+        and (phase is None or phase == e["phase"])
+        and (module is None or module in modules[i] or e.get("attribution") == module)
+    ]
+    timing = read_kernel_cycles(path)
+    spans = [timing.get((e.get("device"), e.get("dispatch_id"))) for e in events]
+    traffic = read_traffic(path, topology_for_run(path)) if meta["backend"] == "ttsim" else {}
+    return {
+        **evidence(path, meta, events, ir, selected),
+        **analyse(meta, events, spans, modules, traffic, selected),
+    }

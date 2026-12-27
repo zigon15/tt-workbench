@@ -9,3 +9,11 @@ def export_comparison(report, destination):
         for table in ("metrics", "groups"):
             write_csv(archive, table, report[table], report["metrics"][0].keys())
         write_csv(archive, "settings", report["settings"], ["setting", "baseline", "candidate"])
+        for key in ("layer_changes", "ir_changes"):
+            rows = report[key]
+            write_csv(
+                archive,
+                key,
+                rows,
+                rows[0].keys() if rows else ["layer" if key == "layer_changes" else "operation"],
+            )

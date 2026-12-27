@@ -70,6 +70,10 @@ def parser():
     add_commands(subs)
     analysis = subs.add_parser("analyse", help="inspect compiler and dispatch evidence offline")
     analysis.add_argument("run_id")
+    analysis.add_argument("--baseline")
+    analysis.add_argument("--step", type=int)
+    analysis.add_argument("--phase", choices=("forward", "backward"))
+    analysis.add_argument("--module")
     analysis.add_argument("--export", type=Path)
     analysis.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     sweep = subs.add_parser("sweep", help="preview or save a compiler sweep matrix")
@@ -542,7 +546,18 @@ def main(argv=None):
             from tt_trace.effectiveness import inspect_capture
             from tt_trace.reports import bundle
 
-            result = inspect_capture(resolve_run(args.output, args.run_id))
+            filters = {"step": args.step, "phase": args.phase, "module": args.module}
+            path = resolve_run(args.output, args.run_id)
+            result = inspect_capture(path, **filters)
+            if args.baseline:
+                from tt_trace.bottlenecks import differences
+                from tt_trace.ranking import exclusions, workload
+
+                baseline = resolve_run(args.output, args.baseline)
+                left, right = [load(p / "manifest.json") for p in (baseline, path)]
+                if workload(left) != workload(right) or exclusions(left) or exclusions(right):
+                    raise ValueError("Choose matched eligible captures for a timing comparison")
+                result.update(differences(inspect_capture(baseline, **filters), result))
             if args.export:
                 bundle(args.export, result, result.keys())
             else:

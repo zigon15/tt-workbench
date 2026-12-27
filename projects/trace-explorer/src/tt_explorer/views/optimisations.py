@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from tt_explorer.runs.dashboard import button, table
 from tt_explorer.ui.controls import label
-from tt_trace.effectiveness import evidence
+from tt_trace.bottlenecks import run_analysis
 from tt_trace.reports import bundle
 
 
@@ -33,9 +33,12 @@ class Optimisations(QDialog):
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
         run = host.run
-        self.report = evidence(run.path, run.meta, run.events, run.ir, host.indices)
+        self.report = run_analysis(run, host.indices)
         for key, title in (
             ("settings", "Optimisations"),
+            ("bottlenecks", "Bottlenecks"),
+            ("layer_costs", "Layers"),
+            ("spans", "Device span"),
             ("dispatches", "Dispatch evidence"),
             ("ir_counts", "Compiler IR"),
             ("resolved", "Compiler arguments"),

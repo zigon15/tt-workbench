@@ -11,7 +11,7 @@ from tt_explorer.analysis.path_data import MODES, path_rows, spans
 from tt_explorer.exports.archive import archive_writer, encode, write_checks, write_csv
 from tt_trace.artifacts import profile_key, run_id
 from tt_trace.benchmarks import host_times
-from tt_trace.effectiveness import evidence
+from tt_trace.bottlenecks import run_analysis
 from tt_trace.traffic import METRICS, TILE_METRICS, distance
 
 NOTES = [
@@ -231,7 +231,7 @@ def summary(report):
 
 def write_report(archive, run, indices, clock):
     report = run.stats.selection(indices)
-    report["optimisations"] = evidence(run.path, run.meta, run.events, run.ir, indices)
+    report["optimisations"] = run_analysis(run, indices)
     for key, rows in report["optimisations"].items():
         if rows:
             write_csv(archive, "optimisations_" + key, rows, rows[0].keys())

@@ -106,6 +106,42 @@ cannot identify which pass caused a rewrite or prove individual fusion pairs.
 Graph evidence stays global under filters. Old captures can lack arguments
 or IR. `reports/optimisations.json` preserves new TT-Sim reports.
 
+### Bottlenecks, Layers and Device span
+
+In **Optimisations**, **Bottlenecks** ranks layer/pass/operation groups by
+summed dispatch duration. **Layers** combines all operations in the same
+layer and pass. Both sum selected measured calls only. `cycles` is blank if
+any call lacks timing. `compute_cycles` groups convolution, matrix and
+elementwise calls; `data_movement_cycles` groups layout, move/copy and halo
+calls. These classify whole dispatches by operation name. They do not isolate
+time spent inside individual kernels. `payload_bytes` counts injected NoC
+bytes and `kernels` counts recorded launches, blank for incomplete data.
+Calls with several sources keep the combined attribution. Unresolved and
+compiler-generated calls remain separate. Double-click to visit the most
+expensive dispatch in a group.
+
+**Device span** partitions the interval from the first start to the last
+end for each selected measured step and device. Each cycle belongs to one
+operation class, `other_cycles`, `overlap_cycles` (multiple visible calls),
+`hidden_cycles` (only filtered-out calls) or `gap_cycles` (no recorded call).
+Missing boundaries invalidate the partition. A gap cannot establish device
+idleness. Dispatch sums can exceed span when calls overlap.
+
+The performance ZIP includes `optimisations_bottlenecks.csv`,
+`optimisations_layer_costs.csv` and `optimisations_spans.csv` alongside the
+same JSON rows. **Compare operations → Layers** lists regressions first;
+`layer_changes.csv` reports candidate minus baseline, blank when either
+side is missing. `ir_changes.csv` lists changes in whole-graph operation
+counts. Inspect workload warnings before interpreting deltas.
+
+```bash
+uv run tt-profile analyse RUN_ID --baseline BASE_ID --module conv1 --export changes.zip
+```
+
+The CLI requires comparable eligible timings for `--baseline`. `--step`,
+`--phase` and `--module` apply to both captures. Omit them for all measured
+calls. Filtered reports keep the complete step span for context.
+
 ### Checks and training quality
 
 **Checks** compares each saved tensor with its reference. The strict result

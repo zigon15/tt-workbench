@@ -109,6 +109,29 @@ class CompareDialog(QDialog):
         self.metrics = table(tabs, "Totals", headers)
         self.groups = table(tabs, "Operations", headers)
         self.changes = table(tabs, "Settings", ["Changed setting", "Baseline", "Candidate"])
+        self.layers = table(
+            tabs,
+            "Layers",
+            [
+                "Layer",
+                "Phase",
+                "Before (cycles)",
+                "After",
+                "Change",
+                "Δ calls",
+                "Δ kernels",
+                "Δ payload (B)",
+                "Δ layouts",
+                "Δ reshards",
+                "Δ compute",
+                "Δ movement",
+                "Before settings",
+                "After settings",
+            ],
+        )
+        self.compiler = table(
+            tabs, "Compiler IR", ["Operation", "Baseline count", "Candidate count"]
+        )
         footer = QHBoxLayout()
         layout.addLayout(footer)
         footer.addWidget(QLabel("Change = candidate − baseline    ·    pp = percentage points"))
@@ -139,7 +162,7 @@ class CompareDialog(QDialog):
     def refresh(self):
         if not self.choice.currentData() or self.job:
             return
-        for tree in (self.metrics, self.groups, self.changes):
+        for tree in (self.metrics, self.groups, self.changes, self.layers, self.compiler):
             tree.clear()
         self.note.setText("Comparing captures…")
         self.export.setEnabled(False)
@@ -181,6 +204,34 @@ class CompareDialog(QDialog):
             metric_item(groups[key], row)
         for row in self.report["settings"]:
             QTreeWidgetItem(self.changes, [str(x) if x is not None else "—" for x in row.values()])
+        for row in self.report["layer_changes"]:
+            values = [
+                row["layer"],
+                row["phase"],
+                *[
+                    number(row[k])
+                    for k in (
+                        "before_cycles",
+                        "after_cycles",
+                        "delta_cycles",
+                        "delta_calls",
+                        "delta_kernels",
+                        "delta_payload_bytes",
+                        "delta_layout_calls",
+                        "delta_reshards",
+                        "delta_compute_cycles",
+                        "delta_data_movement_cycles",
+                    )
+                ],
+                *["; ".join(row[key] or []) for key in ("before_settings", "after_settings")],
+            ]
+            item = QTreeWidgetItem(self.layers, values)
+            for col, text in enumerate(values):
+                item.setToolTip(col, text)
+        for row in self.report["ir_changes"]:
+            QTreeWidgetItem(
+                self.compiler, [row["operation"], str(row["before"]), str(row["after"])]
+            )
         for tree in (self.metrics, self.groups, self.changes):
             for col in range(tree.columnCount()):
                 tree.resizeColumnToContents(col)

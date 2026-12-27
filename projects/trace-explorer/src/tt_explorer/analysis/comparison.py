@@ -3,6 +3,8 @@
 from tt_explorer.analysis.metrics import METRICS
 from tt_explorer.analysis.statistics import aggregate
 from tt_trace.artifacts import run_id, step_counts
+from tt_trace.bottlenecks import differences, run_analysis
+from tt_trace.ranking import workload
 
 PEAKS = {
     "pressure_pct": ("Peak link pressure", "%", "links"),
@@ -185,8 +187,14 @@ def compare_runs(baseline, candidate, filters):
                     key,
                 )
             )
+    if workload(baseline.meta) != workload(candidate.meta):
+        warnings.append("Workload or instrumentation differs; layer deltas are diagnostic only.")
     return {
         "version": 1,
+        **differences(
+            run_analysis(baseline, baseline.matching(**filters)),
+            run_analysis(candidate, candidate.matching(**filters)),
+        ),
         "baseline": runs[0],
         "candidate": runs[1],
         "filters": filters,
