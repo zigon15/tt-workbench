@@ -1,0 +1,25 @@
+# Candidate correctness fixes
+
+These sets address compiler or runtime failures under investigation. Bootstrap
+applies only [validated fixes](../fixes/README.md). Workbench applies candidates
+and [performance experiments](../performance/README.md) in the requested order
+to an isolated build. Only select trusted patches.
+
+| Set | Scope |
+|---|---|
+| [residual-guard](residual-guard/tt-mlir/01-preserve-dynamic-residuals.patch) | Keep input-dependent 1×1 residual additions out of bias preparation. Includes [eight regression cases](residual-guard/tt-mlir/02-test-dynamic-residuals.patch). |
+| [layout-safety](layout-safety/README.md) | Reject zero-tile matmul and overflowing shard grids, and deshard unaligned gradients before readback. |
+
+After [TT-Sim setup](../../docs/profile-capture.md#choose-a-workload):
+
+```sh
+uv run tt-profile patches
+uv run tt-profile suite --config investigation/resnet18-inference.json --candidate residual-guard --conv-multiply-fusion
+```
+
+Use the [paired validation campaigns](../../investigation/README.md#validate-the-residual-guard)
+for correctness decisions. Keep each set in `<set>/<repo>/NN-description.patch`
+with tests. Names must be unique across both optional libraries. The original
+`p2-residual-guard` ID remains valid for cached builds and saved presets.
+After matched validation, promote the tested diff and regressions together
+to `patches/fixes/`, retire the candidate and verify the new standard build.

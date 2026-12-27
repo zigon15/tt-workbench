@@ -16,7 +16,7 @@ local commit keeps the checkout clean for profiling. `--check` verifies the
 same tree offline. No manual `git apply` step is needed.
 
 These fixes apply to both standard and patched builds. `--no-patches` clears
-only [optional experiments](../performance/README.md). Each fix includes
+[candidate fixes](../candidates/README.md) and [performance experiments](../performance/README.md). Each fix includes
 regression coverage. The links below give the patch and associated upstream
 context; related reports can have different reproducers.
 
@@ -66,18 +66,18 @@ the case on ResNet-18 32×32. Converting the shortcut for bias preparation
 fails the 32×32 tile check with physical shards of 1×64. Level 1 uses an
 interleaved layout and can still prepare a dynamic bias without crashing.
 
-The [candidate guard](../performance/p2-residual-guard/tt-mlir/01-preserve-dynamic-residuals.patch)
+The [candidate guard](../candidates/residual-guard/tt-mlir/01-preserve-dynamic-residuals.patch)
 uses the compiler's constant/parameter argument metadata only when the
 shapes coincide. Untagged inputs conservatively keep the add. The pinned
 frontend exposes Conv + scale folding but no switch for this narrower check.
 
-The [FileCheck cases](../performance/p2-residual-guard/tt-mlir/02-test-dynamic-residuals.patch)
+The [FileCheck cases](../candidates/residual-guard/tt-mlir/02-test-dynamic-residuals.patch)
 exercise projected and reversed shortcuts, a mixed dependency with an
 existing bias, ConvTranspose2D, Conv3D, constants, parameter expressions
 and inference BatchNorm. Five dynamic cases failed on the standard compiler
 and all eight passed on the guard-only build, along with five existing fusion
 files. [Matched validation](../../docs/optimisations.md#isolated-residual-guard)
-passed ResNet-18 inference but exposed [other failures](../performance/layout-safety/README.md).
+passed ResNet-18 inference but exposed [other failures](../candidates/layout-safety/README.md).
 Keep the guard opt-in until the affected workloads pass.
 Retire it when upstream handles the dynamic path and preserves constant
 fusion across the affected operations. [TT-MLIR #3912](https://github.com/tenstorrent/tt-mlir/issues/3912)

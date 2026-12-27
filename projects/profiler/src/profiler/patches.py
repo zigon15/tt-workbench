@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tt_trace.artifacts import OUTPUT, WORKSPACE, load
+from tt_trace.patches import categories, patch_id, patch_name
 
 from .events import Progress
 from .process import run_stage
@@ -19,29 +20,86 @@ CACHE = OUTPUT / "cache/performance"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
-def available():
-    if not PATCHES.is_dir():
+def libraries():
+    return {"performance": PATCHES, "candidate": PATCHES.with_name("candidates")}
+
+
+def available(kind="performance"):
+    root = libraries()[kind]
+    if not root.is_dir() or root.is_symlink():
         return []
     return sorted(
         p.name
-        for p in PATCHES.iterdir()
+        for p in root.iterdir()
         if NAME.fullmatch(p.name) and p.is_dir() and not p.is_symlink()
     )
 
 
-def import_patch(name, repo, path):
+def patch_catalog():
+    fixes = PATCHES.with_name("fixes")
+    return {
+        "standard_fixes": sorted(
+            p.relative_to(fixes).as_posix()
+            for p in fixes.glob("*/*.patch")
+            if p.is_file() and not (p.is_symlink() or p.parent.is_symlink() or fixes.is_symlink())
+        ),
+        "candidate_patches": available("candidate"),
+        "performance_patches": available(),
+    }
+
+
+def local_set(name):
+    """Unqualified names must select exactly one trusted directory."""
+    if not NAME.fullmatch(name):
+        raise ValueError("Invalid patch set name")
+    matches = []
+    for kind, root in libraries().items():
+        if root.is_symlink():
+            raise ValueError("The patch library cannot be a symlink")
+        for alias in dict.fromkeys((patch_name(name), patch_id(name))):
+            folder = root / alias
+            if folder.is_symlink():
+                raise ValueError(f"Linked patch set: {alias}")
+            if folder.is_dir():
+                matches.append((kind, folder))
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous patch set: {name}. Use unique names across both libraries.")
+    if not matches:
+        raise ValueError(f"Missing optional patch set: {name}")
+    return matches[0]
+
+
+def import_patch(name, repo, path, *, kind="performance"):
     """Copy one explicitly chosen file without replacing an existing set."""
-    if not NAME.fullmatch(name) or repo not in STACK or not path.is_file():
+    if not NAME.fullmatch(name) or repo not in STACK or not path.is_file() or path.is_symlink():
         raise ValueError("Choose a regular file, supported repository and simple patch set name")
     data = path.read_bytes()
     if not data:
         raise ValueError("The patch is empty")
-    if PATCHES.is_symlink():
-        raise ValueError("The performance patch library cannot be a symlink")
-    directory = PATCHES / name
+    roots = libraries()
+    if kind not in roots:
+        raise ValueError("Choose candidate or performance")
+    if any(root.is_symlink() for root in roots.values()):
+        raise ValueError("The patch library cannot be a symlink")
+    for root in roots.values():
+        for alias in (patch_id(name), patch_name(name)):
+            if (root / alias).exists() or (root / alias).is_symlink():
+                raise ValueError(f"Patch set already exists: {name}")
+    directory = roots[kind] / name
     directory.mkdir(parents=True)
     (directory / repo).mkdir()
     (directory / repo / "01-imported.patch").write_bytes(data)
+
+
+def normalize_selection(suite):
+    """Accept a neutral ordered list while retaining the version 1 storage key."""
+    if "patches" not in suite:
+        return suite
+    if "performance_patches" in suite:
+        raise ValueError("Specify only one ordered patch list")
+    data = dict(suite)
+    data["performance_patches"] = data.pop("patches")
+    return data
 
 
 def validate_selection(suite):
@@ -49,9 +107,9 @@ def validate_selection(suite):
     if not isinstance(names, list) or not all(
         isinstance(name, str) and NAME.fullmatch(name) for name in names
     ):
-        raise ValueError("performance_patches must be a list of patch set names")
-    if len(set(names)) != len(names):
-        raise ValueError("Choose each performance patch set only once")
+        raise ValueError("Expected a list of patch set names")
+    if len(set(map(patch_id, names))) != len(names):
+        raise ValueError("Choose each patch set only once")
     if "patch_snapshot" in suite:
         ref = suite["patch_snapshot"]
         if not (
@@ -63,36 +121,52 @@ def validate_selection(suite):
             and isinstance(ref["sha256"], str)
             and re.fullmatch("[a-f0-9]{64}", ref["sha256"])
         ):
-            raise ValueError("Invalid performance patch snapshot")
+            raise ValueError("Invalid patch snapshot")
 
 
 def fingerprint(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def read_series(suite, output):
+def snapshot_directory(folder, name, kind):
+    section = {"candidate": "candidates", "performance": "performance"}[kind]
+    return folder / "patches" / section / (patch_name(name) if kind == "candidate" else name)
+
+
+def read_series(suite, output, *, kinds=None):
     """Resolve names only within the local library or a pinned suite archive."""
+    suite = normalize_selection(suite)
     validate_selection(suite)
-    names = suite["performance_patches"]
-    root = PATCHES
     ref = suite.get("patch_snapshot")
+    names = suite["performance_patches"]
+    if not ref:
+        names = list(map(patch_id, names))
     archived = None
     if ref:
         saved = output.resolve() / "suites" / ref["suite"]
-        root = saved / "patches/performance"
-        if root.resolve() != root or (saved / "suite.json").is_symlink():
-            raise ValueError("Invalid performance patch archive path")
+        if saved.resolve() != saved or (saved / "suite.json").is_symlink():
+            raise ValueError("Invalid patch archive path")
         meta = load(saved / "suite.json")
-        archived = meta.get("provenance", {}).get("performance_patches", {})
+        provenance = meta.get("provenance", {})
+        archived = provenance.get("performance_patches", {})
         if meta.get("suite_id") != saved.name or archived.get("sha256") != ref["sha256"]:
-            raise ValueError("Performance patch snapshot does not match the saved suite")
-    if root.is_symlink():
-        raise ValueError("The performance patch library cannot be a symlink")
+            raise ValueError("Patch snapshot does not match the saved suite")
+        saved_kinds = categories(provenance)
     files = {}
     for name in names:
-        directory = root / name
-        if not directory.is_dir() or directory.is_symlink():
-            raise ValueError(f"Missing performance patch set: {name}")
+        if ref:
+            # All legacy archives used patches/performance, even for candidate fixes.
+            kind = saved_kinds.get(name)
+            if kind not in libraries():
+                raise ValueError(f"Invalid archived patch set: {name}")
+            location = kind if "patch_categories" in provenance else "performance"
+            directory = snapshot_directory(saved, name, location)
+            if directory.resolve() != directory or not directory.is_dir():
+                raise ValueError(f"Missing or linked patch archive: {name}")
+        else:
+            kind, directory = local_set(name)
+        if kinds is not None:
+            kinds[name] = kind
         before = len(files)
         for repo in sorted(directory.iterdir()):
             if repo.name == "README.md" and repo.is_file():
@@ -107,22 +181,24 @@ def read_series(suite, output):
                     or patch.suffix != ".patch"
                 ):
                     raise ValueError(f"Expected a regular .patch file: {patch}")
-                files[patch.relative_to(root).as_posix()] = patch.read_bytes()
+                files[f"{name}/{repo.name}/{patch.name}"] = patch.read_bytes()
         if len(files) == before:
-            raise ValueError(f"Empty performance patch set: {name}")
+            raise ValueError(f"Empty patch set: {name}")
     manifest = [
         {"path": path, "sha256": hashlib.sha256(data).hexdigest()} for path, data in files.items()
     ]
     info = {"sets": names, "files": manifest, "sha256": fingerprint(manifest)}
     if ref and info != archived:
-        raise ValueError("Saved performance patches have changed; refusing to run")
+        raise ValueError("Saved patches have changed; refusing to run")
     return info, files
 
 
-def archive(suite, output, folder):
-    info, files = read_series(suite, output)
+def archive(suite, output, folder, *, kinds=None):
+    kinds = {} if kinds is None else kinds
+    info, files = read_series(suite, output, kinds=kinds)
     for path, data in files.items():
-        dest = folder / "patches/performance" / path
+        name, relative = path.split("/", 1)
+        dest = snapshot_directory(folder, name, kinds[name]) / relative
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
     return info
@@ -189,13 +265,15 @@ def verify_stack(root, trees):
 def prepare_sources(folder, inputs, info, notify, cancelled):
     """Keep patched build objects at their original paths inside the container."""
     paths = {name: [] for name in STACK}
+    kinds = load(folder / "suite.json")["provenance"]["patch_categories"]
     for entry in info["files"]:
         path = Path(entry["path"])
-        archived = folder / "patches/performance" / path
-        if digest(archived) != entry["sha256"]:
-            raise ValueError(f"Performance patch changed during setup: {path}")
+        directory = snapshot_directory(folder, path.parts[0], kinds[path.parts[0]])
+        archived = directory / path.parts[1] / path.name
+        if archived.resolve() != archived or digest(archived) != entry["sha256"]:
+            raise ValueError(f"Patch changed during setup: {path}")
         paths[path.parts[1]].append(archived)
-    notify(Progress("Validating performance patches: " + ", ".join(info["sets"])))
+    notify(Progress("Validating optional patches: " + ", ".join(map(patch_name, info["sets"]))))
     trees = {}
     for name, series in paths.items():
         source = inputs["sources"][name]
@@ -206,7 +284,7 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
             or (repo / ".git").is_symlink()
             or repo.is_symlink()
         ):
-            raise ValueError(f"Performance patches require a clean standalone checkout: {repo}")
+            raise ValueError(f"Optional patches require a clean standalone checkout: {repo}")
         trees[name] = check_series(repo, source["commit"], series)
     key = fingerprint({"inputs": inputs, "patches": info["sha256"]})
     root = CACHE / key
@@ -225,7 +303,7 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
         run_stage(
             folder,
             ["cp", "-a", "--reflink=auto", *(UPSTREAM / name for name in STACK), upstream],
-            "Copying the standard build for performance patching",
+            "Copying the standard build for optional patches",
             notify,
             cancelled,
         )

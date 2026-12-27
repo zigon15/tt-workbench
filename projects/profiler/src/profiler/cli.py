@@ -22,11 +22,13 @@ from tt_trace.artifacts import (
     saved_profile,
     suite_profile,
 )
+from tt_trace.patches import selection_label
 
 from .api import PROFILE_KEYS, Cancellation, SuiteRerun, catalog, run_profile
 from .build import build_lock
 from .config import CHOICES, DEFAULT_WORKERS
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
+from .patches import local_set, normalize_selection, patch_catalog
 from .sweeps import SWEEPS, confirmation, expand_sweeps, stock_reference
 
 BUILDS = {
@@ -56,6 +58,16 @@ def tolerance(value):
     if not math.isfinite(float(value)) or float(value) < 0:
         raise argparse.ArgumentTypeError("must be a finite nonnegative value")
     return float(value)
+
+
+def candidate_set(name):
+    try:
+        kind, _ = local_set(name)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    if kind != "candidate":
+        raise argparse.ArgumentTypeError(f"{name} is a performance experiment; use --patch")
+    return name
 
 
 def parser():
@@ -99,6 +111,8 @@ def parser():
     for name in ("preset", "baseline", "preferred"):
         action.add_argument("--" + name, metavar="RUN_ID")
     options = subs.add_parser("options", help="describe available profile settings as JSON")
+    sets = subs.add_parser("patches", help="list standard fixes and optional patch sets by purpose")
+    sets.add_argument("--json", action="store_true")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS)
     smoke = subs.add_parser("smoke", help="run a TT-XLA addition using the simulator")
@@ -237,19 +251,25 @@ def parser():
         "--rerun", metavar="SUITE_ID", help="rerun --models within this suite using saved settings"
     )
     suite.add_argument("--baseline", help="suite ID for comparison in Explorer")
-    patches = suite.add_mutually_exclusive_group()
-    patches.add_argument(
+    suite.add_argument(
         "--patch",
         dest="performance_patches",
         action="append",
         metavar="SET",
-        help="use one patched build for the TT-Sim suite with patches/performance/SET "
-        "(repeat in order)",
+        help="select an optional set by name; repeat in application order (see tt-profile patches)",
     )
-    patches.add_argument(
+    suite.add_argument(
+        "--candidate",
+        dest="performance_patches",
+        action="append",
+        type=candidate_set,
+        metavar="SET",
+        help="select a candidate correctness fix from patches/candidates/SET",
+    )
+    suite.add_argument(
         "--no-patches",
         action="store_true",
-        help="clear performance patches and use the standard build",
+        help="clear candidate fixes and performance experiments; keep standard fixes",
     )
     run = subs.add_parser("run", parents=[run], help="capture a training or inference experiment")
     run.add_argument("experiment", choices=MODELS, nargs="?")
@@ -343,6 +363,8 @@ def terminal(update, statuses=None):
 def request_from_args(args):
     """Apply explicit flags to a preset. The profiler validates the merged request."""
     values = {k: v for k, v in vars(args).items() if k in PROFILE_KEYS and v is not None}
+    if args.command == "suite" and args.no_patches and args.performance_patches:
+        raise ValueError("--no-patches cannot be combined with --candidate or --patch")
     if args.command == "suite" and args.confirm:
         if (
             args.models
@@ -417,6 +439,7 @@ def request_from_args(args):
         data["profiles"] = [{"version": 1, "experiment": m} for m in args.models]
     if not isinstance(data.get("profiles"), list):
         raise TypeError("Expected a suite with profiles")
+    data = normalize_selection(data)
     if args.performance_patches or args.no_patches:
         data.pop("patch_snapshot", None)
         data.pop("performance_patches", None)
@@ -545,9 +568,11 @@ def leaderboard_command(args):
         for r in rows:
             saved = r["baseline_saved_pct"]
             pct = f"{saved:.2f}%" if saved is not None else "—"
+            label = selection_label(r["patch_categories"])
             print(
                 f"{r['group'][:9]}  {r['capture']:7}  {'patched' if r['patches'] else 'standard':8}  "
                 f"{r['rank'] or '—':>4}  {r['span_cycles'] or '—':>13}  {pct:>7}   {r['run_id']}  "
+                + (f"[{label}] " if label else "")
                 + ", ".join(r["excluded"])
             )
     return 0
@@ -613,6 +638,15 @@ def main(argv=None):
             return 0
         if args.command == "options":
             print(json.dumps(catalog()))
+            return 0
+        if args.command == "patches":
+            sets = patch_catalog()
+            if args.json:
+                print(json.dumps(sets))
+            else:
+                print("Standard fixes (bootstrap):", ", ".join(sets["standard_fixes"]) or "none")
+                print("Candidate fixes:", ", ".join(sets["candidate_patches"]) or "none")
+                print("Performance experiments:", ", ".join(sets["performance_patches"]) or "none")
             return 0
         if args.command == "archive":
             return archive_command(args)

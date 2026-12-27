@@ -95,7 +95,7 @@ AlexNet and ResNet-18 training each run alone. Check all 36 results across
 both campaigns, including gradient quality even when both builds fail.
 Campaign completion alone does not establish eligibility for promotion.
 The isolated convolution cases are in the
-[compiler regression](../patches/performance/p2-residual-guard/tt-mlir/02-test-dynamic-residuals.patch).
+[compiler regression](../patches/candidates/residual-guard/tt-mlir/02-test-dynamic-residuals.patch).
 
 ## Earlier exploratory work
 

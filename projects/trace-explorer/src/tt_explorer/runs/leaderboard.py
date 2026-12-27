@@ -21,6 +21,7 @@ from tt_explorer.ui.controls import label
 from tt_trace.artifacts import save
 from tt_trace.campaigns import campaigns
 from tt_trace.leaderboard import export, leaderboard, pin, preset
+from tt_trace.patches import selection_label
 
 from .dashboard import button, table, value
 
@@ -127,7 +128,7 @@ class Leaderboard(QDialog):
                 ("★ " if r["preferred"] else "") + (r["variant"] or "default"),
                 r["group"][:9],
                 r["capture"],
-                "Patched · " + " + ".join(r["patches"]) if r["patches"] else "Standard",
+                selection_label(r["patch_categories"]) or "Standard",
                 *[
                     value(r[k])
                     for k in (

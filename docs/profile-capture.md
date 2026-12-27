@@ -64,7 +64,7 @@ accumulation](reference.md#precision-on-blackhole) are separate settings.
 **Save preset** writes a version 1 suite with a `profiles` array of individual
 presets. Choose **Compare against** to remember a baseline. Selecting just
 one original row for a new run makes a single capture unless you select
-performance patches. Reopening an existing suite
+optional patches. Reopening an existing suite
 preserves its suite identity and any per-model overrides. The editor lists
 fields that differ; changing a shared field applies its new value to the selection.
 
@@ -244,23 +244,33 @@ the same stack. These additional sweeps take the confirmed preset via `--config`
 | `convolution` | Level 2 with `--patch compiler-controls --patch phase4-controls`: vary blocking, readers, halo placement, sharding and beam width on top of both buffers and activation fusion. |
 
 Use a separate matched level 2 reference if level 1 wins. For 32×32, the
-experimental `p2-residual-guard` may be necessary with native folding. Record
+candidate `residual-guard` may be necessary with native folding. Record
 this as a patched result. Check the real shard layouts, block sizes, operator
 counts and emitted kernels: a requested option may be ineligible or change
 the optimizer's other choices. See [compiler settings](reference.md#compiler-settings).
 
-### Test performance patches
+<a id="test-performance-patches"></a>
+
+### Test optional patches
+
+Use `uv run tt-profile patches` to list the three categories:
+
+| Category | Directory | How it applies |
+|---|---|---|
+| [Validated fixes](../patches/fixes/README.md) | `patches/fixes/` | Bootstrap applies them to the standard build. |
+| [Candidate fixes](../patches/candidates/README.md) | `patches/candidates/` | `--candidate SET` selects a proposed correctness fix. |
+| [Performance experiments](../patches/performance/README.md) | `patches/performance/` | `--patch SET` selects an experiment. |
 
 In **New run**, select **TT-Sim** and **Select multiple models**, then open
-**Performance patches**. Check the sets to apply, inspect their diffs and use
-**Move up** or **Move down** to set the order. **Add patch…** copies a local
-Git diff into a new [patch set](../patches/performance/README.md).
+**Optional patches**. Check the sets to apply, inspect their diffs and use
+**Move up** or **Move down** to set the order. Choose the category before
+**Add patch…** to copy a local Git diff into a new set.
 **Remove** clears its selection and keeps the file. Only use trusted patches:
 build scripts and workers can execute their code.
 
 The **standard build** includes all [bootstrap correctness fixes](../patches/fixes/README.md).
 `--no-patches` keeps those fixes and clears optional patch sets. Selecting
-performance patches creates an isolated **patched build** shared by the
+optional patches creates an isolated **patched build** shared by the
 entire suite. For an A/B test, run the baseline on the standard build with
 all sets cleared. Choose **Duplicate and edit**, select the
 patches, and set **Compare against** to the baseline. The CLI equivalent is:
@@ -272,24 +282,30 @@ uv run tt-profile suite --config output/runs/suites/BASELINE_ID/configuration.js
   --baseline BASELINE_ID --patch fp32-reload --name candidate
 ```
 
-Replace `BASELINE_ID` with the first suite's ID. Repeat `--patch SET` in
-dependency order. These flags replace a preset's top-level `performance_patches`
-list; `--no-patches` clears it. The suite runner validates every diff against
+Replace `BASELINE_ID` with the first suite's ID. Repeat `--candidate SET`
+and `--patch SET` in dependency order. `--patch` accepts either category for
+compatibility; `--candidate` requires a candidate. Use unique names across both
+libraries. These flags replace the preset's ordered `patches` list;
+`--no-patches` clears it. The version 1 storage key `performance_patches`
+remains readable and is used in saved configurations and build records for
+both kinds. Use only one spelling per suite. The runner validates every diff against
 the current clean upstream checkouts, applies the series to an isolated copy
 and builds once before starting any worker. `--allow-dirty` can authorize
 Workbench changes but cannot override this upstream cleanliness check.
 An invalid patch stops the suite before compilation.
 
-The suite archives the exact files under `patches/performance/`. Its
-`configuration.json` pins the archive with `patch_snapshot`. Retries and
+The suite archives each set under `patches/candidates/` or `patches/performance/`.
+Earlier suites keep all optional sets under `patches/performance/`. The
+suite's `configuration.json` pins the archive with `patch_snapshot`. Retries and
 reruns verify and reuse those bytes even if the local library changes.
 If an old patch has since become a standard fix, use the original base
 revision to reproduce that suite. Start a fresh comparison on the updated
 standard build without the promoted set.
 Keep the original suite in the run store when reusing its saved configuration.
 To test revised files, duplicate the suite and choose **Use local files**
-or start a new suite with explicit `--patch` flags.
-**Runs** shows the selected sets and hash; **Compare operations** lists
+or start a new suite with explicit patch flags. `residual-guard` retains its
+original `p2-residual-guard` ID in the hashed manifest to reuse cached builds.
+**Runs** shows the selected sets, categories and hash; **Compare operations** lists
 file-level hash changes. Check `fixture_sha256`, numerical checks, training
 quality and fallbacks before interpreting timing changes.
 

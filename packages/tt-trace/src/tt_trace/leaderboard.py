@@ -7,6 +7,7 @@ from .artifacts import load, run_id, save, saved_profile, suite_lock
 from .benchmarks import metric
 from .campaigns import read_campaign, store_path
 from .checks import read_checks
+from .patches import categories
 from .ranking import candidates, fingerprint, workload
 from .reports import bundle
 
@@ -92,6 +93,7 @@ def entries(output, campaign=None):
                     "workload": work,
                     "build_id": info.get("build_id"),
                     "patches": patches.get("sets", []),
+                    "patch_categories": categories(info),
                     "patch_sha256": patches.get("sha256"),
                     "archived": bool(meta.get("archive")),
                     "settings": meta.get("optimizations", {}),

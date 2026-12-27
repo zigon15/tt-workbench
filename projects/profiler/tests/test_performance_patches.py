@@ -1,5 +1,6 @@
-"""Verify suite-wide performance patches with real Git trees and a fake TT compiler."""
+"""Verify optional patch sets with real Git trees and a fake TT compiler."""
 
+import json
 import subprocess
 
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from profiler import build, jobs, patches, provenance, runner, scheduler
 from profiler.api import Cancellation, SuiteRerun, resolve_job, run_profile
 from profiler.capture import manifest
-from profiler.cli import parser, request_from_args
+from profiler.cli import main, parser, request_from_args
 from tt_trace.artifacts import load, new_run, save, saved_profile, suite_profile
 
 
@@ -71,11 +72,94 @@ def test_patch_options_are_suite_only(library, tmp_path):
     with pytest.raises(ValueError, match="Missing"):
         patches.read_series(request("missing"), tmp_path)
     (library / "link").symlink_to(library / "first")
-    with pytest.raises(ValueError, match="Missing"):
+    with pytest.raises(ValueError, match="Linked"):
         patches.read_series(request("link"), tmp_path)
     put(library, "invalid", "unsupported", "base", "bad")
     with pytest.raises(ValueError, match="Unsupported patch target"):
         patches.read_series(request("invalid"), tmp_path)
+
+
+def test_candidate_discovery_order_and_aliases(library, tmp_path, capsys):
+    candidates = library.with_name("candidates")
+    put(candidates, "residual-guard", "tt-metal", "one", "two")
+    assert main(["patches", "--json"]) == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["candidate_patches"] == ["residual-guard"]
+    assert listing["performance_patches"] == ["first", "second"]
+    base = ("--models", "tiny_mlp", "--backend", "ttsim")
+    selected = args(*base, "--patch", "first", "--candidate", "residual-guard", "--patch", "second")
+    ids = ["first", "p2-residual-guard", "second"]
+    assert resolve_job(selected).suite["performance_patches"] == ids
+    assert patches.read_series(selected, tmp_path) == patches.read_series(request(*ids), tmp_path)
+    preset = tmp_path / "preset.json"
+    with pytest.raises(ValueError, match="only one"):
+        resolve_job({**request(), "patches": ids})
+    save(preset, {"version": 1, "profiles": request()["profiles"], "patches": ids})
+    assert resolve_job(load(preset)).suite["performance_patches"] == ids
+    assert not resolve_job(args("--config", str(preset), "--no-patches")).suite.get(
+        "performance_patches"
+    )
+    with pytest.raises(ValueError, match="only once"):
+        resolve_job(request("residual-guard", "p2-residual-guard"))
+    with pytest.raises(ValueError, match="no-patches"):
+        args(*base, "--no-patches", "--candidate", "residual-guard")
+    with pytest.raises(SystemExit):
+        args(*base, "--candidate", "first")
+    with pytest.raises(ValueError, match="already exists"):
+        patches.import_patch("first", "tt-metal", preset, kind="candidate")
+    put(library, "p2-residual-guard", "tt-metal", "one", "two")
+    with pytest.raises(ValueError, match="Ambiguous"):
+        patches.read_series(request("residual-guard"), tmp_path)
+
+
+def test_relocation_keeps_build_and_archive_identity(stack, library, tmp_path):
+    stages, _, _ = stack
+    old = run_profile(request("first", "second"), output=tmp_path)
+    assert old.code == 0
+    state = load(old.path / "suite.json")
+    before = state["provenance"]
+    # Pre-migration archives only had the ordered manifest in performance/.
+    before.pop("patch_categories")
+    save(old.path / "suite.json", state)
+    destination = library.with_name("candidates")
+    destination.mkdir()
+    (library / "second").rename(destination / "second")
+    new = run_profile(request("first", "second"), output=tmp_path)
+    assert new.code == 0
+    after = load(new.path / "suite.json")["provenance"]
+    assert after["patch_categories"] == {"first": "performance", "second": "candidate"}
+    for key in ("performance_patches", "performance_stack", "build_id"):
+        assert before[key] == after[key]
+    assert stages == ["refresh", "check", "check"]
+    old_config = load(old.path / "configuration.json")
+    new_config = load(new.path / "configuration.json")
+    put(destination, "second", "tt-metal", "one", "changed")
+    assert patches.read_series(old_config, tmp_path) == patches.read_series(new_config, tmp_path)
+    assert (new.path / "patches/performance/first").is_dir()
+    assert not (new.path / "patches/performance/second").exists()
+    candidate = new.path / "patches/candidates/second/tt-metal/01-change.patch"
+    candidate.write_text("tampered")
+    with pytest.raises(ValueError, match="changed"):
+        patches.read_series(new_config, tmp_path)
+    assert patches.read_series(old_config, tmp_path)[0] == before["performance_patches"]
+
+
+def test_legacy_candidate_snapshot_uses_saved_files_only(library, tmp_path):
+    name = "p2-residual-guard"
+    put(library, name, "tt-metal", "base", "fixed")
+    folder = tmp_path / "suites/old"
+    info = patches.archive(request(name), tmp_path, folder)
+    save(folder / "suite.json", {"suite_id": "old", "provenance": {"performance_patches": info}})
+    config = {**request(name), "patch_snapshot": {"suite": "old", "sha256": info["sha256"]}}
+    (library / name).rename(tmp_path / "removed")
+    kinds = {}
+    assert patches.read_series(config, tmp_path, kinds=kinds)[0] == info
+    assert kinds == {name: "candidate"}
+    archive = folder / "patches/performance"
+    archive.rename(tmp_path / "outside")
+    archive.symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError, match="linked"):
+        patches.read_series(config, tmp_path)
 
 
 @pytest.fixture

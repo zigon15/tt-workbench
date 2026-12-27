@@ -8,6 +8,7 @@ from tt_trace.ranking import fingerprint
 from .api import resolve_job
 from .config import DEFAULT_WORKERS, TOLERANCES
 from .optimizations import OPTIONS
+from .patches import normalize_selection
 from .scheduler import worker_count
 from .sweeps import expand_sweeps
 
@@ -43,6 +44,7 @@ def preview(data, spec, output, *, estimate=True):
         raise ValueError("Invalid sweep specification")
     if "profiles" not in data:
         data = {"version": 1, "profiles": [data]}
+    data = normalize_selection(data)
     original = resolve_job(data, output)
     rows = []
     for p in original.profiles:

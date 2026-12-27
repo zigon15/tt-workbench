@@ -578,7 +578,7 @@ upstream revisions in the lock and Workbench changes in [patches/](../patches/).
 
 Bootstrap applies `patches/fixes/<repo>/NN-description.patch` in number order
 and checks out a reproducible local commit with a detached HEAD. It skips
-`patches/performance/`, which is reserved for opt-in suite patches. An existing
+`patches/candidates/` and `patches/performance/`. Both are opt-in. An existing
 branch based on the pin with the same patched tree is left in place. Rerun
 bootstrap after changing a patch. If a checkout has local edits or divergent
 commits, save your work and return to the locked revision first.

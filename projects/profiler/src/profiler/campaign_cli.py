@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tt_trace.artifacts import save, suite_lock
 from tt_trace.campaigns import active, campaigns, read_campaign, status, store_path
+from tt_trace.patches import selection_label
 
 from .campaign import create, validate
 from .campaign_runner import Runner, export
@@ -126,8 +127,10 @@ def display(state, as_json):
         counts = stage.get("counts") or dict(
             Counter(m.get("status", "queued") for m in stage.get("models", {}).values())
         )
+        labels = selection_label(stage.get("patch_categories", {}))
+        selection = "  " + labels if labels else ""
         print(
-            f"  {stage['id']}  {stage['status']}  {stage.get('suite', '')}  {counts}",
+            f"  {stage['id']}  {stage['status']}  {stage.get('suite', '')}  {counts}{selection}",
             flush=True,
         )
         for row in stage.get("shortlist", []):

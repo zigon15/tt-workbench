@@ -4,6 +4,7 @@ from tt_explorer.analysis.metrics import METRICS
 from tt_explorer.analysis.statistics import aggregate
 from tt_trace.artifacts import run_id, step_counts
 from tt_trace.bottlenecks import differences, run_analysis
+from tt_trace.patches import categories
 from tt_trace.ranking import workload
 
 PEAKS = {
@@ -67,6 +68,7 @@ def settings(run):
     values.update({f"runtime.{k}": v for k, v in meta.get("versions", {}).items()})
     provenance = meta.get("provenance", {})
     if patches := provenance.get("performance_patches"):
+        values["patch_categories"] = categories(provenance)
         values["performance_patches"] = " → ".join(patches["sets"])
         values["performance_patch_sha256"] = patches["sha256"]
         for patch in patches["files"]:

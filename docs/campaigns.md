@@ -36,7 +36,10 @@ Use `variant` with `from` to require a specific passing variant, including a
 control. `where` filters the original profile fields before ranking, for
 example `{"size":224,"optimization_level":2}`. A missing qualifying
 reference pauses execution. `set` applies profile overrides; `patches` replaces the ordered patch
-list, with `[]` selecting the [standard build](../patches/performance/README.md).
+list of [candidate fixes](../patches/candidates/README.md) and
+[performance experiments](../patches/performance/README.md). Use `[]` for
+the [standard build](../patches/fixes/README.md) or e.g.
+`"patches": ["residual-guard", "layout-safety"]` to test both candidates.
 Only use trusted configurations and patches. A confirmation allows only
 `workers` as an override.
 

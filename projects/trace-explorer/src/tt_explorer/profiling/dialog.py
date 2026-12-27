@@ -195,8 +195,13 @@ class ProfileDialog(QDialog):
         self.directory = QLabel(str(output.resolve()))
         self.directory.setWordWrap(True)
         self.add_row("output", "Output", self.directory)
-        self.patches = PatchPicker(output, catalog.get("performance_patches", ()))
-        self.patch_tab = self.tabs.addTab(self.patches, "Performance patches")
+        self.patches = PatchPicker(
+            output,
+            catalog.get("performance_patches", ()),
+            catalog.get("candidate_patches", ()),
+            catalog.get("standard_fixes", ()),
+        )
+        self.patch_tab = self.tabs.addTab(self.patches, "Optional patches")
         self.patch_button.clicked.connect(lambda: self.tabs.setCurrentIndex(self.patch_tab))
         self.patches.changed.connect(self.patch_summary)
         self.allow_dirty = QCheckBox("Allow dirty working trees for this run")
@@ -251,9 +256,9 @@ class ProfileDialog(QDialog):
 
     def patch_summary(self):
         names = self.patches.configuration().get("performance_patches", [])
-        self.patch_button.setText(f"Performance patches: {len(names)}…")
+        self.patch_button.setText(f"Optional patches: {len(names)}…")
         self.patch_button.setToolTip(
-            "Patched build: " + " → ".join(names) if names else "Use the standard build"
+            self.patches.status.text() if names else "Use the standard build"
         )
 
     def shared_changed(self, key):

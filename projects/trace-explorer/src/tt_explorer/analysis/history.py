@@ -7,6 +7,7 @@ from pathlib import Path
 
 from tt_trace.artifacts import READABLE_FORMATS, load, model_path, profile_key, sort_key
 from tt_trace.benchmarks import METRICS, compare_metric, metric
+from tt_trace.patches import categories, selection_label
 
 
 @dataclass
@@ -36,7 +37,8 @@ class Entry:
         patches = self.meta.get("provenance", {}).get("performance_patches")
         if not patches:
             return ""
-        return " → ".join(patches["sets"]) + " · " + patches["sha256"][:12]
+        kinds = categories(self.meta["provenance"])
+        return selection_label(kinds) + " · " + patches["sha256"][:12]
 
     @property
     def active(self):
@@ -224,6 +226,7 @@ def history_rows(entries, baseline=None, threshold=5):
                         },
                         "build_id": provenance.get("build_id"),
                         "performance_patches": patches.get("sets", []),
+                        "patch_categories": categories(provenance),
                         "performance_patch_sha256": patches.get("sha256"),
                         "fixture_sha256": meta.get("fixture_sha256"),
                         "workers": provenance.get("workers"),

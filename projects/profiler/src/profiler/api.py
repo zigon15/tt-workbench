@@ -6,10 +6,12 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from tt_trace.artifacts import DEFAULT_RUNS, SuiteRerun, saved_profile, suite_lock
+from tt_trace.patches import patch_id
 
 from .config import Profile, catalog, preset, resolve, resolve_suite_config
 from .events import Cancellation, Event, Progress, Result
 from .optimizations import OPTIONS
+from .patches import normalize_selection
 from .provenance import DirtySources
 
 __all__ = [
@@ -83,8 +85,11 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
     if "format" in request and "run_id" in request:
         request = saved_profile(request)
     if "profiles" in request:
+        request = normalize_selection(request)
         profiles = resolve_suite_config(output, request)
         suite = {k: v for k, v in request.items() if k != "profiles"}
+        if "performance_patches" in suite and "patch_snapshot" not in suite:
+            suite["performance_patches"] = list(map(patch_id, suite["performance_patches"]))
     else:
         profiles = [resolve(output, preset(request))]
         suite = None

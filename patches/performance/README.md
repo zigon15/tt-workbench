@@ -2,7 +2,8 @@
 
 The **standard build** uses the installed TT stack with the correctness
 fixes applied by [bootstrap](../fixes/README.md). Select it with `--no-patches`.
-Candidate fixes stay here only while being validated on isolated builds.
+Keep proposed correctness fixes under [candidates](../candidates/README.md).
+Use `uv run tt-profile patches` to list all three categories.
 
 With `--patch SET`, the TT-Sim suite runner applies the selected performance
 patches to an isolated copy of the standard build. All models and variants
@@ -50,8 +51,6 @@ These are independent experiments; verify the generated graph as well as timing.
 |---|---|
 | `p1-nhwc` | Express 4D inference normalization as channel-wise scale and offset, and run ReLU and residual adds on flattened NHWC rows. Look for cancellation of inverse permutations. |
 | `p2-bn-fold` | Fold single-use Conv2d + inference BatchNorm into weight and bias expressions for constant evaluation. Check for removal of standalone BatchNorm. The seeded model starts with unit variance and scale, zero mean and bias. |
-| `p2-residual-guard` | Candidate correctness fix. Test alone with [native folding](../../investigation/README.md#validate-the-residual-guard). Keep input-dependent 1×1 residuals out of convolution bias preparation. |
-| `layout-safety` | [Opt-in correctness candidates](layout-safety/README.md) for invalid matmul tile counts, gradient readback and reshard grid validation. |
 | `p3-activation-fusion` | Enable the existing TTNN elementwise activation fusion pass for residual additions. Try with P2 to expose additional Conv2d + ReLU pairs. |
 | `p4-l1-residency` | Prefer legal, already-sharded L1 inputs with sharded L1 outputs on convolution, add and ReLU edges. Check reshard counts and payload. |
 | `p5-compact-gradients` | For terminal convolution gradients shaped as a matrix followed by a reshape and a `[3,0,1,2]` permutation, transpose the matrix and restore OIHW in row-major format. Check returned gradients and padding. Leaves BatchNorm state unchanged. |
@@ -76,4 +75,4 @@ Later suites can reuse a cached build when its inputs and patch hashes match.
 Allow space for a full stack per distinct build on other filesystems. After
 all jobs finish, unused cache directories can be removed. Saved suites keep
 their own patch copies.
-See the [comparison workflow](../../docs/profile-capture.md#test-performance-patches).
+See the [comparison workflow](../../docs/profile-capture.md#test-optional-patches).

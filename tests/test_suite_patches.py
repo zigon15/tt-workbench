@@ -1,4 +1,4 @@
-"""Performance patch selection in Trace Explorer and offline comparisons."""
+"""Optional patch selection in Trace Explorer and offline comparisons."""
 
 import csv
 import json
@@ -40,7 +40,7 @@ def test_patch_editor_and_import(tmp_path, monkeypatch):
     assert "+after" in panel.preview.toPlainText()
     panel.sets.item(0).setCheckState(Qt.CheckState.Checked)
     assert "Patched build" in panel.status.text()
-    assert dialog.patch_button.toolTip() == "Patched build: base"
+    assert dialog.patch_button.toolTip() == "Patched build · Performance · base"
     config = dialog.validated()
     assert config["performance_patches"] == ["base"]
     assert len(config["profiles"]) == 1
@@ -133,3 +133,35 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch):
                 == csv_row["performance_patch_sha256"]
                 == info["sha256"]
             )
+            assert (
+                row["patch_categories"]
+                == json.loads(csv_row["patch_categories"])
+                == {"speed": "performance"}
+            )
+
+
+def test_import_and_order_candidate_with_performance(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
+    diff = tmp_path / "input.patch"
+    diff.write_text("performance source")
+    patches.import_patch("speed", "tt-metal", diff)
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    picker = dialog.patches
+    assert dialog.tabs.tabText(dialog.patch_tab) == "Optional patches"
+    assert "Performance" in picker.sets.item(0).text()
+    picker.sets.item(0).setCheckState(Qt.CheckState.Checked)
+    diff.write_text("candidate source")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(diff), ""))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_: ("tt-mlir", True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("residual-guard", True))
+    select(picker.kind, "candidate")
+    picker.add.click()
+    assert "Candidate fix · residual-guard" in picker.sets.currentItem().text()
+    assert "candidate source" in picker.preview.toPlainText()
+    assert (tmp_path / "candidates/residual-guard/tt-mlir/01-imported.patch").is_file()
+    picker.up.click()
+    assert dialog.validated()["performance_patches"] == ["p2-residual-guard", "speed"]
+    assert "Candidate fix" in dialog.patch_button.toolTip()
+    dialog.close()
+    app.processEvents()

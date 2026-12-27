@@ -44,7 +44,7 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   either option. This also applies to inline scripts and one-off workarounds.
 - Document the purpose, scope and limitations of any approved exception.
   Approval applies only to that investigation. Preserve correctness checks,
-  provenance, resource limits and the approval rules for performance patches.
+  provenance, resource limits and the approval rules for optional patches.
 
 ### Compiler capability discovery
 
@@ -106,7 +106,13 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
 - Classify changes by purpose. Put validated correctness fixes in
   `patches/fixes/<repo>/NN-description.patch`. Bootstrap applies every fix in
   order to the pinned sources for the **standard build**. `--no-patches` keeps
-  these fixes. Optional performance experiments use a separate **patched build**.
+  these fixes and clears both optional categories.
+- Keep unvalidated correctness fixes and their regression tests in
+  `patches/candidates/<set>/<repo>/NN-description.patch`. Select with
+  `--candidate <set>`. Reserve `patches/performance/` for performance
+  experiments. Both optional categories use an isolated **patched build**.
+  Use unique set names across categories and preserve application order,
+  archived snapshots, patch hashes and build identities when moving sets.
 - Document the failure, affected revisions, reproducer, regression coverage,
   validation results, limitations, removal criteria and any existing upstream
   references in the [fix guide](patches/fixes/README.md). Review fixes on
@@ -118,12 +124,12 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   correctness checks and trade-offs. Ask the user whether to test the
   promising patches on all benchmark models. Wait for explicit approval
   before launching the full suite.
-- Put each experiment in `patches/performance/<set>/<repo>/NN-description.patch`.
-  Use the [suite runner](docs/profile-capture.md#test-performance-patches) to
+- Put each performance experiment in `patches/performance/<set>/<repo>/NN-description.patch`.
+  Use the [suite runner](docs/profile-capture.md#test-optional-patches) to
   apply it. Keep experimental edits out of the installed TT checkouts.
-- Run a baseline suite with no performance patches, then reuse its configuration
-  for a separate candidate suite with `--patch <set>`. Repeat the flag in
-  dependency order. Every model and variant in the suite shares the patch set.
+- Run a baseline suite with no optional patches, then reuse its configuration
+  for a separate patched suite. Repeat `--candidate <set>` and `--patch <set>`
+  in dependency order. Every model and variant in the suite shares the selection.
 - Keep base revisions, model code, inputs, seeds, precision, compiler settings,
   instrumentation, workers, step counts and numerical limits matched. Check
   fixture hashes, applied patch hashes, build IDs and any source-change flags.
@@ -132,7 +138,7 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   Report failures and missing measurements. Use one worker for host timings.
 - Keep candidate fixes opt-in until they have regression tests and have
   passed matched validation on affected workloads. Promote the tested fix
-  and its tests together. Remove the optional copy, preserve saved patch
+  and its tests together into `patches/fixes/`. Remove the candidate copy, preserve saved patch
   snapshots and historical baselines, and verify the new standard build.
 
 ### Run retention

@@ -25,7 +25,7 @@
     {
       "id": "guard",
       "config": "resnet18-inference.json",
-      "patches": ["p2-residual-guard"],
+      "patches": ["residual-guard"],
       "workers": 6,
       "set": {
         "noc": true, "warmup": 1, "steps": 3,

@@ -15,10 +15,12 @@ For training, also inspect `training_quality` and `gradient_steps`. They
 describe agreement on the recorded backward passes. They cannot establish
 whether a model will converge over many optimizer updates.
 
-For [performance patch experiments](profile-capture.md#test-performance-patches),
+For [optional patches](profile-capture.md#test-optional-patches),
 check `manifest.provenance.performance_patches` for ordered set names, file
 hashes and the combined SHA-256. `history.json` and `history.csv` include
-`performance_patches` and `performance_patch_sha256` on every metric row.
+`performance_patches`, `performance_patch_sha256` and `patch_categories`
+on every metric row. The legacy names cover both optional categories; use
+the category map to identify candidate fixes and performance experiments.
 An empty list and missing hash indicate no optional patches. Compare matched
 fixtures and base revisions across suites. Within a batch, confirm the same
 patch hash and `build_id` for all models.

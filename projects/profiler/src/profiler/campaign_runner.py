@@ -367,7 +367,7 @@ class Runner(Cancellation):
                 if stage.setdefault("preset_sha256", fingerprint(data)) != fingerprint(data):
                     raise Paused("Resolved campaign preset changed")
                 if stage["patch"] and read_series(data, self.output)[0]["sha256"] != stage["patch"]:
-                    raise Paused("Performance patches changed")
+                    raise Paused("Optional patches changed")
                 stage.update(status="running", profiles=len(data["profiles"]))
                 stage.setdefault("started_at", now())
                 save(self.folder / "presets" / f"{key}.json", data)

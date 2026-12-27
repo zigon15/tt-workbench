@@ -12,7 +12,7 @@ from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, valida
 from tt_trace.ranking import TOLERANCES
 
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
-from .patches import available, validate_selection
+from .patches import patch_catalog, validate_selection
 
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULT_WORKERS = 6
@@ -56,7 +56,7 @@ def catalog():
             "choices": {"experiment": list(MODELS), **CHOICES},
             "optimizations": {k: asdict(v) for k, v in OPTIONS.items()},
             "maximum_performance": MAXIMUM_PERFORMANCE,
-            "performance_patches": available(),
+            **patch_catalog(),
         }
     )
 
@@ -287,5 +287,5 @@ def resolve_suite_config(output, data):
         raise ValueError("Suite models must share the same backend")
     validate_selection(data)
     if data.get("performance_patches") and profiles[0].backend != "ttsim":
-        raise ValueError("Performance patches require a TT-Sim suite")
+        raise ValueError("Optional patches require a TT-Sim suite")
     return profiles

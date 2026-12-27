@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from tt_explorer.ui.controls import label
 from tt_trace.campaigns import campaigns, store_path
 from tt_trace.compilation import summary
+from tt_trace.patches import selection_label
 
 from .dashboard import button, table
 
@@ -131,6 +132,8 @@ class CampaignDialog(QDialog):
                 ]
             )
             self.stages.addTopLevelItem(item)
+            if kinds := s.get("patch_categories"):
+                item.setToolTip(4, selection_label(kinds))
             if s.get("shortlist"):
                 item.setToolTip(
                     0,
@@ -203,10 +206,18 @@ class CampaignDialog(QDialog):
                 if not file:
                     return
                 spec, stages = validate(file, self.output)
-                preview = "\n".join(
-                    f"{key}: {len(value['profiles'])} trials · patches: {value.get('performance_patches') or 'none'}"
-                    for key, value in stages.items()
-                )
+                from profiler.patches import read_series
+
+                lines = []
+                for key, value in stages.items():
+                    kinds = {}
+                    if value.get("performance_patches"):
+                        read_series(value, self.output, kinds=kinds)
+                    labels = selection_label(kinds)
+                    lines.append(
+                        f"{key}: {len(value['profiles'])} trials · {labels or 'Standard build'}"
+                    )
+                preview = "\n".join(lines)
                 if (
                     QMessageBox.question(
                         self,

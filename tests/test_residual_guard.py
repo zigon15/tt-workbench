@@ -6,7 +6,7 @@ from pathlib import Path
 from profiler.api import resolve_job
 from profiler.campaign import validate
 from profiler.config import TOLERANCES
-from profiler.patches import read_series
+from profiler.patches import local_set, read_series
 from profiler.scheduler import serial_training, worker_count
 from tt_trace.artifacts import WORKSPACE
 
@@ -41,11 +41,16 @@ def test_native_guard_matrix(tmp_path):
         for level, fold in ((1, True), (2, True), (2, False))
     }
     assert all(p["backward"] == "none" for p in rows)
-    _, files = read_series(stages["guard"], tmp_path)
+    info, files = read_series(stages["guard"], tmp_path)
+    # Existing cached builds use these exact patch hashes.
+    assert info["sha256"] == "ceb6b5df8df2f2b6e15aaacac877147d8a2b153cee84ccc93d7d65c87cf20b8c"
     assert {Path(f).parts[1] for f in files} == {"tt-mlir"}
     for relative, data in files.items():
         assert data
-        patch = WORKSPACE / "patches/performance" / relative
+        name, file = relative.split("/", 1)
+        kind, folder = local_set(name)
+        assert kind == "candidate" and folder.name == "residual-guard"
+        patch = folder / file
         subprocess.run(["git", "apply", "--numstat", patch], check=True, cwd=tmp_path)
 
 
@@ -92,13 +97,14 @@ def test_layout_safety_reproducers_match_affected_cases(tmp_path):
             assert any(
                 {**r, "variant": p["variant"], "warmup": 0, "steps": 1} == p for r in reference
             )
-    _, files = read_series(stages["resnet18"], tmp_path)
+    info, files = read_series(stages["resnet18"], tmp_path)
+    assert info["sha256"] == "838996c28ca8fcfed82db7aa06a2ad561e0eca53e319f8c5967b01fe2891da8f"
     candidates = {name: data for name, data in files.items() if name.startswith("layout-safety/")}
     assert len(candidates) == 3
     for name, data in candidates.items():
         assert b"+++ b/test" in data
         subprocess.run(
-            ["git", "apply", "--numstat", WORKSPACE / "patches/performance" / name],
+            ["git", "apply", "--numstat", WORKSPACE / "patches/candidates" / name],
             check=True,
             cwd=tmp_path,
         )

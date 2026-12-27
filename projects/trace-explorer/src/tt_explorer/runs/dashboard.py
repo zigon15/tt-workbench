@@ -487,7 +487,7 @@ class RunsPage(QScrollArea):
             if entry.meta.get("mixed_revisions"):
                 info.insert(0, "Mixed revisions · see each model’s attempt for source details")
             if entry.patch_label:
-                info.insert(0, "Performance patches: " + entry.patch_label)
+                info.insert(0, "Optional patches: " + entry.patch_label)
             info.append(entry.description)
             info.append(entry.meta.get("error"))
             self.source.setText(

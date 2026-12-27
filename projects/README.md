@@ -112,10 +112,11 @@ fidelity** on each TT-Sim row or use **Options…** for precision and compiler s
 Right-click a result and choose **Compare with variant**. The
 [CLI and UI](../docs/profile-capture.md#compare-variants-of-a-model) share
 presets, variant IDs, rerun history and exports.
-Select [Performance patches](../docs/profile-capture.md#test-performance-patches)
-to share one isolated patched build across the suite. Compare it with a
+Select [Optional patches](../docs/profile-capture.md#test-optional-patches)
+to share candidate fixes and performance experiments in one isolated
+patched build across the suite. Compare it with a
 baseline suite on the standard build using the same settings. **Runs** shows
-patch names and hashes.
+patch names, categories and hashes.
 See [profile presets](../docs/profile-capture.md#capture-from-trace-explorer).
 
 Select an operation to see its graph, source and numerical checks.

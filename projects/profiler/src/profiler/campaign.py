@@ -224,7 +224,12 @@ def create(path, output, *, allow_dirty=False):
     if (output / "campaigns").is_symlink():
         raise ValueError("Invalid campaign store")
     for key, data in previews.items():
-        patch = read_series(data, output)[0]["sha256"] if data.get("performance_patches") else None
+        kinds = {}
+        patch = (
+            read_series(data, output, kinds=kinds)[0]["sha256"]
+            if data.get("performance_patches")
+            else None
+        )
         job = resolve_job(data, output)
         workers = worker_count(job.profiles, data["workers"])
         stages.append(
@@ -233,6 +238,7 @@ def create(path, output, *, allow_dirty=False):
                 "status": "queued",
                 "profiles": len(data["profiles"]),
                 "patch": patch,
+                "patch_categories": kinds,
                 "estimate": estimates(output, job.profiles, workers),
             }
         )

@@ -156,7 +156,10 @@ def run_job(
                 )
             patches = None
             if suite and suite.get("performance_patches"):
-                patches = archive(suite, output, folder)
+                kinds = {}
+                patches = archive(suite, output, folder, kinds=kinds)
+                # Metadata stays outside the build inputs so moving a set keeps its build ID.
+                provenance["patch_categories"] = kinds
                 provenance["performance_patches"] = patches
                 config["patch_snapshot"] = {
                     "suite": state["suite_id"],
