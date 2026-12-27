@@ -7,7 +7,7 @@ from pathlib import Path
 
 from profiler.api import ProfileRequest, run_profile
 
-WORKSPACE = Path(__file__).resolve().parents[1]
+WORKSPACE = Path(__file__).resolve().parents[2]
 RUNS_OUT = WORKSPACE / "output/investigation/resnet18_runs"
 
 CONFIGS = {

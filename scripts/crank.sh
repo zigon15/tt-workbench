@@ -73,7 +73,7 @@ if [[ $1 == build ]]; then
     python -m pip freeze > "$stack/requirements.lock"
     exit
 fi
-export PYTHONPATH="$root/projects/profiler/src:$root/experiments/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$mlir/tt-crank/python:$PYTHONPATH"
+export PYTHONPATH="$root/projects/profiler/src:$root/models/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$mlir/tt-crank/python:$PYTHONPATH"
 export TT_CRANK_USE_SIMULATOR=1
 export TT_CRANK_COMPILE_CACHE_DIR="${TT_METAL_CACHE:?}/crank/"
 cd "$2"

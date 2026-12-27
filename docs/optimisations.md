@@ -50,7 +50,7 @@ and 4.18 GiB. Both passed CPU checks without fallbacks. Different step
 counts and NoC instrumentation preclude a speedup claim. The comparison
 tables below use full traces.
 
-[Cache validation](../investigation/jit-cache-validation.json) (`9866ef32`,
+[Cache validation](../benchmarks/campaigns/jit-cache-validation.json) (`9866ef32`,
 64×64 BF16 ResNet-18 inference, level 2 native folding) found 0/300 JIT hits
 on repeated temporary paths. Stable runtime paths yielded 300/300 on both
 warm screens. With one worker, one warm-up and one measured step, capture

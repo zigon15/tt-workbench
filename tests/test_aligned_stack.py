@@ -59,7 +59,7 @@ def test_stack_roots_are_disjoint():
 
 def test_campaign_pairs(tmp_path):
     def stages(name):
-        return validate(WORKSPACE / f"investigation/alignment-{name}.json", tmp_path)[1]
+        return validate(WORKSPACE / f"benchmarks/campaigns/alignment-{name}.json", tmp_path)[1]
 
     ref, new, crank = map(stages, ("reference", "xla", "crank"))
     for suffix in ("", "-folding"):

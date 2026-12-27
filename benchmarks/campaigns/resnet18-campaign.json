@@ -3,7 +3,7 @@
   "name": "ResNet-18 inference search",
   "stages": [
     {
-      "id": "stock", "config": "resnet18-inference.json",
+      "id": "stock", "config": "../presets/resnet18-inference.json",
       "patches": [], "sweeps": ["baseline"], "screen": true
     },
     {"id": "stock-full", "confirm": "stock"},

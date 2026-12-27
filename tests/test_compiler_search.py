@@ -16,9 +16,8 @@ from tt_trace.artifacts import WORKSPACE, save
 
 
 def request(*flags):
-    args = parser().parse_args(
-        ["suite", "--config", str(WORKSPACE / "investigation/resnet18-inference.json"), *flags]
-    )
+    config = WORKSPACE / "benchmarks/presets/resnet18-inference.json"
+    args = parser().parse_args(["suite", "--config", str(config), *flags])
     return request_from_args(args)
 
 

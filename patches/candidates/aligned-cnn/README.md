@@ -2,7 +2,7 @@
 
 `--stack aligned --candidate aligned-cnn` tests the reference compiler and
 runtime corrections on TT-MLIR `7dfb8586` and TT-Metal `cffd1752`. Use after
-the unmodified control in the [alignment campaign](../../../investigation/alignment-xla.json).
+the unmodified control in the [alignment campaign](../../../benchmarks/campaigns/alignment-xla.json).
 
 `fixes.json` pins seven unchanged reference patches by SHA-256. The suite
 resolves them against `patches/fixes/`, orders the files by repository and

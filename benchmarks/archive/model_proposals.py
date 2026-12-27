@@ -15,7 +15,7 @@ from pathlib import Path
 
 from simulate_heuristics import WORKER_CORES, div_up, resnet18_conv_layers, simulate_conv_auto_shard
 
-WORKSPACE = Path(__file__).resolve().parents[1]
+WORKSPACE = Path(__file__).resolve().parents[2]
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 # Calibrated empirical constants from Blackhole TT-Sim Step 1 traces:

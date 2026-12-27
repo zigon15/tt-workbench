@@ -22,7 +22,7 @@ def rewrite(tmp_path, name, module):
 
 
 def test_inference_workloads():
-    job = resolve_job(load(WORKSPACE / "investigation/resnet18-inference.json"))
+    job = resolve_job(load(WORKSPACE / "benchmarks/presets/resnet18-inference.json"))
     assert job.suite["workers"] == 1
     assert {p.size for p in job.profiles} == {32, 64, 224}
     for p in job.profiles:

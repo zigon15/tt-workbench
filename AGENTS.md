@@ -1,6 +1,15 @@
 # Commit guidelines
 
-- Group related changes into focused commits. Include tests with the changes they cover.
+- Prefer one commit per completed feature, fix or investigation milestone.
+  Include related tests, documentation, configuration and `AGENTS.md` updates.
+- Avoid separate commits for intermediate steps, minor corrections, formatting
+  or documentation follow-ups within the same task. Split changes when they
+  are independently useful or reversible.
+- Commit before benchmark captures when needed for reproducible source
+  fingerprints. Preserve commits referenced by saved captures.
+- Before committing, check whether the changes belong with an existing
+  unpushed commit. Get explicit user approval before amending or squashing
+  commits, or rewriting history that is pushed or shared with another worktree.
 - Use `<type>(<scope>): <summary>` or `<type>: <summary>`.
 - Choose `feat`, `fix`, `refactor`, `build`, `test`, `doc`, or `chore`.
 - Keep summaries brief, lowercase and imperative. Omit trailing punctuation.
@@ -21,9 +30,11 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
 ### Benchmark investigations
 
 - Use [benchmark campaigns](docs/campaigns.md) for multi-stage investigations.
-  Save reusable campaign configurations and presets in the repository. Validate
-  with `tt-profile campaign validate FILE` before launching. Run long campaigns
-  with `tt-profile campaign run FILE --background`. Use `campaign status`,
+  Keep model definitions in `models/`, campaigns in `benchmarks/campaigns/`
+  and reusable suite presets in `benchmarks/presets/`. Reference presets
+  relative to the campaign file. Treat `benchmarks/archive/` as historical.
+  Validate with `tt-profile campaign validate FILE` before launching. Run
+  long campaigns with `tt-profile campaign run FILE --background`. Use `campaign status`,
   `watch`, `pause`, `resume`, `cancel` and `export` to manage them.
 - Use `tt-profile sweep` to preview and save trial matrices.
   Use `tt-profile leaderboard` to rank comparable results and select presets,

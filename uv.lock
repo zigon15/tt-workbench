@@ -290,7 +290,7 @@ provides-extras = ["optree", "opt-einsum", "pyyaml"]
 [[package]]
 name = "tt-experiments"
 version = "0.1.0"
-source = { editable = "experiments" }
+source = { editable = "models" }
 dependencies = [
     { name = "torch" },
 ]
@@ -319,7 +319,7 @@ dependencies = [
 requires-dist = [
     { name = "numpy", specifier = ">=2,<3" },
     { name = "torch", url = "https://download.pytorch.org/whl/cpu/torch-2.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl" },
-    { name = "tt-experiments", editable = "experiments" },
+    { name = "tt-experiments", editable = "models" },
     { name = "tt-memory", editable = "packages/tt-memory" },
     { name = "tt-trace", editable = "packages/tt-trace" },
 ]

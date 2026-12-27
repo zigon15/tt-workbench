@@ -1,14 +1,14 @@
 # Layout safety candidates
 
 These patches target the pinned Blackhole stack. They stay opt-in pending
-matched device validation. The [reproducers](../../../investigation/layout-safety-validation.json)
+matched device validation. The [reproducers](../../../benchmarks/campaigns/layout-safety-validation.json)
 use native backward, BF16, HiFi4 and FP32 accumulation, with one full-trace
 step to exercise the failures. They also include the residual guard and its
 32×32 inference check. Run from a bootstrapped Workbench checkout:
 
 ```bash
-uv run tt-profile campaign validate investigation/layout-safety-validation.json
-uv run tt-profile campaign run investigation/layout-safety-validation.json --background
+uv run tt-profile campaign validate benchmarks/campaigns/layout-safety-validation.json
+uv run tt-profile campaign run benchmarks/campaigns/layout-safety-validation.json --background
 uv run tt-profile leaderboard --campaign ID --include-excluded
 uv run tt-profile compilation ID
 ```

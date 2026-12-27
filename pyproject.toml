@@ -9,7 +9,7 @@ dependencies = ["tt-profiler", "tt-trace-explorer"]
 package = false
 
 [tool.uv.workspace]
-members = ["projects/*", "packages/*", "experiments"]
+members = ["projects/*", "packages/*", "models"]
 
 [tool.uv.sources]
 tt-profiler = { workspace = true }
@@ -25,10 +25,10 @@ dev = ["pytest>=8", "ruff"]
 
 [tool.ruff]
 line-length = 100
-src = ["projects/*/src", "packages/*/src", "experiments/src"]
+src = ["projects/*/src", "packages/*/src", "models/src"]
 extend-exclude = ["output"]
 cache-dir = "output/cache/ruff"
 
 [tool.pytest.ini_options]
 cache_dir = "output/cache/pytest"
-testpaths = ["experiments/tests", "projects", "packages", "tests"]
+testpaths = ["models/tests", "projects", "packages", "tests"]

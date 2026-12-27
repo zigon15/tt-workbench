@@ -2,9 +2,9 @@
   "version": 1,
   "name": "ResNet-18 TT-XLA reference",
   "stages": [
-    {"id":"reference", "config":"alignment-resnet18.json", "workers":1, "patches":[],
+    {"id":"reference", "config":"../presets/alignment-resnet18.json", "workers":1, "patches":[],
      "set":{"frontend":"xla", "stack":"reference", "execution":"compiled", "noc":true, "optimization_level":0, "math_fidelity":"hifi4", "fp32_acc":true, "d2m_fusion":false}},
-    {"id":"reference-folding", "config":"alignment-resnet18.json", "workers":1, "patches":[],
+    {"id":"reference-folding", "config":"../presets/alignment-resnet18.json", "workers":1, "patches":[],
      "where":{"backward":"none"},
      "set":{"frontend":"xla", "stack":"reference", "execution":"compiled", "noc":true, "optimization_level":2, "conv_multiply_fusion":true, "math_fidelity":"hifi4", "fp32_acc":true, "d2m_fusion":false}}
   ]

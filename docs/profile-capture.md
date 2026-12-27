@@ -28,7 +28,7 @@ encoder consumes continuous token features and returns one vector per token.
 
 For inference on any model, select **Inference only** or pass `--forward-only`.
 
-The [registry](../experiments/src/tt_experiments/__init__.py) also retains
+The [registry](../models/src/tt_experiments/__init__.py) also retains
 `single_conv` for individual CLI tests and old captures.
 Training steps reuse the same inputs, weights and output gradient, clearing
 gradients each step. There is no optimizer update.
@@ -123,7 +123,7 @@ retain their separate time limits.
 Enable **Adaptive workers** in the suite editor, or run:
 
 ```bash
-uv run tt-profile suite --config investigation/resnet18-inference.json \
+uv run tt-profile suite --config benchmarks/presets/resnet18-inference.json \
   --compiler-sweep baseline --screen --adaptive-workers --workers 10 --ram-target 80
 ```
 
@@ -177,12 +177,12 @@ atomic rename. Workbench checks binary fingerprints between worker groups.
 Interrupted or altered directories are set aside as `unverified-*` for inspection.
 Use `--kernel-cache isolated` for per-slot caches. `campaign` scopes reuse to
 one campaign (otherwise one suite or run). `transient` also isolates slots and
-recreates the old temporary runtime paths for the [controlled comparison](../investigation/jit-cache-validation.json).
+recreates the old temporary runtime paths for the [controlled comparison](../benchmarks/campaigns/jit-cache-validation.json).
 
 ### Screen and confirm inference variants
 
 ```bash
-uv run tt-profile suite --config investigation/resnet18-inference.json \
+uv run tt-profile suite --config benchmarks/presets/resnet18-inference.json \
   --compiler-sweep baseline --no-patches --screen
 uv run tt-profile suite --confirm SCREEN_SUITE_ID
 ```
@@ -219,7 +219,7 @@ reference preset from a complete stock matrix.
 Repeat `--compiler-sweep` to put independent searches in one suite:
 
 ```bash
-uv run tt-profile suite --config investigation/resnet18-inference.json \
+uv run tt-profile suite --config benchmarks/presets/resnet18-inference.json \
   --compiler-sweep executor --compiler-sweep precision --screen
 ```
 
@@ -237,7 +237,7 @@ preset. Use **Reset compiler settings** to return to defaults. Compiler options
 also appear in each suite row's editor. See [options and prerequisites](reference.md#compiler-settings).
 
 ```bash
-uv run tt-profile suite --config investigation/resnet18-inference.json \
+uv run tt-profile suite --config benchmarks/presets/resnet18-inference.json \
   --compiler-sweep stock --no-patches --name stock
 uv run tt-profile best STOCK_ID > output/best.json
 uv run tt-profile suite --config output/best.json --no-patches --name reference
@@ -268,7 +268,7 @@ varies native folding, level 1 versus 2, FX fusion, composites, transpose
 fusion, constant placement and DRAM saving. A failed variant cannot win.
 
 ```bash
-uv run tt-profile suite --config investigation/resnet18-inference.json \
+uv run tt-profile suite --config benchmarks/presets/resnet18-inference.json \
   --compiler-sweep baseline --no-patches --name baseline-search
 uv run tt-profile best SEARCH_ID > output/reference.json
 uv run tt-profile suite --config output/reference.json --no-patches --name confirmation

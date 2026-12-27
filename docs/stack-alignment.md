@@ -115,16 +115,16 @@ and review retention before large runs. Run one campaign at a time.
 
 ```sh
 uv run tt-profile archive --superseded --dry-run
-uv run tt-profile campaign validate investigation/alignment-reference.json
-uv run tt-profile campaign validate investigation/alignment-xla.json
-uv run tt-profile campaign validate investigation/alignment-crank.json
-uv run tt-profile campaign run investigation/alignment-xla.json --background
+uv run tt-profile campaign validate benchmarks/campaigns/alignment-reference.json
+uv run tt-profile campaign validate benchmarks/campaigns/alignment-xla.json
+uv run tt-profile campaign validate benchmarks/campaigns/alignment-crank.json
+uv run tt-profile campaign run benchmarks/campaigns/alignment-xla.json --background
 uv run tt-profile campaign status ID
 uv run tt-profile campaign export ID --destination results.zip
 uv run tt-profile archive --superseded --dry-run
 ```
 
-Compare the following stages using the same [ResNet-18 fixtures](../investigation/alignment-resnet18.json).
+Compare the following stages using the same [ResNet-18 fixtures](../benchmarks/presets/alignment-resnet18.json).
 Record run IDs and verify data and model hashes. Use BF16, seed 7, one worker,
 one warm-up and three measured steps. Inference batch 1; native backward
 batch 2. All stages use 32, 64 and 224 pixel RGB inputs. Training here

@@ -155,7 +155,7 @@ if [[ $output == "$root/output/stacks/aligned" ]]; then
     uv pip freeze | cmp - build/aligned-requirements.lock
 fi
 cd "$root"
-export PYTHONPATH="$root/projects/profiler/src:$root/experiments/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$PYTHONPATH"
+export PYTHONPATH="$root/projects/profiler/src:$root/models/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$PYTHONPATH"
 source scripts/blackhole-env.sh
 export PYTHONPYCACHEPREFIX="$output/cache/python"
 if [[ ${1:-} == worker || ${1:-} == check ]]; then
