@@ -8,6 +8,7 @@ from tt_trace.artifacts import OUTPUT, WORKSPACE
 
 UPSTREAM = OUTPUT / "upstream"
 CRANK_ROOT = OUTPUT / "stacks/crank"
+ALIGNED_ROOT = OUTPUT / "stacks/aligned"
 STACK = ("tt-xla", "tt-mlir", "tt-metal", "ttsim")
 
 
@@ -76,8 +77,12 @@ def repository(path, exclude=()):
 
 def inspect_sources(tt, output, *, preview=False):
     repos, patches = {}, {}
-    upstream = CRANK_ROOT / "upstream" if tt == "crank" else UPSTREAM
+    upstream = {"crank": CRANK_ROOT / "upstream", "aligned": ALIGNED_ROOT / "upstream"}.get(
+        tt, UPSTREAM
+    )
     sources = ("tt-mlir", "tt-metal") if tt == "crank" else STACK if tt else ()
+    if tt == "aligned":
+        sources = (*STACK, "sfpi")
     for name in ("workbench", *sources):
         path = WORKSPACE if name == "workbench" else upstream / name
         exclude = []

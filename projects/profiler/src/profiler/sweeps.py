@@ -162,6 +162,7 @@ def trial_group(row, *, separate_sweeps=True):
         for k in (
             "experiment",
             "frontend",
+            "stack",
             "execution",
             "size",
             "seed",

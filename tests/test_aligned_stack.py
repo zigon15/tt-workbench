@@ -1,0 +1,173 @@
+"""Isolation, provenance and matched Workbench campaigns for the compiler uplift."""
+
+from pathlib import Path
+
+import pytest
+
+from profiler import build, crank_stack, firmware, op_model, patches
+from profiler.api import ProfileRequest, resolve_job
+from profiler.campaign import validate
+from profiler.capture import manifest
+from profiler.cli import parser, request_from_args
+from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
+from tt_trace.artifacts import OUTPUT, WORKSPACE, save, saved_profile
+from tt_trace.benchmarks import compare_metric
+from tt_trace.ranking import workload
+
+
+def test_stack_selection_and_replay(tmp_path):
+    ref = resolve_job(ProfileRequest(backend="ttsim")).profiles[0]
+    args = parser().parse_args(["run", "--backend", "ttsim", "--stack", "aligned"])
+    aligned = resolve_job(request_from_args(args)).profiles[0]
+    crank = resolve_job(ProfileRequest(backend="ttsim", frontend="crank")).profiles[0]
+    assert (ref.stack, aligned.stack, crank.stack) == ("reference", "aligned", "aligned")
+    assert [p.source_stack for p in (ref, aligned, crank)] == ["reference", "aligned", "crank"]
+    before, after = (manifest(tmp_path, p, {}) for p in (ref, aligned))
+    legacy = {k: v for k, v in before.items() if k not in ("stack", "frontend", "execution")}
+    assert resolve_job(saved_profile(legacy)).profiles == (ref,)
+    assert resolve_job(saved_profile(after)).profiles == (aligned,)
+    assert workload(legacy) == workload(before) != workload(after)
+    assert "compiler stack" in compare_metric(legacy, after, "step", "span_cycles", 5)["warnings"]
+    for invalid in (
+        ProfileRequest(backend="cpu", stack="aligned"),
+        ProfileRequest(backend="ttsim", frontend="crank", stack="reference"),
+        {"version": 1, "profiles": [ref.preset(), {**aligned.preset(), "variant": "new"}]},
+        {"version": 1, "profiles": [ref.preset()], "patches": ["aligned-cnn"]},
+    ):
+        with pytest.raises(ValueError, match="stack"):
+            resolve_job(invalid)
+
+
+def test_stack_roots_are_disjoint():
+    assert build.stack_root({}) == OUTPUT
+    assert build.stack_root({"runtime": "crank", "stack": "aligned"}) == CRANK_ROOT
+    assert build.stack_root({"runtime": "source", "stack": "aligned"}) == ALIGNED_ROOT
+    key = "a" * 64
+    original = build.stack_root({"performance_stack": key})
+    upgraded = build.stack_root({"performance_stack": key, "stack": "aligned"})
+    assert original == patches.CACHE / key
+    assert upgraded == ALIGNED_ROOT / "cache/performance" / key
+    assert build.stack_command(ALIGNED_ROOT, "build")[2:] == ["--aligned", "build"]
+    assert build.stack_command(upgraded, "worker")[2:] == [
+        "--aligned",
+        "--performance-stack",
+        upgraded,
+        "worker",
+    ]
+    assert "--aligned" not in build.stack_command(original, "worker")
+
+
+def test_campaign_pairs(tmp_path):
+    def stages(name):
+        return validate(WORKSPACE / f"investigation/alignment-{name}.json", tmp_path)[1]
+
+    ref, new, crank = map(stages, ("reference", "xla", "crank"))
+    for suffix in ("", "-folding"):
+        a = ref["reference" + suffix]
+        b = new["aligned" + suffix]
+        c = new["candidate" + suffix]
+        assert a["workers"] == b["workers"] == c["workers"] == 1
+        assert [{**p, "stack": "aligned"} for p in a["profiles"]] == b["profiles"] == c["profiles"]
+        assert not a.get("performance_patches") and not b.get("performance_patches")
+        assert c["performance_patches"] == ["aligned-cnn"]
+        assert all(p["noc"] and p["device_timing"] for p in a["profiles"])
+    expected = {(size, mode) for size in (32, 64, 224) for mode in ("native", "none")}
+    assert {(p["size"], p["backward"]) for p in new["aligned"]["profiles"]} == expected
+    for xla, other in zip(
+        new["frontend-comparison"]["profiles"], crank["crank-compiled"]["profiles"], strict=True
+    ):
+        assert other["frontend"] == "crank"
+        assert not xla["noc"] and xla["device_timing"]
+        for k in (
+            "size",
+            "backward",
+            "stack",
+            "execution",
+            "precision",
+            "seed",
+            "steps",
+            "warmup",
+            "noc",
+            "device_timing",
+            "atol",
+            "rtol",
+            "relative_l2",
+        ):
+            assert xla[k] == other[k]
+
+
+def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch):
+    suite = {"patches": ["aligned-cnn"]}
+    folder = tmp_path / "suites/original"
+    folder.mkdir(parents=True)
+    kinds = {}
+    info = patches.archive(suite, tmp_path, folder, kinds=kinds)
+    assert len(info["files"]) == 8
+    assert kinds == {"aligned-cnn": "candidate"}
+    save(
+        folder / "suite.json",
+        {
+            "suite_id": "original",
+            "provenance": {"performance_patches": info, "patch_categories": kinds},
+        },
+    )
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "missing/performance")
+    saved = {**suite, "patch_snapshot": {"suite": "original", "sha256": info["sha256"]}}
+    assert patches.read_series(saved, tmp_path)[0] == info
+
+
+def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
+    file = tmp_path / "fixes/tt-metal/01-example.patch"
+    file.parent.mkdir(parents=True)
+    file.write_text("original")
+    path = tmp_path / "fixes.json"
+    save(path, {"tt-metal/01-example.patch": digest(file)})
+    file.write_text("edited")
+    with pytest.raises(ValueError, match="changed"):
+        list(patches.referenced_fixes(path))
+    save(path, {"tt-metal/../01-example.patch": digest(file)})
+    with pytest.raises(ValueError, match="Invalid"):
+        list(patches.referenced_fixes(path))
+
+
+@pytest.mark.skipif(
+    not (ALIGNED_ROOT / "upstream/tt-metal/.git").exists(), reason="requires aligned bootstrap"
+)
+def test_port_and_overlay_against_actual_sources(tmp_path, monkeypatch):
+    for repo in ("tt-metal", "tt-mlir"):
+        root = ALIGNED_ROOT / "upstream" / repo
+        sha = patches.git(root, "rev-parse", "HEAD")
+        files = []
+        for name in ("aligned-cnn", "residual-guard", "layout-safety"):
+            _, series = patches.read_series({"patches": [name]}, tmp_path)
+            for rel, contents in series.items():
+                if Path(rel).parent.name == repo:
+                    path = tmp_path / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(contents)
+                    files.append(path)
+        assert patches.check_series(root, sha, files) != patches.git(
+            root, "rev-parse", "HEAD^{tree}"
+        )
+
+    for key in ("TT_METAL_RUNTIME_ROOT", "TT_PJRT_PLUGIN_DIR", "TTMLIR_DISABLE_MOCK_DEVICE"):
+        monkeypatch.delenv(key, raising=False)
+    metal = ALIGNED_ROOT / "upstream/tt-metal"
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "soc_descriptor.yaml").write_bytes(
+        (metal / "tt_metal/soc_descriptors/blackhole_140_arch.yaml").read_bytes()
+    )
+    cfg = {
+        "stack": "aligned",
+        "noc": True,
+        "optimizations": {"optimization_level": 2},
+        "simulator_sha256": crank_stack.BLACKHOLE_SHA256,
+    }
+    op_model.prepare_runtime(tmp_path, cfg, metal)
+    assert cfg["op_model"]["grid_xy"] == [13, 10]
+    assert cfg["noc_firmware"]["original_sha256"] == firmware.ALIGNED_BRISC_SHA256
+    patched = (inputs / "brisc.cc").read_text()
+    assert patched.rindex("RUN_MSG_DONE") > patched.index("Host dispatch: the BRISC-FW")
+    assert digest(metal / firmware.BRISC) == firmware.ALIGNED_BRISC_SHA256

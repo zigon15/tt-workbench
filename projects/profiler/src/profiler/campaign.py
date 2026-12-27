@@ -95,6 +95,12 @@ def materialize(stage, output, previous, *, preview=False, record=None, estimate
             for p in data["profiles"]
             if matches(p, stage.get("where"))
         ]
+        # Normalizing a TT-XLA preset supplies its executor even when the user
+        # omitted it. A frontend override must not pass it to a Crank worker.
+        overrides = stage.get("set", {})
+        if overrides.get("frontend") == "crank" and "tt_mode" not in overrides:
+            for row in rows:
+                row.pop("tt_mode", None)
         if not rows:
             raise ValueError("No source profiles match the stage filter")
         if estimate and "from" in stage:
@@ -235,13 +241,13 @@ def validate(path, output):
         source = estimates if "confirm" in stage else previews
         estimates[stage["id"]] = materialize(stage, output, source, preview=True, estimate=True)
     frontends = {
-        p.get("frontend", "xla")
+        (p.get("frontend", "xla"), p.get("stack", "reference"))
         for data in estimates.values()
         for p in data["profiles"]
         if p["backend"] == "ttsim"
     }
     if len(frontends) > 1:
-        raise ValueError("Campaign stages must share one TT frontend")
+        raise ValueError("Campaign stages must share one TT frontend and stack")
     return spec, estimates
 
 
@@ -250,9 +256,15 @@ def create(path, output, *, allow_dirty=False):
     from .scheduler import worker_count
 
     spec, previews = validate(path, output)
-    tt = any(data["profiles"][0]["backend"] == "ttsim" for data in previews.values())
-    crank = any(data["profiles"][0].get("frontend") == "crank" for data in previews.values())
-    repos = inspect_sources("crank" if crank else tt, output)[0]
+    stack = next(
+        (
+            resolve_job(data, output).profiles[0].source_stack
+            for data in previews.values()
+            if data["profiles"][0]["backend"] == "ttsim"
+        ),
+        None,
+    )
+    repos = inspect_sources(stack, output)[0]
     require_clean(repos, allow_dirty)
     stages = []
     if (output / "campaigns").is_symlink():
@@ -291,6 +303,7 @@ def create(path, output, *, allow_dirty=False):
             "created_at": now(),
             "configuration_sha256": fingerprint(spec),
             "sources": repos,
+            "source_stack": stack,
             "status": "queued",
             "stages": stages,
         },

@@ -24,6 +24,26 @@ def app():
     return QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
 
 
+def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    fields = dialog.fields
+    assert dialog.value("stack") == "reference"
+    select(fields["stack"], "aligned")
+    for multi in (True, False):
+        dialog.multi.setChecked(multi)
+        data = dialog.validated()
+        assert data, dialog.message.text()
+        assert all(p.stack == "aligned" for p in resolve_job(data).profiles)
+        dialog.populate(data)
+        assert dialog.value("stack") == "aligned"
+        assert "tt-mlir/" not in dialog.patches.standard.toolTip()
+    select(fields["frontend"], "crank")
+    assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
+    select(fields["backend"], "cpu")
+    assert "stack" not in dialog.configuration()
+    dialog.close()
+
+
 def test_crank_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     dialog.multi.setChecked(False)

@@ -133,6 +133,13 @@ def compare_metric(before, after, phase, key, threshold):
         reasons.append("frontend")
     if before.get("execution", "compiled") != after.get("execution", "compiled"):
         reasons.append("execution")
+    if before.get("backend") == after.get("backend") == "ttsim":
+
+        def stack(meta):
+            return meta.get("stack", "aligned" if meta.get("frontend") == "crank" else "reference")
+
+        if stack(before) != stack(after):
+            reasons.append("compiler stack")
     if step_counts(before) != step_counts(after):
         reasons.append("step counts")
     if before.get("device_timing", bool(before.get("noc"))) != after.get(

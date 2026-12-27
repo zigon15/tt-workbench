@@ -109,6 +109,7 @@ class ProfileDialog(QDialog):
         self.text("description", "Description", "What changed?")
         self.choice("backend", "Backend")
         self.choice("frontend", "Frontend")
+        self.choice("stack", "Compiler stack")
         self.choice("execution", "Execution")
         self.multi = QCheckBox("Select multiple models")
         self.multi.setEnabled(bool(catalog["benchmarks"]))
@@ -234,6 +235,7 @@ class ProfileDialog(QDialog):
         self.fields["experiment"].currentIndexChanged.connect(self.model_changed)
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
         self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
+        self.fields["stack"].currentIndexChanged.connect(self.update_options)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
         for key in self.picker.option_keys:
             shared = self.fields[key]
@@ -327,6 +329,8 @@ class ProfileDialog(QDialog):
         names = {
             "cpu": "CPU",
             "ttsim": "TT-Sim · Blackhole",
+            "reference": "Reference · TT-Sim 1.10.3",
+            "aligned": "Aligned · TT-Sim 1.10.8",
             **{k: v["label"] for k, v in self.catalog["frontends"].items()},
             "none": "Inference only",
             **PRECISIONS,
@@ -426,6 +430,7 @@ class ProfileDialog(QDialog):
                 self.fields["frontend"], "xla" if self.value("backend") == "ttsim" else "pytorch"
             )
         select(self.fields["execution"], "compiled")
+        select(self.fields["stack"], "reference")
         select(self.fields["noc"], self.value("backend") == "ttsim" and self.tt_noc)
         select(self.fields["precision"], self.catalog["precision"][self.value("backend")])
         self.shared_changed("precision")
@@ -433,6 +438,7 @@ class ProfileDialog(QDialog):
 
     def frontend_changed(self):
         crank = self.value("frontend") == "crank"
+        select(self.fields["stack"], "aligned" if crank else "reference")
         select(
             self.fields["execution"],
             self.catalog["frontends"][self.value("frontend")]["execution"][0],
@@ -450,6 +456,8 @@ class ProfileDialog(QDialog):
         frontend = self.value("frontend")
         crank = frontend == "crank"
         xla = tt and not crank
+        aligned = self.value("stack") == "aligned"
+        self.patches.set_stack(aligned)
         if xla:
             self.tt_noc = self.value("noc")
         model_box = self.fields["experiment"]
@@ -483,6 +491,11 @@ class ProfileDialog(QDialog):
             )
         if crank:
             warning = "Experimental TT-Crank · BF16 · level 0 · one worker. CPU fallbacks stop the run. Host timing includes output readback."
+        elif xla and aligned:
+            warning = (
+                "Experimental TT-XLA · aligned compiler. CNN compiler fixes require the aligned-cnn candidate. "
+                + warning
+            )
         self.warning.setText(warning)
         self.warning.setVisible(bool(warning))
         self.compiler_notice.setText(
@@ -517,6 +530,9 @@ class ProfileDialog(QDialog):
         disabled = {}
         if backend == "cpu":
             disabled["frontend"] = "CPU captures use PyTorch."
+            disabled["stack"] = "CPU runs have no Tenstorrent compiler stack."
+        elif self.value("frontend") == "crank":
+            disabled["stack"] = "TT-Crank uses the aligned compiler revisions."
         if self.value("frontend") == "xla":
             disabled["execution"] = "Select TT-Crank or CPU for regional execution."
         if self.catalog["models"][model]["forward_only"]:
@@ -576,6 +592,7 @@ class ProfileDialog(QDialog):
             )
             select(self.fields["backend"], spec.backend)
             select(self.fields["frontend"], spec.frontend)
+            select(self.fields["stack"], spec.stack or "reference")
             select(self.fields["execution"], spec.execution)
             select(self.fields["experiment"], spec.experiment)
             self.model_changed(reference=reference)
@@ -622,6 +639,8 @@ class ProfileDialog(QDialog):
                 result[key] = float(text)
             else:
                 result[key] = int(text)
+        if result.get("frontend") == "crank":
+            result["stack"] = "aligned"
         return result
 
     def configuration(self):

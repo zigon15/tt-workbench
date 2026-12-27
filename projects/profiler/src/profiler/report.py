@@ -90,6 +90,10 @@ def capture_summary(cfg, traffic):
     ]
     if cfg.get("frontend"):
         lines.append(f"- Frontend: {cfg['frontend']} · execution: {cfg['execution']}")
+    if cfg.get("stack"):
+        lines.append(
+            f"- Compiler stack: {cfg['stack']} · build: `{cfg['provenance'].get('build_id', 'unknown')}`"
+        )
     if cfg.get("frontend") == "crank":
         lines.append("- Crank host timing includes blocking output or gradient readback.")
         stats = cfg.get("compilation", {})

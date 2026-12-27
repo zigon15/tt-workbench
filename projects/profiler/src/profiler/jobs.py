@@ -80,7 +80,7 @@ def run_job(
 ):
     tt = profiles[0].backend == "ttsim"
     crank = profiles[0].frontend == "crank"
-    source_stack = "crank" if crank else tt
+    source_stack = profiles[0].source_stack
     repos, source_diffs = inspect_sources(source_stack, output, preview=True)
     if "error" in repos["workbench"]:
         raise ValueError(repos["workbench"]["error"])
@@ -103,6 +103,8 @@ def run_job(
         )
     if not suite:
         provenance["reservation_gib"] = scheduler.reservation(profiles[0])
+    if tt:
+        provenance.update(frontend=profiles[0].frontend, stack=profiles[0].stack)
     # A rejected request can save its diagnostic without waiting on a live TT job.
     with build_lock(tt and not missing, campaign.waiting if campaign else None):
         if campaign:
@@ -160,6 +162,8 @@ def run_job(
                 raise KeyboardInterrupt
             if missing:
                 setup = "tt-profile build crank" if crank else "python3 scripts/bootstrap.py"
+                if source_stack == "aligned":
+                    setup += " --stack aligned"
                 raise ValueError(f"Missing TT sources. Run {setup}. " + "; ".join(missing))
             patches = None
             if suite and suite.get("performance_patches"):
@@ -183,8 +187,9 @@ def run_job(
                 raise ValueError("Sources changed during setup. Start a new run.")
             if provenance["runtime"] == "source":
                 record = BUILD_RECORD
-                if patches:
+                if patches or source_stack == "aligned":
                     record = stack_root(stack) / "build/profile-stack.json"
+                if patches:
                     verify_stack(stack_root(stack), stack["patched_trees"])
                 save(record, load(folder / "build.json"))
             if cancelled():

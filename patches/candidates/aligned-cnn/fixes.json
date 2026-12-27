@@ -1,0 +1,9 @@
+{
+  "tt-metal/01-conv-reader.patch": "2582e45b9147aaddf74977cc10207ec1ed9880026a0bb09db52fcd3e3dd128a4",
+  "tt-metal/02-conv-blocks.patch": "93831c55d8c1b41c39f58265a2e44ed535b8fcaeb9e31223ef5289be16a7a6cf",
+  "tt-metal/04-pool-ties.patch": "ba6bf2f49e6ab6e5b18f7ec6916a2591e592fa14b893fc61f0bb249d4e790f24",
+  "tt-metal/05-batch-mean.patch": "f331146c159ad3f65297bdbd0f9e05d77fa35ace261b01e75a64faa9536c6b71",
+  "tt-mlir/01-scatter.patch": "8a9d762ef1b017a8e836c56c6af6f4a7e5900edb881d45c422bd62786f18862d",
+  "tt-mlir/02-conv-fp32.patch": "9b73d11fd482a937df1c26821ba60a2ebdeb2b47999b80cb0f3e2ef12278d480",
+  "tt-mlir/03-batch-norm.patch": "cebcf7a1a62e6169d28f660cd1da1b653b67a09264a68a3626a1731c9efdce8e"
+}

@@ -643,6 +643,10 @@ subsequent stages and leaves unavailable measurements empty.
 
 ## Blackhole simulator and TT-XLA
 
+The following setup uses `--stack reference`. For the opt-in isolated
+`--stack aligned` build, shared compiler revisions with TT-Crank, compatibility
+checks and matched ResNet-18 campaigns, see [compiler alignment](stack-alignment.md).
+
 After [fetching the upstream sources](#get-the-source), use a C++20 compiler, CMake, Ninja,
 pkg-config, Git, FreeType development headers and rootless Podman. Allow substantial disk
 space for the [Ubuntu source build](#ubuntu-2404-source-build). From clean checkouts:

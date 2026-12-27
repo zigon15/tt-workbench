@@ -7,6 +7,7 @@ to an isolated build. Only select trusted patches.
 
 | Set | Scope |
 |---|---|
+| [aligned-cnn](aligned-cnn/README.md) | Test the reference CNN corrections against the aligned compiler, including the ported FP32 partials patch. |
 | [residual-guard](residual-guard/tt-mlir/01-preserve-dynamic-residuals.patch) | Keep input-dependent 1×1 residual additions out of bias preparation. Includes [eight regression cases](residual-guard/tt-mlir/02-test-dynamic-residuals.patch). |
 | [layout-safety](layout-safety/README.md) | Reject zero-tile matmul and overflowing shard grids, and deshard unaligned gradients before readback. |
 

@@ -148,7 +148,7 @@ class Entry:
                 ),
                 *(str(meta.get("backend", "")) for _, meta in self.models.values()),
                 *(
-                    f"{m.get('frontend', '')} {m.get('execution', '')}"
+                    f"{m.get('frontend', '')} {m.get('execution', '')} {m.get('stack', '')}"
                     for _, m in self.models.values()
                 ),
                 self.description,

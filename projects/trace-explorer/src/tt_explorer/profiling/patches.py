@@ -37,10 +37,10 @@ class PatchPicker(QWidget):
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
-        if fixes:
-            standard = QLabel(f"Standard fixes ({len(fixes)}) · managed by bootstrap")
-            standard.setToolTip("\n".join(fixes))
-            layout.addWidget(standard)
+        self.fixes = fixes
+        self.standard = QLabel()
+        layout.addWidget(self.standard)
+        self.set_stack(False)
         self.sets = QListWidget()
         self.sets.setAccessibleName("Optional patches in application order")
         layout.addWidget(self.sets, 1)
@@ -70,6 +70,17 @@ class PatchPicker(QWidget):
         layout.addWidget(self.preview, 2)
         self.sets.itemChanged.connect(self.refresh)
         self.sets.currentRowChanged.connect(self.refresh)
+
+    def set_stack(self, aligned):
+        fixes = [p for p in self.fixes if not aligned or p.startswith("tt-xla/")]
+        self.standard.setText(f"Standard fixes ({len(fixes)}) · managed by bootstrap")
+        self.standard.setToolTip("\n".join(fixes))
+        self.standard.setVisible(bool(fixes))
+        if hasattr(self, "sets"):
+            for row in range(self.sets.count()):
+                item = self.sets.item(row)
+                if item.data(Qt.ItemDataRole.UserRole) == "aligned-cnn":
+                    item.setHidden(not aligned and item.checkState() != Qt.CheckState.Checked)
 
     @staticmethod
     def button(layout, label, action):

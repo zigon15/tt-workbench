@@ -80,6 +80,10 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
             "TT-XLA runs graphs through PyTorch/XLA. Experimental TT-Crank dispatches "
             "PyTorch operations directly or compiles regions on Blackhole TT-Sim."
         ),
+        "stack": (
+            "Reference uses the original TT-XLA pins and fixes. Aligned uses the same "
+            "TT-MLIR, TT-Metal and Blackhole simulator revisions as TT-Crank."
+        ),
         "execution": (
             "Eager dispatches individual PyTorch operations. Regional permits Dynamo graph "
             "breaks. Compiled requires a full graph. Unsupported Crank lowerings can still fail."

@@ -24,6 +24,7 @@ DEFAULTS = {"seed": 7, "steps": 2, "timeout": None, "tt_mode": "metadata"}
 CHOICES = {
     "backend": list(PRECISION),
     "frontend": list(FRONTENDS),
+    "stack": list(FRONTENDS["xla"].stacks),
     "execution": list(dict.fromkeys(m for f in FRONTENDS.values() for m in f.execution)),
     "precision": list(TOLERANCES),
     "backward": list(dict.fromkeys(p for m in MODELS.values() for p in m.backward_paths)),
@@ -112,6 +113,7 @@ class Profile:
     experiment: str
     backend: str
     frontend: str
+    stack: str | None
     execution: str
     steps: int
     seed: int
@@ -136,6 +138,12 @@ class Profile:
     @property
     def key(self):
         return suite_key(self.experiment, self.variant)
+
+    @property
+    def source_stack(self):
+        if self.frontend == "crank":
+            return "crank"
+        return self.stack
 
     def preset(self):
         values = asdict(self)
@@ -189,6 +197,10 @@ def resolve(output, options):
         )
     precision = values.get("precision", PRECISION[backend])
     frontend, execution = selection(backend, request, precision)
+    stacks = FRONTENDS[frontend].stacks
+    stack = request.get("stack", stacks[0] if stacks else None)
+    if stack is not None and stack not in stacks:
+        raise ValueError(f"Unsupported stack {stack} for {frontend}")
     if experiment == "dynamic_mlp" and execution == "compiled":
         raise ValueError("Dynamic MLP reads a Python scalar. Choose regional or eager execution.")
     tt = backend == "ttsim"
@@ -256,6 +268,7 @@ def resolve(output, options):
         refresh_fixture=values.get("refresh_fixture"),
         backend=backend,
         frontend=frontend,
+        stack=stack,
         execution=execution,
         steps=values["steps"],
         seed=values["seed"],
@@ -325,9 +338,13 @@ def resolve_suite_config(output, data):
         raise ValueError("Suite models must share the same backend")
     if len({p.frontend for p in profiles}) != 1:
         raise ValueError("Suite models must share the same frontend")
+    if len({p.stack for p in profiles}) != 1:
+        raise ValueError("Suite models must share the same stack")
     if profiles[0].frontend == "crank" and data.get("performance_patches"):
         raise ValueError("Optional patches require the TT-XLA stack")
     validate_selection(data)
+    if "aligned-cnn" in data.get("performance_patches", []) and profiles[0].stack != "aligned":
+        raise ValueError("The aligned-cnn candidate requires --stack aligned")
     if data.get("performance_patches") and profiles[0].backend != "ttsim":
         raise ValueError("Optional patches require a TT-Sim suite")
     return profiles

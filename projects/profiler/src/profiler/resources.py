@@ -161,6 +161,7 @@ def _key(data, build, model):
         [
             build,
             model,
+            data.get("execution", "compiled"),
             *(
                 data.get(k)
                 for k in (

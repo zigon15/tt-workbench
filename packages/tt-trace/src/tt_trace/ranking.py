@@ -55,6 +55,11 @@ def workload(meta):
         **{k: meta.get(k) for k in fields},
         # Preserve the fingerprint of pre-frontend leaderboards and pinned baselines.
         **(
+            {"compiler_stack": "aligned"}
+            if meta.get("stack") == "aligned" and meta.get("frontend") == "xla"
+            else {}
+        ),
+        **(
             {"frontend": "crank", "execution": meta["execution"]}
             if meta.get("frontend") == "crank"
             else {}

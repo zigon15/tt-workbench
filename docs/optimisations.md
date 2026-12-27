@@ -7,6 +7,12 @@ Keep BF16, HiFi4 and FP32 accumulation fixed when comparing runs.
 
 ## Native compiler optimisations
 
+The [aligned stack investigation](stack-alignment.md) keeps the reference
+pins intact. TT-MLIR `7dfb8586` adds automatic matmul program configuration
+when memory layout analysis is off and optional DRAM-sharded matmul at
+level 2. Effective dispatches and speedups are unverified. The comparison
+tables below apply to the reference stack.
+
 These [compiler settings](reference.md#compiler-settings) are available on the
 standard build, which includes all [bootstrap correctness fixes](../patches/fixes/README.md).
 

@@ -24,7 +24,10 @@ from .provenance import digest
 
 def prepare(run, cfg, tracy: TracyTools | None):
     crank = cfg.get("frontend") == "crank"
-    lock = WORKSPACE / ("revisions.crank.lock" if crank else "revisions.lock")
+    stack = "crank" if crank else cfg.get("stack")
+    lock = WORKSPACE / (
+        f"revisions.{stack}.lock" if stack in ("crank", "aligned") else "revisions.lock"
+    )
     if lock.exists():
         shutil.copyfile(lock, run / "inputs/revisions.lock")
     source = MODELS[cfg["experiment"]].source

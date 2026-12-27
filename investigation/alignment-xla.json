@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "ResNet-18 TT-XLA aligned",
+  "stages": [
+    {"id":"aligned", "config":"alignment-resnet18.json", "workers":1, "patches":[],
+     "set":{"frontend":"xla", "stack":"aligned", "execution":"compiled", "noc":true, "optimization_level":0, "math_fidelity":"hifi4", "fp32_acc":true, "d2m_fusion":false}},
+    {"id":"aligned-folding", "config":"alignment-resnet18.json", "workers":1, "patches":[],
+     "where":{"backward":"none"},
+     "set":{"frontend":"xla", "stack":"aligned", "execution":"compiled", "noc":true, "optimization_level":2, "conv_multiply_fusion":true, "math_fidelity":"hifi4", "fp32_acc":true, "d2m_fusion":false}},
+    {"id":"frontend-comparison", "config":"alignment-resnet18.json", "workers":1, "patches":[],
+     "set":{"frontend":"xla", "stack":"aligned", "execution":"compiled", "noc":false, "optimization_level":0, "math_fidelity":"hifi4", "fp32_acc":true, "d2m_fusion":false}},
+    {"id":"candidate", "config":"alignment-resnet18.json", "workers":1, "patches":["aligned-cnn"],
+     "set":{"frontend":"xla", "stack":"aligned", "execution":"compiled", "noc":true, "optimization_level":0, "math_fidelity":"hifi4", "fp32_acc":true, "d2m_fusion":false}},
+    {"id":"candidate-folding", "config":"alignment-resnet18.json", "workers":1, "patches":["aligned-cnn"],
+     "where":{"backward":"none"},
+     "set":{"frontend":"xla", "stack":"aligned", "execution":"compiled", "noc":true, "optimization_level":2, "conv_multiply_fusion":true, "math_fidelity":"hifi4", "fp32_acc":true, "d2m_fusion":false}}
+  ]
+}

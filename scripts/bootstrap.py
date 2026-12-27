@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from workspace import DOWNLOADS, OUTPUT, ROOT, TOOLCHAINS, UPSTREAM
+from workspace import OUTPUT, ROOT
 
 
 def git(path, *args, env=None):
@@ -150,34 +150,76 @@ def check_repo(path, url, commit, tag, check_only, patches=()):
     return len(modules)
 
 
+def entries(lock):
+    for line in lock.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            yield line.split()
+
+
+def aligned_entries():
+    rows = list(entries(ROOT / "revisions.aligned.lock"))
+    target = {name: (repo, rev) for name, repo, rev in entries(ROOT / "revisions.crank.lock")}
+    original = {row[0]: row[1:3] for row in entries(ROOT / "revisions.lock")}
+    if sorted(row[0] for row in rows) != sorted(["tt-xla", "tt-mlir", "tt-metal", "ttsim", "sfpi"]):
+        raise ValueError("Incomplete or duplicate aligned source pins")
+    for name, repo, sha, *tags in rows:
+        if name == "tt-xla" and [repo, sha] != original[name]:
+            raise ValueError("Aligned TT-XLA must match the reference frontend")
+        if (
+            name in ("tt-mlir", "tt-metal", "ttsim")
+            and (repo, tags[0] if tags else sha) != target[name]
+        ):
+            raise ValueError(f"Aligned {name} does not match revisions.crank.lock")
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stack", choices=("reference", "aligned"), default="reference")
     parser.add_argument(
         "--check", action="store_true", help="verify pins and correctness fixes offline"
     )
     args = parser.parse_args()
+    aligned = args.stack == "aligned"
+    output = OUTPUT / "stacks/aligned" if aligned else OUTPUT
+    upstream = output / "upstream"
+    rows = aligned_entries() if aligned else entries(ROOT / "revisions.lock")
     if not args.check:
-        for path in (UPSTREAM, TOOLCHAINS, DOWNLOADS, OUTPUT / "runs", OUTPUT / "logs"):
+        for path in (
+            upstream,
+            output / "toolchains",
+            output / "downloads",
+            OUTPUT / "runs",
+            output / "logs",
+        ):
             path.mkdir(parents=True, exist_ok=True)
 
-    for line in (ROOT / "revisions.lock").read_text().splitlines():
-        if not line.strip() or line.startswith("#"):
-            continue
-        name, repo, commit, *tags = line.split()
-        path = UPSTREAM / name
+    for name, repo, commit, *tags in rows:
+        path = upstream / name
         if (
             len(tags) > 1
-            or not path.resolve().is_relative_to(UPSTREAM)
+            or not path.resolve().is_relative_to(upstream)
             or not re.fullmatch("[0-9a-f]{40}", commit)
         ):
-            raise ValueError(f"Invalid lock entry: {line}")
+            raise ValueError(f"Invalid lock entry: {name} {commit}")
         print(f"{name:12} {commit[:12]}", end="  ", flush=True)
         url = f"https://github.com/{repo}.git"
-        patches = fix_series(repo.split("/")[-1])
+        # The aligned baseline uses pristine compiler/runtime pins, just like Crank.
+        # Keep the wheel correction for the unchanged frontend.
+        patches = [] if aligned and name != "tt-xla" else fix_series(repo.split("/")[-1])
         count = check_repo(path, url, commit, tags[0] if tags else None, args.check, patches)
         if patches:
             print(f"-> {git(path, 'rev-parse', 'HEAD')[:12]}", end="  ")
         print(f"OK (fixes: {len(patches)}, submodules: {count})")
+    if aligned:
+        metal = upstream / "tt-metal"
+        if (
+            git(metal, "rev-parse", "HEAD:tt_metal/third_party/tracy")
+            != "9c3ca7e5fe48cecf90aa518c82552aae706cf110"
+        ):
+            raise ValueError("Unexpected aligned Tracy revision")
+        if "sfpi_version='7.79.0'" not in (metal / "tt_metal/sfpi-version").read_text():
+            raise ValueError("Unexpected aligned SFPI revision")
 
 
 if __name__ == "__main__":

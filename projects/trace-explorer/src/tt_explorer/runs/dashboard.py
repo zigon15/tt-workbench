@@ -491,6 +491,8 @@ class RunsPage(QScrollArea):
             )
             if modes:
                 info.insert(0, "TT-Crank · " + ", ".join(modes))
+            elif any(m.get("stack") == "aligned" for _, m in entry.models.values()):
+                info.insert(0, "TT-XLA · aligned")
             if entry.patch_label:
                 info.insert(0, "Optional patches: " + entry.patch_label)
             info.append(entry.description)

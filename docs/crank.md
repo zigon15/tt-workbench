@@ -46,8 +46,9 @@ available in `ProfileRequest`, presets, suites and campaigns.
 Both compiled paths specialize to input shapes and use level 0. Upstream
 [tests](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/python/tt_crank/torch/testing.py)
 flag level 1 crashes on TT-Sim. Crank currently accepts BF16, inference or
-native backward and minimal or experimental device timing. NoC, memory
-allocation export, TT-XLA options and performance patches are unavailable.
+native backward and minimal or experimental device timing. NoC, TT-XLA
+options and performance patches are unavailable. Named memory pools require
+matching Tracy allocation events and a successful `tracy-memory` export.
 Suites use one worker because Crank writes cached binaries directly. Use
 one TT frontend per suite or campaign.
 

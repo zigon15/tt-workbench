@@ -3,12 +3,20 @@
 set -eo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
-output="$root/output"
+base="$root/output"
+if [[ ${1:-} == --aligned ]]; then
+    base="$root/output/stacks/aligned"
+    shift
+    if [[ ${1:-} == build || ${1:-} == configure ]]; then
+        python3 scripts/bootstrap.py --stack aligned --check
+    fi
+fi
+output="$base"
 private=""
 if [[ ${1:-} == --performance-stack ]]; then
     private="$2"
     shift 2
-    [[ "$private" == "$root/output/cache/performance/"* && -d "$private/upstream" ]] || exit 1
+    [[ "$private" == "$base/cache/performance/"* && -d "$private/upstream" ]] || exit 1
     output="$private"
 fi
 if [[ ${1:-} == --inside ]]; then output="$STACK_OUTPUT"; fi
@@ -22,20 +30,28 @@ if [[ ${1:-} != --inside ]]; then
     mlir_tag=$(cd "$mlir" && bash .github/get-docker-tag.sh)
     tag=$(cd "$xla" && bash .github/get-docker-tag.sh "$mlir_tag")
     image="ghcr.io/tenstorrent/tt-xla/tt-xla-ci-ubuntu-24-04:$tag"
+    if [[ $base != "$root/output" ]]; then
+        [[ $tag == dt-906d92a39a949921327eeb98f01a73fb81c6a6c37beab00ab8a5ea8c9033b228 ]] || {
+            echo "Unrecognized aligned TT-XLA toolchain inputs" >&2
+            exit 1
+        }
+        image="${image%:*}@sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4"
+        export JOBS="${JOBS:-4}"
+    fi
     mkdir -p "$output/toolchains/container-home"
     workdir="$root"
     mounts=()
     if [[ -n "$private" ]]; then
         # CMake, the installed Python packages and libraries refer to these
         # absolute paths. Only this container sees the private replacements.
-        output="$root/output"
+        output="$base"
         mounts+=(-v "$private/upstream:$output/upstream"
                  -v "$private/toolchains/ttsim:$output/toolchains/ttsim"
                  -v "$private/toolchains/container-home:$output/toolchains/container-home")
     fi
     # Existing CMake trees, venv scripts and native libraries embed the pre-move
     # paths. Provide those paths only inside Podman until the stack is rebuilt.
-    if grep -Fq "CMAKE_HOME_DIRECTORY:INTERNAL=$root/upstream/" \
+    if [[ $base == "$root/output" ]] && grep -Fq "CMAKE_HOME_DIRECTORY:INTERNAL=$root/upstream/" \
         "$xla/build/CMakeCache.txt" "$mlir/env/build/CMakeCache.txt" 2>/dev/null; then
         workdir="$root/workbench"
         mounts+=(-v "$output:$output" -v "${private:-$output}/upstream:$root/upstream"
@@ -43,6 +59,9 @@ if [[ ${1:-} != --inside ]]; then
         output="$root"
     fi
     tty=()
+    if [[ $base != "$root/output" && ( $1 == build || $1 == refresh ) ]]; then
+        mounts+=(--cpus="$JOBS" --memory="${ALIGNED_BUILD_MEMORY:-16g}")
+    fi
     if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
     if [[ ${1:-} == worker || ${1:-} == check ]]; then
         # The capture client runs on the host, including with an external run store.
@@ -93,7 +112,7 @@ if [[ $LOCAL_LLVM == 1 ]]; then
     test -x "$TTMLIR_TOOLCHAIN_DIR/bin/mlir-opt"
 fi
 cd "$xla"
-if [[ ${1:-} == build || ${1:-} == refresh ]]; then
+if [[ ${1:-} == build || ${1:-} == refresh || ${1:-} == configure ]]; then
     # TTMLIRVersion.cmake counts commits back to the v0.0 tag.
     if [[ $(git -C "$mlir" rev-parse --is-shallow-repository) == true ]]; then
         # Bootstrap can add a local patch commit that origin does not have.
@@ -103,26 +122,42 @@ if [[ ${1:-} == build || ${1:-} == refresh ]]; then
     # Pre-create the venv to skip the large, unrelated model-test suite.
     if [[ ! -x venv/bin/python ]]; then python3.12 -m venv venv; fi
     source venv/activate
-    if [[ $1 == build || ! -f build/CMakeCache.txt ]]; then
-        uv pip install -r python_package/requirements.txt \
+    if [[ $1 == build || $1 == configure || ! -f build/CMakeCache.txt ]]; then
+        overrides=()
+        if [[ $output == "$root/output/stacks/aligned" ]]; then
+            # The nested MLIR install also selects this ABI. Reconfiguring XLA
+            # must not revert to the frontend's older nanobind when Ninja skips it.
+            overrides+=(--overrides "$mlir/env/pip-constraints.txt")
+        fi
+        uv pip install "${overrides[@]}" -r python_package/requirements.txt \
             'cmake==4.2.1' ninja setuptools wheel 'pip<26'
     fi
     cmake -G Ninja -B build -DTTMLIR_SOURCE_DIR_OVERRIDE="$mlir" \
         -DTTMLIR_TTMETAL_SOURCE_DIR="$output/upstream/tt-metal" \
         -DTTMLIR_ENABLE_PERF_TRACE=ON -DTT_RUNTIME_DEBUG=ON
+    if [[ $1 == configure ]]; then
+        cmake --build build --target "$xla/third_party/tt-mlir/src/tt-mlir-stamp/tt-mlir-configure"
+        exit
+    fi
     # Nested ExternalProjects use completion stamps even when SOURCE_DIR is a
     # live checkout. Re-enter both Ninja builds; keep their object files.
     rm -f "$mlir/third_party/tt-metal/src/tt-metal-stamp/tt-metal-build" \
           "$xla/third_party/tt-mlir/src/tt-mlir-stamp/tt-mlir-build"
     cmake --build build
+    if [[ $output == "$root/output/stacks/aligned" ]]; then
+        uv pip freeze > build/aligned-requirements.lock
+    fi
     exit
 fi
 if [[ ! -x venv/bin/python ]]; then echo "Run bash scripts/stack.sh build first" >&2; exit 1; fi
 source venv/activate
+if [[ $output == "$root/output/stacks/aligned" ]]; then
+    uv pip freeze | cmp - build/aligned-requirements.lock
+fi
 cd "$root"
 export PYTHONPATH="$root/projects/profiler/src:$root/experiments/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$PYTHONPATH"
 source scripts/blackhole-env.sh
-export PYTHONPYCACHEPREFIX="$root/output/cache/python"
+export PYTHONPYCACHEPREFIX="$output/cache/python"
 if [[ ${1:-} == worker || ${1:-} == check ]]; then
     cd "$2"
     if [[ $1 == check ]]; then exec python "$root/scripts/smoke.py"; fi

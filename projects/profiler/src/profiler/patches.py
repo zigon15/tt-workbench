@@ -13,7 +13,7 @@ from tt_trace.patches import categories, patch_id, patch_name
 
 from .events import Progress
 from .process import run_stage
-from .provenance import STACK, UPSTREAM, digest
+from .provenance import ALIGNED_ROOT, STACK, UPSTREAM, digest
 
 PATCHES = WORKSPACE / "patches/performance"
 CACHE = OUTPUT / "cache/performance"
@@ -133,6 +133,26 @@ def snapshot_directory(folder, name, kind):
     return folder / "patches" / section / (patch_name(name) if kind == "candidate" else name)
 
 
+def referenced_fixes(path):
+    """Pin reusable fixes by content. Archived suites always store the actual patch bytes."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Invalid candidate fix manifest: {path}")
+    fixes = load(path)
+    if not isinstance(fixes, dict) or not fixes:
+        raise ValueError(f"Expected pinned reference fixes in {path}")
+    for relative, expected in fixes.items():
+        repo, _, name = relative.partition("/")
+        if repo not in STACK or not NAME.fullmatch(name) or not name.endswith(".patch"):
+            raise ValueError(f"Invalid reference fix: {relative}")
+        file = PATCHES.with_name("fixes") / relative
+        if file.resolve() != file or not file.is_file():
+            raise ValueError(f"Missing or linked reference fix: {file}")
+        data = file.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Reference fix changed: {file}")
+        yield relative, data
+
+
 def read_series(suite, output, *, kinds=None):
     """Resolve names only within the local library or a pinned suite archive."""
     suite = normalize_selection(suite)
@@ -167,9 +187,12 @@ def read_series(suite, output, *, kinds=None):
             kind, directory = local_set(name)
         if kinds is not None:
             kinds[name] = kind
-        before = len(files)
+        selected = {}
         for repo in sorted(directory.iterdir()):
             if repo.name == "README.md" and repo.is_file():
+                continue
+            if not ref and kind == "candidate" and repo.name == "fixes.json":
+                selected.update(referenced_fixes(repo))
                 continue
             if repo.name not in STACK or repo.is_symlink() or not repo.is_dir():
                 raise ValueError(f"Unsupported patch target: {name}/{repo.name}")
@@ -181,9 +204,14 @@ def read_series(suite, output, *, kinds=None):
                     or patch.suffix != ".patch"
                 ):
                     raise ValueError(f"Expected a regular .patch file: {patch}")
-                files[f"{name}/{repo.name}/{patch.name}"] = patch.read_bytes()
-        if len(files) == before:
+                key = f"{repo.name}/{patch.name}"
+                if key in selected:
+                    raise ValueError(f"Duplicate patch target: {key}")
+                selected[key] = patch.read_bytes()
+        if not selected:
             raise ValueError(f"Empty patch set: {name}")
+        for key in sorted(selected):
+            files[f"{name}/{key}"] = selected[key]
     manifest = [
         {"path": path, "sha256": hashlib.sha256(data).hexdigest()} for path, data in files.items()
     ]
@@ -265,9 +293,14 @@ def verify_stack(root, trees):
 def prepare_sources(folder, inputs, info, notify, cancelled):
     """Keep patched build objects at their original paths inside the container."""
     paths = {name: [] for name in STACK}
+    aligned = inputs.get("stack") == "aligned"
+    source_dir = ALIGNED_ROOT / "upstream" if aligned else UPSTREAM
+    cache = ALIGNED_ROOT / "cache/performance" if aligned else CACHE
     kinds = load(folder / "suite.json")["provenance"]["patch_categories"]
     for entry in info["files"]:
         path = Path(entry["path"])
+        if aligned and path.parts[1] == "ttsim":
+            raise ValueError("Aligned stacks require the verified TT-Sim release binary")
         directory = snapshot_directory(folder, path.parts[0], kinds[path.parts[0]])
         archived = directory / path.parts[1] / path.name
         if archived.resolve() != archived or digest(archived) != entry["sha256"]:
@@ -277,7 +310,7 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
     trees = {}
     for name, series in paths.items():
         source = inputs["sources"][name]
-        repo = UPSTREAM / name
+        repo = source_dir / name
         if (
             source["dirty"]
             or not (repo / ".git").is_dir()
@@ -287,12 +320,12 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
             raise ValueError(f"Optional patches require a clean standalone checkout: {repo}")
         trees[name] = check_series(repo, source["commit"], series)
     key = fingerprint({"inputs": inputs, "patches": info["sha256"]})
-    root = CACHE / key
+    root = cache / key
     if root.exists():
         verify_stack(root, trees)
         return root, trees
-    CACHE.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=CACHE) as tmp:
+    cache.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=cache) as tmp:
         candidate = Path(tmp) / "stack"
         upstream = candidate / "upstream"
         upstream.mkdir(parents=True)
@@ -302,7 +335,7 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
         # writable build files to the installed checkout.
         run_stage(
             folder,
-            ["cp", "-a", "--reflink=auto", *(UPSTREAM / name for name in STACK), upstream],
+            ["cp", "-a", "--reflink=auto", *(source_dir / name for name in STACK), upstream],
             "Copying the standard build for optional patches",
             notify,
             cancelled,

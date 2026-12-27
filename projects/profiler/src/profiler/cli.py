@@ -117,8 +117,10 @@ def parser():
     sets.add_argument("--json", action="store_true")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS)
+    build.add_argument("--stack", choices=CHOICES["stack"])
     smoke = subs.add_parser("smoke", help="run a Blackhole addition using the simulator")
     smoke.add_argument("--frontend", choices=("xla", "crank"), default="xla")
+    smoke.add_argument("--stack", choices=CHOICES["stack"])
     smoke.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     run = argparse.ArgumentParser(add_help=False)
@@ -139,6 +141,9 @@ def parser():
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("--backend", choices=CHOICES["backend"])
     run.add_argument("--frontend", choices=CHOICES["frontend"], help="PyTorch integration")
+    run.add_argument(
+        "--stack", choices=CHOICES["stack"], help="TT-XLA compiler stack; Crank uses aligned"
+    )
     run.add_argument(
         "--execution",
         choices=CHOICES["execution"],
@@ -452,6 +457,11 @@ def request_from_args(args):
 
     def override(profile):
         result = {**profile, **values}
+        if values.get("frontend") == "crank":
+            if "tt_mode" not in values:
+                result.pop("tt_mode", None)
+            if "stack" not in values:
+                result.pop("stack", None)
         if args.no_timeout:
             result.pop("timeout", None)
         if values.get("device_timing") is False and args.profiler_program_support_count is None:
@@ -706,12 +716,25 @@ def main(argv=None):
             return 0
         if args.command == "build":
             target = args.target
+            command = BUILDS[target]
+            if args.stack == "aligned" and target == "stack":
+                command = ["bash", "scripts/stack.sh", "--aligned", "build"]
+            elif args.stack == "aligned" and target == "tracy":
+                command = [*command, "aligned"]
+            elif args.stack == "aligned" and target == "simulator":
+                command = [*command, "--aligned"]
+            elif args.stack and (
+                target not in ("stack", "tracy", "simulator") or args.stack != "reference"
+            ):
+                raise ValueError(
+                    "Use --stack with build stack, or --stack aligned with tracy or simulator"
+                )
             with build_lock(target in ("stack", "crank", "llvm", "simulator", "tracy")):
-                return subprocess.run(BUILDS[target], cwd=WORKSPACE, check=False).returncode
+                return subprocess.run(command, cwd=WORKSPACE, check=False).returncode
         if args.command == "smoke":
             from .build import smoke_test
 
-            return smoke_test(args.output, args.allow_dirty, terminal, args.frontend)
+            return smoke_test(args.output, args.allow_dirty, terminal, args.frontend, args.stack)
         if args.command in ("run", "suite"):
             return run_experiment(args)
         if args.command == "compare":

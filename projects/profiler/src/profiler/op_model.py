@@ -38,7 +38,12 @@ def prepare_runtime(run, cfg, metal=None):
         return
     if "TT_METAL_RUNTIME_ROOT" in os.environ or "TT_PJRT_PLUGIN_DIR" in os.environ:
         return
-    if cfg.get("simulator_sha256") != SIMULATOR_SHA256 or not _matches(
+    expected = SIMULATOR_SHA256
+    if cfg.get("stack") == "aligned":
+        from .crank_stack import BLACKHOLE_SHA256
+
+        expected = BLACKHOLE_SHA256
+    if cfg.get("simulator_sha256") != expected or not _matches(
         run / "inputs/soc_descriptor.yaml", SOC_SHA256
     ):
         return

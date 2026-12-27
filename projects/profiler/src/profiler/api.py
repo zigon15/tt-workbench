@@ -43,6 +43,7 @@ class ProfileRequest:
     variant: str | None = None
     backend: str | None = None
     frontend: str | None = None
+    stack: str | None = None
     execution: str | None = None
     name: str | None = None
     description: str | None = None

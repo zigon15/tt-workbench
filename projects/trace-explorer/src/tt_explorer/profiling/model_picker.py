@@ -482,12 +482,13 @@ class ModelPicker(QWidget):
                 p.pop("execution", None)
             p.pop("frontend", None)
         if p.get("backend") != "ttsim":
-            for key in ("noc", "device_timing", "tt_mode", *self.catalog["optimizations"]):
+            for key in ("stack", "noc", "device_timing", "tt_mode", *self.catalog["optimizations"]):
                 p.pop(key, None)
         else:
+            p["stack"] = base.get("stack", "reference")
             if any(base.get(k) != self.initial.get(k) for k in ("noc", "device_timing")):
                 p.update(noc=base["noc"], device_timing=base["device_timing"])
-            if fidelity.currentData() is not None:
+            if base.get("frontend") != "crank" and fidelity.currentData() is not None:
                 p["math_fidelity"] = fidelity.currentData()
         if not p.get("device_timing", p.get("noc")):
             p.pop("profiler_program_support_count", None)

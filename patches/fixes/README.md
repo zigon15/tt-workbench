@@ -1,5 +1,9 @@
 # Standard build correctness fixes
 
+These pins and fixes describe the reference stack. See the [aligned stack
+audit](../../docs/stack-alignment.md#fix-audit) for the experimental compiler
+and its separately validated candidate series.
+
 With Python 3.9+ and Git 2.43+, run from the Workbench root:
 
 ```sh

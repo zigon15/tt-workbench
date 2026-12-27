@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "ResNet-18 compiler alignment",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {"version":1, "experiment":"resnet18", "variant":"infer-32", "size":32, "backward":"none", "backend":"ttsim", "precision":"bfloat16", "seed":7, "warmup":1, "steps":3, "device_timing":true},
+    {"version":1, "experiment":"resnet18", "variant":"infer-64", "size":64, "backward":"none", "backend":"ttsim", "precision":"bfloat16", "seed":7, "warmup":1, "steps":3, "device_timing":true},
+    {"version":1, "experiment":"resnet18", "variant":"infer-224", "size":224, "backward":"none", "backend":"ttsim", "precision":"bfloat16", "seed":7, "warmup":1, "steps":3, "device_timing":true},
+    {"version":1, "experiment":"resnet18", "variant":"native-32", "size":32, "backward":"native", "backend":"ttsim", "precision":"bfloat16", "seed":7, "warmup":1, "steps":3, "device_timing":true},
+    {"version":1, "experiment":"resnet18", "variant":"native-64", "size":64, "backward":"native", "backend":"ttsim", "precision":"bfloat16", "seed":7, "warmup":1, "steps":3, "device_timing":true},
+    {"version":1, "experiment":"resnet18", "variant":"native-224", "size":224, "backward":"native", "backend":"ttsim", "precision":"bfloat16", "seed":7, "warmup":1, "steps":3, "device_timing":true}
+  ]
+}

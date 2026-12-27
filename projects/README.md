@@ -50,6 +50,11 @@ BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 
 ## Trace Explorer
 
+In **New run → TT-Sim → TT-XLA**, choose **Reference** (default) or
+**Aligned**. The [aligned stack](../docs/stack-alignment.md) uses Crank's
+compiler and runtime revisions. Each suite uses one stack. Runs can be
+searched by stack, and comparisons flag stack mismatches.
+
 For experimental [TT-Crank captures](../docs/crank.md), select **TT-Sim →
 TT-Crank** in **New run**. Choose eager, regional or compiled execution.
 Search Runs by frontend or execution mode. The Op path shows ATen calls

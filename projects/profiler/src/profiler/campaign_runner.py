@@ -146,7 +146,12 @@ def estimates(output, profiles, workers, *, budget=None, durations=None):
                 "warmup_steps",
                 "measured_steps",
             )
-        ) + (meta.get("optimizations", {}).get("const_eval_cpu") is False,)
+        ) + (
+            meta.get("optimizations", {}).get("const_eval_cpu") is False,
+            meta.get("stack") or ("reference" if meta.get("backend") == "ttsim" else None),
+            meta.get("frontend", "xla" if meta.get("backend") == "ttsim" else "pytorch"),
+            meta.get("execution", "compiled"),
+        )
 
     history = {}
     for meta, job in resources.history(output):
@@ -286,7 +291,7 @@ class Runner(Cancellation):
 
     def before_start(self, repos):
         self.check()
-        stack = "crank" if "tt-xla" not in repos else True
+        stack = self.state.get("source_stack", "crank" if "tt-xla" not in repos else True)
         if self.state["status"] == "waiting" and inspect_sources(stack, self.output)[0] != repos:
             raise Paused("Sources changed while waiting for the TT stack")
         if any(self.state["sources"].get(k) != v for k, v in repos.items()):
@@ -469,7 +474,7 @@ class Runner(Cancellation):
                     if "tt-mlir" in sources and "tt-xla" not in sources
                     else "tt-xla" in sources
                 )
-                repos = inspect_sources(stack, self.output)[0]
+                repos = inspect_sources(self.state.get("source_stack", stack), self.output)[0]
                 require_clean(repos, self.allow_dirty)
                 if sources != repos:
                     raise Paused("Campaign sources changed; restore the original checkout")

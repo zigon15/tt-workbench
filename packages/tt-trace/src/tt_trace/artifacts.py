@@ -68,6 +68,7 @@ def saved_profile(meta):
         "variant",
         "backend",
         "frontend",
+        "stack",
         "execution",
         "precision",
         "backward",

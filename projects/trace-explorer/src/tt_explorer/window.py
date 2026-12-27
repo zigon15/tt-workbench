@@ -641,6 +641,8 @@ class Viewer(QMainWindow):
         backend = "TT-Sim" if config.get("backend") == "ttsim" else "CPU"
         if config.get("frontend") == "crank":
             backend += f" · Crank {config.get('execution', 'eager')}"
+        elif config.get("stack") == "aligned":
+            backend += " · XLA aligned"
         precision = {"float32": "FP32", "bfloat16": "BF16"}.get(config.get("precision"))
         self.badge.setText(f"{backend}   ·   {precision}" if precision else backend)
         self.badge.setToolTip("")
@@ -672,6 +674,8 @@ class Viewer(QMainWindow):
         backend = "CPU" if r.cpu else "TT-Sim"
         if meta.get("frontend") == "crank":
             backend += f" · Crank {meta['execution']}"
+        elif meta.get("stack") == "aligned":
+            backend += " · XLA aligned"
         self.badge.setText(f"{backend}   ·   {dtype}" if dtype else backend)
         excluded = meta.get("mock_dispatches")
         self.badge.setToolTip(

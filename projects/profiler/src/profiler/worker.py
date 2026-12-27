@@ -24,7 +24,7 @@ from .tensors import read_tensors
 
 def versions():
     info = {"python": platform.python_version(), "torch": torch.__version__}
-    for package in ("torch-xla", "pjrt-plugin-tt", "tt-lang", "tt-crank"):
+    for package in ("torch-xla", "pjrt-plugin-tt", "tt-lang", "tt-crank", "nanobind"):
         try:
             info[package] = packages.version(package)
         except packages.PackageNotFoundError:

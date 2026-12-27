@@ -19,7 +19,15 @@ from .events import Progress
 from .optimizations import OPTIONS, supported
 from .patches import CACHE, prepare_sources, verify_stack
 from .process import run_stage
-from .provenance import CRANK_ROOT, STACK, UPSTREAM, digest, inspect_sources, require_clean
+from .provenance import (
+    ALIGNED_ROOT,
+    CRANK_ROOT,
+    STACK,
+    UPSTREAM,
+    digest,
+    inspect_sources,
+    require_clean,
+)
 
 STACK_SCRIPT = WORKSPACE / "scripts/stack.sh"
 BUILD_RECORD = OUTPUT / "build/profile-stack.json"
@@ -28,7 +36,8 @@ BACKEND = UPSTREAM / "tt-xla/python_package/tt_torch/backend/backend.py"
 LIBS = UPSTREAM / "tt-xla/third_party/tt-mlir/install/lib"
 
 
-def build_inputs(repos):
+def build_inputs(repos, root=None):
+    upstream = root / "upstream" if root else UPSTREAM
     return {
         "sources": {
             k: {f: v for f, v in repos[k].items() if f not in ("branch", "subject")} for k in STACK
@@ -36,7 +45,7 @@ def build_inputs(repos):
         "local_llvm": os.environ.get("LOCAL_LLVM", "0"),
         "stack_script": digest(STACK_SCRIPT),
         "sim_script": digest(WORKSPACE / "scripts/build_ttsim.py"),
-        "requirements": digest(UPSTREAM / "tt-xla/python_package/requirements.txt"),
+        "requirements": digest(upstream / "tt-xla/python_package/requirements.txt"),
         "flags": {"TTMLIR_ENABLE_PERF_TRACE": True, "TT_RUNTIME_DEBUG": True},
     }
 
@@ -90,7 +99,11 @@ def build_lock(tt, wait=None):
 def stack_command(root, *args):
     if root == CRANK_ROOT:
         return ["bash", WORKSPACE / "scripts/crank.sh", *args]
-    prefix = ["--performance-stack", root] if root != OUTPUT else []
+    aligned = root.is_relative_to(ALIGNED_ROOT)
+    base = ALIGNED_ROOT if aligned else OUTPUT
+    prefix = ["--aligned"] if aligned else []
+    if root != base:
+        prefix.extend(["--performance-stack", root])
     return ["bash", STACK_SCRIPT, *prefix, *args]
 
 
@@ -98,29 +111,47 @@ def stack_root(provenance):
     if provenance.get("runtime") == "crank":
         return CRANK_ROOT
     key = provenance.get("performance_stack")
+    if provenance.get("stack") == "aligned":
+        return ALIGNED_ROOT / "cache/performance" / key if key else ALIGNED_ROOT
     return CACHE / key if key else OUTPUT
 
 
-def ensure_stack(folder, repos, notify, cancelled, patches=None):
+def ensure_stack(folder, repos, notify, cancelled, patches=None, *, aligned=False):
     """Caller holds the build lock through the final worker's exit."""
     for key in ("TT_PJRT_PLUGIN_DIR", "TT_METAL_RUNTIME_ROOT"):
         if os.environ.get(key):
             raise ValueError(f"Unset {key} to verify the source build")
-    if (
-        Path(os.getenv("TT_METAL_SIMULATOR", SIMULATOR / "libttsim.so")).resolve()
-        != (SIMULATOR / "libttsim.so").resolve()
-    ):
+    base = ALIGNED_ROOT if aligned else OUTPUT
+    simulator = (base / "toolchains/ttsim/blackhole" if aligned else SIMULATOR) / "libttsim.so"
+    if Path(os.getenv("TT_METAL_SIMULATOR", simulator)).resolve() != simulator.resolve():
         raise ValueError("Unset TT_METAL_SIMULATOR to use the verified simulator")
-    inputs = build_inputs(repos)
-    root = OUTPUT
+    root = base
+    if aligned:
+        run_stage(
+            folder,
+            [sys.executable, "scripts/bootstrap.py", "--stack", "aligned", "--check"],
+            "Verifying aligned TT-XLA pins",
+            notify,
+            cancelled,
+        )
+        inputs = build_inputs(repos, base)
+        inputs.update(
+            stack="aligned",
+            lock=digest(WORKSPACE / "revisions.aligned.lock"),
+            sfpi=repos["sfpi"]["commit"],
+            tracy="0.14.1",
+            image="sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4",
+        )
+    else:
+        inputs = build_inputs(repos)
     if patches:
         root, trees = prepare_sources(folder, inputs, patches, notify, cancelled)
         inputs.update(performance_patches=patches, patched_trees=trees)
         inputs["requirements"] = digest(root / "upstream/tt-xla/python_package/requirements.txt")
-    old = previous_build(root / "build/profile-stack.json") if patches else previous_build()
+    old = previous_build(root / "build/profile-stack.json") if root != OUTPUT else previous_build()
     previous = old.get("inputs", {})
     try:
-        actual = artifacts(root) if patches else artifacts()
+        actual = artifacts(root) if root != OUTPUT else artifacts()
     except FileNotFoundError:
         actual = {}
     saved = old.get("artifacts", {})
@@ -134,6 +165,8 @@ def ensure_stack(folder, repos, notify, cancelled, patches=None):
     )
     if rebuild_sim:
         command = [sys.executable, "scripts/build_ttsim.py"]
+        if aligned:
+            command.append("--aligned")
         if patches:
             command.extend(["--output", root])
         run_stage(folder, command, "Building TT-Sim", notify, cancelled)
@@ -141,8 +174,9 @@ def ensure_stack(folder, repos, notify, cancelled, patches=None):
     if rebuild_stack:
         refresh = not previous or previous.get("requirements") == inputs["requirements"]
         if patches and not previous:
+            upstream = base / "upstream" if aligned else UPSTREAM
             refresh = inputs["requirements"] == digest(
-                UPSTREAM / "tt-xla/python_package/requirements.txt"
+                upstream / "tt-xla/python_package/requirements.txt"
             )
         run_stage(
             folder,
@@ -152,8 +186,19 @@ def ensure_stack(folder, repos, notify, cancelled, patches=None):
             cancelled,
         )
     if rebuild_stack or rebuild_sim:
-        actual = artifacts(root) if patches else artifacts()
+        actual = artifacts(root) if root != OUTPUT else artifacts()
     record = {"runtime": "source", "inputs": inputs, "artifacts": actual}
+    if aligned:
+        from .crank_stack import BLACKHOLE_SHA256
+
+        if actual["libttsim.so"] != BLACKHOLE_SHA256:
+            raise ValueError("Aligned TT-XLA must use the same Blackhole binary as Crank")
+        requirements = root / "upstream/tt-xla/build/aligned-requirements.lock"
+        if not requirements.is_file():
+            raise ValueError("Missing aligned Python fingerprint; rebuild the aligned stack")
+        shutil.copyfile(requirements, folder / "aligned-requirements.lock")
+        record["environment_sha256"] = digest(requirements)
+        record["stack"] = "aligned"
     if patches:
         verify_stack(root, inputs["patched_trees"])
         record["performance_stack"] = root.name
@@ -177,16 +222,17 @@ def tool(name):
     return Path(installed) if installed else None
 
 
-def prepare_tracy(folder, notify, cancelled, *, crank=False):
+def prepare_tracy(folder, notify, cancelled, *, stack="reference"):
     """Resolve host tools once per job. Only the version goes into run manifests."""
-    if crank:
-        directory = CRANK_ROOT / "toolchains/tracy"
+    if stack != "reference":
+        directory = (CRANK_ROOT if stack == "crank" else ALIGNED_ROOT) / "toolchains/tracy"
         capture, export = directory / "tracy-capture", directory / "tracy-csvexport"
-        if not capture.is_file() or not export.is_file():
+        memory = directory / "tracy-memory"
+        if not all(t.is_file() for t in (capture, export, memory)):
             run_stage(
                 folder,
-                ["bash", "scripts/build_tracy.sh", "crank"],
-                "Building Crank Tracy tools",
+                ["bash", "scripts/build_tracy.sh", stack],
+                "Building Tracy 0.14.1 tools",
                 notify,
                 cancelled,
                 {**os.environ, "JOBS": os.environ.get("JOBS", "2")},
@@ -204,10 +250,10 @@ def prepare_tracy(folder, notify, cancelled, *, crank=False):
         [capture, "--help"], check=False, capture_output=True, text=True, timeout=10
     )
     version = result.stdout.partition("\n")[0]
-    expected = "0.14.1" if crank else "0.13.3"
+    expected = "0.13.3" if stack == "reference" else "0.14.1"
     if not version.startswith(f"tracy-capture {expected} "):
         raise ValueError(f"Unsupported Tracy version: {version}")
-    return TracyTools(capture, export, None if crank else tool("memory"), version)
+    return TracyTools(capture, export, tool("memory") if stack == "reference" else memory, version)
 
 
 def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
@@ -215,7 +261,11 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
         return {"runtime": "cpu"}, None
     if profiles[0].frontend == "crank":
         return prepare_crank(folder, repos, notify, cancelled)
-    record = ensure_stack(folder, repos, notify, cancelled, patches)
+    aligned = profiles[0].stack == "aligned"
+    if aligned:
+        record = ensure_stack(folder, repos, notify, cancelled, patches, aligned=True)
+    else:
+        record = ensure_stack(folder, repos, notify, cancelled, patches)
     root = stack_root(record)
     requested = {key for profile in profiles for key in profile.optimizations}
     backend, plugin = (root / path.relative_to(OUTPUT) for path in (BACKEND, PLUGIN))
@@ -233,7 +283,11 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
         requested -= knobs
     if requested and (missing := requested - supported(backend, plugin)):
         raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
-    tracy = prepare_tracy(folder, notify, cancelled)
+    tracy = (
+        prepare_tracy(folder, notify, cancelled, stack="aligned")
+        if aligned
+        else prepare_tracy(folder, notify, cancelled)
+    )
     identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
     env = os.environ.copy()
     command = stack_command(root, "check", folder)
@@ -250,6 +304,10 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
         "plugin_sha256": record["artifacts"]["pjrt_plugin_tt.so"],
         "artifacts": record["artifacts"],
     }
+    if aligned:
+        provenance["stack"] = "aligned"
+        provenance["image"] = record["inputs"]["image"]
+        provenance["environment_sha256"] = record["environment_sha256"]
     if patches:
         provenance["performance_stack"] = root.name
         provenance["patched_trees"] = record["inputs"]["patched_trees"]
@@ -260,7 +318,7 @@ def prepare_crank(folder, repos, notify, cancelled):
     from .crank_stack import crank_build
 
     record = crank_build(repos)
-    tracy = prepare_tracy(folder, notify, cancelled, crank=True)
+    tracy = prepare_tracy(folder, notify, cancelled, stack="crank")
     identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
     save(folder / "build.json", record)
     env = {**os.environ, "TT_METAL_CACHE": str(CRANK_ROOT / "cache" / identity / "smoke")}
@@ -275,19 +333,20 @@ def prepare_crank(folder, repos, notify, cancelled):
     return {"runtime": "crank", "build_id": identity, "artifacts": record["artifacts"]}, tracy
 
 
-def smoke_test(output, allow_dirty, notify, frontend="xla"):
-    profile = resolve(output, {"backend": "ttsim", "frontend": frontend})
-    source_stack = "crank" if frontend == "crank" else True
+def smoke_test(output, allow_dirty, notify, frontend="xla", stack=None):
+    profile = resolve(output, {"backend": "ttsim", "frontend": frontend, "stack": stack})
+    source_stack = profile.source_stack
     with build_lock(True):
         repos, _ = inspect_sources(source_stack, output)
         require_clean(repos, allow_dirty)
-        folder = stack_root({"runtime": frontend}) / "cache/smoke"
+        root = stack_root({"runtime": frontend, "stack": profile.stack})
+        folder = root / "cache/smoke"
         (folder / "logs").mkdir(parents=True, exist_ok=True)
         (folder / "logs/container.id").unlink(missing_ok=True)
         info, _ = prepare_stack(folder, [profile], repos, notify, lambda: False)
         if inspect_sources(source_stack, output)[0] != repos:
             raise ValueError("Sources changed during smoke test")
         if frontend == "xla":
-            save(BUILD_RECORD, load(folder / "build.json"))
+            save(root / "build/profile-stack.json", load(folder / "build.json"))
         notify(Progress(f"Blackhole addition passed · {info['runtime']} · {info['build_id'][:12]}"))
     return 0
