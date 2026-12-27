@@ -1,40 +1,78 @@
 {
   "version": 1,
-  "workers": 1,
+  "workers": 6,
+  "fail_fast": false,
   "profiles": [
     {
-      "version": 1, "experiment": "resnet18", "size": 64,
+      "version": 1, "experiment": "residual_cnn", "variant": "infer", "size": 16,
       "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
       "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
       "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
       "noc": true, "warmup": 1, "steps": 3
     },
     {
-      "version": 1, "experiment": "residual_cnn", "size": 16,
+      "version": 1, "experiment": "tiny_cnn", "variant": "infer", "size": 8,
       "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
       "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
       "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
       "noc": true, "warmup": 1, "steps": 3
     },
     {
-      "version": 1, "experiment": "tiny_cnn", "size": 8,
+      "version": 1, "experiment": "encoder_decoder_cnn", "variant": "infer", "size": 32,
       "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
       "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
       "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
       "noc": true, "warmup": 1, "steps": 3
     },
     {
-      "version": 1, "experiment": "encoder_decoder_cnn", "size": 32,
+      "version": 1, "experiment": "alexnet", "variant": "infer", "size": 224,
       "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
       "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
       "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
       "noc": true, "warmup": 1, "steps": 3
     },
     {
-      "version": 1, "experiment": "alexnet", "size": 224,
-      "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
+      "version": 1, "experiment": "residual_cnn", "variant": "train", "size": 16,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "native", "seed": 7,
       "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
-      "conv_multiply_fusion": true, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
+      "conv_multiply_fusion": false, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
+      "noc": true, "warmup": 1, "steps": 3
+    },
+    {
+      "version": 1, "experiment": "tiny_cnn", "variant": "train", "size": 8,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "native", "seed": 7,
+      "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
+      "conv_multiply_fusion": false, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
+      "noc": true, "warmup": 1, "steps": 3
+    },
+    {
+      "version": 1, "experiment": "encoder_decoder_cnn", "variant": "train", "size": 32,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "native", "seed": 7,
+      "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
+      "conv_multiply_fusion": false, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
+      "noc": true, "warmup": 1, "steps": 3
+    },
+    {
+      "version": 1, "experiment": "resnet18", "variant": "train", "size": 64,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "native", "seed": 7,
+      "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
+      "conv_multiply_fusion": false, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
+      "noc": true, "warmup": 1, "steps": 3
+    },
+    {
+      "version": 1, "experiment": "alexnet", "variant": "train", "size": 224,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "native", "seed": 7,
+      "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "fx_fusion": true, "composite_ops": true, "permute_matmul_fusion": true, "dram_saving": false,
+      "conv_multiply_fusion": false, "d2m_fusion": false, "const_eval": true, "const_eval_cpu": true,
       "noc": true, "warmup": 1, "steps": 3
     }
   ]

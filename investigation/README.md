@@ -70,9 +70,10 @@ CPU checks, device coverage, cycle variation, RSS and hit counts.
 The [ResNet-18 validation campaign](residual-guard-validation.json) isolates
 the TT-MLIR guard. Both builds use the same 32, 64 and 224 pixel inputs,
 native folding at levels 1 and 2, and a level 2 control without folding.
-Screens and confirmations request six workers. Each confirmation uses one
-warm-up and three measured full-trace steps. A failed screen has no
-corresponding full measurement.
+These are fixed correctness cases. Run all nine directly on each build
+with full tracing, six requested workers, one warm-up and three measured
+steps. The standard 32×32 level 2 folding case should reproduce the shard
+error. Check all 18 outcomes, including failures, before expanding coverage.
 
 ```bash
 uv run tt-profile campaign validate investigation/residual-guard-validation.json
@@ -86,10 +87,14 @@ fallbacks and timing coverage. Inspect both final residual additions in the
 TTNN graph. A passing candidate where the standard build failed establishes
 compatibility; compute timing changes only for passing pairs.
 
-The [broader campaign](residual-guard-coverage.json) is separate and requires
-approval after reviewing ResNet-18. It checks five CNNs, including native
-backward with one worker. Review gradient quality even when compared runs
-both fail. The isolated convolution cases are in the
+After ResNet-18 validation and approval, validate and run the
+[broader campaign](residual-guard-coverage.json) with the same commands.
+Count the first campaign's `infer-64--native` pair once. Each build adds
+four CNN inference and five native backward captures in one six-slot pool.
+AlexNet and ResNet-18 training each run alone. Check all 36 results across
+both campaigns, including gradient quality even when both builds fail.
+Campaign completion alone does not establish eligibility for promotion.
+The isolated convolution cases are in the
 [compiler regression](../patches/performance/p2-residual-guard/tt-mlir/02-test-dynamic-residuals.patch).
 
 ## Earlier exploratory work
