@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "Large dilated filter gradient validation",
+  "stages": [
+    {
+      "id": "standard", "config": "../presets/large-filter-workloads.json",
+      "patches": []
+    },
+    {
+      "id": "layout", "config": "../presets/large-filter-workloads.json",
+      "patches": ["residual-guard", "layout-safety"]
+    },
+    {
+      "id": "filter", "config": "../presets/large-filter-workloads.json",
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient"]
+    }
+  ]
+}

@@ -1,0 +1,140 @@
+diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
+--- a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
++++ b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
+@@ -1866,6 +1866,84 @@
+ // layout.
+ 
+ namespace {
++// XLA's batch-one filter gradient uses the RGB image as HWNC activations
++// and the upstream gradient as a dilated OIHW kernel. The 217x217 effective
++// window overflows the 16-bit circular buffer page count on Blackhole.
++// Pack the original 11x11 windows and contract over the 55x55 positions.
++struct LargeFilterGradientPattern : public OpConversionPattern<ttir::Conv2dOp> {
++  using OpConversionPattern<ttir::Conv2dOp>::OpConversionPattern;
++
++  LogicalResult
++  matchAndRewrite(ttir::Conv2dOp op, OpAdaptor adaptor,
++                  ConversionPatternRewriter &rewriter) const override {
++    auto type = [&](ArrayRef<int64_t> shape) {
++      return RankedTensorType::get(shape, rewriter.getBF16Type());
++    };
++    // Only handle this layout and trailing padding convention.
++    // Leave bias, grouped convolutions and other layouts on the normal path.
++    if (op.getBatchDim() != 2 || op.getHeightDim() != 0 ||
++        op.getWidthDim() != 1 || op.getChannelDim() != 3 ||
++        op.getGroups() != 1 || adaptor.getBias() ||
++        adaptor.getFlattenedCompatInfo() ||
++        adaptor.getInput().getType() != type({224, 224, 3, 1}) ||
++        adaptor.getWeight().getType() != type({64, 1, 55, 55}) ||
++        op.getType() != type({11, 11, 3, 64}) ||
++        adaptor.getStride() != rewriter.getDenseI32ArrayAttr({1, 1}) ||
++        adaptor.getDilation() != rewriter.getDenseI32ArrayAttr({4, 4}) ||
++        adaptor.getPadding() != rewriter.getDenseI32ArrayAttr({2, 2, 1, 1})) {
++      return failure();
++    }
++
++    Location loc = op.getLoc();
++    auto slice = [&](Value value, ArrayRef<int32_t> begin,
++                     ArrayRef<int32_t> end) -> Value {
++      SmallVector<int64_t> shape;
++      for (auto [low, high] : llvm::zip_equal(begin, end)) {
++        shape.push_back(high - low);
++      }
++      return rewriter.create<ttir::SliceStaticOp>(
++          loc, type(shape), value, rewriter.getI32ArrayAttr(begin),
++          rewriter.getI32ArrayAttr(end), rewriter.getI32ArrayAttr({1, 1, 1}));
++    };
++
++    // Pad RGB triples as a unit. Round the last edge up by one pixel to
++    // make groups of four; the last slice takes only three of those four.
++    Value image = reshapeValue(rewriter, loc, adaptor.getInput(), {224, 672});
++    Value padded = rewriter.create<ttir::PadOp>(
++        loc, type({228, 684}), image,
++        rewriter.getDenseI32ArrayAttr({2, 2, 6, 6}),
++        rewriter.getF32FloatAttr(0.0f));
++    Value rows = reshapeValue(rewriter, loc, padded, {57, 4, 684});
++    SmallVector<Value> bands;
++    for (int32_t i = 0; i < 3; ++i) {
++      bands.push_back(slice(rows, {i, 0, 0}, {i + 55, i == 2 ? 3 : 4, 684}));
++    }
++    Value strip = rewriter.create<ttir::ConcatOp>(
++        loc, type({55, 11, 684}), bands, 1);
++    Value cols = reshapeValue(rewriter, loc, strip, {605, 57, 12});
++    SmallVector<Value> chunks;
++    for (int32_t i = 0; i < 3; ++i) {
++      chunks.push_back(slice(cols, {0, i, 0}, {605, i + 55, i == 2 ? 9 : 12}));
++    }
++    Value packed = rewriter.create<ttir::ConcatOp>(
++        loc, type({605, 55, 33}), chunks, 2);
++
++    // [oh, kh, ow, kw*c] -> [oh*ow, kh*kw*c]. Keep one reduction so that
++    // there are no extra BF16 round trips through partial filter gradients.
++    Value blocks = reshapeValue(rewriter, loc, packed, {55, 11, 55, 33});
++    Value patches = rewriter.create<ttir::PermuteOp>(
++        loc, type({55, 55, 11, 33}), blocks, ArrayRef<int64_t>{0, 2, 1, 3});
++    Value rhs = reshapeValue(rewriter, loc, patches, {3025, 363});
++    Value lhs = reshapeValue(rewriter, loc, adaptor.getWeight(), {64, 3025});
++    Value product = rewriter.create<ttir::MatmulOp>(
++        loc, type({64, 363}), lhs, rhs);
++    Value result = rewriter.create<ttir::PermuteOp>(
++        loc, type({363, 64}), product, ArrayRef<int64_t>{1, 0});
++    rewriter.replaceOp(op, reshapeValue(rewriter, loc, result, {11, 11, 3, 64}));
++    return success();
++  }
++};
++
+ template <typename ConvOpType>
+ struct ConvChannelLastDecompositionPattern
+     : public OpConversionPattern<ConvOpType> {
+@@ -2470,6 +2548,11 @@
+     patterns.add<ReductionOrTTNNPattern>(typeConverter, ctx);
+     break;
+   }
++  if (decompConfig == DecompMode::TTNN) {
++    // Prefer this bounded contraction to the generic HWNC -> NHWC rewrite.
++    patterns.add<LargeFilterGradientPattern>(typeConverter, ctx,
++                                             PatternBenefit(2));
++  }
+   patterns.add<ConvChannelLastDecompositionPattern<ttir::Conv2dOp>>(
+       typeConverter, ctx);
+   patterns.add<ConvChannelLastDecompositionPattern<ttir::ConvTranspose2dOp>>(
+diff --git a/test/ttmlir/Dialect/TTIR/conv2d/large_filter_gradient.mlir b/test/ttmlir/Dialect/TTIR/conv2d/large_filter_gradient.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTIR/conv2d/large_filter_gradient.mlir
+@@ -0,0 +1,35 @@
++// RUN: ttmlir-opt --ttir-to-ttir-decomposition="config=ttnn" %s | FileCheck %s
++// RUN: ttmlir-opt --ttir-to-ttir-decomposition="config=cpu-fallback" %s | FileCheck %s --check-prefix=CPU
++
++// CHECK-LABEL: func.func @backprop_filter
++// CHECK: "ttir.pad"
++// CHECK-SAME: padding = array<i32: 2, 2, 6, 6>
++// CHECK-COUNT-3: "ttir.slice_static"
++// CHECK: "ttir.concat"
++// CHECK-SAME: -> tensor<55x11x684xbf16>
++// CHECK-COUNT-3: "ttir.slice_static"
++// CHECK: "ttir.concat"
++// CHECK-SAME: -> tensor<605x55x33xbf16>
++// CHECK: "ttir.permute"
++// CHECK-SAME: permutation = array<i64: 0, 2, 1, 3>
++// CHECK: "ttir.matmul"
++// CHECK-SAME: (tensor<64x3025xbf16>, tensor<3025x363xbf16>) -> tensor<64x363xbf16>
++// CHECK: "ttir.permute"
++// CHECK-SAME: -> tensor<363x64xbf16>
++// CHECK: "ttir.reshape"
++// CHECK-SAME: -> tensor<11x11x3x64xbf16>
++// CPU-LABEL: func.func @backprop_filter
++// CPU: "ttir.conv2d"
++func.func @backprop_filter(%x: tensor<224x224x3x1xbf16>, %dy: tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16> {
++  %0 = "ttir.conv2d"(%x, %dy) <{batch_dim = 2 : i64, channel_dim = 3 : i64, dilation = array<i32: 4, 4>, groups = 1 : i32, height_dim = 0 : i64, padding = array<i32: 2, 2, 1, 1>, stride = array<i32: 1, 1>, width_dim = 1 : i64}> : (tensor<224x224x3x1xbf16>, tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16>
++  return %0 : tensor<11x11x3x64xbf16>
++}
++
++// Same shape, different alignment: still a convolution.
++// CHECK-LABEL: func.func @other_padding
++// CHECK-NOT: "ttir.matmul"
++// CHECK: "ttir.conv2d"
++func.func @other_padding(%x: tensor<224x224x3x1xbf16>, %dy: tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16> {
++  %0 = "ttir.conv2d"(%x, %dy) <{batch_dim = 2 : i64, channel_dim = 3 : i64, dilation = array<i32: 4, 4>, groups = 1 : i32, height_dim = 0 : i64, padding = array<i32: 1, 2, 2, 1>, stride = array<i32: 1, 1>, width_dim = 1 : i64}> : (tensor<224x224x3x1xbf16>, tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16>
++  return %0 : tensor<11x11x3x64xbf16>
++}
