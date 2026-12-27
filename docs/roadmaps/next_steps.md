@@ -7,40 +7,20 @@ in Phase 4 needs separate approval.
 
 ## Integration
 
-### 1. Preserve the reference
-
 Leave [campaign `73db3593`](../optimisations.md#native-backward-diagnostics)
 paused before `reference-folding`. Preserve capture history, `revisions.lock`
 and the [three isolated configurations](../stack-alignment.md#configurations).
 Keep reference TT-XLA as the default and precision patches opt-in.
 
-### 2. Check BatchNorm on aligned TT-XLA
+Both [BatchNorm captures](../optimisations.md#aligned-batchnorm) are complete.
+Keep `aligned-batchnorm` opt-in pending the StableHLO device regression and
+matched validation on an affected training workload. Defer further simulator runs,
+batch-size sweeps and performance confirmation.
 
-Run the CPU regression first. Allow **at most two new simulator captures**
-for integration using the [single-step diagnostic](../stack-alignment.md#matched-validation).
-
-1. Run `batchnorm_check` without optional patches. Compare both layers’
-   training outputs, saved means and inverse standard deviations, running
-   buffers, evaluation outputs and gradients against eager CPU. Inspect the
-   generated IR for shared writable buffers and check for CPU fallbacks.
-   **If it passes, proceed to the merge checks.**
-2. Only if the variance defect reproduces, repeat once with an isolated
-   [candidate](../../patches/README.md) under identical settings. Preserve
-   population variance for normalisation and backward. Apply Bessel’s
-   correction once to running variance and retain public TT-NN behaviour.
-   Keep the candidate opt-in until its regression tests and a later check
-   on an affected workload pass.
-
-Investigate other failures using the saved evidence. Skip a new reference
-capture and defer full-model runs, batch-size sweeps and performance confirmation.
-
-### 3. Verify and merge
-
-Run host regression tests and lint, then validate the
-[campaigns](../../benchmarks/README.md#campaigns). Verify that Workbench and
-Trace Explorer select all three configurations and distinguish results by
-frontend and stack revision. Once these checks pass, merge `feat/tt-crank`
-into `main` and repeat the host and configuration checks there.
+Merge `feat/tt-crank` into `main` without rewriting history. Repeat host
+tests, lint and [campaign validation](../../benchmarks/README.md#campaigns)
+on `main`. Verify that Workbench and Trace Explorer still select all three
+configurations and distinguish results by frontend and stack revision.
 
 ## Phase 3: native training correctness
 

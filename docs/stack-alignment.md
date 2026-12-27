@@ -100,7 +100,7 @@ path, environment and simulator descriptor local to each stack.
 | PyTorch/XLA 01 | Source builds only. Avoid double correction with the wheel. |
 | TT-MLIR 01 | Candidate unchanged. Test scatter update ordering. |
 | TT-MLIR 02 | Candidate unchanged. Test explicit and default convolution accumulation. |
-| TT-MLIR 03 | Candidate unchanged. Test independent BatchNorm buffers. |
+| TT-MLIR 03 | Reused by [aligned-batchnorm](../patches/candidates/aligned-batchnorm/README.md). Separate buffers verified in runtime IR. |
 | TT-Metal 01 | Candidate unchanged. Test discontinuous reader indices. |
 | TT-Metal 02 | Candidate unchanged. Test asymmetric block sharding. |
 | TT-Metal 03 | Ported after 02. Test two-block cancellation, width sharding and depthwise mode. |
@@ -121,7 +121,8 @@ The [aligned check](../benchmarks/campaigns/alignment-xla.json) compares
 native backward against eager CPU in one step without warm-up. The
 [preset](../benchmarks/presets/alignment-batchnorm.json) uses BF16, HiFi4,
 FP32 accumulation, optimisation level 0, seed 7 and one worker. Device timing,
-NoC and optional patches are off. See the [integration limits](roadmaps/next_steps.md#integration).
+NoC and optional patches are off for the control. The [matched candidate](optimisations.md#aligned-batchnorm)
+uses the same preset with `--candidate aligned-batchnorm`.
 
 The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel.patch)
 into one graph with two 32-channel BatchNorm layers. Each sees two values per

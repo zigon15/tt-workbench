@@ -113,8 +113,9 @@ running variance. Keep dependent patches ordered and rerun bootstrap.
 Aligned TT-XLA (`7dfb8586` / `cffd1752`) reproduced both double correction
 and shared buffers in [the two-layer diagnostic](../../docs/stack-alignment.md#matched-validation).
 The [aligned-batchnorm candidate](../candidates/aligned-batchnorm/README.md)
-includes a shared-buffer lowering test and a StableHLO population variance
-test. See [validation results](../../docs/optimisations.md#aligned-batchnorm).
+passed the shared-buffer lowering test with `ttmlir-opt` and `FileCheck`.
+The standalone StableHLO population variance device test remains unrun.
+See [validation results](../../docs/optimisations.md#aligned-batchnorm).
 Retire the respective patches when upstream preserves separate saved tensors
 and population variance through backward, with a single correction in running
 updates. Check both the diagnostic and affected training workloads.

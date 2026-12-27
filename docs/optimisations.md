@@ -141,13 +141,24 @@ These results used static scheduling. Adaptive throughput remains unmeasured.
 
 ### Aligned BatchNorm
 
-The [two-layer diagnostic](stack-alignment.md#matched-validation) on aligned
-TT-XLA (`5ed32399`) matched both BF16 training outputs but failed saved
-statistics, running buffers, evaluation and native backward against eager
-CPU. Both `ttnn.batch_norm_training` calls wrote `%1` and `%0`. The first
-running variance was 4 instead of 2; the second saved mean was 2 instead
-of 4. Parameter gradient cosine was 0.940126, norm ratio 1.090551. No CPU
-fallbacks, no device timing. Peak host RSS was 0.80/3 GiB.
+Aligned TT-XLA `batchnorm_check`, BF16 2×32×1×1, one native training step
+against eager CPU. Both [captures](stack-alignment.md#matched-validation)
+used identical model, fixture and simulator hashes, with zero CPU fallbacks
+and no precision patches, device timing or NoC. Cosine and norm ratio cover
+the four parameter gradients.
+
+| Suite · build | Checks passed | Cosine | Norm ratio | Peak / reserved GiB |
+|---|---:|---:|---:|---:|
+| Standard `5ed32399` · `5d8e3fd0` | 7/20 | 0.940126 | 1.090551 | 0.80 / 3 |
+| [Candidate](../patches/candidates/aligned-batchnorm/README.md) `ca8f8528` · `6f37f1f2` | 20/20 | 1 | 1 | 0.77 / 3 |
+
+Both standard training outputs matched, but both `ttnn.batch_norm_training`
+calls wrote `%1` and `%0`. The first running variance was 4 instead of 2;
+the second saved mean was 2 instead of 4. With the candidate, four distinct
+`ttnn.assign` buffers remained in runtime IR. All saved statistics, running
+buffers and gradients matched exactly. Only the second evaluation differed
+(maximum absolute error 0.0078125, within tolerance). These results cover
+the combined correction on this fixture only.
 
 ### Isolated residual guard
 
