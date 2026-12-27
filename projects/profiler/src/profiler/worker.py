@@ -189,6 +189,19 @@ def simulate(run, cfg, graphs):
     backend = importlib.import_module("tt_torch.backend.backend")
     tagged = cfg["tt_mode"] == "metadata"
     fx, pjrt = compiler_options(cfg.get("optimizations", {}), run)
+    fx = {"tt_legacy_compile": tagged, **fx}
+    save(
+        run / "traces/compiler_options.json",
+        {
+            "FX": fx,
+            "PJRT": pjrt,
+            "environment": {
+                k: v
+                for k, v in worker_environment(cfg.get("optimizations", {})).items()
+                if v is not None
+            },
+        },
+    )
     options = {
         **pjrt,
         "export_path": str(run / "graphs"),
@@ -198,7 +211,7 @@ def simulate(run, cfg, graphs):
 
     def compile_fx(gm, inputs):
         graphs.capture(gm, "fx")
-        return backend.tt_backend(gm, inputs, options={"tt_legacy_compile": tagged, **fx})
+        return backend.tt_backend(gm, inputs, options=fx.copy())
 
     compiler = graphs.tt_compiler(backend.fw_compiler, tagged)
     decompose = nullcontext()

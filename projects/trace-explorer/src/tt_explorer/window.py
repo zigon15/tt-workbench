@@ -325,6 +325,7 @@ class Viewer(QMainWindow):
             "View configuration…", lambda: view_configuration(self, self.run.meta)
         )
         self.project.addAction("Compare operations…", lambda: self.compare_operations())
+        self.project.addAction("Optimisations…", self.optimisations)
         row.addWidget(self.project, 1)
         self.badge = label("Offline", "tag")
         self.badge.setFixedHeight(30)
@@ -502,6 +503,13 @@ class Viewer(QMainWindow):
                 self.refresh(path)
             except (OSError, KeyError, ValueError) as exc:
                 QMessageBox.warning(self, "Cannot open run", str(exc))
+
+    def optimisations(self):
+        from tt_explorer.views.optimisations import Optimisations
+
+        dialog = Optimisations(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def compare_operations(self, baseline=None):
         dialog = CompareDialog(self, baseline)

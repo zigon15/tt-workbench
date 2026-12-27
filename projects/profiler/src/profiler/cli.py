@@ -68,6 +68,10 @@ def parser():
     from .campaign_cli import add_commands
 
     add_commands(subs)
+    analysis = subs.add_parser("analyse", help="inspect compiler and dispatch evidence offline")
+    analysis.add_argument("run_id")
+    analysis.add_argument("--export", type=Path)
+    analysis.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     sweep = subs.add_parser("sweep", help="preview or save a compiler sweep matrix")
     sweep.add_argument("matrix", type=Path)
     sweep.add_argument("--save", type=Path, metavar="SUITE_JSON")
@@ -534,6 +538,16 @@ def main(argv=None):
             return dispatch(args)
         if args.command == "leaderboard":
             return leaderboard_command(args)
+        if args.command == "analyse":
+            from tt_trace.effectiveness import inspect_capture
+            from tt_trace.reports import bundle
+
+            result = inspect_capture(resolve_run(args.output, args.run_id))
+            if args.export:
+                bundle(args.export, result, result.keys())
+            else:
+                print(json.dumps(result, indent=2))
+            return 0
         if args.command == "sweep":
             from .matrix import preview
 

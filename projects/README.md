@@ -56,6 +56,8 @@ the viewer leaves background campaigns running.
 a reference, inspect exclusions, export a winner or rerun it.
 **Compiler → Design sweep** previews combinations and exclusions before
 creating an ordinary suite or appending it to a campaign.
+Right-click the trace title and choose [Optimisations](../docs/profile-analysis.md#optimisations)
+to inspect dispatch settings, compiler arguments and IR evidence.
 
 See the [optimisation overview](../docs/optimisations.md) for native compiler
 settings, Workbench patches and measured ResNet-18 results.

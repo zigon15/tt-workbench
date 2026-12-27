@@ -80,6 +80,32 @@ investigate a costly group:
 
 ## Metric meanings
 
+### Optimisations
+
+Right-click the trace title and select **Optimisations**. Double-click a
+setting or dispatch to jump to its first measured call in the selection.
+`tt-profile analyse RUN_ID --export analysis.zip` produces `report.json`
+and tables in CSV. Omit `--export` to print JSON. Performance ZIPs include
+the same `optimisations` section and `optimisations_*.csv` tables.
+
+`settings` compares requested values with observed attributes. `matched`,
+`known` and `total` count dispatches across selected measured steps, excluding
+warm-up. **Applied** matches all, **partial** matches some and **inactive**
+matches none. Unavailable evidence or no explicit request is **unknown**;
+no applicable operation in the selection is **inapplicable**. `dispatches`
+links event IDs, kernels and attributes. Block height is 32 × activation
+block tile rows. A forced reader attribute cannot establish the automatic
+reader choice. `resolved` records the arguments passed to FX, PJRT and the
+worker environment on new captures. Arguments alone cannot prove an effect.
+
+`ir_counts` gives whole-graph operation counts and file:line references,
+excluding duplicate runtime dumps. The inference folding check looks for
+matching frontend BatchNorm, final convolution and prepared bias counts
+with no remaining BatchNorm operation. This is structural evidence; it
+cannot identify which pass caused a rewrite or prove individual fusion pairs.
+Graph evidence stays global under filters. Old captures can lack arguments
+or IR. `reports/optimisations.json` preserves new TT-Sim reports.
+
 ### Checks and training quality
 
 **Checks** compares each saved tensor with its reference. The strict result

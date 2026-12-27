@@ -7,6 +7,7 @@ from pathlib import Path
 from tt_memory import allocations, tensor_rows
 from tt_trace.artifacts import load, save, step_counts
 from tt_trace.benchmarks import measurements
+from tt_trace.effectiveness import evidence
 from tt_trace.noc import summarize
 from tt_trace.traces import lowering, read_trace
 
@@ -179,7 +180,8 @@ def report(run):
     save(out / "events.json", events)
     save(out / "associations.json", links)
     save(out / "runtime.json", runtime)
-    save(out / "lowering.json", lowering(run))
+    ir = lowering(run)
+    save(out / "lowering.json", ir)
     by_event = defaultdict(list)
     for link in links:
         by_event[link["event_id"]].append(link)
@@ -207,6 +209,12 @@ def report(run):
         cfg["input_packing"] = load(packing)
     cfg["fallbacks"] = load(fallbacks) if fallbacks.is_file() else None
     cfg.update(summary)
+    if cfg["backend"] == "ttsim":
+        observed = evidence(run, cfg, events, ir)
+        cfg["effective_settings"] = [
+            {k: v for k, v in row.items() if k != "event_ids"} for row in observed["settings"]
+        ]
+        save(out / "optimisations.json", observed)
     if publishing:
         record_peak(cfg, "report", peak_rss())
     (out / "summary.md").write_text(capture_summary(cfg, traffic))

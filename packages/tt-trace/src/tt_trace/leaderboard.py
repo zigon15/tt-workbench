@@ -95,6 +95,7 @@ def entries(output, campaign=None):
                     "patch_sha256": patches.get("sha256"),
                     "archived": bool(meta.get("archive")),
                     "settings": meta.get("optimizations", {}),
+                    "effective_settings": meta.get("effective_settings"),
                     "status": meta.get("status"),
                     "numeric_pass": meta.get("numeric_pass"),
                     "max_relative_l2": max(errors, default=None),
