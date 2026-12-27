@@ -26,6 +26,7 @@ CHOICES = {
     "device_timing": [True, False],
     "jit_diagnostics": [True, False],
     "kernel_cache": ["shared", "isolated", "campaign", "transient"],
+    "refresh_fixture": [True, False],
     **{k: option.choices for k, option in OPTIONS.items()},
 }
 
@@ -119,6 +120,7 @@ class Profile:
     variant: str | None = None
     jit_diagnostics: bool | None = None
     kernel_cache: str | None = None
+    refresh_fixture: bool | None = None
 
     @property
     def key(self):
@@ -230,6 +232,7 @@ def resolve(output, options):
         variant=values.get("variant"),
         jit_diagnostics=values.get("jit_diagnostics"),
         kernel_cache=values.get("kernel_cache"),
+        refresh_fixture=values.get("refresh_fixture"),
         backend=backend,
         steps=values["steps"],
         seed=values["seed"],

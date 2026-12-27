@@ -1,15 +1,30 @@
 """Generate and check immutable tensors in a separate host process."""
 
+import fcntl
+import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import torch
 
 from tt_experiments import MODELS, make_model
-from tt_trace.artifacts import load, save
+from tt_trace.artifacts import OUTPUT, load, save
+from tt_trace.ranking import fingerprint as identity
 
 from .activity import peak_rss, record_peak
 from .config import load_reference
+from .provenance import digest
 from .tensors import fingerprint, read_tensors
+
+FIXTURES = OUTPUT / "cache/fixtures"
+
+
+def reference_tensors(reference, experiment, backward):
+    meta = load_reference(reference, experiment, backward)
+    fixture = read_tensors(reference / "inputs/fixture.pt")
+    if fingerprint(fixture) != meta["fixture_sha256"]:
+        raise ValueError("Reference inputs have changed since capture")
+    return fixture
 
 
 def fixture_and_reference(experiment, seed, size, reference=None, *, backward, precision="float32"):
@@ -17,10 +32,7 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, backward, p
     torch.manual_seed(seed)
     model = make_model(experiment, size).train(training)
     if reference:
-        meta = load_reference(reference, experiment, backward)
-        fixture = read_tensors(reference / "inputs/fixture.pt")
-        if fingerprint(fixture) != meta["fixture_sha256"]:
-            raise ValueError("Reference inputs have changed since capture")
+        fixture = reference_tensors(reference, experiment, backward)
         model.load_state_dict({k: fixture[k] for k in model.state_dict()})
     else:
         x = torch.randn(*MODELS[experiment].input_shape(size, training))
@@ -53,9 +65,49 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, backward, p
     return fixture, expected
 
 
-def prepare_inputs(run):
-    cfg = load(run / "manifest.json")
-    reference = Path(cfg["reference"]) if cfg.get("reference") else None
+def recipe(cfg, reference):
+    model = MODELS[cfg["experiment"]]
+    source = model.source
+    inputs = None
+    if reference:
+        # Always check explicitly supplied weights, inputs and dy, including on hits.
+        inputs = fingerprint(reference_tensors(reference, cfg["experiment"], cfg["backward"]))
+    return {
+        "model": cfg["experiment"],
+        "model_sha256": digest(source),
+        "catalogue": digest(source.with_name("__init__.py")),
+        "generator": digest(Path(__file__)),
+        "tensors": digest(Path(__file__).with_name("tensors.py")),
+        "torch": torch.__version__,
+        "torch_build": torch.__config__.show(),
+        "cpu": torch.backends.cpu.get_cpu_capability(),
+        "seed": cfg["seed"],
+        "size": cfg["size"],
+        "shape": list(model.input_shape(cfg["size"], cfg["backward"] != "none")),
+        "precision": cfg["precision"],
+        "backward": cfg["backward"],
+        "supplied_fixture": inputs,
+    }
+
+
+def _reuse(folder, target, spec):
+    try:
+        meta = load(folder / "manifest.json")
+        if meta["recipe"] != spec:
+            return False
+        for name in ("fixture", "eager"):
+            path = target / f"{name}.pt"
+            shutil.copyfile(folder / path.name, path)
+            if digest(path) != meta["files"][name]:
+                return False
+            if fingerprint(read_tensors(path)) != meta[f"{name}_sha256"]:
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, EOFError):
+        return False
+
+
+def _generate(folder, target, spec, cfg, reference):
     fixture, expected = fixture_and_reference(
         cfg["experiment"],
         cfg["seed"],
@@ -64,12 +116,44 @@ def prepare_inputs(run):
         backward=cfg["backward"],
         precision=cfg["precision"],
     )
-    torch.save(fixture, run / "inputs/fixture.pt")
-    torch.save(expected, run / "inputs/eager.pt")
+    meta = {"recipe": spec, "files": {}}
+    with TemporaryDirectory(dir=folder) as tmp:
+        for name, tensors in (("fixture", fixture), ("eager", expected)):
+            path = Path(tmp) / f"{name}.pt"
+            torch.save(tensors, path)
+            meta["files"][name] = digest(path)
+            meta[f"{name}_sha256"] = fingerprint(tensors)
+            shutil.copyfile(path, target / path.name)
+            path.replace(folder / path.name)
+        # Publish last. A killed writer leaves either a valid pair or a miss.
+        save(folder / "manifest.json", meta)
+
+
+def prepare_inputs(run):
+    cfg = load(run / "manifest.json")
+    reference = Path(cfg["reference"]) if cfg.get("reference") else None
+    spec = recipe(cfg, reference)
+    folder = FIXTURES / identity(spec)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = run / "inputs"
+    refresh = cfg.get("refresh_fixture")
+    with (folder / "lock").open("a") as lock:
+        # Readers can copy independently. Recheck after upgrading a miss so that
+        # only the first concurrent worker evaluates the eager model.
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        status = "hit"
+        if refresh or not _reuse(folder, target, spec):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if refresh or not _reuse(folder, target, spec):
+                status = "refresh" if refresh else "miss"
+                _generate(folder, target, spec, cfg, reference)
+        meta = load(folder / "manifest.json")
+    cfg.setdefault("compilation", {}).update(fixture_cache=status, fixture_key=folder.name)
     cfg.update(
-        input_shape=list(fixture["x"].shape),
-        batch_size=fixture["x"].shape[0],
-        fixture_sha256=fingerprint(fixture),
+        input_shape=spec["shape"],
+        batch_size=spec["shape"][0],
+        fixture_sha256=meta["fixture_sha256"],
+        eager_sha256=meta["eager_sha256"],
         reference_precision=cfg["precision"],
         reference_torch=torch.__version__,
     )

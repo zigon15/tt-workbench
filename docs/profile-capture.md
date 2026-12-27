@@ -102,7 +102,15 @@ five minutes without observed progress or log changes the profiler warns
 and continues. `--json` emits `activity` events. Trace export and shutdown
 retain their separate time limits.
 
-### Kernel cache
+### CPU fixtures and kernel cache
+
+Matching captures share the CPU fixture and eager results in
+`output/cache/fixtures/`. The key covers model and generator sources, PyTorch
+build, CPU capability, input shape, seed, precision, backward mode and any
+explicit reference tensors. Each run keeps private copies. The fixture worker
+verifies file and tensor hashes on reuse and checks explicit references again.
+Use `--refresh-fixture` to regenerate both files. Compiler options and patch
+sets can reuse the same reference. Every device result is still checked.
 
 Workbench keeps stable runtime paths in `output/cache/runtime/` and shared
 TT-Metal artifacts in `output/cache/kernels/`. Only matching builds, runtime

@@ -74,6 +74,7 @@ def saved_profile(meta):
         "device_timing",
         "jit_diagnostics",
         "kernel_cache",
+        "refresh_fixture",
         "profiler_program_support_count",
         "timeout",
     )
