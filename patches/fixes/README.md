@@ -88,6 +88,19 @@ fusion across the affected operations. [TT-MLIR #3912](https://github.com/tensto
 and [TT-Metal #24510](https://github.com/tenstorrent/tt-metal/issues/24510)
 report related alignment errors with different shard shapes.
 
+## Candidate: large dilated filter gradient
+
+The [large-filter-gradient candidate](../candidates/large-filter-gradient/README.md)
+targets the batch-one AlexNet 224×224 backward graph on TT-MLIR `c282803f8`
+with TT-Metal `d04395ed8`. The isolated layout fixes expose a native
+weight-gradient convolution that exceeds the circular buffer page limit.
+The standard TTNN decomposition retains that operation and fails the new
+FileCheck as expected. Its CPU fallback control passes. The window indexing
+and contraction pass a separate [CPU test](../../tests/test_large_filter_gradient.py).
+Device validation is pending. No upstream issue is known for this reproducer.
+Retire the candidate once the unmodified lowering passes both the geometry
+and matched native-gradient checks on a supported stack.
+
 ## BatchNorm and upgrades
 
 PyTorch normalizes using population variance and updates `running_var` with

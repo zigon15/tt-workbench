@@ -78,6 +78,7 @@ copy of the standard build. The suite shares the resulting patched build.
 | `compiler-controls` | Exposes existing TT-NN double buffering and TT-MLIR activation fusion via `--conv-tuning both-buffers --eltwise-activation-fusion`. | At 64×64, buffering alone saved 34.2% of device span, activation fusion alone 2.9%, and both together 36.8% versus native fusion. Larger buffers use more local L1. |
 | `residual-guard` | Candidate TT-MLIR correctness fix: keep dynamic 1×1 skip connections out of bias preparation. | Passed all nine ResNet-18 inference cases. Broader training failures block promotion; see below. |
 | `layout-safety` | Candidate TT-NN matmul tile validation and TT-MLIR gradient readback and grid checks. | [Opt-in reproducers and diagnostics](../patches/candidates/layout-safety/README.md); three passes, three mismatches and one failure. |
+| `large-filter-gradient` | Candidate TT-MLIR rewrite of the oversized AlexNet weight-gradient convolution. | [CPU indexing and contraction check](../patches/candidates/large-filter-gradient/README.md) passed. Device validation pending. |
 | `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
 | `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
 | `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |
@@ -193,15 +194,37 @@ Workbench now [reserves](profile-capture.md#profile-a-suite) 5 GiB for
 these training cases and 4 GiB for the two full inference cases. The
 training measurements cover one step; longer runs may need more memory.
 
-## Next checks
+### Native backward diagnostics
 
 In `134a4dda`, ResNet-18 `fc.bias.grad` passed but `fc.weight.grad` failed
 elementwise checks (3.48% relative L2). Relative L2 reached 10.76% on the
-last BatchNorm bias and 49.04% on the input. The
-[ReLU diagnostics](../benchmarks/campaigns/relu-diagnostics.json) compare
-forward masks with the incoming and outgoing native gradients. Isolate
-divergences and the AlexNet circular buffer limit before promoting either
-candidate. Preserve native backward and strict checks.
+last BatchNorm bias and 49.04% on the input. [ReLU diagnostics](../benchmarks/campaigns/relu-diagnostics.json)
+`75d9a73b` reproduced the gradient metrics on the same models, fixtures and
+patches. One BF16 step, seed 7, no warm-up, device timing or NoC; zero XLA
+fallbacks. Every probed backward followed the device's own mask exactly.
+
+| Model and last ReLU | Mask changes vs CPU | Incoming → outgoing gradient relative L2 | Squared error at changed positions | Parameter cosine / norm ratio |
+|---|---:|---:|---:|---:|
+| ResNet-18 64×64 `layer4.1.relu#2` | 86/4096 | 0.096% → 16.72% | 99.997% | 0.89458 / 0.98901 |
+| Tiny CNN 8×8 `relu#1` | 1/2048 | 0.112% → 4.52% | 99.95% | 0.99948 / 0.99861 |
+| Encoder-decoder 32×32 `encoder.3#1` | 4/8192 | 0.502% → 1.96% | 92.93% | 0.99988 / 0.99952 |
+| Residual CNN 16×16 `relu#1` | 0/8192 | 0.438% → 0.448% | 0% | 0.99999 / 0.99961 |
+
+Only residual CNN training and the ResNet-18 inference control passed.
+The first ResNet-18 ReLU already differed at 10/131072 positions. The first
+pre-activation to fail the general tolerances was `layer3.0.relu#2`.
+These data locate amplification at the masks; they do not identify which
+upstream operations produced the differences. Minimal capture peaks were
+9.64/27.50 GiB for ResNet-18 training, 1.01/5 for its inference control and
+0.78–0.93/5 for the small CNNs. Keep the full-trace reservations.
+
+## Next checks
+
+Investigate convolution and BatchNorm rounding before ReLU and validate
+the [large filter campaign](../benchmarks/campaigns/large-filter-validation.json).
+Both incomplete backward traces in `134a4dda` logged dropped profiler
+markers. The new campaign requests 16,000 programs for both training cases;
+timing coverage needs verification. Preserve native backward and strict checks.
 Validate trained weights and physical hardware. Repeat the [stock compiler
 search](profile-capture.md#search-compiler-settings) after stack upgrades,
 especially for D2M and small residuals. Track training separately: its batch

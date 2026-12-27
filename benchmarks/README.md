@@ -124,3 +124,10 @@ candidate pair and seed with [activation and gradient probes](../docs/profile-ca
 It starts with the ResNet-18 inference check and native training, then probes
 the three small CNNs. Device timing and NoC collection are disabled. Inspect
 `uv run tt-profile analyse RUN_ID --probes` even when the strict checks fail.
+
+The [large filter campaign](campaigns/large-filter-validation.json) repeats
+one [preset](presets/large-filter-workloads.json) on the standard build,
+the combined layout candidates and those candidates with the
+[filter-gradient fix](../patches/candidates/large-filter-gradient/README.md).
+It checks ResNet-18 first and runs AlexNet on the same build. Both native
+training profiles use a larger profiler buffer to investigate lost markers.
