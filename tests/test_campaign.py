@@ -4,6 +4,7 @@ from zipfile import ZipFile
 import pytest
 
 from profiler import build, campaign, campaign_runner, jobs, scheduler
+from profiler.api import resolve_job
 from profiler.campaign import create, validate
 from profiler.campaign_cli import launch, request
 from profiler.capture import manifest
@@ -23,6 +24,52 @@ def cpu():
         "version": 1,
         "profiles": [{"version": 1, "experiment": "tiny_mlp", "backward": "none", "steps": 1}],
     }
+
+
+def test_campaign_memory_budget_and_worker_limit(tmp_path, monkeypatch):
+    profiles = resolve_job(
+        load(WORKSPACE / "investigation/resnet18-cache-peers.json"), tmp_path
+    ).profiles
+    p = profiles[0]
+    history = tmp_path / "suites/prior"
+    run = history / "models" / p.key
+    run.mkdir(parents=True)
+    save(history / "suite.json", {"models": {p.key: {"status": "passed", "elapsed_s": 120}}})
+    save(run / "manifest.json", manifest(run, p, {}))
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 30)
+    assert campaign_runner.estimates(tmp_path, profiles, 6)["seconds"] == 120
+    assert campaign_runner.estimates(tmp_path, profiles, 6, budget=29)["seconds"] == 240
+    assert campaign_runner.estimates(tmp_path, profiles, 3)["seconds"] == 240
+    assert campaign_runner.estimates(tmp_path, profiles, 1)["seconds"] == 720
+    assert campaign_runner.estimates(tmp_path, profiles, 6, budget=4)["seconds"] == 720
+
+
+def test_estimate_fills_spare_capacity_and_respects_exclusive_training(tmp_path):
+    from profiler.config import resolve
+
+    def profile(key, **options):
+        return resolve(
+            tmp_path,
+            {
+                "experiment": "resnet18",
+                "variant": key,
+                "backend": "ttsim",
+                "noc": True,
+                "backward": "none",
+                **options,
+            },
+        )
+
+    small = profile("small", conv_multiply_fusion=True)
+    large = profile("large", size=224)
+    slow = profile("device", size=224, const_eval_cpu=False)
+    train = profile("training", backward="native")
+    profiles = [small, large, slow, train]
+    times = {small.key: 8, large.key: 4, slow.key: 10, train.key: 3}
+    # 22 + 5 fit. The 9 GiB control waits for device constants to finish.
+    assert scheduler.estimate_seconds(profiles, 3, 30, times) == 17
+    assert scheduler.estimate_seconds(profiles, 3, 36, times) == 13
+    assert campaign_runner.estimates(tmp_path, profiles, 3)["seconds"] is None
 
 
 def test_campaign_freezes_presets_and_rejects_drift(tmp_path):
@@ -111,8 +158,11 @@ def test_search_previews_and_selection(tmp_path, monkeypatch):
 
     monkeypatch.setattr(scheduler, "capture", simulate)
     folder = create(path, tmp_path)
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 30)
     assert launch(folder, background=False) == 0
     result = status(folder)
+    assert result["stages"][0]["estimate"]["memory_budget_gib"] == 30
+    assert result["stages"][0]["estimate"]["as_of"] >= result["stages"][0]["started_at"]
     assert result["stages"][1]["winners"][0].endswith("--native-o1")
     promoted = next(
         row for row in result["stages"][1]["shortlist"] if row["key"].endswith("--native-o1")
@@ -184,6 +234,8 @@ def test_cpu_campaign_cli(tmp_path, capsys):
         metrics = report["compilation"][0]
         assert metrics["capture_s"] >= metrics["fixtures_s"] > 0
         assert metrics["measured_s"] > 0 and "jit_hits" not in metrics
+        assert metrics["reservation_gib"] == 1 and metrics["memory_budget_gib"] >= 1
+        assert metrics["peak_host_rss_bytes"] > 0
         assert "compilation.csv" in archive.namelist()
         assert "samples.csv" in archive.namelist()
 

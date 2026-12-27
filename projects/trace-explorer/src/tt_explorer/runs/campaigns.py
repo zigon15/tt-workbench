@@ -47,9 +47,16 @@ class CampaignDialog(QDialog):
         self.stages = table(["Stage", "Status", "Captures", "Workers", "Suite"])
         layout.addWidget(self.stages, 2)
         self.workers = table(
-            ["Variant", "Status", "Elapsed (s)", "Peak RSS (MiB)", "Activity / compilation"]
+            [
+                "Variant",
+                "Status",
+                "Elapsed (s)",
+                "Peak RSS / reserved (GiB)",
+                "Activity / compilation",
+            ]
         )
         self.workers.setColumnWidth(0, 320)
+        self.workers.setColumnWidth(3, 180)
         layout.addWidget(self.workers, 2)
         self.logs = QPlainTextEdit()
         self.logs.setReadOnly(True)
@@ -156,13 +163,16 @@ class CampaignDialog(QDialog):
             stage = self.state["stages"][self.stages.indexOfTopLevelItem(item)]
             for key, m in stage.get("models", {}).items():
                 peak = m.get("peak_host_rss_bytes")
+                reserved = m.get("reservation_gib")
+                memory = f"{peak / 2**30:.2f}" if peak else "—"
+                memory += f" / {reserved:.2f}" if reserved else " / —"
                 self.workers.addTopLevelItem(
                     QTreeWidgetItem(
                         [
                             key,
                             m.get("status", ""),
                             str(m.get("elapsed_s", "")),
-                            f"{peak / 2**20:.1f}" if peak else "—",
+                            memory,
                             m.get("error")
                             or m.get("message")
                             or (

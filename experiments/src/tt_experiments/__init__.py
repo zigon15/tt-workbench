@@ -13,6 +13,29 @@ class CapturePolicy:
     serial_training: bool = False
     device_constants_gib: int | None = None
 
+    def inference_gib(self, *, size, precision, noc, options):
+        if options.get("const_eval_cpu") is False and self.device_constants_gib:
+            return self.device_constants_gib
+        return self.memory_gib
+
+
+class ResNet18Policy(CapturePolicy):
+    def inference_gib(self, *, size, precision, noc, options):
+        # 224px full traces peaked at 19.00 GiB with device constants and
+        # 8.06 GiB without folding (8632dd43). Screening is much lighter.
+        full_224 = noc and size == 224
+        if options.get("const_eval_cpu") is False:
+            if full_224:
+                return 22
+            return self.device_constants_gib or self.memory_gib
+        folded = options.get("conv_multiply_fusion") and options.get("const_eval", True)
+        if full_224 and not folded:
+            return 9
+        # BF16 folded 64px full traces peaked at 4.17 GiB (9866ef32).
+        if size in (32, 64) and precision == "bfloat16" and folded:
+            return 5
+        return self.memory_gib
+
 
 @dataclass(frozen=True)
 class ModelSpec:
@@ -83,7 +106,7 @@ MODELS = {
         channels=3,
         training_batch_size=2,
         training_help="Train with two images. At 64×64 the last BatchNorm layers see eight values per channel.",
-        policy=CapturePolicy(
+        policy=ResNet18Policy(
             6,
             8000,
             (

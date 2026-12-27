@@ -58,8 +58,9 @@ def status(folder):
         if estimate is None:
             state["eta_seconds"] = None
             return state
-        if stage.get("started_at"):
-            elapsed = datetime.now(UTC) - datetime.fromisoformat(stage["started_at"])
+        start = stage["estimate"].get("as_of") or stage.get("started_at")
+        if start:
+            elapsed = datetime.now(UTC) - datetime.fromisoformat(start)
             estimate -= int(elapsed.total_seconds())
             if estimate <= 0:
                 state["eta_seconds"] = None

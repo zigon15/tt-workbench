@@ -72,10 +72,23 @@ Each simulator runs in its own process with its own Tracy connection, temporary
 files and profiling outputs. The CLI and desktop default to six worker
 slots. `--workers auto` uses half the available logical CPUs, capped at six.
 The scheduler checks available RAM once before scheduling, leaves 1 GiB spare
-and uses static per-model estimates. One capture can always start. A 30 GiB
-budget fits five 6 GiB ResNet-18 reservations. ResNet-18 with device constant
-evaluation reserves 9 GiB. Workers can exceed their estimates. AlexNet and
+and uses static reservations. One capture can always start. AlexNet and
 ResNet-18 training run alone on TT-Sim, including in mixed suites.
+
+ResNet-18 inference reserves 6 GiB per capture, with these exceptions:
+
+| Workload | Reservation |
+|---|---:|
+| BF16 at 32 or 64 pixels with Conv + scale fusion and CPU constant evaluation | 5 GiB |
+| Full trace at 224 pixels without folding or device constant evaluation | 9 GiB |
+| Device constant evaluation, any size except 224-pixel full traces | 9 GiB |
+| Full trace at 224 pixels with device constant evaluation | 22 GiB |
+
+A 30 GiB budget can admit six 5 GiB workers. Workers can exceed their
+reservations. `tt-profile compilation SUITE_ID --json` records the suite
+budget (`memory_budget_gib`), each capture's `reservation_gib` and the
+highest individual process RSS (`peak_host_rss_bytes`) across its stages.
+Exclusive training holds the entire budget. Earlier runs lack reservations.
 
 With multiple slots, TT-Sim starts inference trials with slow constant
 preparation first (device evaluation or disabled evaluation), then prioritises

@@ -180,9 +180,10 @@ def run_job(
             if cancelled():
                 raise KeyboardInterrupt
             if suite:
+                provenance["memory_budget_gib"] = scheduler.memory_budget()
                 if campaign:
                     save(folder / "suite.json", state)
-                    campaign.prepared(provenance)
+                    campaign.prepared(provenance, profiles)
                 code = scheduler.schedule(
                     output,
                     folder,

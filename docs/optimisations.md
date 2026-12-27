@@ -39,6 +39,18 @@ and 4.18 GiB. Both passed CPU checks without fallbacks. Different step
 counts and NoC instrumentation preclude a speedup claim. The comparison
 tables below use full traces.
 
+[Cache validation](../investigation/jit-cache-validation.json) (`9866ef32`,
+64×64 BF16 ResNet-18 inference, level 2 native folding) found 0/300 JIT hits
+on repeated temporary paths. Stable runtime paths yielded 300/300 on both
+warm screens. With one worker, one warm-up and one measured step, capture
+time fell from 72.00 s cold to 34.76 and 34.46 s warm at 209,085 cycles.
+Six warmed full traces (one warm-up, three measured steps each) took 691 s
+serially, 252 s with three workers and 246 s with six requested, five active.
+All had 378,085 median cycles. All 25 captures passed CPU BF16 checks
+(0.906% relative L2) without fallbacks. Peak RSS of 4.17 GiB supports the
+[5 GiB folded reservation](profile-capture.md#profile-a-suite); six simultaneous
+device captures under that reservation remain unmeasured.
+
 The [suite runner](profile-capture.md#test-performance-patches) applies each
 [patch set](../patches/performance/README.md) to an isolated copy of the
 standard build. The suite shares the resulting patched build.
@@ -93,8 +105,9 @@ two-cycle difference is within the observed variation. The respective captures
 took 697 s and 93 s including warm-up; use CPU constants for further tuning.
 
 At 224×224 all eight screens passed (`6ed36642`). The device-constants
-worker peaked at 8.11 GiB RSS, so Workbench reserves 9 GiB for this ResNet-18
-setting and 6 GiB otherwise. Two full traces finished before cancellation
+worker peaked at 8.11 GiB RSS. Full traces in `8632dd43` reached 19.00 GiB
+with device constants and 8.06 GiB without folding, so those full traces
+reserve 22 and 9 GiB respectively. Two full traces finished before cancellation
 (`1bb6b929`, one worker, one warm-up, three measured steps): native level 1
 at 590,370 cycles and level 2 without transpose/matmul fusion at 760,040.
 Both passed CPU BF16 checks (max relative L2 below 0.70%) with zero fallbacks

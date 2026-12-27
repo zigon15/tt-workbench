@@ -83,6 +83,7 @@ class ModelStatus(Event):
     error: str | None = None
     compilation: dict | None = None
     peak_host_rss_bytes: int | None = None
+    reservation_gib: float | None = None
 
 
 @dataclass(frozen=True)

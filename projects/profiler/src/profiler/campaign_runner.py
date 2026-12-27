@@ -24,6 +24,7 @@ from tt_trace.ranking import candidates, fingerprint, winners
 from tt_trace.reports import bundle
 from tt_trace.retention import superseded
 
+from . import scheduler
 from .api import resolve_job
 from .campaign import checked_suite, identity, materialize
 from .events import Cancellation, ModelStatus, SuiteStarted
@@ -105,7 +106,7 @@ def export(folder, destination, stages=None):
     )
 
 
-def estimates(output, profiles, workers):
+def estimates(output, profiles, workers, *, budget=None):
     """Median prior elapsed and allocated bytes for matching captures, with coverage."""
 
     def key(meta):
@@ -138,20 +139,23 @@ def estimates(output, profiles, workers):
                 history.setdefault(key(meta), []).append((job["elapsed_s"], size))
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    times, sizes = [], []
+    times, sizes = {}, []
     for p in profiles:
         samples = history.get(
             key({**vars(p), "measured_steps": p.steps, "warmup_steps": p.warmup}), []
         )
         if samples:
-            times.append(median(t for t, _ in samples))
+            times[p.key] = median(t for t, _ in samples)
             if known := [n for _, n in samples if n]:
                 sizes.append(median(known))
-    slots = [0] * workers
-    for seconds in sorted(times, reverse=True):
-        slots[slots.index(min(slots))] += seconds
+    if budget is None:
+        budget = scheduler.memory_budget()
+    seconds = None
+    if len(times) == len(profiles):
+        seconds = scheduler.estimate_seconds(profiles, workers, budget, times)
     return {
-        "seconds": round(max(slots)) if len(times) == len(profiles) else None,
+        "seconds": seconds,
+        "memory_budget_gib": budget,
         "bytes": sum(sizes) if len(sizes) == len(profiles) else None,
         "matched": len(times),
     }
@@ -277,7 +281,7 @@ class Runner(Cancellation):
             )
         self.checkpoint(status="running", reason=None)
 
-    def prepared(self, info):
+    def prepared(self, info, profiles):
         build = info.get("build_id")
         patch = info.get("performance_patches", {}).get("sha256")
         if patch != self.stage["patch"] or self.stage.get("build_id", build) != build:
@@ -286,6 +290,11 @@ class Runner(Cancellation):
         if build and self.state.setdefault("builds", {}).setdefault(key, build) != build:
             raise ValueError("Campaign build changed")
         self.stage["build_id"] = build
+        # Resolve the actual shortlist and current budget after waiting for the stack.
+        self.stage["estimate"] = estimates(
+            self.output, profiles, info["workers"], budget=info["memory_budget_gib"]
+        )
+        self.stage["estimate"]["as_of"] = now()
         self.checkpoint()
 
     def capture(self, data, existing):

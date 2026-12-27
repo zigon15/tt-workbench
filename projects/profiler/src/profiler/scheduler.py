@@ -66,8 +66,13 @@ def reservation(profile):
     policy = MODELS[profile.experiment].policy
     if profile.backend != "ttsim":
         return max(1, policy.memory_gib // 2)
-    if profile.optimizations.get("const_eval_cpu") is False and policy.device_constants_gib:
-        return policy.device_constants_gib
+    if profile.backward == "none":
+        return policy.inference_gib(
+            size=profile.size,
+            precision=profile.precision,
+            noc=profile.noc,
+            options=profile.optimizations,
+        )
     return policy.memory_gib
 
 
@@ -87,17 +92,45 @@ def worker_count(profiles, requested):
     return min(requested, max(1, sum(not serial_training(p) for p in profiles)))
 
 
+def work_queue(profiles, workers, budget):
+    """Use the same launch order and RAM costs for forecasts and execution."""
+    pending = list(profiles)
+    if workers > 1 and pending and pending[0].backend == "ttsim":
+        pending.sort(key=inference_priority, reverse=True)
+    costs = {p.key: budget if serial_training(p) else reservation(p) for p in pending}
+    return pending, costs
+
+
+def next_profile(pending, costs, budget, running):
+    # An oversized capture can start alone, so a small host can still make progress.
+    used = sum(costs[key] for key in running)
+    return next((p for p in pending if not used or costs[p.key] <= budget - used), None)
+
+
+def estimate_seconds(profiles, workers, budget, durations):
+    """Advance to each estimated completion and fill the released slots and RAM."""
+    pending, costs = work_queue(profiles, workers, budget)
+    finish = {}
+    elapsed = 0
+    while pending or finish:
+        while pending and len(finish) < workers:
+            p = next_profile(pending, costs, budget, finish)
+            if p is None:
+                break
+            pending.remove(p)
+            finish[p.key] = elapsed + durations[p.key]
+        elapsed = min(finish.values())
+        finish = {k: end for k, end in finish.items() if end > elapsed}
+    return round(elapsed)
+
+
 def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, tracy, *, pause=None):
     jobs = state["models"]
     provenance = state["provenance"]
-    pending = list(profiles)
     active = {}
     slots = list(range(provenance["workers"]))
-    budget = memory_budget()
-    # An exclusive training capture occupies the entire budget in a mixed suite.
-    costs = {p.key: budget if serial_training(p) else reservation(p) for p in profiles}
-    if len(slots) > 1 and profiles[0].backend == "ttsim":
-        pending.sort(key=inference_priority, reverse=True)
+    budget = provenance.get("memory_budget_gib") or memory_budget()
+    pending, costs = work_queue(profiles, len(slots), budget)
     stop = False
 
     def stopped(name):
@@ -109,6 +142,7 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
             **provenance,
             "suite_id": state["suite_id"],
             "slot": slot,
+            "reservation_gib": costs[name],
             "attempt": jobs[name].get("attempt", 1),
         }
         return capture(
@@ -121,6 +155,7 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
         )
 
     def update(name, status, **data):
+        data["reservation_gib"] = costs[name]
         jobs[name].update(status=status, **data)
         save(folder / "suite.json", state)
         notify(ModelStatus(model=name, status=status, **data))
@@ -141,8 +176,7 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                         update(p.key, "skipped")
                     pending.clear()
                     break
-                available = budget - sum(costs[x[0].key] for x in active.values())
-                p = next((x for x in pending if not active or costs[x.key] <= available), None)
+                p = next_profile(pending, costs, budget, (x[0].key for x in active.values()))
                 if not p:
                     break
                 pending.remove(p)

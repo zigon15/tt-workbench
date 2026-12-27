@@ -48,8 +48,12 @@ stages before winners are known; the runner validates resolved settings again.
 Instead of `sweeps`, a stage can supply a `matrix` object using the sweep
 format below. Keep `screen` at stage level. Campaign matrices reject invalid
 or duplicate trials. See the [ResNet-18 campaign](../investigation/resnet18-campaign.json).
-Duration estimates use historical medians for matching captures and the
-worker limit; build time, lock contention and RAM throttling can extend them.
+Duration estimates schedule historical median capture times using the worker
+limit, launch priority, RAM reservations and exclusive training rules. The
+runner refreshes each estimate after setup using the resolved profiles,
+remaining attempts and available RAM. Build time, lock contention and cache
+state can affect elapsed time. Missing duration history leaves the ETA unknown.
+The campaign worker table shows peak host RSS beside reserved RAM in GiB.
 
 Pause drains active captures. Resume checks the source fingerprint, saved
 settings, patch identity and builds, reuses completed stages and appends new

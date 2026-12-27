@@ -103,6 +103,8 @@ def row(run, meta, excluded):
         "fixture_sha256": meta.get("fixture_sha256"),
         "eager_sha256": meta.get("eager_sha256"),
         "peak_host_rss_bytes": meta.get("peak_host_rss_bytes"),
+        "reservation_gib": info.get("reservation_gib"),
+        "memory_budget_gib": info.get("memory_budget_gib"),
         "span_cycles": metric(meta, "step", "span_cycles").get("median"),
         "excluded": excluded,
         **(stats if stats is not None else collect(run, meta)),
@@ -136,4 +138,8 @@ def summary(stats):
         parts.append(f"JIT {stats['jit_hits']}/{stats['jit_requests']} hits")
     if "fixture_cache" in stats:
         parts.append(f"fixture {stats['fixture_cache']}")
+    if reservation := stats.get("reservation_gib"):
+        peak = stats.get("peak_host_rss_bytes")
+        measured = f"{peak / 2**30:.2f}" if peak else "—"
+        parts.append(f"peak RSS {measured} / {reservation:.2f} GiB reserved")
     return " · ".join(parts) or "Compilation metrics unavailable"

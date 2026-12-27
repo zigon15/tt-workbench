@@ -216,6 +216,41 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
     assert load(path / "suite.json") == state
 
 
+@pytest.mark.parametrize(
+    "size,noc,options,gib",
+    [
+        (32, False, {}, 5),
+        (32, True, {}, 5),
+        (64, True, {"const_eval_cpu": True}, 5),
+        (64, True, {"conv_multiply_fusion": False}, 6),
+        (64, True, {"precision": "float32"}, 6),
+        (64, True, {"const_eval": False}, 6),
+        (64, True, {"const_eval_cpu": False}, 9),
+        (224, True, {}, 6),
+        (224, False, {"conv_multiply_fusion": False}, 6),
+        (224, True, {"conv_multiply_fusion": False}, 9),
+        (224, False, {"const_eval_cpu": False}, 9),
+        (224, True, {"const_eval_cpu": False}, 22),
+        (224, True, {"const_eval_cpu": False, "conv_multiply_fusion": False}, 22),
+    ],
+)
+def test_resnet_inference_reservations(tmp_path, size, noc, options, gib):
+    profile = resolve(
+        tmp_path,
+        {
+            "experiment": "resnet18",
+            "backend": "ttsim",
+            "backward": "none",
+            "size": size,
+            "noc": noc,
+            "device_timing": True,
+            "conv_multiply_fusion": True,
+            **options,
+        },
+    )
+    assert scheduler.reservation(profile) == gib
+
+
 @pytest.mark.parametrize("workers", [1, 6])
 def test_inference_launch_order_and_exclusive_training(tmp_path, monkeypatch, workers):
     def profile(variant, size, model="resnet18", backward="none", **options):
@@ -257,6 +292,8 @@ def test_inference_launch_order_and_exclusive_training(tmp_path, monkeypatch, wo
                 assert active == [training]
 
     def fake(p, *args, **kwargs):
+        info = kwargs["provenance"]
+        assert info["reservation_gib"] == (12 if p == training else scheduler.reservation(p))
         if workers > 1 and p in (slow, light):
             pair.wait(5)  # Fill the remaining 3 GiB while larger captures wait.
         return 0
@@ -272,6 +309,7 @@ def test_inference_launch_order_and_exclusive_training(tmp_path, monkeypatch, wo
     order = profiles if workers == 1 else [slow, light, large, small, training]
     assert launches == [p.key for p in order]
     assert list(state["models"]) == [p.key for p in profiles]
+    assert state["models"][training.key]["reservation_gib"] == 12
 
 
 def test_stop_and_cancel(tmp_path, monkeypatch):
