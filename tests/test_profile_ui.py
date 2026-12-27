@@ -39,6 +39,7 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert "tt-mlir/" not in dialog.patches.standard.toolTip()
     select(fields["frontend"], "crank")
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
+    assert not fields["probe_relu"].isEnabled()
     select(fields["backend"], "cpu")
     assert "stack" not in dialog.configuration()
     dialog.close()
@@ -66,6 +67,20 @@ def test_crank_dialog_and_suite_round_trip(tmp_path, app):
     select(fields["frontend"], "xla")
     assert fields["tt_mode"].isEnabled()
     assert all(p.frontend == "xla" for p in resolve_job(dialog.configuration()).profiles)
+    dialog.close()
+
+
+def test_relu_probe_settings(tmp_path, app):
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
+    select(dialog.fields["experiment"], "resnet18")
+    dialog.fields["probe_relu"].setText("layer4.*")
+    settings = dialog.validated()
+    assert settings["probe_relu"] == "layer4.*"
+    dialog.populate(settings)
+    assert dialog.fields["probe_relu"].text() == "layer4.*"
+    dialog.fields["probe_relu"].clear()
+    assert "probe_relu" not in dialog.validated()
     dialog.close()
 
 

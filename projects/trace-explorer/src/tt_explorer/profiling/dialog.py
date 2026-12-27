@@ -193,6 +193,7 @@ class ProfileDialog(QDialog):
         ]:
             self.text(key, label)
         self.heading("Execution")
+        self.text("probe_relu", "ReLU probes", "Off · module pattern, e.g. layer4.*")
         self.text("timeout", "Timeout (seconds)", "Unlimited")
         self.text("profiler_program_support_count", "Profiler buffer (programs)", "Automatic")
         self.directory = QLabel(str(output.resolve()))
@@ -236,6 +237,7 @@ class ProfileDialog(QDialog):
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
         self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
         self.fields["stack"].currentIndexChanged.connect(self.update_options)
+        self.fields["execution"].currentIndexChanged.connect(self.update_options)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
         for key in self.picker.option_keys:
             shared = self.fields[key]
@@ -528,6 +530,8 @@ class ProfileDialog(QDialog):
         model, backend = self.value("experiment"), self.value("backend")
         reference = self.references.get(self.value("reference"))
         disabled = {}
+        if self.value("frontend") == "crank" or self.value("execution") == "regional":
+            disabled["probe_relu"] = "ReLU probes require compiled CPU or TT-XLA metadata graphs."
         if backend == "cpu":
             disabled["frontend"] = "CPU captures use PyTorch."
             disabled["stack"] = "CPU runs have no Tenstorrent compiler stack."
@@ -633,7 +637,7 @@ class ProfileDialog(QDialog):
             text = field.text().strip()
             if not text and key not in ("steps", "seed"):
                 continue
-            if key in ("name", "description", "variant"):
+            if key in ("name", "description", "variant", "probe_relu"):
                 result[key] = text
             elif key in ("atol", "rtol", "relative_l2"):
                 result[key] = float(text)

@@ -5,7 +5,7 @@ import torch
 from tt_trace.artifacts import load, step_counts
 from tt_trace.checks import worst_quality
 
-from .gradients import GRADIENT_LIMITS, GradientStep
+from .gradients import GRADIENT_LIMITS, GradientStats, GradientStep
 from .tensors import read_tensors
 
 
@@ -36,6 +36,38 @@ def tensor_error(expected, actual, limits):
     }
 
 
+def probe_check(row, ref, value, actual, masks):
+    site, role = row["tensor"].removeprefix("probe:").rsplit(":", 1)
+    row.update(probe=site, module=site.rsplit("#", 1)[0], role=role)
+    if "reason" in row:
+        return
+    row["elements"] = value.numel()
+    if role == "output":
+        mask = value > 0
+        changed = mask != (ref > 0)
+        masks[site] = mask, changed
+        row["mask_changes"] = int(torch.count_nonzero(changed))
+        row["pass"] &= row["mask_changes"] == 0
+    if role in ("grad_in", "grad_out"):
+        row.update(GradientStats.measure(ref, value).metrics())
+    if role == "grad_in":
+        mask, changed = masks.get(site, (None, None))
+        upstream = actual.get(f"probe:{site}:grad_out")
+        if (
+            mask is None
+            or upstream is None
+            or mask.shape != value.shape
+            or upstream.shape != value.shape
+        ):
+            row.update({"pass": False, "reason": "missing or incompatible gate inputs"})
+            return
+        row["gate_errors"] = int(torch.count_nonzero(value != torch.where(mask, upstream, 0)))
+        row["pass"] &= row["gate_errors"] == 0
+        squared = (value.double() - ref.double()).square()
+        total = float(squared.sum())
+        row["mask_error_pct"] = 100 * float(squared[changed].sum()) / total if total else None
+
+
 def compare(run, reference=None):
     cfg = load(run / "manifest.json")
     if cfg.get("archive") or (reference and load(reference / "manifest.json").get("archive")):
@@ -51,23 +83,35 @@ def compare(run, reference=None):
         for key in ("experiment", "fixture_sha256"):
             if meta[key] != cfg[key]:
                 raise ValueError(f"Incompatible runs: {key} differs")
+        if meta.get("probe_relu") != cfg.get("probe_relu"):
+            raise ValueError("Incompatible runs: ReLU probes differ")
         reference_id = meta["run_id"]
     eager = read_tensors(run / "inputs/eager.pt")
     rows = []
     gradient_steps = []
     phases = ("forward",) if cfg.get("backward") == "none" else ("forward", "backward")
     for step in range(step_counts(cfg)[2]):
+        masks = {}
         for phase in phases:
             path = f"tensors/{step}_{phase}.pt"
             actual = read_tensors(run / path) if (run / path).exists() else {}
-            names = {k for k in eager if (k == "y") == (phase == "forward")}
+            names = [
+                key
+                for key in eager
+                if (key == "y" or key.startswith("probe:") and key.endswith((":input", ":output")))
+                == (phase == "forward")
+            ]
             expected = {key: eager[key] for key in names}
             if reference:
                 expected = read_tensors(reference / path) if (reference / path).exists() else {}
             gradients = (
                 GradientStep(step, cfg["tolerances"]["atol"]) if phase == "backward" else None
             )
-            for name in sorted(names | actual.keys() | expected.keys()):
+            # FX outputs retain execution order, including repeated calls to one ReLU.
+            keys = dict.fromkeys([*actual, *names, *expected])
+            normal = sorted(key for key in keys if not key.startswith("probe:"))
+            probes = [key for key in keys if key.startswith("probe:")]
+            for name in normal + probes:
                 ref, value = expected.get(name), actual.get(name)
                 row = {
                     "step": step,
@@ -75,7 +119,9 @@ def compare(run, reference=None):
                     "tensor": name,
                     **tensor_error(ref, value, cfg["tolerances"]),
                 }
-                if gradients is not None:
+                if name.startswith("probe:"):
+                    probe_check(row, ref, value, actual, masks)
+                elif gradients is not None:
                     gradients.record(row, ref, value)
                 rows.append(row)
             if gradients is not None:

@@ -94,6 +94,11 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
         ),
         "steps": steps,
         "backward": paths,
+        "probe_relu": (
+            "Native training only. Enter * for all ReLU modules or a name pattern such as "
+            "layer4.*. Adds graph outputs to check activations, masks and gradients. "
+            "Diagnostic runs are excluded from rankings."
+        ),
         "precision": (
             "Input precision also applies to model weights and any supplied output gradient. "
             "BF16 has fewer significant bits than FP32 and looser default error limits."

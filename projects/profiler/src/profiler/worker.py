@@ -134,6 +134,8 @@ def capture_steps(run, cfg, graphs, runtime, emit):
             # Save forward data before attempting backward, including on unsupported targets.
             if results is None:
                 results = phase_results(phase, y, x, model)
+            if graphs.probes:
+                results.update(graphs.probes.collect())
             torch.save(
                 {k: v.detach().cpu().clone() for k, v in results.items() if v is not None},
                 run / f"tensors/{step}_{phase}.pt",
@@ -187,7 +189,7 @@ def main(cfg=None):
     save(run / "logs/versions.json", info)
     torch.manual_seed(cfg["seed"])
     torch.set_num_threads(1)
-    graphs = Graphs(run, cfg.get("backward") == "matmul")
+    graphs = Graphs(run, cfg.get("backward") == "matmul", cfg.get("probe_relu"))
     with open_frontend(run, cfg, graphs) as runtime:
         emit = None
         if cfg["backend"] == "ttsim":

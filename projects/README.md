@@ -140,6 +140,9 @@ In **Checks**, sort parameter gradients by cosine similarity, norm ratio or
 opposite signs. The step table shows overall agreement and the lowest cosine
 parameter. [Rating thresholds](../docs/profile-analysis.md#checks-and-training-quality)
 leave the numerical pass/fail result unchanged.
+For native training, enter a module pattern in **Checks & runtime → ReLU probes**
+to inspect [activations, masks and local gradients](../docs/profile-analysis.md#relu-probes)
+in **Checks**. These diagnostic captures are excluded from rankings.
 **Op path** opens in **Model** scope. Follow a pass from PyTorch layers to
 runtime calls and kernels. Select a layer and choose **Layer** to focus on it.
 Hover over menu options in **Op path** and **Chip / NoC** for explanations.

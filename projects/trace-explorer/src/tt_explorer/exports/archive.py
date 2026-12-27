@@ -52,7 +52,8 @@ def write_checks(archive, report, *, history=False):
             "checks",
             (
                 "step phase tensor shape reference_shape dtype finite reference_finite max_abs "
-                f"relative_l2 pass reason {metrics} gradient_quality gradient_reason"
+                f"relative_l2 pass reason {metrics} gradient_quality gradient_reason "
+                "probe module role elements mask_changes gate_errors mask_error_pct"
             ),
         ),
         (

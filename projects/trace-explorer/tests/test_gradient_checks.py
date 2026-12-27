@@ -117,3 +117,34 @@ def test_dashboard_and_history_keep_both_results(app, trace, gradients, tmp_path
             assert all(r["model"] == "cnn" for r in history[key])
         assert len(history["checks"]) == len(gradients["tensors"])
         assert history["gradient_steps"][0]["worst_cosine"] == 0.98
+
+
+@pytest.mark.parametrize("phase", [None, "forward", "backward"])
+def test_relu_probes_and_exports(app, trace, gradients, tmp_path, phase):
+    manifest = trace / "manifest.json"
+    save(manifest, {**load(manifest), "probe_relu": "*"})
+    gradients["tensors"][0].update(probe="relu#1", role="output", mask_changes=3, elements=50)
+    gradients["tensors"][1].update(
+        probe="relu#1", role="grad_in", gate_errors=0, mask_error_pct=75.0
+    )
+    save(trace / "reports/comparison.json", gradients)
+    state = Selection()
+    state.run = Run(trace)
+    view = ChecksView(state, {})
+    state.filter(phase=phase)
+    view.display(True, True)
+    assert "ReLU diagnostics" in view.check_title.text()
+    assert not view.checks.isColumnHidden(9)
+    if phase != "backward":
+        assert view.checks.item(0, 9).text() == "3"
+    if phase != "forward":
+        index = 0 if phase else 1
+        assert view.checks.item(index, 10).text() == "0"
+        assert view.checks.item(index, 11).text() == "75"
+    path = tmp_path / "probes.zip"
+    export_run(state.run, path, state.indices)
+    with ZipFile(path) as archive:
+        rows = [r for r in gradients["tensors"] if not phase or r["phase"] == phase]
+        assert json.loads(archive.read("report.json"))["checks"] == rows
+        check_csv(archive, "checks", rows)
+    view.close()

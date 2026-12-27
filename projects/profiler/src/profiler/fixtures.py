@@ -13,6 +13,7 @@ from tt_trace.ranking import fingerprint as identity
 
 from .activity import peak_rss, record_peak
 from .config import load_reference
+from .probes import eager_probes
 from .provenance import digest
 from .tensors import fingerprint, read_tensors
 
@@ -27,7 +28,9 @@ def reference_tensors(reference, experiment, backward):
     return fixture
 
 
-def fixture_and_reference(experiment, seed, size, reference=None, *, backward, precision="float32"):
+def fixture_and_reference(
+    experiment, seed, size, reference=None, *, backward, precision="float32", probe_relu=None
+):
     training = backward != "none"
     torch.manual_seed(seed)
     model = make_model(experiment, size).train(training)
@@ -53,7 +56,10 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, backward, p
         if not training:
             with torch.no_grad():
                 return fixture, {"y": model(x)}
+        probes = eager_probes(model, probe_relu) if probe_relu else {}
         y = model(x)
+        if probe_relu and not probes:
+            raise ValueError(f"No ReLU modules matched {probe_relu!r}")
         if not reference:
             # Sampling directly in BF16 would change the seeded gradient.
             fixture["dy"] = torch.randn_like(y, dtype=torch.float32)
@@ -62,6 +68,7 @@ def fixture_and_reference(experiment, seed, size, reference=None, *, backward, p
         torch.set_num_threads(threads)
     expected = {"y": y.detach(), "x.grad": x.grad}
     expected.update({f"{k}.grad": v.grad for k, v in model.named_parameters()})
+    expected.update(probes)
     return fixture, expected
 
 
@@ -77,6 +84,14 @@ def recipe(cfg, reference):
         "model_sha256": digest(source),
         "catalogue": digest(source.with_name("__init__.py")),
         "generator": digest(Path(__file__)),
+        **(
+            {
+                "probe_relu": cfg["probe_relu"],
+                "probes": digest(Path(__file__).with_name("probes.py")),
+            }
+            if cfg.get("probe_relu")
+            else {}
+        ),
         "tensors": digest(Path(__file__).with_name("tensors.py")),
         "torch": torch.__version__,
         "torch_build": torch.__config__.show(),
@@ -115,6 +130,7 @@ def _generate(folder, target, spec, cfg, reference):
         reference,
         backward=cfg["backward"],
         precision=cfg["precision"],
+        probe_relu=cfg.get("probe_relu"),
     )
     meta = {"recipe": spec, "files": {}}
     with TemporaryDirectory(dir=folder) as tmp:

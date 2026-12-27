@@ -10,6 +10,7 @@ from torch._dynamo.backends.common import aot_autograd
 
 from tt_trace.artifacts import append, save
 
+from .probes import ReluProbes
 from .tensors import tensor_specs
 
 
@@ -81,7 +82,7 @@ def gradient_role(node, pointwise):
 
 
 class Graphs:
-    def __init__(self, run, pointwise=False):
+    def __init__(self, run, pointwise=False, probe_relu=None):
         self.run = run
         self.files = run / "graphs"
         self.step = 0
@@ -89,6 +90,7 @@ class Graphs:
         self.origins = {}
         self.counts = {}
         self.pointwise = pointwise
+        self.probes = ReluProbes(probe_relu) if probe_relu else None
 
     def capture(self, gm, phase):
         number = self.counts.get(phase, 0)
@@ -135,8 +137,14 @@ class Graphs:
         def compiler(phase):
             def build(module, _inputs):
                 _, nodes = self.capture(module, phase)
+                if self.probes:
+                    # FX computes value lifetimes in the interpreter constructor.
+                    # Create it after adding the extra graph outputs.
+                    execute = self.probes.wrap(
+                        module, nodes, phase, lambda *args: interpreter.run(*args)
+                    )
                 interpreter = RecordedInterpreter(module, nodes, self, phase)
-                return make_boxed_func(interpreter.run)
+                return make_boxed_func(execute if self.probes else interpreter.run)
 
             return build
 
@@ -170,6 +178,8 @@ class Graphs:
                 for name in executor.node_info:
                     executor.node_info[name] = marker(nodes[name]["id"]) + executor.node_info[name]
                 executor.inject_metadata = bool(executor.node_info)
+            if self.probes:
+                return self.probes.wrap(executor.module, nodes, phase, executor)
             return executor
 
         return compile_graph

@@ -76,6 +76,7 @@ def saved_profile(meta):
         "noc",
         "device_timing",
         "jit_diagnostics",
+        "probe_relu",
         "kernel_cache",
         "refresh_fixture",
         "profiler_program_support_count",
