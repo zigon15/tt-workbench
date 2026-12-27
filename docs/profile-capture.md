@@ -321,13 +321,14 @@ the optimizer's other choices. See [compiler settings](reference.md#compiler-set
 
 ### Test optional patches
 
-Use `uv run tt-profile patches` to list the three categories:
+Use `uv run tt-profile patches` to list the four categories:
 
 | Category | Directory | How it applies |
 |---|---|---|
 | [Validated fixes](../patches/fixes/README.md) | `patches/fixes/` | Bootstrap applies them to the standard build. |
 | [Candidate fixes](../patches/candidates/README.md) | `patches/candidates/` | `--candidate SET` selects a proposed correctness fix. |
 | [Performance experiments](../patches/performance/README.md) | `patches/performance/` | `--patch SET` selects an experiment. |
+| [Precision patches](../patches/precision/README.md) | `patches/precision/` | `--precision-patch SET` selects optional arithmetic changes. |
 
 In **New run**, select **TT-Sim** and **Select multiple models**, then open
 **Optional patches**. Check the sets to apply, inspect their diffs and use
@@ -350,19 +351,22 @@ uv run tt-profile suite --config output/runs/suites/BASELINE_ID/configuration.js
   --baseline BASELINE_ID --patch fp32-reload --name candidate
 ```
 
-Replace `BASELINE_ID` with the first suite's ID. Repeat `--candidate SET`
-and `--patch SET` in dependency order. `--patch` accepts either category for
-compatibility; `--candidate` requires a candidate. Use unique names across both
-libraries. These flags replace the preset's ordered `patches` list;
+Replace `BASELINE_ID` with the first suite's ID. Repeat `--candidate SET`,
+`--precision-patch SET` and `--patch SET` in dependency order. `--patch`
+accepts any optional category for compatibility. The two category-specific
+flags check the selected set. `--precision bfloat16` sets the tensor dtype
+independently. Use unique names across all libraries. These flags replace
+the preset's ordered `patches` list;
 `--no-patches` clears it. The version 1 storage key `performance_patches`
 remains readable and is used in saved configurations and build records for
-both kinds. Use only one spelling per suite. The runner validates every diff against
+all optional sets. Use only one spelling per suite. The runner validates every diff against
 the current clean upstream checkouts, applies the series to an isolated copy
 and builds once before starting any worker. `--allow-dirty` can authorize
 Workbench changes but cannot override this upstream cleanliness check.
 An invalid patch stops the suite before compilation.
 
-The suite archives each set under `patches/candidates/` or `patches/performance/`.
+The suite archives each set under `patches/candidates/`, `patches/precision/`
+or `patches/performance/`.
 Earlier suites keep all optional sets under `patches/performance/`. The
 suite's `configuration.json` pins the archive with `patch_snapshot`. Retries and
 reruns verify and reuse those bytes even if the local library changes.
@@ -373,6 +377,11 @@ Keep the original suite in the run store when reusing its saved configuration.
 To test revised files, duplicate the suite and choose **Use local files**
 or start a new suite with explicit patch flags. `residual-guard` retains its
 original `p2-residual-guard` ID in the hashed manifest to reuse cached builds.
+The former `training-forward` candidate included both the TT-MLIR cast fix
+and the TT-XLA precision patch. For a new local selection use
+`--candidate bf16-roundtrip --precision-patch training-forward` to include
+both. Splitting the manifest gives this selection a new identity. A pinned
+rerun still uses the original candidate files and hash.
 **Runs** shows the selected sets, categories and hash; **Compare operations** lists
 file-level hash changes. Check `fixture_sha256`, numerical checks, training
 quality and fallbacks before interpreting timing changes.

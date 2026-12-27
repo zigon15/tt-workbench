@@ -21,8 +21,17 @@
       }
     },
     {
+      "id": "roundtrip", "config": "../presets/training-forward-workloads.json",
+      "patches": ["residual-guard", "layout-safety", "bf16-roundtrip"],
+      "set": {
+        "precision": "bfloat16", "seed": 7, "noc": false, "device_timing": false, "warmup": 0, "steps": 1,
+        "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,
+        "const_eval": true, "const_eval_cpu": true, "permute_matmul_fusion": true, "d2m_fusion": false, "dram_saving": false
+      }
+    },
+    {
       "id": "precise", "config": "../presets/training-forward-workloads.json",
-      "patches": ["residual-guard", "layout-safety", "training-forward"],
+      "patches": ["residual-guard", "layout-safety", "bf16-roundtrip", "training-forward"],
       "set": {
         "precision": "bfloat16", "seed": 7, "noc": false, "device_timing": false, "warmup": 0, "steps": 1,
         "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,

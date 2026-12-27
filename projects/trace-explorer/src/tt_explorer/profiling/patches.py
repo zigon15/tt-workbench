@@ -1,4 +1,4 @@
-"""Select candidate fixes and performance experiments in application order."""
+"""Select optional compiler patches in application order."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -22,18 +22,19 @@ from tt_trace.patches import patch_id, patch_label
 class PatchPicker(QWidget):
     changed = Signal()
 
-    def __init__(self, output, available, candidates=(), fixes=()):
+    def __init__(self, output, available, candidates=(), fixes=(), *, precision=()):
         super().__init__()
         self.output = output
         self.available = {patch_id(name): "performance" for name in available}
         self.available.update({patch_id(name): "candidate" for name in candidates})
+        self.available.update({patch_id(name): "precision" for name in precision})
         self.original = []
         self.snapshot = None
         self.locked = False
         layout = QVBoxLayout(self)
         intro = QLabel(
-            "The standard build includes validated fixes. Choose trusted candidate fixes "
-            "and performance experiments in application order for one isolated patched build."
+            "The standard build includes validated fixes. Select candidate fixes, performance "
+            "experiments and precision patches in application order for one isolated build."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -50,6 +51,7 @@ class PatchPicker(QWidget):
         self.kind.setAccessibleName("New patch category")
         self.kind.addItem("Performance experiment", "performance")
         self.kind.addItem("Candidate fix", "candidate")
+        self.kind.addItem("Precision patch", "precision")
         actions.addWidget(self.kind)
         self.add = self.button(actions, "Add patch…", self.import_patch)
         self.local = self.button(actions, "Use local files", self.use_local)
@@ -91,6 +93,7 @@ class PatchPicker(QWidget):
     def populate(self, suite):
         self.original = suite.get("performance_patches", [])
         self.snapshot = suite.get("patch_snapshot")
+        self.saved_kinds = {}
         self.locked = bool(suite.get("retry_of"))
         self.sets.blockSignals(True)
         self.sets.clear()
@@ -137,6 +140,33 @@ class PatchPicker(QWidget):
         self.down.setEnabled(not self.locked and 0 <= row < self.sets.count() - 1)
         name = item.data(Qt.ItemDataRole.UserRole) if item else None
         self.remove.setEnabled(not self.locked and name in names)
+        text = ""
+        if item:
+            preview = config if name in names else {"performance_patches": [name]}
+            try:
+                kinds = {}
+                _, files = read_series(preview, self.output, kinds=kinds)
+                if "patch_snapshot" in preview:
+                    self.saved_kinds = kinds
+                text = "\n".join(
+                    f"{path}\n\n{contents.decode(errors='replace')}"
+                    for path, contents in files.items()
+                    if path.startswith(name + "/")
+                )
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                text = str(exc)
+        self.preview.setPlainText(text)
+
+        # A saved set can have moved categories since the capture. Editing
+        # the selection or choosing local files switches back to today's labels.
+        saved = self.saved_kinds if "patch_snapshot" in config else {}
+        self.sets.blockSignals(True)
+        for i in range(self.sets.count()):
+            entry = self.sets.item(i)
+            key = entry.data(Qt.ItemDataRole.UserRole)
+            kind = saved.get(key, self.available.get(key))
+            entry.setText(patch_label(key, kind) if kind else f"Saved set · {key}")
+        self.sets.blockSignals(False)
         if "patch_snapshot" in config:
             message = "Patched build · Saved patches · " + self.snapshot["sha256"][:12]
         elif names:
@@ -149,30 +179,6 @@ class PatchPicker(QWidget):
             message = "Standard build · No optional patches selected."
         self.status.setText(message)
         self.changed.emit()
-        if not item:
-            self.preview.clear()
-            return
-        if name not in names:
-            config = {"performance_patches": [name]}
-        try:
-            kinds = {}
-            _, files = read_series(config, self.output, kinds=kinds)
-            if "patch_snapshot" in config or not self.snapshot:
-                self.sets.blockSignals(True)
-                for i in range(self.sets.count()):
-                    entry = self.sets.item(i)
-                    key = entry.data(Qt.ItemDataRole.UserRole)
-                    if key in kinds:
-                        entry.setText(patch_label(key, kinds[key]))
-                self.sets.blockSignals(False)
-            text = "\n".join(
-                f"{path}\n\n{contents.decode(errors='replace')}"
-                for path, contents in files.items()
-                if path.startswith(name + "/")
-            )
-        except (ValueError, OSError, KeyError, TypeError) as exc:
-            text = str(exc)
-        self.preview.setPlainText(text)
 
     def import_patch(self):
         from pathlib import Path

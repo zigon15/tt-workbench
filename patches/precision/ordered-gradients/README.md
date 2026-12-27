@@ -6,7 +6,7 @@ towards the input. Nine parameter tensors failed strict elementwise checks.
 The pinned CPU and simulator accumulate dot products and overlapping
 convolution windows in different orders.
 
-## Candidate
+## Precision changes
 
 - [TT-XLA](tt-xla/01-backward-reductions.patch) uses the ordered FP32
   classifier reduction from `training-forward`, a width reduction for
@@ -35,11 +35,13 @@ uv run tt-profile campaign validate benchmarks/campaigns/native-gradient-validat
 uv run tt-profile campaign run benchmarks/campaigns/native-gradient-validation.json --background
 ```
 
-Use `training-forward` first. This comparison runs one unprobed BF16 step
+Use `--precision-patch training-forward` before `--precision-patch ordered-gradients`.
+This comparison runs one unprobed BF16 step
 with native backward, device timing and no NoC. Check all parameters and
 the input, XLA fallbacks, timing coverage, generated IR and host RSS.
 The [CPU tests](../../../tests/test_ordered_gradients.py) model the FP32
 device scan and check packing against native backward. The MLIR tests
 exercise both convolution forms, the stem filter and a batch-one control.
-Retire the candidate once the native stack meets the same numerical
-limits without it.
+The standard TT-MLIR compiler failed all three new rewrite checks as
+expected and passed the batch-one control. Keep the precision change
+optional and measure device cost alongside numerical agreement.

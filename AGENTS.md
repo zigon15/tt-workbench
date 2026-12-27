@@ -116,18 +116,31 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   concurrency, swap and pressure events in `resources.csv`. Adaptive
   admission does not authorise a permanent reservation change.
 
-### Correctness fixes and performance experiments
+### Correctness, performance and precision patches
 
 - Classify changes by purpose. Put validated correctness fixes in
   `patches/fixes/<repo>/NN-description.patch`. Bootstrap applies every fix in
   order to the pinned sources for the **standard build**. `--no-patches` keeps
-  these fixes and clears both optional categories.
+  these fixes and clears all three optional categories.
 - Keep unvalidated correctness fixes and their regression tests in
   `patches/candidates/<set>/<repo>/NN-description.patch`. Select with
-  `--candidate <set>`. Reserve `patches/performance/` for performance
-  experiments. Both optional categories use an isolated **patched build**.
-  Use unique set names across categories and preserve application order,
+  `--candidate <set>`. A compiler transformation that discards a required
+  rounding step is a correctness issue. Validate it independently.
+- Keep alternative arithmetic and accumulation orders for closer numerical
+  agreement in `patches/precision/<set>/<repo>/NN-description.patch`.
+  Select with `--precision-patch <set>`. Keep precision patches opt-in,
+  including after successful validation. Keep native arithmetic as the
+  default. Never relax checks or change the reference to qualify a result.
+- Before recommending a precision patch, compare numerical accuracy and
+  performance with and without it using matched captures. Include gradient
+  quality, device span, timing coverage, memory and fallbacks. Distinguish
+  agreement on one backward pass from training convergence. Mark missing
+  measurements and avoid inferring device cost from compilation time.
+- All optional categories share one isolated **patched build** per suite.
+  Use unique set names across categories. Preserve application order,
   archived snapshots, patch hashes and build identities when moving sets.
+  When splitting a set, select its parts explicitly in new campaigns and
+  keep the original manifest and bytes for pinned reruns.
 - Document the failure, affected revisions, reproducer, regression coverage,
   validation results, limitations, removal criteria and any existing upstream
   references in the [fix guide](patches/fixes/README.md). Review fixes on
@@ -143,8 +156,9 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   Use the [suite runner](docs/profile-capture.md#test-optional-patches) to
   apply it. Keep experimental edits out of the installed TT checkouts.
 - Run a baseline suite with no optional patches, then reuse its configuration
-  for a separate patched suite. Repeat `--candidate <set>` and `--patch <set>`
-  in dependency order. Every model and variant in the suite shares the selection.
+  for a separate patched suite. Repeat `--candidate <set>`, `--patch <set>`
+  and `--precision-patch <set>` in dependency order. Every model and variant
+  in the suite shares the selection.
 - Keep base revisions, model code, inputs, seeds, precision, compiler settings,
   instrumentation, workers, step counts and numerical limits matched. Check
   fixture hashes, applied patch hashes, build IDs and any source-change flags.

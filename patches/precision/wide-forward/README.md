@@ -1,6 +1,6 @@
 # Large batch-one training convolutions
 
-AlexNet training in [campaign `04a2a544`](../large-filter-gradient/README.md#validation-results)
+AlexNet training in [campaign `04a2a544`](../../candidates/large-filter-gradient/README.md#validation-results)
 failed gradient checks even though forward passed. Earlier CNN diagnostics
 showed that small differences before ReLU could cause large gradient errors.
 This extension tests whether the same precision changes help AlexNet.
@@ -21,8 +21,7 @@ uv run tt-profile campaign run benchmarks/campaigns/native-gradient-validation.j
 ```
 
 The final stage checks ResNet-18 first, then AlexNet. Compare AlexNet with
-the `shards` stage for the combined precision changes. The scan can use
+the `roundtrip` stage for the combined precision changes. The scan can use
 substantial temporary storage and is intended for correctness tests.
 Check IR, all strict tensors, gradient quality, timing, fallbacks and
-memory. Retire this candidate when the native stack passes the same checks
-without it.
+memory before recommending this optional precision patch.

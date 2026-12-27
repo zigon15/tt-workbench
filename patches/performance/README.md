@@ -2,8 +2,9 @@
 
 The **standard build** uses the installed TT stack with the correctness
 fixes applied by [bootstrap](../fixes/README.md). Select it with `--no-patches`.
-Keep proposed correctness fixes under [candidates](../candidates/README.md).
-Use `uv run tt-profile patches` to list all three categories.
+Keep proposed correctness fixes under [candidates](../candidates/README.md)
+and optional arithmetic changes under [precision](../precision/README.md).
+Use `uv run tt-profile patches` to list all four categories.
 
 With `--patch SET`, the TT-Sim suite runner applies the selected performance
 patches to an isolated copy of the standard build. All models and variants

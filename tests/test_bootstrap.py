@@ -105,7 +105,7 @@ def test_failure_leaves_no_partial_series(workspace):
     assert git(repo, "status", "--porcelain") == ""
 
 
-@pytest.mark.parametrize("category", ["performance", "candidates"])
+@pytest.mark.parametrize("category", ["performance", "candidates", "precision"])
 def test_only_fixes_are_applied_even_when_optional_patch_matches(workspace, category):
     root, repo, _, _ = workspace
     optional = root / "patches" / category / "test/pytorch-xla"

@@ -19,8 +19,10 @@ For [optional patches](profile-capture.md#test-optional-patches),
 check `manifest.provenance.performance_patches` for ordered set names, file
 hashes and the combined SHA-256. `history.json` and `history.csv` include
 `performance_patches`, `performance_patch_sha256` and `patch_categories`
-on every metric row. The legacy names cover both optional categories; use
-the category map to identify candidate fixes and performance experiments.
+on every metric row. The legacy names cover all optional sets; use the
+saved category map to distinguish `candidate`, `performance` and `precision`.
+Earlier captures of the combined `training-forward` set retain their
+original `candidate` label.
 An empty list and missing hash indicate no optional patches. Compare matched
 fixtures and base revisions across suites. Within a batch, confirm the same
 patch hash and `build_id` for all models.

@@ -15,7 +15,7 @@ from profiler.campaign import validate
 from profiler.patches import read_series
 from tt_trace.artifacts import WORKSPACE
 
-ROOT = WORKSPACE / "patches/candidates"
+ROOT = WORKSPACE / "patches/precision"
 
 
 def test_combined_controls(tmp_path):
@@ -25,9 +25,11 @@ def test_combined_controls(tmp_path):
     _, stages = validate(
         WORKSPACE / "benchmarks/campaigns/native-gradient-validation.json", tmp_path
     )
-    assert list(stages) == [*control, "forward", "ordered"]
+    assert list(stages) == [*control, "roundtrip", "forward", "ordered"]
     assert all(stages[k] == v for k, v in control.items())
-    base = stages["shards"]["performance_patches"]
+    base = [*stages["shards"]["performance_patches"], "bf16-roundtrip"]
+    assert stages["roundtrip"]["performance_patches"] == base
+    assert stages["roundtrip"]["profiles"] == stages["shards"]["profiles"]
     assert stages["forward"]["performance_patches"] == [*base, "training-forward"]
     assert stages["ordered"]["performance_patches"] == [
         *base,
@@ -37,7 +39,7 @@ def test_combined_controls(tmp_path):
     ]
     assert stages["ordered"]["profiles"] == stages["standard"]["profiles"]
     assert stages["forward"]["profiles"] == stages["standard"]["profiles"][:2]
-    for key in ("forward", "ordered"):
+    for key in ("roundtrip", "forward", "ordered"):
         assert stages[key]["workers"] == 1 and stages[key]["adaptive_workers"]
         assert stages[key]["ram_target"] == 80
     for extension in ("wide-forward", "ordered-gradients"):
@@ -45,7 +47,13 @@ def test_combined_controls(tmp_path):
             resolve_job(
                 {**stages["ordered"], "performance_patches": [extension, "training-forward"]}
             )
-    _, files = read_series(stages["ordered"], tmp_path)
+    kinds = {}
+    _, files = read_series(stages["ordered"], tmp_path, kinds=kinds)
+    assert [name for name, kind in kinds.items() if kind == "precision"] == [
+        "training-forward",
+        "ordered-gradients",
+        "wide-forward",
+    ]
     for name, data in files.items():
         if name.startswith(("ordered-gradients/", "wide-forward/")):
             assert b"+++ b/test" in data

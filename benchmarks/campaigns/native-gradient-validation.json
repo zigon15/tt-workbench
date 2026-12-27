@@ -19,14 +19,19 @@
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
+      "id": "roundtrip", "config": "../presets/large-filter-workloads.json",
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards", "bf16-roundtrip"],
+      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
+    },
+    {
       "id": "forward", "config": "../presets/large-filter-workloads.json",
       "where": {"experiment": "resnet18"},
-      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards", "training-forward"],
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards", "bf16-roundtrip", "training-forward"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "ordered", "config": "../presets/large-filter-workloads.json",
-      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards", "training-forward", "ordered-gradients", "wide-forward"],
+      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards", "bf16-roundtrip", "training-forward", "ordered-gradients", "wide-forward"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     }
   ]

@@ -16,7 +16,8 @@ local commit keeps the checkout clean for profiling. `--check` verifies the
 same tree offline. No manual `git apply` step is needed.
 
 These fixes apply to both standard and patched builds. `--no-patches` clears
-[candidate fixes](../candidates/README.md) and [performance experiments](../performance/README.md). Each fix includes
+[candidate fixes](../candidates/README.md), [precision patches](../precision/README.md)
+and [performance experiments](../performance/README.md). Each fix includes
 regression coverage. The links below give the patch and associated upstream
 context; related reports can have different reproducers.
 
@@ -100,19 +101,17 @@ No upstream issue is known for this reproducer.
 Retire the candidate once the unmodified lowering passes both the geometry
 and matched native-gradient checks on a supported stack.
 
-## Candidate: training forward precision
+## Candidate: preserve BF16 rounding
 
-On TT-XLA `9570c9b72` and TT-MLIR `c282803f8`, the
-[training-forward candidate](../candidates/training-forward/README.md)
-targets changed BF16 activation masks. The standard compiler erases a
+On TT-MLIR `c282803f8`, the [bf16-roundtrip candidate](../candidates/bf16-roundtrip/README.md)
+preserves required rounding. The standard compiler erases a
 lossy FP32 → BF16 → FP32 conversion in TTIR and TTNN, failing the isolated
 regression. Its contribution to the original errors is unconfirmed.
-The candidate also tests a training-only convolution and BatchNorm lowering.
-[Matched native training](../candidates/training-forward/README.md#results)
-passed on three small CNNs. ResNet-18 failed nine elementwise gradient
-checks. No upstream issue is known for these cases.
-Retire the rewrite once the native operations pass, and review the cast
-guard independently when the upstream canonicalizers preserve narrowing.
+The [original combined build](../precision/training-forward/README.md#results)
+included a separate training-only precision change. Compare `layout` with
+`roundtrip` in the [diagnostic campaign](../../benchmarks/campaigns/training-forward-validation.json)
+before promotion. No upstream issue is known for these cases. Retire the
+guard when upstream preserves narrowing and passes matched validation.
 
 ## Candidate: mismatched reduction shards
 
@@ -123,19 +122,6 @@ cover AlexNet's final bias gradient and orientation changes. Use the generic
 reader/writer for incompatible shards. Device validation is pending; no
 upstream issue is known for this case. Retire the guard once upstream routes
 the same cases correctly without it.
-
-## Candidates: ordered gradients and wide forward
-
-On the same pins, [ordered-gradients](../candidates/ordered-gradients/README.md)
-tests the remaining nine strict ResNet-18 failures after `training-forward`.
-[Wide forward](../candidates/wide-forward/README.md) extends the experiment to
-AlexNet. Both require `training-forward` first. The standard TT-MLIR compiler
-failed all three new ordered-contraction rewrite cases as expected; the
-batch-one control passed. Verify both changes in the
-[matched campaign](../../benchmarks/campaigns/native-gradient-validation.json)
-before considering promotion. Their cost and sensitivity to the CPU kernel
-limit reuse. No upstream issues are known for these specific cases. Retire
-each when the native path passes independently.
 
 ## BatchNorm and upgrades
 

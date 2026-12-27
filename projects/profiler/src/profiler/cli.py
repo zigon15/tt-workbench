@@ -61,14 +61,20 @@ def tolerance(value):
     return float(value)
 
 
-def candidate_set(name):
-    try:
-        kind, _ = local_set(name)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from exc
-    if kind != "candidate":
-        raise argparse.ArgumentTypeError(f"{name} is a performance experiment; use --patch")
-    return name
+def patch_set(expected):
+    def parse(name):
+        try:
+            kind, _ = local_set(name)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
+        if kind != expected:
+            flag = {"candidate": "--candidate", "precision": "--precision-patch"}.get(
+                kind, "--patch"
+            )
+            raise argparse.ArgumentTypeError(f"{name} belongs to {kind}; use {flag} {name}")
+        return name
+
+    return parse
 
 
 def parser():
@@ -283,14 +289,22 @@ def parser():
         "--candidate",
         dest="performance_patches",
         action="append",
-        type=candidate_set,
+        type=patch_set("candidate"),
         metavar="SET",
         help="select a candidate correctness fix from patches/candidates/SET",
     )
     suite.add_argument(
+        "--precision-patch",
+        dest="performance_patches",
+        action="append",
+        type=patch_set("precision"),
+        metavar="SET",
+        help="select an optional numerical precision patch from patches/precision/SET",
+    )
+    suite.add_argument(
         "--no-patches",
         action="store_true",
-        help="clear candidate fixes and performance experiments; keep standard fixes",
+        help="clear all optional patches; keep standard fixes",
     )
     run = subs.add_parser("run", parents=[run], help="capture a training or inference experiment")
     run.add_argument("experiment", choices=MODELS, nargs="?")
@@ -387,7 +401,9 @@ def request_from_args(args):
     """Apply explicit flags to a preset. The profiler validates the merged request."""
     values = {k: v for k, v in vars(args).items() if k in PROFILE_KEYS and v is not None}
     if args.command == "suite" and args.no_patches and args.performance_patches:
-        raise ValueError("--no-patches cannot be combined with --candidate or --patch")
+        raise ValueError(
+            "--no-patches cannot be combined with --candidate, --precision-patch or --patch"
+        )
     if args.command == "suite" and args.confirm:
         if (
             args.models
@@ -709,6 +725,7 @@ def main(argv=None):
                 print("Standard fixes (bootstrap):", ", ".join(sets["standard_fixes"]) or "none")
                 print("Candidate fixes:", ", ".join(sets["candidate_patches"]) or "none")
                 print("Performance experiments:", ", ".join(sets["performance_patches"]) or "none")
+                print("Precision patches:", ", ".join(sets["precision_patches"]) or "none")
             return 0
         if args.command == "archive":
             return archive_command(args)

@@ -58,7 +58,8 @@ testing and simulated admission tests passed. The TT-Sim throughput effect
 is unmeasured; the timings above used static scheduling.
 
 The [suite runner](profile-capture.md#test-optional-patches) applies
-[candidate fixes](../patches/candidates/README.md) and
+[candidate fixes](../patches/candidates/README.md),
+[precision patches](../patches/precision/README.md) and
 [performance experiments](../patches/performance/README.md) to an isolated
 copy of the standard build. The suite shares the resulting patched build.
 
@@ -68,9 +69,10 @@ copy of the standard build. The suite shares the resulting patched build.
 | `residual-guard` | Candidate TT-MLIR correctness fix: keep dynamic 1×1 skip connections out of bias preparation. | Passed all nine ResNet-18 inference cases. Broader training failures block promotion; see below. |
 | `layout-safety` | Candidate TT-NN matmul tile validation and TT-MLIR gradient readback and grid checks. | [Opt-in reproducers and diagnostics](../patches/candidates/layout-safety/README.md); three passes, three mismatches and one failure. |
 | `large-filter-gradient` | Candidate TT-MLIR rewrite of the oversized AlexNet weight-gradient convolution. | [Compiler tests and TT-Sim compilation](../patches/candidates/large-filter-gradient/README.md#validation-results) passed. Gradients failed. |
-| `training-forward` | TT-XLA ordered FP32 convolution sums, BatchNorm statistics and residual add rounding; TT-MLIR cast guards. | [Three CNN training passes](../patches/candidates/training-forward/README.md#results); nine ResNet-18 tensors still fail. |
+| `bf16-roundtrip` | Candidate TT-MLIR fix preserving FP32 → BF16 → FP32 narrowing. | [Compiler regression passed](../patches/candidates/bf16-roundtrip/README.md) in the combined build. Independent validation pending. |
+| `training-forward` | Optional TT-XLA precision patch for ordered FP32 convolution sums, BatchNorm statistics and residual rounding. | [Three CNN training passes with the cast guard](../patches/precision/training-forward/README.md#results); nine ResNet-18 tensors still fail. |
 | `reduction-shards` | TT-NN height reduction checks width-shard ownership before using local writers. | [AlexNet bias reproducer](../patches/candidates/reduction-shards/README.md). Device validation pending. |
-| `ordered-gradients` and `wide-forward` | TT-MLIR ordered native convolution reductions and TT-XLA precision changes for classifier gradients and large images. | [Combined campaign](../benchmarks/campaigns/native-gradient-validation.json). CPU shape tests passed; device validation pending. |
+| `ordered-gradients` and `wide-forward` | Optional TT-MLIR and TT-XLA precision patches for native convolution reductions, classifier gradients and large images. | [Combined campaign](../benchmarks/campaigns/native-gradient-validation.json). CPU shape tests passed; device validation pending. |
 | `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
 | `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
 | `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |
@@ -222,7 +224,8 @@ logged dropped markers. Training RSS peaked at 27.16 GiB, within the
 
 ### Forward precision
 
-In [campaign `1be19d7b`](../patches/candidates/training-forward/README.md#results),
+In [campaign `1be19d7b`](../patches/precision/training-forward/README.md#results),
+the original `training-forward` set included the BF16 cast guard. With both,
 all 17 ResNet-18 ReLU outputs matched CPU BF16 exactly. Input gradient
 relative L2 fell from 49.04% to 1.74%, and aggregate parameter cosine rose
 from 0.89458 to 0.999892 (norm ratio 1.000857). Nine parameter tensors
@@ -232,7 +235,9 @@ training in another worktree coincided with host swap and pressure.
 
 ## Next checks
 
-Check native backward accumulation and the [AlexNet bias reduction](../benchmarks/campaigns/reduction-shards-validation.json).
+Use the [native gradient campaign](../benchmarks/campaigns/native-gradient-validation.json)
+to isolate the AlexNet reduction and BF16 cast guard, then measure the cost
+and accuracy of the optional precision patches against matched controls.
 Preserve native backward and strict checks.
 Validate trained weights and physical hardware. Repeat the [stock compiler
 search](profile-capture.md#search-compiler-settings) after stack upgrades,

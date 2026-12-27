@@ -129,14 +129,16 @@ It checks ResNet-18 first and runs AlexNet on the same build. Both native
 training profiles use a larger profiler buffer to investigate lost markers.
 
 The [training forward campaign](campaigns/training-forward-validation.json)
-compares the standard build, the layout candidates and the additional
-[precision candidate](../patches/candidates/training-forward/README.md).
+compares the standard build, the layout candidates, the separate
+[BF16 cast guard](../patches/candidates/bf16-roundtrip/README.md) and
+the optional [precision patch](../patches/precision/training-forward/README.md).
 It probes native backward with BF16 inputs, one worker and no timing.
 
 The [reduction shard campaign](campaigns/reduction-shards-validation.json)
 checks [AlexNet bias gradients](../patches/candidates/reduction-shards/README.md)
 and device timing without detailed NoC on the large filter workloads.
 The [native gradient campaign](campaigns/native-gradient-validation.json)
-includes those same three stages, an unprobed ResNet-18 forward precision
-control and the combined native-gradient tests. Run it once for both
-investigations.
+includes those same three stages. Compare `shards` with `roundtrip` for the
+cast guard, `roundtrip` with `forward` for ResNet-18 forward precision and
+`forward` with `ordered` for the additional ResNet-18 gradient changes.
+Run it once for both investigations.

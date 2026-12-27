@@ -117,8 +117,10 @@ Right-click a result and choose **Compare with variant**. The
 [CLI and UI](../docs/profile-capture.md#compare-variants-of-a-model) share
 presets, variant IDs, rerun history and exports.
 Select [Optional patches](../docs/profile-capture.md#test-optional-patches)
-to share candidate fixes and performance experiments in one isolated
-patched build across the suite. Compare it with a
+to share candidate fixes, performance experiments and [precision patches](../patches/precision/README.md)
+in one isolated build across the suite. **Precision patch** in the import
+menu selects the library; **Precision** on the workload sets the tensor
+dtype. Compare a patched build with a
 baseline suite on the standard build using the same settings. **Runs** shows
 patch names, categories and hashes.
 See [profile presets](../docs/profile-capture.md#capture-from-trace-explorer).

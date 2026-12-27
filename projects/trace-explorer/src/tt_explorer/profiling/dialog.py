@@ -201,6 +201,7 @@ class ProfileDialog(QDialog):
             catalog.get("performance_patches", ()),
             catalog.get("candidate_patches", ()),
             catalog.get("standard_fixes", ()),
+            precision=catalog.get("precision_patches", ()),
         )
         self.patch_tab = self.tabs.addTab(self.patches, "Optional patches")
         self.patch_button.clicked.connect(lambda: self.tabs.setCurrentIndex(self.patch_tab))

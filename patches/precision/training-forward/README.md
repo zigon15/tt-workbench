@@ -1,4 +1,4 @@
-# BF16 training forward candidate
+# Optional BF16 training forward precision
 
 In [ReLU diagnostics](../../../docs/optimisations.md#native-backward-diagnostics)
 `75d9a73b`, one changed activation mask accounted for almost all of the
@@ -21,24 +21,20 @@ The PJRT precision flags do not select that implementation for convolution.
   `BlasKernel.cpp` `gemm_notrans_`. It also computes training BatchNorm
   statistics in FP32 with explicit BF16 boundaries and rounds residual
   adds before ReLU. AOTAutograd still generates native backward.
-- [TT-MLIR](tt-mlir/01-preserve-bf16-roundtrip.patch) keeps the rounding
-  in FP32 → BF16 → FP32. `ttir.typecast` has a conservative folding
-  attribute, but StableHLO conversion uses the default and `ttnn.typecast`
-  has no such attribute. The candidate guards both canonicalizers. Its
-  FileCheck failed on both dialects on the standard compiler; the lossless
-  widening control folded as expected.
+- The [BF16 cast guard](../../candidates/bf16-roundtrip/README.md) now has
+  its own candidate set. Select `--candidate bf16-roundtrip` explicitly
+  to preserve the narrowing operations in the original experiment.
 
 ## Limits and verification
 
-This is a diagnostic correctness candidate. The reduction order is specific
+This precision patch is opt-in. The reduction order is specific
 to the CPU kernel used here; other hosts and oneDNN can differ. It applies
 to static convolutions with stride 1 or 2, unit dilation, kernels up to
 7×7 and at most 20 million logical products per operation. Products and
 prefix sums can each use 80 MB before padding. The BatchNorm path requires
 BF16 parameters and buffers, power-of-two sample counts above one and at
-most one million activations. The cast guard also affects other graphs
-in this isolated build. Check compiler IR, memory and runtime before any
-broader use.
+most one million activations. Check compiler IR, memory and runtime before
+any broader use.
 
 From a clean checkout with the [simulator stack](../../../docs/reference.md#blackhole-simulator-and-tt-xla):
 
@@ -51,19 +47,19 @@ uv run tt-profile analyse RUN_ID --probes
 The [CPU tests](../../../tests/test_training_forward.py) use a sequential
 FP32 reference for the TT-NN scan because CPU `cumsum` uses double
 accumulation. Separate exact integer tests exercise the actual graph
-expression. The campaign checks the standard build, the layout candidates
-and the additional precision changes with the same fixtures and strict
-limits. Require unprobed confirmation before promotion. Retire this set
-once the native stack passes the same gradient checks without the rewrite.
+expression. Compare `layout` with `roundtrip` for the cast guard alone,
+then `roundtrip` with `precise` for the arithmetic changes. Require
+unprobed device timings and matched checks before recommending this set.
 
 ## Results
 
-Campaign `1be19d7b` used one worker per stage with adaptive admission at
+Historical campaign `1be19d7b` bundled both patches in `training-forward`
+under `candidates/`. Its three stages used one worker with adaptive admission at
 80%, one BF16 step, seed 7 and no timing or detailed NoC capture. The model
 and fixture hashes matched, no XLA fallbacks were recorded and the four
 standard backward cases failed before returning gradients. All three builds
 passed the ResNet-18 inference control. The layout pair `c80bfd14286d`
-passed residual CNN training only. Adding `training-forward` produced build
+passed residual CNN training only. Adding the combined set produced build
 `5e43e85d8936` with 20 FP32 `ttnn.cumsum` operations for ResNet-18 and
 `AccumulationDeviceOperation` dispatches. The new cast regression and the
 existing TTIR and TTNN typecast folding tests passed on this build.
