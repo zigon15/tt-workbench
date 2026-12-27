@@ -1,0 +1,216 @@
+"""Attach to campaign snapshots without taking ownership of the coordinator."""
+
+import shutil
+from pathlib import Path
+
+from PySide6.QtCore import QSignalBlocker, QTimer
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QTreeWidgetItem,
+    QVBoxLayout,
+)
+
+from tt_explorer.ui.controls import label
+from tt_trace.campaigns import campaigns, store_path
+
+from .dashboard import button, table
+
+
+class CampaignDialog(QDialog):
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.output = page.host.output.resolve()
+        self.setWindowTitle("Benchmark campaigns")
+        self.resize(1020, 710)
+        layout = QVBoxLayout(self)
+        header = QHBoxLayout()
+        layout.addLayout(header)
+        self.choice = QComboBox()
+        header.addWidget(self.choice, 1)
+        self.dirty = QCheckBox("Allow dirty sources once")
+        header.addWidget(self.dirty)
+        button(header, "Run campaign…", lambda: self.action("run"))
+        self.summary = label("")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.bar = QProgressBar()
+        layout.addWidget(self.bar)
+        self.stages = table(["Stage", "Status", "Captures", "Workers", "Suite"])
+        layout.addWidget(self.stages, 2)
+        self.workers = table(["Variant", "Status", "Elapsed (s)", "Peak RSS (MiB)", "Activity"])
+        self.workers.setColumnWidth(0, 320)
+        layout.addWidget(self.workers, 2)
+        self.logs = QPlainTextEdit()
+        self.logs.setReadOnly(True)
+        self.logs.setPlaceholderText("Campaign events")
+        layout.addWidget(self.logs, 1)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        self.actions = {}
+        for key, title in (
+            ("pause", "Pause"),
+            ("resume", "Resume"),
+            ("retry", "Retry failed"),
+            ("cancel", "Cancel"),
+            ("open", "Open suite"),
+            ("export", "Export…"),
+        ):
+            self.actions[key] = button(actions, title, lambda _, k=key: self.action(k))
+        actions.addStretch()
+        button(actions, "Close", self.accept)
+        self.choice.currentIndexChanged.connect(self.refresh)
+        self.stages.itemDoubleClicked.connect(lambda *_: self.action("open"))
+        self.stages.currentItemChanged.connect(self.show_workers)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1200)
+        self.refresh()
+
+    def refresh(self, *_, selected=None):
+        key = selected or self.choice.currentData()
+        previous = self.stages.currentItem()
+        keep = (
+            previous.text(0) if previous and getattr(self, "state", {}).get("id") == key else None
+        )
+        entries = {c["id"]: c for c in campaigns(self.output)}
+        with QSignalBlocker(self.choice):
+            self.choice.clear()
+            for name, state in entries.items():
+                self.choice.addItem(f"{state['name']} · {name} · {state['status']}", name)
+            self.choice.setCurrentIndex(max(0, self.choice.findData(key)))
+        self.state = entries.get(self.choice.currentData(), {})
+        self.stages.clear()
+        self.workers.clear()
+        self.logs.clear()
+        for a in self.actions.values():
+            a.setEnabled(False)
+        if not self.state:
+            self.summary.setText("Choose a campaign JSON file to start a background run.")
+            self.bar.setValue(0)
+            return
+        state = self.state
+        eta = state.get("eta_seconds")
+        disk = shutil.disk_usage(self.output).free / 2**30
+        self.summary.setText(
+            f"{state['status']} · {disk:.1f} GiB free · ETA {str(eta) + ' s' if eta is not None else 'unknown'}  {state.get('reason') or ''} "
+            + " ".join(state.get("archive_suggestions", []))
+        )
+        self.bar.setRange(0, len(state["stages"]))
+        self.bar.setValue(sum(s["status"] == "completed" for s in state["stages"]))
+        focus = None
+        for s in state["stages"]:
+            done = sum(
+                m.get("status") in ("passed", "mismatch", "failed", "cancelled")
+                for m in s.get("models", {}).values()
+            )
+            item = QTreeWidgetItem(
+                [
+                    s["id"],
+                    s["status"],
+                    f"{done} / {s['profiles']}",
+                    str(s.get("workers", "—")),
+                    s.get("suite", ""),
+                ]
+            )
+            self.stages.addTopLevelItem(item)
+            if s["id"] == (keep or state.get("current")):
+                focus = item
+        self.stages.setCurrentItem(focus or self.stages.topLevelItem(0))
+        live = state["status"] in ("running", "waiting", "pausing")
+        paused = state["status"] in ("paused", "interrupted", "queued")
+        for name in ("resume", "retry"):
+            self.actions[name].setEnabled(paused)
+        self.actions["pause"].setEnabled(live)
+        self.actions["cancel"].setEnabled(live or paused)
+        self.actions["export"].setEnabled(not live)
+        file = self.output / "campaigns" / state["id"] / "events.jsonl"
+        if file.is_file() and not file.is_symlink():
+            with file.open("rb") as stream:
+                stream.seek(max(0, file.stat().st_size - 8192))
+                self.logs.setPlainText(stream.read().decode(errors="replace"))
+            self.logs.verticalScrollBar().setValue(self.logs.verticalScrollBar().maximum())
+
+    def show_workers(self, item, *_):
+        self.workers.clear()
+        self.actions["open"].setEnabled(bool(item and item.text(4)))
+        if item:
+            stage = self.state["stages"][self.stages.indexOfTopLevelItem(item)]
+            for key, m in stage.get("models", {}).items():
+                peak = m.get("peak_host_rss_bytes")
+                self.workers.addTopLevelItem(
+                    QTreeWidgetItem(
+                        [
+                            key,
+                            m.get("status", ""),
+                            str(m.get("elapsed_s", "")),
+                            f"{peak / 2**20:.1f}" if peak else "—",
+                            m.get("error") or m.get("message") or m.get("stage", ""),
+                        ]
+                    )
+                )
+
+    def action(self, name):
+        try:
+            if name == "open":
+                path = store_path(self.output, "suites", self.stages.currentItem().text(4))
+                self.accept()
+                self.page.host.show_runs(path)
+                return
+            from profiler.campaign import create, validate
+            from profiler.campaign_cli import launch, request
+            from profiler.campaign_runner import export
+
+            dirty = self.dirty.isChecked()
+            if name == "run":
+                file, _ = QFileDialog.getOpenFileName(
+                    self, "Choose campaign", "", "Campaign (*.json)"
+                )
+                if not file:
+                    return
+                spec, stages = validate(file, self.output)
+                preview = "\n".join(
+                    f"{key}: {len(value['profiles'])} trials · patches: {value.get('performance_patches') or 'none'}"
+                    for key, value in stages.items()
+                )
+                if (
+                    QMessageBox.question(
+                        self,
+                        spec["name"],
+                        f"Run this trusted campaign in the background?\n{preview}",
+                    )
+                    != QMessageBox.StandardButton.Yes
+                ):
+                    return
+                folder = create(file, self.output, allow_dirty=dirty)
+            else:
+                folder = store_path(self.output, "campaigns", self.choice.currentData())
+            if name == "export":
+                path, _ = QFileDialog.getSaveFileName(
+                    self, "Export campaign", f"{folder.name}.zip", "ZIP (*.zip)"
+                )
+                if path:
+                    export(folder, Path(path))
+            elif name in ("pause", "cancel"):
+                if (
+                    name == "cancel"
+                    and QMessageBox.question(
+                        self, "Cancel campaign", "Stop all active and queued captures?"
+                    )
+                    != QMessageBox.StandardButton.Yes
+                ):
+                    return
+                request(folder, name)
+            else:
+                self.dirty.setChecked(False)
+                launch(folder, allow_dirty=dirty, retry=name == "retry")
+            self.refresh(selected=folder.name)
+        except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Campaign", str(exc))

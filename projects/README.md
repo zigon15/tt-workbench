@@ -49,6 +49,10 @@ BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 
 ## Trace Explorer
 
+In **Runs → Campaigns** load a [campaign](../docs/campaigns.md), monitor
+stages and worker activity, open a suite, pause, resume or export. Closing
+the viewer leaves background campaigns running.
+
 See the [optimisation overview](../docs/optimisations.md) for native compiler
 settings, Workbench patches and measured ResNet-18 results.
 

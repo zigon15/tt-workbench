@@ -163,6 +163,7 @@ class RunsPage(QScrollArea):
         self.dirty = QCheckBox("Dirty only")
         top.addWidget(self.dirty)
         self.refresh_button = button(actions, "Refresh", lambda: self.reload(keep_filters=True))
+        self.campaigns = button(actions, "Campaigns…", self.show_campaigns)
         self.open_folder = button(actions, "Open folder…", host.open_folder)
         self.open_folder.setToolTip("Open a saved run or suite · Ctrl+O")
         self.new_run = button(actions, "New run…", host.profile.primary)
@@ -301,6 +302,13 @@ class RunsPage(QScrollArea):
         self.measure.currentIndexChanged.connect(self.display)
         self.baseline.currentIndexChanged.connect(self.display)
         self.threshold.valueChanged.connect(self.display)
+
+    def show_campaigns(self):
+        from .campaigns import CampaignDialog
+        dialog = CampaignDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+        self.reload(keep_filters=True)
 
     def paired_row(self, parent):
         row = QHBoxLayout()
