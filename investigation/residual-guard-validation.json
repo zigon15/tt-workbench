@@ -40,7 +40,7 @@
         ]
       }
     },
-    {"id": "standard-full", "confirm": "standard", "workers": 1},
-    {"id": "guard-full", "confirm": "guard", "workers": 1}
+    {"id": "standard-full", "confirm": "standard"},
+    {"id": "guard-full", "confirm": "guard"}
   ]
 }

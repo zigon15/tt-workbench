@@ -126,7 +126,8 @@ Precision, math fidelity, accumulation, input layout and execution path
 are grouped separately. The confirmation reuses any pinned patch snapshot,
 requests six workers and runs one warm-up and three measured steps.
 Override concurrency with `--workers N`, `--workers auto` or **Concurrent
-workers** in the desktop. For final verification run
+workers** in the desktop. Use parallel confirmation for device cycles. For
+isolated reference verification or comparable host timings run
 `uv run tt-profile suite --confirm SCREEN_SUITE_ID --workers 1`.
 
 Report speedups only between matched full captures. Instrumentation changes

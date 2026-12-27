@@ -83,8 +83,9 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   using the same preset and stack. Keep strict checks and the RAM budget.
 - Use `tt-profile suite --confirm SUITE_ID` for the three fastest eligible
   variants per workload and sweep plus a passing control. This requests six
-  workers for full traces with one warm-up and three measured steps. Use
-  `--workers 1` for final reference verification, host timings and heavy
+  workers for full traces with one warm-up and three measured steps. Keep
+  parallel confirmation for device cycles. Use `--workers 1` for isolated
+  reference verification, comparable host timings and heavy
   training. Match instrumentation, step counts and worker settings. Verify
   unpatched references separately from patches.
 - Worker deadlines are optional. Inspect stage, log activity and peak host

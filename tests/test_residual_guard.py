@@ -30,7 +30,8 @@ def paired_stages(tmp_path, name):
             if key == "standard":
                 assert base["workers"] == 6 and (p.noc, p.warmup, p.steps) == (False, 1, 1)
             else:
-                assert base["workers"] == 1 and (p.noc, p.warmup, p.steps) == (True, 1, 3)
+                assert base["workers"] == (1 if key == "standard-training" else 6)
+                assert (p.noc, p.warmup, p.steps) == (True, 1, 3)
     return stages
 
 
