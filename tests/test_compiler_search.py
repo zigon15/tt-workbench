@@ -111,7 +111,7 @@ def test_best_stock_filters_ineligible_results(tmp_path, capsys, mode):
     data = request("--compiler-sweep", mode)
     folder = tmp_path / "suites/test"
     folder.mkdir(parents=True)
-    state = {"status": "mismatch", "models": {}}
+    state = {"status": "mismatch", "models": {}, "provenance": {"build_id": "same"}}
     resolved = resolve_job(data).profiles
     save(folder / "configuration.json", {**data, "profiles": [p.preset() for p in resolved]})
     for p in resolved:
@@ -129,6 +129,9 @@ def test_best_stock_filters_ineligible_results(tmp_path, capsys, mode):
                 "numeric_pass": True,
                 "backend": p.backend,
                 "fixture_sha256": str(p.size),
+                "model_sha256": "model",
+                "device_timing": True,
+                "measured_steps": p.steps,
                 "precision": p.precision,
                 "backward": p.backward,
                 "tolerances": p.tolerances,
@@ -136,7 +139,13 @@ def test_best_stock_filters_ineligible_results(tmp_path, capsys, mode):
                 "provenance": {"build_id": "same"},
                 "source_changed": label == "maximum",
                 "fallbacks": ["aten.foo"] if label == "d2m" else [],
-                "benchmark": {"summary": {"forward": {"span_cycles": {"median": span}}}},
+                "benchmark": {
+                    "summary": {
+                        "step": {
+                            "span_cycles": {"median": span, "covered": p.steps, "steps": p.steps}
+                        }
+                    }
+                },
             },
         )
     save(folder / "suite.json", state)

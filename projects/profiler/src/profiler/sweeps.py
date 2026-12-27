@@ -1,7 +1,8 @@
 """Expand ordinary suite profiles and select a reproducible stock reference."""
 
 from tt_trace.artifacts import load, model_path, profile_key, saved_profile, suite_profile
-from tt_trace.benchmarks import compare_metric, metric
+from tt_trace.benchmarks import compare_metric
+from tt_trace.ranking import exclusions
 
 from .config import DEFAULT_WORKERS, TOLERANCES
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
@@ -162,7 +163,6 @@ def confirmation(folder):
     ):
         raise ValueError("Choose an inactive screen with stable sources")
     groups = {}
-    build = state.get("provenance", {}).get("build_id")
     for row in config["profiles"]:
         if (
             row.get("backend") != "ttsim"
@@ -186,6 +186,9 @@ def confirmation(folder):
                 "fp32_acc",
                 "tt_mode",
                 "nhwc_input",
+                "weight_dtype",
+                "aot_autograd",
+                "lazy_execution",
             )
         ) + (sweep,)
         trials = groups.setdefault(group, [])
@@ -194,21 +197,7 @@ def confirmation(folder):
         if job["status"] != "passed":
             continue
         meta = load(model_path(folder, key, job) / "manifest.json")
-        info = meta.get("provenance", {})
-        stats = metric(meta, "step", "span_cycles")
-        if (
-            not build
-            or info.get("build_id") != build
-            or info.get("performance_patches") != state["provenance"].get("performance_patches")
-            or meta.get("fallbacks") != []
-            or not meta.get("model_sha256")
-            or meta.get("tolerances") != TOLERANCES.get(meta.get("precision"))
-            or row.get("compiler_perf_metrics")
-            or row.get("optimizer_decision_trace")
-            or not stats.get("steps")
-            or stats["steps"] != meta.get("measured_steps")
-            or stats.get("covered") != stats["steps"]
-        ):
+        if exclusions(meta, state, job):
             continue
         original = saved_profile(meta)
         if "profiles" in original:
@@ -284,8 +273,7 @@ def stock_reference(folder):
             meta = load(model_path(folder, key, job) / "manifest.json")
             info = meta.get("provenance", {})
             if (
-                meta.get("fallbacks") != []
-                or meta.get("backend") != "ttsim"
+                exclusions(meta, state, job)
                 or info.get("performance_patches")
                 or not info.get("build_id")
                 or meta.get("tolerances") != TOLERANCES["bfloat16"]
@@ -296,7 +284,7 @@ def stock_reference(folder):
                 continue
             if first and first["provenance"]["build_id"] != info["build_id"]:
                 raise ValueError("Stock builds differ")
-            comparison = compare_metric(first or meta, meta, "forward", "span_cycles", 5)
+            comparison = compare_metric(first or meta, meta, "step", "span_cycles", 5)
             if comparison["warnings"] or not comparison["candidate"]:
                 continue
             first = first or meta

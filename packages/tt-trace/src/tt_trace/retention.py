@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .artifacts import load, model_path
 from .benchmarks import compare_metric, metric
+from .ranking import failures
 
 
 def superseded(output, days=7, keep=()):
@@ -57,22 +58,12 @@ def superseded(output, days=7, keep=()):
             if not file.is_file() or file.resolve() != file:
                 continue
             meta = load(file)
-            options = meta.get("optimizations", {})
             if (
                 meta.get("archive")
                 or (meta.get("variant") or "").rsplit("--", 1)[-1]
                 in ("control", "reference", "baseline")
-                or meta.get("backend") != "ttsim"
-                or options.get("optimizer_decision_trace")
-                or options.get("compiler_perf_metrics")
+                or failures(meta)
                 or not meta.get("run_id")
-                or meta.get("numeric_pass") is not True
-                or meta.get("status") != "completed"
-                or meta.get("fallbacks") != []
-                or meta.get("source_changed")
-                or not meta.get("fixture_sha256")
-                or not meta.get("model_sha256")
-                or (meta.get("backward") != "none" and meta.get("training_quality") != "pass")
                 or not metric(meta, "step", "span_cycles").get("median")
             ):
                 continue
@@ -95,7 +86,14 @@ def superseded(output, days=7, keep=()):
                     continue
                 if any(
                     meta.get("optimizations", {}).get(k) != other.get("optimizations", {}).get(k)
-                    for k in ("math_fidelity", "fp32_acc", "nhwc_input")
+                    for k in (
+                        "math_fidelity",
+                        "fp32_acc",
+                        "nhwc_input",
+                        "weight_dtype",
+                        "aot_autograd",
+                        "lazy_execution",
+                    )
                 ):
                     continue
                 if bool(meta["provenance"].get("performance_patches")) != bool(

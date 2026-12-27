@@ -9,14 +9,11 @@ from pathlib import Path
 
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, validate_variant
+from tt_trace.ranking import TOLERANCES
 
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
 from .patches import available, validate_selection
 
-TOLERANCES = {
-    "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
-    "bfloat16": {"atol": 0.125, "rtol": 0.05, "relative_l2": 0.04},
-}
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULT_WORKERS = 6
 DEFAULTS = {"seed": 7, "steps": 2, "timeout": None, "tt_mode": "metadata"}
