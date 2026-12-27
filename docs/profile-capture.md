@@ -75,6 +75,11 @@ The default scheduler checks available RAM once before scheduling, leaves 1 GiB 
 and uses static reservations. One capture can always start. AlexNet and
 ResNet-18 training run alone on TT-Sim, including in mixed suites.
 
+On TT-Sim, Tiny CNN, Residual CNN and Encoder-decoder CNN reserve 5 GiB
+each for native training. Residual CNN and Encoder-decoder CNN reserve
+4 GiB for inference with NoC capture. Other captures of these three models
+on TT-Sim reserve 3 GiB each.
+
 ResNet-18 inference reserves 6 GiB per capture, with these exceptions:
 
 | Workload | Reservation |

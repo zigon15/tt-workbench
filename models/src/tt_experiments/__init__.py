@@ -12,10 +12,14 @@ class CapturePolicy:
     training_warning: str = ""
     serial_training: bool = False
     device_constants_gib: int | None = None
+    full_inference_gib: int | None = None
+    native_training_gib: int | None = None
 
     def inference_gib(self, *, size, precision, noc, options):
         if options.get("const_eval_cpu") is False and self.device_constants_gib:
             return self.device_constants_gib
+        if noc and self.full_inference_gib:
+            return self.full_inference_gib
         return self.memory_gib
 
 
@@ -68,7 +72,7 @@ class ModelSpec:
         return cls(size) if self.channels is None else cls()
 
 
-def pointwise(title, cls, *, benchmark=True):
+def pointwise(title, cls, *, benchmark=True, native_training_gib=None):
     return ModelSpec(
         title,
         "cnn",
@@ -79,16 +83,17 @@ def pointwise(title, cls, *, benchmark=True):
         backward_paths=("native", "matmul", "none"),
         training_help="One convolution backward operation computes both input and weight gradients.",
         policy=CapturePolicy(
+            native_training_gib=native_training_gib,
             training_warning=(
                 "Native 1×1 backward can exceed the TT-Sim circular buffer limit. "
                 "Choose matmul to decompose gradients or inference only to skip backward."
-            )
+            ),
         ),
     )
 
 
 MODELS = {
-    "tiny_cnn": pointwise("Tiny CNN", "TinyCNN"),
+    "tiny_cnn": pointwise("Tiny CNN", "TinyCNN", native_training_gib=5),
     "tiny_mlp": ModelSpec("Tiny MLP", "tiny_mlp", "TinyMLP", (128, 32, 64)),
     "alexnet": ModelSpec(
         "AlexNet",
@@ -119,10 +124,20 @@ MODELS = {
         ),
     ),
     "residual_cnn": ModelSpec(
-        "Residual CNN", "residual_cnn", "ResidualCNN", (16, 8, 32), channels=32
+        "Residual CNN",
+        "residual_cnn",
+        "ResidualCNN",
+        (16, 8, 32),
+        channels=32,
+        policy=CapturePolicy(full_inference_gib=4, native_training_gib=5),
     ),
     "encoder_decoder_cnn": ModelSpec(
-        "Encoder-decoder CNN", "encoder_decoder_cnn", "EncoderDecoderCNN", (32, 16, 64), channels=3
+        "Encoder-decoder CNN",
+        "encoder_decoder_cnn",
+        "EncoderDecoderCNN",
+        (32, 16, 64),
+        channels=3,
+        policy=CapturePolicy(full_inference_gib=4, native_training_gib=5),
     ),
     "simple_transformer": ModelSpec(
         "Simple Transformer",

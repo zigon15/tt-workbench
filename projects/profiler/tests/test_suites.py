@@ -251,6 +251,33 @@ def test_resnet_inference_reservations(tmp_path, size, noc, options, gib):
     assert scheduler.reservation(profile) == gib
 
 
+@pytest.mark.parametrize(
+    "model,full_gib", [("tiny_cnn", 3), ("residual_cnn", 4), ("encoder_decoder_cnn", 4)]
+)
+def test_small_cnn_reservations(tmp_path, model, full_gib):
+    def profile(backward, *, noc=True):
+        return resolve(
+            tmp_path,
+            {
+                "experiment": model,
+                "backend": "ttsim",
+                "backward": backward,
+                "noc": noc,
+                "device_timing": True,
+            },
+        )
+
+    train = profile("native")
+    assert scheduler.reservation(train) == 5
+    assert scheduler.reservation(profile("native", noc=False)) == 5
+    assert scheduler.reservation(profile("none")) == full_gib
+    assert scheduler.reservation(profile("none", noc=False)) == 3
+    assert scheduler.reservation(resolve(tmp_path, {"experiment": model, "backend": "cpu"})) == 1
+    assert not scheduler.serial_training(train)
+    if model == "tiny_cnn":
+        assert scheduler.reservation(profile("matmul")) == 3
+
+
 @pytest.mark.parametrize("workers", [1, 6])
 def test_inference_launch_order_and_exclusive_training(tmp_path, monkeypatch, workers):
     def profile(variant, size, model="resnet18", backward="none", **options):

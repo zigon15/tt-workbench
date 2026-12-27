@@ -74,6 +74,8 @@ def reservation(profile):
             noc=profile.noc,
             options=profile.optimizations,
         )
+    if profile.backward == "native" and policy.native_training_gib:
+        return policy.native_training_gib
     return policy.memory_gib
 
 
