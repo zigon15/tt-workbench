@@ -1,0 +1,34 @@
+diff --git a/include/ttmlir/Support/WorkbenchConv.h b/include/ttmlir/Support/WorkbenchConv.h
+--- a/include/ttmlir/Support/WorkbenchConv.h
++++ b/include/ttmlir/Support/WorkbenchConv.h
+@@ -7,11 +7,29 @@
+ // constraints, preparing weights and launching a convolution.
+ inline void tuneWorkbenchConv(::ttnn::Conv2dConfig &config) {
++  using Shard = ::tt::tt_metal::TensorMemoryLayout;
++  if (auto *v = std::getenv("TT_WORKBENCH_FULL_INNER");
++      v && config.shard_layout == Shard::BLOCK_SHARDED) {
++    config.full_inner_dim = std::string_view(v) == "true";
++  }
++  if (auto *v = std::getenv("TT_WORKBENCH_BLOCK_HEIGHT")) {
++    config.act_block_h_override = std::atoi(v);
++  }
++  if (auto *v = std::getenv("TT_WORKBENCH_WIDTH_DIVISOR");
++      v && config.shard_layout == Shard::WIDTH_SHARDED) {
++    config.act_block_w_div = std::atoi(v);
++  }
++  if (auto *v = std::getenv("TT_WORKBENCH_SPLIT_READER");
++      v && config.shard_layout == Shard::HEIGHT_SHARDED) {
++    config.force_split_reader = std::string_view(v) == "true";
++  }
++  if (auto *v = std::getenv("TT_WORKBENCH_REALLOCATE_HALO")) {
++    config.reallocate_halo_output = std::string_view(v) == "true";
++  }
+   const char *value = std::getenv("TT_WORKBENCH_CONV_TUNING");
+   if (!value) {
+     return;
+   }
+-  using Shard = ::tt::tt_metal::TensorMemoryLayout;
+   std::string_view mode(value);
+   if (mode == "full-inner") {
+     if (config.shard_layout == Shard::BLOCK_SHARDED) {
+       config.full_inner_dim = true;

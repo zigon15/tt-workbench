@@ -158,11 +158,30 @@ for explanations.
 |---|---|
 | `--fx-fusion`, `--composite-ops` | Control TT's PyTorch FX fusion passes and composite operation handling. Fusion can change source attribution. |
 | `--optimization-level 0/1/2` | Select baseline, optimizer with convolution weight preparation, or additional memory layout optimization. |
+| `--maximum-performance` | Try the stock level 2 preset with HiFi4, FP32 accumulation, FX fusion, composites, CPU constant evaluation, transpose/matmul, Conv + scale and D2M fusion. Explicit flags override it. This is a candidate; verify speed and checks. |
+| `--conv-multiply-fusion` | Enable TT-XLA's experimental convolution scale folding and inference BatchNorm decomposition. TT-XLA defaults this off even at level 2. |
+| `--d2m-fusion` | Compile eligible elementwise groups together (level 1 or 2). |
+| `--compiler-perf-metrics` | Save compiler estimates under `reports/compiler/estimates_*.json`. Compare measured cycles separately. |
+| `--eltwise-activation-fusion` | With `--patch compiler-controls`, fuse unary activations into binary operations. |
+| `--optimizer-decision-trace` | With `--patch compiler-controls` at level 1 or 2, record per-graph layout decisions under `reports/compiler/decisions/`. |
+| `--row-major-layouts`, `--max-legal-layouts`, `--l1-usage-percent` | With `--patch compiler-controls` at level 2, vary row-major candidates, search breadth (default 64), and L1 budget (default 95%). |
+| `--conv-tuning` | With `--patch compiler-controls` at level 2, choose `act-buffer`, `weights-buffer`, `both-buffers`, `full-inner` (block shards) or `reuse` (height shards). Check the actual dispatch attributes. |
 | `--const-eval`, `--const-eval-cpu` | Evaluate constant subgraphs ahead of time and choose whether to run them on CPU. Omit CPU placement when constant evaluation is off. |
 | `--permute-matmul-fusion`, `--dram-saving` | Experimental transpose fusion and DRAM memory management. |
 | `--math-fidelity` | `lofi`, `hifi2`, `hifi3`, `hifi4` or `ttnn_default` (let each operation choose). Check accuracy after changing this. |
 | `--fp32-acc` | Request FP32 destination accumulation; `--no-fp32-acc` explicitly disables it. |
 | `--profiler-program-support-count N` | Override the device profiler program buffer count in benchmark or full mode. |
+| `--nhwc-input` | For image inference, pack the fixture on the host and restore the logical NCHW order inside the graph. The manifest records the one-time packing cost separately. |
+| `--conv-full-inner` | Combine full reduction depth on block shards with double buffering. |
+| `--conv-block-height`, `--conv-width-divisor` | Request block heights of 32/64/128/256 or width divisors of 1/2/4. Width division requires compatible width shards. |
+| `--conv-split-reader`, `--conv-halo-reallocation` | Override height-sharded reader splitting or halo reallocation. Omit to keep kernel defaults. |
+| `--conv-shards` | Prefer `block`, `height` or `width` among legal layouts, or use `auto-grid` to rank by estimated tile work per core and reshard cost. |
+| `--optimizer-beam` | Keep 4, 8, 16 or 32 layout candidates per operation. The default is 8. |
+
+The convolution controls following `--nhwc-input` and `--optimizer-beam`
+require level 2 and `--patch compiler-controls --patch phase4-controls`, in
+that order. See [baseline and tuning sweeps](profile-capture.md#find-the-fastest-unpatched-baseline).
+
 ### Precision on Blackhole
 
 | Control | Choices | What it changes |
@@ -432,7 +451,7 @@ ordinary CLI default, also `--no-noc`). `benchmark` enables device kernel
 timing, mid-run dumps and the existing memory trace. `full` adds detailed
 NoC traffic (`--noc`, the desktop default). In presets and `ProfileRequest`,
 set `device_timing=True` and `noc=False` for benchmark mode. Older `noc=True`
-profiles implicitly enable timing.
+profiles implicitly enable timing. See [screens and confirmations](profile-capture.md#screen-and-confirm-inference-variants).
 
 ```bash
 uv run tt-profile run tiny_cnn --backend ttsim --backward matmul --noc

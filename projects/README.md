@@ -49,6 +49,21 @@ BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 
 ## Trace Explorer
 
+See the [optimisation overview](../docs/optimisations.md) for native compiler
+settings, Workbench patches and measured ResNet-18 results.
+
+Use `tt-profile suite --compiler-sweep baseline --screen` to
+[search the unpatched stack](../docs/profile-capture.md#find-the-fastest-unpatched-baseline).
+**Compiler → Maximum performance** also enables experimental D2M fusion,
+which failed on the pinned Blackhole simulator. `tt-profile best SUITE_ID`
+prints a reusable preset for the fastest passing variants. Requested compiler
+diagnostics appear in the run summary and trace ZIP.
+Choose **Benchmark** for device cycles without detailed NoC traffic. In
+**Runs**, use **Confirm fastest variants…** or `tt-profile suite --confirm ID`
+to repeat the shortlist with up to six concurrent full traces. Repeat
+`--compiler-sweep` to share worker slots across compatible searches.
+See [screening](../docs/profile-capture.md#screen-and-confirm-inference-variants).
+
 [Trace Explorer](trace-explorer/) opens the **Runs** dashboard. Search by model,
 commit or branch. Select **Set baseline**, choose another run and inspect each
 model's measured steps, medians, ranges and regression flags. The history chart

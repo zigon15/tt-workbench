@@ -102,6 +102,116 @@ five minutes without observed progress or log changes the profiler warns
 and continues. `--json` emits `activity` events. Trace export and shutdown
 retain their separate time limits.
 
+### Screen and confirm inference variants
+
+```bash
+uv run tt-profile suite --config investigation/resnet18-inference.json \
+  --compiler-sweep baseline --no-patches --screen
+uv run tt-profile suite --confirm SCREEN_SUITE_ID
+```
+
+`--screen` requests six workers, one warm-up and one measured step. It
+overrides preset instrumentation and counts; explicit `--workers`, `--warmup`
+and `--steps` take precedence. Sweeps without preset instrumentation default
+to benchmark mode. To screen manually in **New run**, choose TT-Sim inference,
+**Capture mode → Benchmark**, one warm-up and one measured step per row.
+
+`--confirm` starts a fresh full-trace suite. In **Runs**, right-click a
+screen and choose **Confirm fastest variants…** to review the same preset.
+The profiler selects the three lowest median full-step device spans per
+workload and a qualifying `control` variant if it falls outside the top
+three. It requires stable sources, matching build and fixtures, complete
+timing, default numerical limits, passing checks and zero fallbacks.
+Precision, math fidelity, accumulation, input layout and execution path
+are grouped separately. The confirmation reuses any pinned patch snapshot,
+requests six workers and runs one warm-up and three measured steps.
+Override concurrency with `--workers N`, `--workers auto` or **Concurrent
+workers** in the desktop. For final verification run
+`uv run tt-profile suite --confirm SCREEN_SUITE_ID --workers 1`.
+
+Report speedups only between matched full captures. Instrumentation changes
+kernel code. Repeat any unpatched baseline with the same confirmation
+settings, including worker count. Keep `best` for selecting a one-worker
+reference preset from a complete stock matrix.
+
+### Search compiler settings
+
+Repeat `--compiler-sweep` to put independent searches in one suite:
+
+```bash
+uv run tt-profile suite --config investigation/resnet18-inference.json \
+  --compiler-sweep executor --compiler-sweep precision --screen
+```
+
+Each sweep starts from the same input profiles and uses the same patch set.
+This example runs five trials per input (two executor and three precision
+trials). The scheduler can start a trial from either sweep whenever a slot
+opens. Combined variants use `BASE--SWEEP--TRIAL` names so `--confirm`
+keeps each sweep's shortlist and controls separate. Run sweeps requiring
+different builds or earlier winners separately. A new compiler sweep requests
+six workers even when the starting preset specifies one; pass `--workers`
+to set a different limit. Ordinary preset replays keep their saved limit.
+
+The **Maximum performance** button on the Compiler tab requests the stock fusion
+preset. Use **Reset compiler settings** to return to defaults. Compiler options
+also appear in each suite row's editor. See [options and prerequisites](reference.md#compiler-settings).
+
+```bash
+uv run tt-profile suite --config investigation/resnet18-inference.json \
+  --compiler-sweep stock --no-patches --name stock
+uv run tt-profile best STOCK_ID > output/best.json
+uv run tt-profile suite --config output/best.json --no-patches --name reference
+uv run tt-profile suite --config output/runs/suites/REFERENCE_ID/configuration.json \
+  --compiler-sweep tuning --patch compiler-controls --name tuning
+```
+
+Use the printed suite IDs. A stock sweep tests four level 2 combinations:
+neither experimental fusion, Conv + scale only, D2M only, and both. All use
+BF16 with explicit HiFi4 and FP32 accumulation. `best` selects the smallest
+median measured forward device span per workload with complete timing, a
+passing comparison, no CPU fallbacks and stable sources. It fails if a
+workload has no qualifying result. Keep the sweep for failed captures too.
+
+The tuning sweep includes the reference settings on the private build, plus
+activation fusion, row-major layouts, a larger candidate count, lower L1
+budget and five convolution policies. Some policies only apply to certain
+shard layouts. Match the final candidate to a separate reference suite with
+identical workload keys. Collect diagnostics separately; check `compiler_artifacts`
+in the manifest and `compiler/` in trace ZIPs. Missing files are reported in
+the summary. The compiler estimates do not replace measured timing.
+
+### Find the fastest unpatched baseline
+
+Use `baseline` to test the pinned stack first. It keeps D2M off after the
+Blackhole grid failures. With BF16, HiFi4 and FP32 accumulation fixed, it
+varies native folding, level 1 versus 2, FX fusion, composites, transpose
+fusion, constant placement and DRAM saving. A failed variant cannot win.
+
+```bash
+uv run tt-profile suite --config investigation/resnet18-inference.json \
+  --compiler-sweep baseline --no-patches --name baseline-search
+uv run tt-profile best SEARCH_ID > output/reference.json
+uv run tt-profile suite --config output/reference.json --no-patches --name confirmation
+```
+
+`best` accepts the `baseline` and `stock` matrices. It picks the lowest
+passing median device span for each input. Confirm the winning presets on
+the same stack. These additional sweeps take the confirmed preset via `--config`:
+
+| `--compiler-sweep` | Scope |
+|---|---|
+| `executor` | Metadata versus default TT-XLA execution. Source attribution can change. |
+| `precision` | HiFi4, HiFi3 and HiFi2 with FP32 accumulation. Keep this accuracy trade-off separate from the HiFi4 baseline. |
+| `input` | Compare NCHW input with one-time host NHWC packing. See `input_packing.host_ns` in the candidate manifest. Device span excludes this preprocessing. |
+| `combined` | Level 2 with `--patch compiler-controls`: activation fusion and both buffers, then vary layout count, L1 cap, row-major search, DRAM saving and constant placement. |
+| `convolution` | Level 2 with `--patch compiler-controls --patch phase4-controls`: vary blocking, readers, halo placement, sharding and beam width on top of both buffers and activation fusion. |
+
+Use a separate matched level 2 reference if level 1 wins. For 32×32, the
+experimental `p2-residual-guard` may be necessary with native folding. Record
+this as a patched result. Check the real shard layouts, block sizes, operator
+counts and emitted kernels: a requested option may be ineligible or change
+the optimizer's other choices. See [compiler settings](reference.md#compiler-settings).
+
 ### Test performance patches
 
 In **New run**, select **TT-Sim** and **Select multiple models**, then open

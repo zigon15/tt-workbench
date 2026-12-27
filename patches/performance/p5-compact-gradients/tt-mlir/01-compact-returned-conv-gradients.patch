@@ -1,0 +1,77 @@
+diff --git a/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp b/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp
+--- a/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp
++++ b/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp
+@@ -56,6 +56,9 @@ public:
+       if (func.isDeclaration()) {
+         return;
+       }
++      if (func.isPublic() && func.getBody().hasOneBlock()) {
++        compactGradientReturns(func, rewriter);
++      }
+       assert(func.getBody().hasOneBlock() &&
+              "Found func that didn't have one block!");
+       func->walk([&](Operation *op) {
+@@ -79,6 +82,63 @@ public:
+   }
+ 
+ private:
++  // dW is produced as [1,1,Cin*Kh*Kw,Cout]. Transpose this matrix
++  // before unpacking it. Returning row-major OIHW avoids ever tiling
++  // each individual 1x1 or 3x3 kernel as a separate 32x32 tile.
++  static void compactGradientReturns(func::FuncOp fn, IRRewriter &rw) {
++    auto ret = dyn_cast<func::ReturnOp>(fn.front().getTerminator());
++    if (!ret) {
++      return;
++    }
++    bool changed = false;
++    for (OpOperand &operand : ret->getOpOperands()) {
++      auto perm = operand.get().getDefiningOp<PermuteOp>();
++      if (!perm || !perm.getResult().hasOneUse() ||
++          perm.getPermutation() != ArrayRef<int64_t>({3, 0, 1, 2})) {
++        continue;
++      }
++      auto view = perm.getInput().getDefiningOp<ReshapeOp>();
++      if (!view || !view.getResult().hasOneUse() ||
++          !view.getInput().getDefiningOp<Conv2dOp>()) {
++        continue;
++      }
++      auto src = view.getInput().getType();
++      auto dst = perm.getResult().getType();
++      auto layout = dyn_cast_or_null<TTNNLayoutAttr>(src.getEncoding());
++      if (src.getRank() != 4 || !src.hasStaticShape() || !dst.hasStaticShape() ||
++          !src.getElementType().isBF16() || !layout || !layout.isTiled() ||
++          layout.getBufferType() != BufferType::DRAM ||
++          src.getDimSize(0) != 1 || src.getDimSize(1) != 1 ||
++          src.getDimSize(3) != dst.getDimSize(0) ||
++          dst.getDimSize(1) < 64 || dst.getDimSize(2) != dst.getDimSize(3) ||
++          (dst.getDimSize(2) != 1 && dst.getDimSize(2) != 3)) {
++        continue;
++      }
++      auto loc = perm.getLoc();
++      rw.setInsertionPoint(perm);
++      using Factory = utils::RankedTensorTypeFactory;
++      auto matrix = Factory::create(
++          src, SmallVector<int64_t>{1, 1, src.getDimSize(3), src.getDimSize(2)});
++      auto transpose = rw.create<TransposeOp>(
++          loc, matrix, view.getInput(), rw.getSI32IntegerAttr(-2),
++          rw.getSI32IntegerAttr(-1));
++      auto unpacked = Factory::create(matrix, Layout::RowMajor);
++      auto unpack = rw.create<ToTensorSpecOp>(loc, unpacked, transpose.getResult());
++      auto shape = dst.getShape();
++      auto result = rw.create<ReshapeOp>(
++          loc, Factory::create(unpacked, shape), unpack.getResult(),
++          rw.getI32ArrayAttr(SmallVector<int32_t>(shape.begin(), shape.end())));
++      operand.set(result.getResult());
++      rw.eraseOp(perm);
++      rw.eraseOp(view);
++      changed = true;
++    }
++    if (changed) {
++      fn.setType(FunctionType::get(fn.getContext(), fn.getArgumentTypes(),
++                                   ret.getOperandTypes()));
++    }
++  }
++
+   //===--------------------------------------------------------------------===//
+   // CPU-hoist boundary detection.
+   //===--------------------------------------------------------------------===//

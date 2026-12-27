@@ -110,6 +110,40 @@ def test_resnet18_core_activity(tmp_path):
     assert load(run / "traces/fallbacks.json") == []
 
 
+def test_resnet18_screen_timing(tmp_path):
+    args = [
+        "suite",
+        "--models",
+        "resnet18",
+        "--forward-only",
+        "--backend",
+        "ttsim",
+        "--allow-dirty",
+        "--output",
+        str(tmp_path),
+        "--screen",
+        "--optimization-level",
+        "2",
+        "--math-fidelity",
+        "hifi4",
+        "--fp32-acc",
+        "--conv-multiply-fusion",
+        "--no-d2m-fusion",
+    ]
+    assert main(args) == 0
+    run = next(tmp_path.glob("suites/*/models/resnet18"))
+    meta = load(run / "manifest.json")
+    assert meta["numeric_pass"] and meta["fallbacks"] == []
+    assert meta["host_rss_by_stage"]["worker"] > 0
+    assert meta["device_timing"] and not meta["noc"]
+    assert not (run / "traces/noc").exists()
+    assert not (run / "reports/noc.json").exists()
+    sample = meta["benchmark"]["samples"][0]
+    assert sample["phase"] == "step" and sample["timed_calls"] == sample["calls"] > 0
+    assert sample["span_cycles"] > 0 and sample["cycles"] > 0
+    assert sample["payload_bytes"] is None and sample["peak_live_bytes"] > 0
+
+
 def test_two_step_attribution(tmp_path):
     # Exercise the trace independently of the separate numerical gate. The
     # compiler can exceed the BF16 limits at the ReLU boundary.

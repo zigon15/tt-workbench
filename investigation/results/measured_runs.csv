@@ -1,0 +1,5 @@
+label,run_id,mode,size,batch_size,opt_level,step,is_steady,phase,dispatches,timed_dispatches,dispatch_cycles,wall_span_cycles,gap_or_overflow_cycles,payload_mb,avg_active_cores,core_pct,padding_pct,steps_1_core,steps_le16_cores,steps_lt110_cores
+train_32x32_opt0_baseline,2026-12-26_18-31-26Z_default_ff6484ca:resnet18,training,32,2,0,0,False,forward,953,0,0,,,3950.64,89.09,63.64,4646.97,108,249,338
+train_32x32_opt0_baseline,2026-12-26_18-31-26Z_default_ff6484ca:resnet18,training,32,2,0,0,False,backward,1419,0,0,,,5716.45,83.75,59.82,2847.56,113,389,595
+train_32x32_opt0_baseline,2026-12-26_18-31-26Z_default_ff6484ca:resnet18,training,32,2,0,1,True,forward,951,0,0,,,973.37,86.58,61.84,2673.89,127,268,355
+train_32x32_opt0_baseline,2026-12-26_18-31-26Z_default_ff6484ca:resnet18,training,32,2,0,1,True,backward,1419,0,0,,,5716.55,83.75,59.82,2847.56,113,389,595

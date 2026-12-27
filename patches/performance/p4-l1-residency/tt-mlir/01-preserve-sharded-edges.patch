@@ -1,0 +1,24 @@
+diff --git a/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp b/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp
+--- a/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp
++++ b/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp
+@@ -627,6 +627,20 @@ MemoryLayoutPropagation::processOp(Operation *op) {
+   // beam-slot assignment across runs.
+   std::stable_sort(candidates.begin(), candidates.end(),
+                    [op](const BeamCandidate &a, const BeamCandidate &b) {
++                     // Reward an uninterrupted sharded edge through the
++                     // residual path before breaking ties by core count.
++                     if (isa<Conv2dOp, AddOp, ReluOp>(op)) {
++                       auto resident = [](const BeamCandidate &c) {
++                         return c.score.isL1 && c.score.isSharded &&
++                                !c.score.requiresReshard &&
++                                !c.inputLayouts.empty() &&
++                                c.inputLayouts.front() &&
++                                c.inputLayouts.front().hasL1BufferType() &&
++                                isShardedLayout(c.inputLayouts.front());
++                       };
++                       if (resident(a) != resident(b))
++                         return resident(a);
++                     }
+                      if (a.score != b.score) {
+                        return a.score > b.score;
+                      }

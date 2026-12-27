@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "ResNet-18 native backward · compact weight gradients",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {
+      "version": 1, "experiment": "resnet18", "variant": "native-64", "size": 64,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "native", "seed": 7,
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "noc": true, "warmup": 0, "steps": 1
+    }
+  ]
+}

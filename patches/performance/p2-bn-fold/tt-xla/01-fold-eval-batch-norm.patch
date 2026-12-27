@@ -1,0 +1,75 @@
+diff --git a/python_package/tt_torch/backend/backend.py b/python_package/tt_torch/backend/backend.py
+--- a/python_package/tt_torch/backend/backend.py
++++ b/python_package/tt_torch/backend/backend.py
+@@ -565,6 +565,10 @@ def torch_pass_pipeline(
+     )
+     compiled_graph = bypass_redundant_getitem(compiled_graph)
+     compiled_graph = bypass_assert_tensor_metadata(compiled_graph)
++
++    from .fold_eval_bn import fold_eval_bn
++
++    fold_eval_bn(compiled_graph)
+ 
+     # Recompile the GraphModule to ensure the modifications made by the above
+     # passes are reflected during execution.
+diff --git a/python_package/tt_torch/backend/fold_eval_bn.py b/python_package/tt_torch/backend/fold_eval_bn.py
+new file mode 100644
+--- /dev/null
++++ b/python_package/tt_torch/backend/fold_eval_bn.py
+@@ -0,0 +1,56 @@
++"""Keep the folding expression in the XLA graph for parameter constant evaluation."""
++
++import operator
++
++import torch
++
++
++def folded_conv(x, weight, bias, stride, padding, dilation, transposed,
++                output_padding, groups, gamma, beta, mean, variance, eps):
++    # Compute coefficients before rounding the folded parameters to the model dtype.
++    scale = torch.rsqrt(variance.float() + eps)
++    if gamma is not None:
++        scale = scale * gamma.float()
++    offset = -mean.float() if bias is None else bias.float() - mean.float()
++    offset = offset * scale
++    if beta is not None:
++        offset = offset + beta.float()
++    kernel = weight.float() * scale.reshape(-1, 1, 1, 1)
++    return torch.ops.aten.convolution.default(
++        x, kernel.to(weight.dtype), offset.to(weight.dtype), stride, padding,
++        dilation, transposed, output_padding, groups,
++    )
++
++
++def fold_eval_bn(gm):
++    graph = gm.graph
++    for bn in list(graph.nodes):
++        if (bn.op != "call_function" or bn.kwargs or len(bn.args) != 7 or
++                bn.target is not torch.ops.aten._native_batch_norm_legit_no_training.default):
++            continue
++        conv, gamma, beta, mean, variance, _, eps = bn.args
++        if (not isinstance(conv, torch.fx.Node) or conv.op != "call_function" or
++                conv.target is not torch.ops.aten.convolution.default or
++                conv.kwargs or len(conv.args) != 9 or conv.args[6] or
++                len(conv.args[3]) != 2 or len(conv.users) != 1):
++            continue
++        value = conv.meta.get("val")
++        if value is None or value.dtype not in (torch.bfloat16, torch.float32):
++            continue
++        # Keep the original tuple if the caller also needs saved statistics.
++        if not bn.users or any(
++            u.op != "call_function" or u.target is not operator.getitem or u.args[1] != 0
++            for u in bn.users
++        ):
++            continue
++        with graph.inserting_before(bn):
++            fused = graph.call_function(
++                folded_conv, (*conv.args, gamma, beta, mean, variance, eps)
++            )
++            fused.meta = conv.meta.copy()
++        for output in list(bn.users):
++            output.replace_all_uses_with(fused)
++            graph.erase_node(output)
++        graph.erase_node(bn)
++        graph.erase_node(conv)
++    graph.lint()

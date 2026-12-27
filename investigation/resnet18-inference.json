@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "name": "ResNet-18 inference · matched patch comparison",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {
+      "version": 1, "experiment": "resnet18", "variant": "infer-32", "size": 32,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
+      "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "noc": true, "warmup": 1, "steps": 2
+    },
+    {
+      "version": 1, "experiment": "resnet18", "variant": "infer-64", "size": 64,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
+      "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "noc": true, "warmup": 1, "steps": 2
+    },
+    {
+      "version": 1, "experiment": "resnet18", "variant": "infer-224", "size": 224,
+      "backend": "ttsim", "precision": "bfloat16", "backward": "none", "seed": 7,
+      "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true,
+      "noc": true, "warmup": 1, "steps": 2
+    }
+  ]
+}

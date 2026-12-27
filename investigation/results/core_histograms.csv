@@ -1,0 +1,17 @@
+label,mode,size,opt_level,phase,core_bucket,dispatches,dispatch_pct,cycles,cycle_pct,top_operations
+train_32x32_opt0_baseline,training,32,0,forward,1 core,127,13.35,0,0.0,"UntilizeWithUnpadding(67), TilizeWithValPadding(60)"
+train_32x32_opt0_baseline,training,32,0,forward,2-4 cores,56,5.89,0,0.0,"ReshapeView(24), InterleavedToSharded(7), Halo(5)"
+train_32x32_opt0_baseline,training,32,0,forward,5-8 cores,53,5.57,0,0.0,"ReshapeView(18), ShardedToInterleaved(12), Conv2d(5)"
+train_32x32_opt0_baseline,training,32,0,forward,9-16 cores,32,3.36,0,0.0,"ReshapeView(14), InterleavedToSharded(4), Halo(4)"
+train_32x32_opt0_baseline,training,32,0,forward,17-32 cores,53,5.57,0,0.0,"ReshapeView(16), Permute(12), Conv2d(7)"
+train_32x32_opt0_baseline,training,32,0,forward,33-64 cores,34,3.58,0,0.0,"Permute(12), Copy(10), Reduce(10)"
+train_32x32_opt0_baseline,training,32,0,forward,65-109 cores,0,0.0,0,0.0,
+train_32x32_opt0_baseline,training,32,0,forward,110-130 cores,596,62.67,0,0.0,"BinaryNg(189), Reduce(102), Permute(86)"
+train_32x32_opt0_baseline,training,32,0,backward,1 core,113,7.96,0,0.0,"UntilizeWithUnpadding(70), TilizeWithValPadding(41), Typecast(2)"
+train_32x32_opt0_baseline,training,32,0,backward,2-4 cores,95,6.69,0,0.0,"Typecast(47), ReshapeView(24), ShardedToInterleaved(6)"
+train_32x32_opt0_baseline,training,32,0,backward,5-8 cores,101,7.12,0,0.0,"Typecast(25), ReshapeView(18), ShardedToInterleaved(14)"
+train_32x32_opt0_baseline,training,32,0,backward,9-16 cores,80,5.64,0,0.0,"Typecast(26), ReshapeView(18), InterleavedToSharded(13)"
+train_32x32_opt0_baseline,training,32,0,backward,17-32 cores,97,6.84,0,0.0,"ReshapeView(19), Permute(17), Conv2d(12)"
+train_32x32_opt0_baseline,training,32,0,backward,33-64 cores,73,5.14,0,0.0,"ReshapeView(26), Permute(13), Reduce(10)"
+train_32x32_opt0_baseline,training,32,0,backward,65-109 cores,36,2.54,0,0.0,"Conv2d(9), Halo(8), Move(8)"
+train_32x32_opt0_baseline,training,32,0,backward,110-130 cores,824,58.07,0,0.0,"BinaryNg(262), Permute(113), Reduce(101)"

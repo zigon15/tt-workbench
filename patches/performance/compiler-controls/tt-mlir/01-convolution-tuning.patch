@@ -1,0 +1,73 @@
+diff --git a/include/ttmlir/Support/WorkbenchConv.h b/include/ttmlir/Support/WorkbenchConv.h
+new file mode 100644
+--- /dev/null
++++ b/include/ttmlir/Support/WorkbenchConv.h
+@@ -0,0 +1,30 @@
++#pragma once
++
++#include <cstdlib>
++#include <string_view>
++
++// One profile per worker. Apply the identical policy when checking L1
++// constraints, preparing weights and launching a convolution.
++inline void tuneWorkbenchConv(::ttnn::Conv2dConfig &config) {
++  const char *value = std::getenv("TT_WORKBENCH_CONV_TUNING");
++  if (!value) {
++    return;
++  }
++  using Shard = ::tt::tt_metal::TensorMemoryLayout;
++  std::string_view mode(value);
++  if (mode == "full-inner") {
++    if (config.shard_layout == Shard::BLOCK_SHARDED) {
++      config.full_inner_dim = true;
++    }
++  } else if (mode == "reuse") {
++    if (config.shard_layout == Shard::HEIGHT_SHARDED) {
++      config.enable_activation_reuse = true;
++      config.enable_act_double_buffer = false;
++      config.enable_weights_double_buffer = false;
++    }
++  } else if (!config.enable_activation_reuse) {
++    config.enable_act_double_buffer = mode == "act-buffer" || mode == "both-buffers";
++    config.enable_weights_double_buffer =
++        mode == "weights-buffer" || mode == "both-buffers";
++  }
++}
+diff --git a/lib/OpModel/TTNN/Conversion.cpp b/lib/OpModel/TTNN/Conversion.cpp
+--- a/lib/OpModel/TTNN/Conversion.cpp
++++ b/lib/OpModel/TTNN/Conversion.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "ttmlir/Dialect/TTCore/IR/TTCoreOpsTypes.h"
+ #include "ttmlir/Dialect/TTNN/IR/TTNNOpsAttrs.h"
++#include "ttmlir/Support/WorkbenchConv.h"
+ 
+ #include "llvm/ADT/ArrayRef.h"
+ 
+@@ -537,6 +538,7 @@
+         conv2dConfig->getConfigTensorsInDram().getValue();
+   }
+ 
++  tuneWorkbenchConv(config);
+   return config;
+ }
+ 
+diff --git a/runtime/lib/ttnn/operations/utils/utils.cpp b/runtime/lib/ttnn/operations/utils/utils.cpp
+--- a/runtime/lib/ttnn/operations/utils/utils.cpp
++++ b/runtime/lib/ttnn/operations/utils/utils.cpp
+@@ -5,6 +5,7 @@
+ #include "tt/runtime/detail/ttnn/operations/utils.h"
+ #include "tt/runtime/detail/common/logger.h"
+ #include "tt/runtime/detail/ttnn/utils.h"
++#include "../../../../../include/ttmlir/Support/WorkbenchConv.h"
+ 
+ namespace tt::runtime::ttnn::operations::utils {
+ 
+@@ -419,6 +420,7 @@
+     conv2dConfig.config_tensors_in_dram = *config->config_tensors_in_dram();
+   }
+ 
++  tuneWorkbenchConv(conv2dConfig);
+   return conv2dConfig;
+ }
+ 

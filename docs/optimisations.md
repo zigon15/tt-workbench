@@ -1,0 +1,105 @@
+# Optimisation overview
+
+For ResNet-18 inference on Blackhole TT-Sim, start with **native Conv + BatchNorm
+fusion** at 64×64 and 224×224. At 32×32, use native fusion at level 1
+for the unpatched baseline. The level 2 private build uses the residual guard.
+Keep BF16, HiFi4 and FP32 accumulation fixed when comparing runs.
+
+## Native compiler optimisations
+
+These [compiler settings](reference.md#compiler-settings) are available on the bootstrapped
+stack without performance patches.
+
+| Technique | How it works | Status |
+|---|---|---|
+| Layout and sharding | `--optimization-level 2` searches L1 placements and removes redundant data movement. | At 32×32, level 2 with folding fails a 1×64 shard check. Level 1 with folding passes. Set `--math-fidelity hifi4 --fp32-acc` explicitly. |
+| Conv + BatchNorm + ReLU | `--conv-multiply-fusion` folds fixed channel scales and offsets into convolution weights and biases. TT-MLIR can then fuse ReLU. | Off by default in TT-XLA. Matched custom P2 at 64×64 and 224×224. |
+| Constant evaluation | `--const-eval --const-eval-cpu` precomputes fixed expressions for reuse. | On by default. Disabling evaluation timed out at 32×32 and 64×64. Moving evaluation to TT-Sim had a high warm-up cost at 64×64. |
+| D2M elementwise fusion | `--d2m-fusion` groups compatible elementwise operations into generated kernels. | Both 64×64 trials failed with grid or coordinate errors. Use `--no-d2m-fusion` on this simulator. |
+
+Use the [baseline sweep](profile-capture.md#find-the-fastest-unpatched-baseline)
+to select a passing unpatched HiFi4 reference. Executor, input packing and
+reduced-fidelity comparisons are separate experiments.
+
+## Workbench optimisations
+
+For [inference screens](profile-capture.md#screen-and-confirm-inference-variants),
+Workbench enables TT-Metal device timing without `PROFILE_NOC_EVENTS`. Both
+flags are native to the pinned stack. This changes instrumentation. Compare
+shortlisted variants with full traces (up to six workers), then verify the
+final pair with one worker before reporting gains.
+For ResNet-18 64×64 BF16 inference with native level 2 fusion, all 74 calls
+per measured step were timed in both modes. The screen (`7d9c3a80`, two
+steps) recorded a median span of 209,074 cycles and 4.01 GiB peak worker
+RSS. Full confirmation (`9a03bd44`, three steps) recorded 378,085 cycles
+and 4.18 GiB. Both passed CPU checks without fallbacks. Different step
+counts and NoC instrumentation preclude a speedup claim. The comparison
+tables below use full traces.
+
+The [suite runner](profile-capture.md#test-performance-patches) applies each
+[patch set](../patches/performance/README.md) to a private build.
+
+| Patch or control | What it changes | Evidence |
+|---|---|---|
+| `compiler-controls` | Exposes existing TT-NN double buffering and TT-MLIR activation fusion via `--conv-tuning both-buffers --eltwise-activation-fusion`. | At 64×64, buffering alone saved 34.2% of device span, activation fusion alone 2.9%, and both together 36.8% versus native fusion. Larger buffers use more local L1. |
+| `p2-residual-guard` | Prevents a dynamic 1×1 skip connection from being prepared as a constant convolution bias. | Resolved the 32×32 shard error. |
+| `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
+| `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
+| `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |
+| `p5-compact-gradients` | Transposes convolution weight gradients before restoring their 4D shape to avoid tile padding. | 64×64 native BF16 training: both runs failed gradient checks (cosine 0.878, norm ratio 1.015, no fallbacks). Control lacked 2 backward timings, P5 lacked 69. Speedup unavailable. |
+| `p6-split-k` | Splits channel reductions for wide 1×1 feature maps across four batched products. | Passed at 32×32 but increased device span by 1.4% versus the control. |
+| Activation reuse | `--conv-tuning reuse` requests reuse on height shards. | 224×224 passed but switched to block sharding. Reuse remained off and span rose 19.6% versus native fusion. |
+| `phase4-controls` | Exposes per-layer grid scoring, blocking, full inner dimension with double buffering, readers, beam width and halo placement. | Experimental. Verify effective settings in traces. |
+| `--nhwc-input` | Prepares channels-last images for the first convolution using the installed stack. | Account for host packing separately. |
+
+## Measured ResNet-18 inference
+
+Median [device span](profile-analysis.md#runs-dashboard-and-history-chart) in
+cycles, including dispatch gaps. Control is level 2 with Conv + scale and D2M
+off. Combined adds double buffering and binary activation fusion to
+native Conv/BatchNorm folding, with the residual guard at 32 and 224.
+
+| RGB input | Control | Native fusion | Combined | Saved vs control | Saved vs native |
+|---|---:|---:|---:|---:|---:|
+| 32×32 | 1,099,942 | Shard error | 220,274.5 | 80.0% | — |
+| 64×64 | 1,299,198.5 | 378,086 | 238,774.5 | 81.6% | 36.8% |
+| 224×224 | 1,885,685 | 760,050 | 465,887 | 75.3% | 38.7% |
+
+Batch 1, seed 7, NoC enabled, one worker, one warm-up and two measured steps.
+All timed rows passed eager CPU BF16 checks with zero fallbacks. The combined
+runs fused nine ReLUs into convolutions and eight into residual adds. These
+fixtures use random weights and initially neutral BatchNorm statistics.
+
+### Unpatched baseline sweep
+
+Same BF16 inputs, instrumentation and step counts as above. Median full-step
+device span in cycles; each control is the matched level 2 trial without folding.
+
+| ResNet-18 input | Control | Fastest passing trial | Span | Saved | Max relative L2 |
+|---|---:|---|---:|---:|---:|
+| 32×32 (`bf786ecf`) | 1,099,942 | Level 1, native folding | 358,096 | 67.4% | 1.13% |
+| 64×64 (`d0e1959d`) | 1,299,198.5 | Level 2, native folding, device constants | 378,084 | 70.9% | 0.91% |
+
+Both passed CPU BF16 checks with zero fallbacks. At 32×32, the IR prepares
+20 convolution biases and the 20 BatchNorm dispatches disappear. Six level 2
+folding variants failed the shard check. At 64×64, device constants removed
+the CPU module and repeated at 378,084 cycles (`d2883f2d`). CPU constants
+gave 378,086 cycles with the same 74 dispatches per measured step. The
+two-cycle difference is within the observed variation. The respective captures
+took 697 s and 93 s including warm-up; use CPU constants for further tuning.
+
+At 224×224 all eight screens passed (`6ed36642`). The device-constants
+worker peaked at 8.11 GiB RSS, so Workbench reserves 9 GiB for this ResNet-18
+setting and 6 GiB otherwise. Two full traces finished before cancellation
+(`1bb6b929`, one worker, one warm-up, three measured steps): native level 1
+at 590,370 cycles and level 2 without transpose/matmul fusion at 760,040.
+Both passed CPU BF16 checks (max relative L2 below 0.70%) with zero fallbacks
+and all 124 and 77 dispatches timed per step, respectively. The control and
+device-constants confirmation are missing; no matched control gain is available.
+
+## Next checks
+
+Validate trained weights and physical hardware. Repeat the [stock compiler
+search](profile-capture.md#search-compiler-settings) after stack upgrades,
+especially for D2M and small residuals. Track training separately: its batch
+statistics change with the input, so static inference folding does not apply.

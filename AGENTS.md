@@ -18,6 +18,51 @@ Keep README files concise. For each program, explain:
 
 Read only as needed: [Capture and export a model profile](docs/profile-capture.md) · [Interpret a profile and compare optimizations](docs/profile-analysis.md).
 
+### Compiler capability discovery
+
+- Before implementing an optimization, check the pinned TT-XLA, TT-MLIR,
+  TT-NN and TT-Metal sources for equivalent passes, kernels and settings.
+  Trace defaults and overrides from the frontend to the generated code.
+  Prefer exposing a working compiler option to duplicating its implementation.
+- Establish the fastest correct unpatched configuration tested per workload.
+  Compare combinations at matched precision and verify the selected settings
+  in compiler IR and device dispatches. Retain historical baselines.
+- Always report what the compiler already does, what else it can enable,
+  which options are inaccessible or incompatible, and what still needs custom
+  implementation. Separate measurements from estimates and hypotheses.
+
+### Optimisation overview
+
+- Read [Optimisation overview](docs/optimisations.md) before proposing new
+  work. Update it when a technique is discovered, implemented, measured,
+  rejected, superseded or promoted. Edit between captures to avoid changing
+  their source fingerprints.
+- Separate native compiler settings from Workbench changes. Identify the
+  stack layer, flag or patch, purpose, validation status and limitations.
+  Note when a native capability replaces a custom patch.
+- Update the comparison table from completed, matched runs. Name the model,
+  mode, input, precision, metric, units and baseline. Report numerical checks,
+  fallbacks, training gradient quality, failures and regressions. Mark missing
+  measurements explicitly and keep estimates separate.
+- Keep the overview concise. Link to settings, patches and reproducible
+  experiments for details. Refresh the next checks as evidence changes.
+
+### Screening and confirmation
+
+- Use `tt-profile suite --screen` for TT-Sim inference searches. It requests
+  six workers, one warm-up and one measured step with device timing and no
+  detailed NoC capture. Repeat `--compiler-sweep` for independent searches
+  using the same preset and stack. Keep strict checks and the RAM budget.
+- Use `tt-profile suite --confirm SUITE_ID` for the three fastest eligible
+  variants per workload and sweep plus a passing control. This requests six
+  workers for full traces with one warm-up and three measured steps. Use
+  `--workers 1` for final reference verification, host timings and heavy
+  training. Match instrumentation, step counts and worker settings. Verify
+  unpatched references separately from patches.
+- Worker deadlines are optional. Inspect stage, log activity and peak host
+  RSS before cancelling a quiet worker. Record measured memory before changing
+  reservations. Review [retention](#run-retention) after each sweep.
+
 ### Performance patch experiments
 
 - Test each patch or patch combination on ResNet-18 first, using the input

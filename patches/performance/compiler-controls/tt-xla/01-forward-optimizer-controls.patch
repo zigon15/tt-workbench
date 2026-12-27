@@ -1,0 +1,73 @@
+diff --git a/pjrt_implementation/inc/api/compile_options.h b/pjrt_implementation/inc/api/compile_options.h
+--- a/pjrt_implementation/inc/api/compile_options.h
++++ b/pjrt_implementation/inc/api/compile_options.h
+@@ -138,6 +138,13 @@
+   // Enable D2M subgraph creation pass for d2m elementwise fusion.
+   // Only effective when optimization_level >= 1 (optimizer must be enabled)
+   bool enable_create_d2m_subgraphs = false;
++
++  // Only override pipeline defaults when explicitly requested.
++  std::optional<bool> enable_eltwise_activation_fusion;
++  std::optional<bool> enable_row_major_layouts;
++  std::optional<int> optimizer_max_legal_layouts;
++  std::optional<int> optimizer_l1_usage_percent;
++  bool optimizer_decision_trace = false;
+ 
+   // Enable collection of TTNN performance metrics during execution.
+   bool ttnn_perf_metrics_enabled = false;
+diff --git a/pjrt_implementation/src/api/compile_options.cc b/pjrt_implementation/src/api/compile_options.cc
+--- a/pjrt_implementation/src/api/compile_options.cc
++++ b/pjrt_implementation/src/api/compile_options.cc
+@@ -101,6 +101,17 @@
+   options.enable_create_d2m_subgraphs =
+       internal::parseBoolOption(compile_options, "enable_create_d2m_subgraphs")
+           .value_or(options.enable_create_d2m_subgraphs);
++  options.enable_eltwise_activation_fusion =
++      internal::parseBoolOption(compile_options, "enable_eltwise_activation_fusion");
++  options.enable_row_major_layouts =
++      internal::parseBoolOption(compile_options, "enable_row_major_layouts");
++  options.optimizer_max_legal_layouts =
++      internal::parseIntOption(compile_options, "optimizer_max_legal_layouts");
++  options.optimizer_l1_usage_percent =
++      internal::parseIntOption(compile_options, "optimizer_l1_usage_percent");
++  options.optimizer_decision_trace =
++      internal::parseBoolOption(compile_options, "optimizer_decision_trace")
++          .value_or(false);
+   options.ttnn_perf_metrics_enabled =
+       internal::parseBoolOption(compile_options, "ttnn_perf_metrics_enabled")
+           .value_or(false);
+diff --git a/pjrt_implementation/src/api/module_builder/module_builder.cc b/pjrt_implementation/src/api/module_builder/module_builder.cc
+--- a/pjrt_implementation/src/api/module_builder/module_builder.cc
++++ b/pjrt_implementation/src/api/module_builder/module_builder.cc
+@@ -1073,6 +1073,31 @@
+       compile_options.experimental_enable_dram_space_saving_optimization;
+   options.enableCreateD2MSubgraphs =
+       compile_options.enable_create_d2m_subgraphs;
++  if (auto value = compile_options.enable_eltwise_activation_fusion) {
++    options.enableEltwiseActivationFusion = *value;
++  }
++  if (auto value = compile_options.enable_row_major_layouts) {
++    options.rowMajorEnabled = *value;
++  }
++  if (auto value = compile_options.optimizer_max_legal_layouts) {
++    if (*value < 1 || *value > 256) {
++      return tt_pjrt_status::kInvalidArgument;
++    }
++    options.maxLegalLayouts = *value;
++  }
++  if (auto value = compile_options.optimizer_l1_usage_percent) {
++    if (*value < 1 || *value > 100) {
++      return tt_pjrt_status::kInvalidArgument;
++    }
++    options.tensorL1UsageCap = *value / 100.0f;
++  }
++  if (compile_options.optimizer_decision_trace && compile_options.export_path) {
++    static std::atomic<int> decision_counter{0};
++    auto root = std::filesystem::path(*compile_options.export_path).parent_path();
++    options.enableDecisionTrace = true;
++    options.decisionTraceDir = (root / "reports/compiler/decisions" /
++                                std::to_string(decision_counter++)).string();
++  }
+   options.ttnnPerfMetricsEnabled = compile_options.ttnn_perf_metrics_enabled;
+ 
+   // Auto-number performance metrics output file if enabled

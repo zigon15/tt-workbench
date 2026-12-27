@@ -266,6 +266,10 @@ def run_menu(page, entries):
         menu.addAction("Duplicate and edit…", page.edit.click)
         if entry.suite:
             menu.addAction("Retry unfinished…", page.retry.click).setEnabled(page.retry.isEnabled())
+            if any(m.get("device_timing") and not m.get("noc") for _, m in entry.models.values()):
+                menu.addAction(
+                    "Confirm fastest variants…", lambda: page.configure("confirm")
+                ).setEnabled(not entry.active and page.edit.isEnabled())
         menu.addSeparator()
         menu.addAction("Rename…", lambda: edit_run(page, entry, "name")).setEnabled(mutable)
         menu.addAction(

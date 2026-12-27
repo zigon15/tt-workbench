@@ -15,6 +15,8 @@ class Option:
     choices: tuple = (True, False)
     experimental: bool = False
     inference_recommendation: str = ""
+    requires_patch: str = ""
+    min_level: int = 0
 
 
 OPTIONS = {
@@ -39,7 +41,7 @@ OPTIONS = {
         "optimization_level",
         "Optimization level",
         "0: baseline TT-MLIR pipeline.\n"
-        "1: adds the optimizer and convolution fusion.\n"
+        "1: adds the optimizer and convolution weight preparation.\n"
         "2: also optimizes tensor layouts in memory.",
         tradeoff="Level 0 still allows earlier PyTorch FX fusion.",
         choices=(0, 1, 2),
@@ -71,6 +73,61 @@ OPTIONS = {
         "avoiding a separate transpose and temporary buffer when the layout permits.",
         experimental=True,
     ),
+    "conv_multiply_fusion": Option(
+        "TT-MLIR",
+        "experimental_enable_fusing_conv2d_with_multiply_pattern",
+        "Conv + scale / BatchNorm fusion",
+        "Fold constant channel scales into convolutions. Also enables inference "
+        "BatchNorm decomposition. TT-XLA defaults to Off.",
+        tradeoff="Check small residuals for invalid bias fusion and compare BF16 errors.",
+        experimental=True,
+    ),
+    "d2m_fusion": Option(
+        "TT-MLIR",
+        "enable_create_d2m_subgraphs",
+        "D2M elementwise fusion",
+        "Compile compatible elementwise subgraphs together at optimization level 1 or 2.",
+        tradeoff="Generated kernels can change rounding, compile time and L1 pressure.",
+        experimental=True,
+        min_level=1,
+    ),
+    "eltwise_activation_fusion": Option(
+        "TT-MLIR",
+        "enable_eltwise_activation_fusion",
+        "Binary + activation fusion",
+        "Fuse eligible unary activations into binary operations such as residual adds.",
+        experimental=True,
+        requires_patch="compiler-controls",
+    ),
+    "row_major_layouts": Option(
+        "TT-MLIR",
+        "enable_row_major_layouts",
+        "Row-major layout search",
+        "Consider row-major layouts when choosing tensor placement at level 2.",
+        experimental=True,
+        requires_patch="compiler-controls",
+        min_level=2,
+    ),
+    "max_legal_layouts": Option(
+        "TT-MLIR",
+        "optimizer_max_legal_layouts",
+        "Maximum candidate layouts",
+        "Limit the number of legal sharded layouts per operation at level 2. Default: 64.",
+        choices=(32, 64, 128, 256),
+        experimental=True,
+        requires_patch="compiler-controls",
+        min_level=2,
+    ),
+    "l1_usage_percent": Option(
+        "TT-MLIR",
+        "optimizer_l1_usage_percent",
+        "L1 budget (%)",
+        "Cap the percentage of L1 available for tensors at level 2. Default: 95.",
+        choices=(75, 80, 85, 90, 95, 98),
+        experimental=True,
+        requires_patch="compiler-controls",
+        min_level=2,
+    ),
     "dram_saving": Option(
         "TT-MLIR",
         "experimental-enable-dram-space-saving-optimization",
@@ -98,17 +155,149 @@ OPTIONS = {
         "Matrix inputs can still use reduced precision.",
         tradeoff="Fewer output tiles fit in the destination registers at once.",
     ),
+    "conv_tuning": Option(
+        "TT-NN",
+        "TT_WORKBENCH_CONV_TUNING",
+        "Convolution buffering and reuse",
+        "At level 2, test activation or weight double buffering, both buffers, full inner "
+        "dimension on block shards, or activation reuse on height shards.",
+        tradeoff="Larger buffers consume L1. Reuse and double buffering are mutually exclusive.",
+        choices=("act-buffer", "weights-buffer", "both-buffers", "full-inner", "reuse"),
+        experimental=True,
+        requires_patch="compiler-controls",
+        min_level=2,
+    ),
+    "conv_full_inner": Option(
+        "Convolution search",
+        "TT_WORKBENCH_FULL_INNER",
+        "Full inner dimension",
+        "Use the full reduction dimension on block shards, independently of double buffering.",
+        experimental=True,
+        requires_patch="phase4-controls",
+        min_level=2,
+    ),
+    "conv_block_height": Option(
+        "Convolution search",
+        "TT_WORKBENCH_BLOCK_HEIGHT",
+        "Activation block height",
+        "Request a block height in elements. TT-NN can reduce it to a legal divisor.",
+        choices=(32, 64, 128, 256),
+        experimental=True,
+        requires_patch="phase4-controls",
+        min_level=2,
+    ),
+    "conv_width_divisor": Option(
+        "Convolution search",
+        "TT_WORKBENCH_WIDTH_DIVISOR",
+        "Activation width divisor",
+        "Divide activation block width for eligible width-sharded convolutions.",
+        choices=(1, 2, 4),
+        experimental=True,
+        requires_patch="phase4-controls",
+        min_level=2,
+    ),
+    "conv_split_reader": Option(
+        "Convolution search",
+        "TT_WORKBENCH_SPLIT_READER",
+        "Split activation reader",
+        "Override the reader heuristic only on height shards. Check the effective kernel.",
+        experimental=True,
+        requires_patch="phase4-controls",
+        min_level=2,
+    ),
+    "conv_halo_reallocation": Option(
+        "Convolution search",
+        "TT_WORKBENCH_REALLOCATE_HALO",
+        "Reallocate halo output",
+        "Reallocate the halo buffer after releasing eligible inputs. Turning this off can save moves.",
+        experimental=True,
+        requires_patch="phase4-controls",
+        min_level=2,
+    ),
+    "conv_shards": Option(
+        "Convolution search",
+        "TT_WORKBENCH_SHARD_POLICY",
+        "Convolution shard preference",
+        "Rank legal sharded L1 convolution outputs by layout or estimated tile work per core.",
+        choices=("height", "width", "block", "auto-grid"),
+        experimental=True,
+        requires_patch="phase4-controls",
+        min_level=2,
+    ),
+    "optimizer_beam": Option(
+        "Convolution search",
+        "TT_WORKBENCH_BEAM",
+        "Layout search beam width",
+        "Keep this many candidates per operation during propagation. Default: 8.",
+        choices=(4, 8, 16, 32),
+        experimental=True,
+        requires_patch="phase4-controls",
+        min_level=2,
+    ),
+    "nhwc_input": Option(
+        "Input preparation",
+        "nhwc_input",
+        "Pack images as NHWC",
+        "Pack inference images on the CPU before upload, restoring the model's logical NCHW "
+        "order inside the graph. Packing time is reported separately from device span.",
+        experimental=True,
+    ),
+    "optimizer_decision_trace": Option(
+        "Compiler diagnostics",
+        "optimizer_decision_trace",
+        "Optimizer decision trace",
+        "Save per-graph layout and spill decisions under reports/compiler/decisions.",
+        experimental=True,
+        requires_patch="compiler-controls",
+        min_level=1,
+    ),
+    "compiler_perf_metrics": Option(
+        "Compiler diagnostics",
+        "ttnn_perf_metrics_enabled",
+        "Compiler performance estimates",
+        "Save estimated compute and DRAM costs under reports/compiler. "
+        "Use measured cycles for comparisons.",
+        experimental=True,
+    ),
+}
+
+MAXIMUM_PERFORMANCE = {
+    "optimization_level": 2,
+    "math_fidelity": "hifi4",
+    "fp32_acc": True,
+    "fx_fusion": True,
+    "composite_ops": True,
+    "const_eval": True,
+    "const_eval_cpu": True,
+    "permute_matmul_fusion": True,
+    "conv_multiply_fusion": True,
+    "d2m_fusion": True,
 }
 
 
-def compiler_options(overrides):
+def worker_environment(overrides):
+    """Each TT worker gets only its own explicit overrides, before importing torch_xla."""
+    return {
+        option.key: str(overrides[name]).lower() if name in overrides else None
+        for name, option in OPTIONS.items()
+        if option.key.startswith("TT_WORKBENCH_")
+    }
+
+
+def compiler_options(overrides, run=None):
     fx, pjrt = {}, {}
     for name, value in overrides.items():
         option = OPTIONS[name]
         if option.stage == "PyTorch FX":
             fx[option.key] = value
+        elif option.key.startswith("TT_WORKBENCH_") or name == "nhwc_input":
+            continue
         else:
             pjrt[option.key] = str(value).lower()
+    if run is not None and overrides.get("compiler_perf_metrics"):
+        folder = run / "reports/compiler"
+        folder.mkdir(parents=True, exist_ok=True)
+        pjrt["ttnn_perf_metrics_output_file"] = str(folder / "estimates.json")
     return fx, pjrt
 
 
@@ -120,8 +309,9 @@ def supported(backend_path, plugin_path):
     """
     fx = backend_path.read_bytes()
     plugin = plugin_path.read_bytes()
-    return {
+    return {"nhwc_input"} | {
         name
         for name, option in OPTIONS.items()
-        if option.key.encode() in (fx if option.stage == "PyTorch FX" else plugin)
+        if not option.key.startswith("TT_WORKBENCH_")
+        and option.key.encode() in (fx if option.stage == "PyTorch FX" else plugin)
     }

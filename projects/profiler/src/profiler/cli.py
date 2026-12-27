@@ -26,7 +26,8 @@ from tt_trace.artifacts import (
 from .api import PROFILE_KEYS, Cancellation, SuiteRerun, catalog, run_profile
 from .build import build_lock
 from .config import CHOICES, DEFAULT_WORKERS
-from .optimizations import OPTIONS
+from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
+from .sweeps import SWEEPS, confirmation, expand_sweeps, stock_reference
 
 BUILDS = {
     "packages": ["uv", "build", "--all-packages", "--out-dir", "output/dist"],
@@ -128,11 +129,19 @@ def parser():
         type=positive,
         help="device profiler buffer program count",
     )
+    run.add_argument(
+        "--maximum-performance",
+        action="store_true",
+        help="try level 2, HiFi4, FP32, constant evaluation and stock fusion passes; "
+        "explicit flags take precedence; check numerical results",
+    )
     for name, option in OPTIONS.items():
         flag = "--" + name.replace("_", "-")
         prefix = "Experimental. " if option.experimental else ""
         details = (option.help, option.tradeoff, option.recommendation)
         hint = prefix + " ".join(filter(None, details))
+        if option.requires_patch:
+            hint += f" Requires suite --patch {option.requires_patch}."
         if type(option.choices[0]) is bool:
             run.add_argument(flag, action=argparse.BooleanOptionalAction, help=hint)
         else:
@@ -145,6 +154,24 @@ def parser():
     )
     deadline.add_argument("--no-timeout", action="store_true", help="remove a saved time limit")
     suite = subs.add_parser("suite", parents=[run], help="profile a selection of models")
+    suite.add_argument(
+        "--screen",
+        action="store_true",
+        help="screen TT-Sim inference variants with device timing, one warm-up and one measured step",
+    )
+    suite.add_argument(
+        "--confirm",
+        metavar="SUITE_ID",
+        help="repeat the top three passing trials per workload and the control with full traces; "
+        "use --workers 1 for final verification",
+    )
+    suite.add_argument(
+        "--compiler-sweep",
+        action="append",
+        choices=SWEEPS,
+        help="expand each BF16 inference workload into named trials; repeat to run independent "
+        "sweeps in the same worker pool",
+    )
     suite.add_argument(
         "--models",
         nargs="+",
@@ -181,6 +208,8 @@ def parser():
     diff.add_argument("candidate")
     replay = subs.add_parser("replay", help="rebuild reports offline from a run ID or path")
     replay.add_argument("run_id")
+    best = subs.add_parser("best", help="print the fastest passing stock sweep preset as JSON")
+    best.add_argument("suite_id")
     cancel = subs.add_parser("cancel", help="stop selected queued or running captures in a suite")
     cancel.add_argument("suite_id")
     cancel.add_argument("--models", nargs="+", required=True, metavar="KEY")
@@ -211,7 +240,7 @@ def parser():
     action.add_argument(
         "--yes", action="store_true", help="permanently remove raw files after verification"
     )
-    for sub in (run, suite, diff, replay, build, options, archive, cancel):
+    for sub in (run, suite, diff, replay, build, options, best, archive, cancel):
         sub.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     return cli
 
@@ -263,11 +292,42 @@ def terminal(update, statuses=None):
 def request_from_args(args):
     """Apply explicit flags to a preset. The profiler validates the merged request."""
     values = {k: v for k, v in vars(args).items() if k in PROFILE_KEYS and v is not None}
-    data = {"version": 1}
+    if args.command == "suite" and args.confirm:
+        if (
+            args.models
+            or args.retry
+            or args.rerun
+            or args.config
+            or args.screen
+            or args.compiler_sweep
+            or args.performance_patches
+            or args.no_patches
+            or args.maximum_performance
+            or args.capture_mode
+            or args.baseline
+            or args.fail_fast is not None
+            or values.keys() - {"timeout", "name", "description"}
+        ):
+            raise ValueError("Confirmation uses saved variants and fixed full-trace settings")
+        data = confirmation(resolve_suite(args.output, args.confirm))
+    else:
+        data = {"version": 1}
     if args.capture_mode:
         values.update(device_timing=args.capture_mode != "minimal", noc=args.capture_mode == "full")
     elif args.noc is not None:
         values["device_timing"] = args.noc
+    if args.command == "suite" and args.screen and (args.retry or args.rerun):
+        raise ValueError("Use --screen with a new suite")
+    if (
+        args.command == "suite"
+        and args.compiler_sweep
+        and (args.rerun or args.retry or args.maximum_performance or values.keys() & OPTIONS.keys())
+    ):
+        raise ValueError("Use a new sweep with compiler settings supplied by the preset")
+    if args.maximum_performance:
+        values = {**MAXIMUM_PERFORMANCE, **values}
+        if values["const_eval"] is False and args.const_eval_cpu is None:
+            values.pop("const_eval_cpu")
     if (
         args.command == "suite"
         and (args.performance_patches or args.no_patches)
@@ -298,8 +358,8 @@ def request_from_args(args):
         if "profiles" in data:
             raise ValueError("Use tt-profile suite for a suite preset or patched capture")
         return override(data)
-    if sum(map(bool, (args.models, args.retry, args.config))) != 1:
-        raise ValueError("Specify one of --models, --config or --retry")
+    if sum(map(bool, (args.models, args.retry, args.config, args.confirm))) != 1:
+        raise ValueError("Specify one of --models, --config, --confirm or --retry")
     if args.retry:
         data = suite_profile(resolve_suite(args.output, args.retry), retry=True)
     elif args.models:
@@ -316,7 +376,23 @@ def request_from_args(args):
         values.pop(key, None)
         if value is not None:
             data[key] = int(value) if key == "workers" and value != "auto" else value
+    if args.screen:
+        if "device_timing" in values and (not values["device_timing"] or values["noc"]):
+            raise ValueError("--screen requires benchmark capture mode")
+        values.update(device_timing=True, noc=False)
+        values.setdefault("warmup", 1)
+        values.setdefault("steps", 1)
+    if (args.screen or args.compiler_sweep) and args.workers is None:
+        # An input preset can be a single-worker reference. New searches use
+        # the suite default unless the caller requests a limit for this search.
+        data["workers"] = DEFAULT_WORKERS
     data["profiles"] = [override(p) for p in data["profiles"]]
+    if args.screen and any(
+        p.get("backend") != "ttsim" or p.get("backward") != "none" for p in data["profiles"]
+    ):
+        raise ValueError("--screen requires TT-Sim inference")
+    if args.compiler_sweep:
+        return expand_sweeps(data, args.compiler_sweep)
     return data
 
 
@@ -405,6 +481,9 @@ def main(argv=None):
 
             request_cancel(resolve_suite(args.output, args.suite_id), args.models)
             print("Cancellation requested:", ", ".join(args.models))
+            return 0
+        if args.command == "best":
+            print(json.dumps(stock_reference(resolve_suite(args.output, args.suite_id)), indent=2))
             return 0
         if args.command == "build":
             target = args.target

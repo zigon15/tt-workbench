@@ -691,7 +691,14 @@ class RunsPage(QScrollArea):
     def configure(self, mode):
         entry = self.selected
         try:
-            values = suite_profile(entry.path, retry=mode == "retry") if entry.suite else entry.meta
+            if mode == "confirm":
+                from profiler.sweeps import confirmation
+
+                values = confirmation(entry.path)
+            else:
+                values = (
+                    suite_profile(entry.path, retry=mode == "retry") if entry.suite else entry.meta
+                )
             self.host.profile.configure(mode, values)
         except (ImportError, OSError, KeyError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Cannot load settings", str(exc))

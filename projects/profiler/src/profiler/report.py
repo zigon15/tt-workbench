@@ -91,6 +91,8 @@ def capture_summary(cfg, traffic):
         lines.append(f"- Peak host RSS: {peak / 1024**2:.1f} MiB (largest individual stage)")
     if cfg.get("training_quality"):
         lines.append(f"- Training quality (provisional): **{cfg['training_quality']}**")
+    if packing := cfg.get("input_packing"):
+        lines.append(f"- One-time host NHWC packing: {packing['host_ns']:,} ns before upload")
     for repo, info in cfg.get("provenance", {}).get("repositories", {}).items():
         lines.append(f"- {repo}: `{info['commit']}`{' (dirty)' if info['dirty'] else ''}")
     if cfg.get("error"):
@@ -117,6 +119,11 @@ def capture_summary(cfg, traffic):
         "[IR locations](lowering.json)",
     ]
     if cfg["backend"] == "ttsim":
+        for kind, paths in cfg.get("compiler_artifacts", {}).items():
+            if not paths:
+                lines.append(f"- Requested {kind}: no files produced")
+            for path in paths:
+                artifacts.append(f"[{kind}: {path.rsplit('/', 1)[-1]}]({path})")
         lines.append(f"- Compiler mock dispatches excluded: {cfg['mock_dispatches']}")
         if cfg["fallbacks"]:
             lines.append(f"- XLA fallbacks: `{cfg['fallbacks']}`")
@@ -130,6 +137,19 @@ def capture_summary(cfg, traffic):
         artifacts.append("[NoC traffic](noc.json)")
     lines.extend(["", "## Artifacts", "", " · ".join(artifacts), ""])
     return "\n".join(lines)
+
+
+def compiler_artifacts(out, options):
+    """Paths are relative to reports/, including on offline replay."""
+    patterns = {
+        "compiler_perf_metrics": "compiler/estimates*.json",
+        "optimizer_decision_trace": "compiler/decisions/*/*_decision_trace.json",
+    }
+    return {
+        key: sorted(str(path.relative_to(out)) for path in out.glob(pattern) if path.is_file())
+        for key, pattern in patterns.items()
+        if options.get(key)
+    }
 
 
 def report(run):
@@ -172,6 +192,7 @@ def report(run):
     }
     traffic = None
     if cfg["backend"] == "ttsim":
+        summary["compiler_artifacts"] = compiler_artifacts(out, cfg.get("optimizations", {}))
         summary["mock_dispatches"] = len(mock)
         save(out / "mock_dispatches.json", mock)
         save(out / "kernels.json", kernel_index(events, by_event))
@@ -181,6 +202,9 @@ def report(run):
     pools = allocations(run / "traces/allocations.csv", cfg.get("mock_meshes", []))
     cfg["benchmark"] = measurements(run, cfg, events, traffic or [], pools, tensor_sizes)
     fallbacks = run / "traces/fallbacks.json"
+    packing = run / "traces/input_packing.json"
+    if packing.is_file():
+        cfg["input_packing"] = load(packing)
     cfg["fallbacks"] = load(fallbacks) if fallbacks.is_file() else None
     cfg.update(summary)
     if publishing:

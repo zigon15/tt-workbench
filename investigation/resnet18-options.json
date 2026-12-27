@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "ResNet-18 · compiler controls",
+  "workers": 6,
+  "fail_fast": false,
+  "profiles": [
+    {"version": 1, "experiment": "resnet18", "variant": "o2-hifi4-fp32", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true},
+    {"version": 1, "experiment": "resnet18", "variant": "no-fx-fusion", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": false},
+    {"version": 1, "experiment": "resnet18", "variant": "no-composites", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "composite_ops": false},
+    {"version": 1, "experiment": "resnet18", "variant": "no-const-eval", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "const_eval": false},
+    {"version": 1, "experiment": "resnet18", "variant": "device-const-eval", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "const_eval": true, "const_eval_cpu": false},
+    {"version": 1, "experiment": "resnet18", "variant": "dram-saving", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "dram_saving": true},
+    {"version": 1, "experiment": "resnet18", "variant": "no-permute-fusion", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true, "permute_matmul_fusion": false}
+  ]
+}

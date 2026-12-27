@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "ResNet-18 · precision",
+  "workers": 6,
+  "fail_fast": false,
+  "profiles": [
+    {"version": 1, "experiment": "resnet18", "variant": "o0-hifi4-fp32", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true},
+    {"version": 1, "experiment": "resnet18", "variant": "o1-hifi4-fp32", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true},
+    {"version": 1, "experiment": "resnet18", "variant": "o2-hifi4-fp32", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true},
+    {"version": 1, "experiment": "resnet18", "variant": "o2-fp32", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "fp32_acc": true},
+    {"version": 1, "experiment": "resnet18", "variant": "o2-hifi4", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2, "math_fidelity": "hifi4"},
+    {"version": 1, "experiment": "resnet18", "variant": "o2-default", "backend": "ttsim", "backward": "none", "device_timing": true, "warmup": 1, "steps": 1, "optimization_level": 2}
+  ]
+}

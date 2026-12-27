@@ -288,6 +288,16 @@ def write_report(archive, run, indices, clock):
     )
     archive.writestr("summary.md", summary(report))
     archive.writestr("dataflow.json", encode(report["dataflow"]))
+    # Include compiler diagnostics as whole-graph context, even for filtered exports.
+    # Resolve files from known directories only; manifests can come from other users.
+    diagnostics = run.path / "reports/compiler"
+    if run.meta.get("compiler_artifacts") and diagnostics.resolve().is_relative_to(
+        run.path.resolve()
+    ):
+        for pattern in ("estimates*.json", "decisions/*/*_decision_trace.json"):
+            for path in sorted(diagnostics.glob(pattern)):
+                if path.is_file() and path.resolve().is_relative_to(diagnostics.resolve()):
+                    archive.write(path, "compiler/" + path.relative_to(diagnostics).as_posix())
     write_checks(archive, report)
     if run.meta.get("benchmark"):
         # The benchmark is whole-run context, independent of operation filtering.

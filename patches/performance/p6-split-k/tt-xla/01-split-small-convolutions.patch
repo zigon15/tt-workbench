@@ -1,0 +1,53 @@
+diff --git a/python_package/tt_torch/backend/backend.py b/python_package/tt_torch/backend/backend.py
+--- a/python_package/tt_torch/backend/backend.py
++++ b/python_package/tt_torch/backend/backend.py
+@@ -557,6 +557,10 @@ def torch_pass_pipeline(
+             if node.op == "call_function" and node.target is batch_norm:
+                 node.target = _batch_norm_with_unbiased_running_var
+ 
++    from .split_small_conv import split_small_conv
++
++    split_small_conv(compiled_graph)
++
+     compiled_graph = insert_argument_type_markers(
+         compiled_graph, graph_signature, flat_name_to_original_fqn
+     )
+diff --git a/python_package/tt_torch/backend/split_small_conv.py b/python_package/tt_torch/backend/split_small_conv.py
+new file mode 100644
+--- /dev/null
++++ b/python_package/tt_torch/backend/split_small_conv.py
+@@ -0,0 +1,34 @@
++"""Split the channel reduction of a single-spatial-position convolution."""
++
++import torch
++
++
++def split_k(x, weight, bias, stride, padding, dilation, transposed, out_pad, groups):
++    # Only the centre tap overlaps the 1x1 image. Four batched products
++    # expose independent output-channel tiles before the final reduction.
++    n, k = x.shape[:2]
++    c, _, h, w = weight.shape
++    centre = weight[:, :, h // 2, w // 2]
++    lhs = x.reshape(n, 4, k // 4).transpose(0, 1)
++    rhs = centre.reshape(c, 4, k // 4).permute(1, 2, 0)
++    out = torch.bmm(lhs, rhs).float().sum(0)
++    if bias is not None:
++        out = out + bias.float()
++    return out.to(x.dtype).reshape(n, c, 1, 1)
++
++
++def split_small_conv(gm):
++    for n in gm.graph.nodes:
++        if (n.op != "call_function" or n.target is not torch.ops.aten.convolution.default
++                or n.kwargs or len(n.args) != 9):
++            continue
++        x, w, _, stride, pad, dilation, transposed, _, groups = n.args
++        x, w = x.meta.get("val"), w.meta.get("val")
++        if x is None or w is None or x.ndim != 4 or w.ndim != 4:
++            continue
++        if (x.shape[2:] == (1, 1) and x.shape[1] >= 256 and x.shape[1] % 128 == 0
++                and not transposed and groups == 1 and list(stride) == [1, 1]
++                and list(dilation) == [1, 1] and w.shape[2:] in ((1, 1), (3, 3))
++                and list(pad) == [w.shape[2] // 2, w.shape[3] // 2]
++                and x.dtype in (torch.bfloat16, torch.float32)):
++            n.target = split_k

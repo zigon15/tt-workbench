@@ -1,0 +1,77 @@
+diff --git a/python_package/tt_torch/backend/backend.py b/python_package/tt_torch/backend/backend.py
+--- a/python_package/tt_torch/backend/backend.py
++++ b/python_package/tt_torch/backend/backend.py
+@@ -569,6 +569,10 @@ def torch_pass_pipeline(
+     # Recompile the GraphModule to ensure the modifications made by the above
+     # passes are reflected during execution.
++    from .channels_last import channels_last
++
++    channels_last(compiled_graph)
++
+     compiled_graph.recompile()
+ 
+     # Extract metadata from FX nodes in order to inject them into locs; only needed when XLA_HLO_DEBUG=1.
+     hlo_debug = os.environ.get("XLA_HLO_DEBUG", "0") == "1"
+diff --git a/python_package/tt_torch/backend/channels_last.py b/python_package/tt_torch/backend/channels_last.py
+new file mode 100644
+--- /dev/null
++++ b/python_package/tt_torch/backend/channels_last.py
+@@ -0,0 +1,58 @@
++"""Expose adjacent inverse permutations for cancellation by XLA/TTIR."""
++
++import torch
++
++
++def rows(x):
++    return x.permute(0, 2, 3, 1).reshape(1, 1, -1, x.shape[1])
++
++
++def restore(y, x):
++    n, c, h, w = x.shape
++    return y.reshape(n, h, w, c).permute(0, 3, 1, 2)
++
++
++def row_bn(x, gamma, beta, mean, variance, momentum, eps):
++    # Inference has fixed per-channel statistics. Hoist the two vectors.
++    scale = torch.rsqrt(variance.float() + eps)
++    if gamma is not None:
++        scale = scale * gamma.float()
++    offset = -mean.float() * scale
++    if beta is not None:
++        offset = offset + beta.float()
++    y = rows(x) * scale.to(x.dtype) + offset.to(x.dtype)
++    return (restore(y, x),)
++
++
++def row_relu(x):
++    return restore(rows(x).relu(), x)
++
++
++def row_add(x, y):
++    return restore(rows(x) + rows(y), x)
++
++
++def channels_last(gm):
++    import operator
++
++    aten = torch.ops.aten
++    nodes = list(gm.graph.nodes)
++    if not any(n.target is aten.convolution.default or
++               getattr(n.target, "__name__", "") == "folded_conv" for n in nodes):
++        return
++    for n in nodes:
++        if n.op != "call_function" or n.kwargs or not n.args:
++            continue
++        x = getattr(n.args[0], "meta", {}).get("val")
++        if not isinstance(x, torch.Tensor) or x.ndim != 4:
++            continue
++        if n.target is aten._native_batch_norm_legit_no_training.default:
++            if len(n.args) == 7 and all(u.target is operator.getitem and u.args[1] == 0
++                                        for u in n.users):
++                n.target = row_bn
++        elif n.target is aten.relu.default:
++            n.target = row_relu
++        elif n.target is aten.add.Tensor and len(n.args) == 2:
++            y = getattr(n.args[1], "meta", {}).get("val")
++            if isinstance(y, torch.Tensor) and x.shape == y.shape:
++                n.target = row_add

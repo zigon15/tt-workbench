@@ -149,6 +149,14 @@ class ProfileDialog(QDialog):
         )
         self.compiler_notice.setWordWrap(True)
         self.form.addRow(self.compiler_notice)
+        self.maximum_performance = QPushButton("Maximum performance")
+        self.maximum_performance.setAutoDefault(False)
+        self.maximum_performance.setToolTip(
+            "Try level 2 with HiFi4, FP32 accumulation, constant evaluation, "
+            "Conv + BatchNorm and D2M fusion. Check accuracy and timings before choosing a baseline."
+        )
+        self.maximum_performance.clicked.connect(self.apply_maximum_performance)
+        self.form.addRow(self.maximum_performance)
         self.reset_compiler = QPushButton("Reset compiler settings")
         self.reset_compiler.setAutoDefault(False)
         self.reset_compiler.clicked.connect(self.restore_compiler)
@@ -338,6 +346,11 @@ class ProfileDialog(QDialog):
             field.restore()
             self.shared_changed(key)
 
+    def apply_maximum_performance(self):
+        for key, value in self.catalog["maximum_performance"].items():
+            select(self.fields[key], value)
+            self.shared_changed(key)
+
     def value(self, key):
         return self.fields[key].currentData()
 
@@ -405,6 +418,7 @@ class ProfileDialog(QDialog):
         self.warning.setText(warning)
         self.warning.setVisible(bool(warning))
         self.compiler_notice.setVisible(not tt)
+        self.maximum_performance.setEnabled(tt and bool(self.catalog.get("maximum_performance")))
         self.picker.show_fidelity(tt and "math_fidelity" in self.compiler)
         suite_tt = tt and self.multi.isChecked()
         self.patch_button.setVisible(suite_tt)

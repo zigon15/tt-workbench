@@ -1,0 +1,8 @@
+tensor,logical_shape,padded_shape,total_tiles,num_blocks_rows,tiles_per_row,passes_threshold_gt32,current_cores,proposed_cores
+num_batches_tracked,1x1x1x1,1x1x32x32,1,1,1,False,1,1
+bn_64_stat_or_param,1x1x1x64,1x1x32x64,2,1,2,False,1,2
+bn_128_stat_or_param,1x1x1x128,1x1x32x128,4,1,4,False,1,4
+bn_256_stat_or_param,1x1x1x256,1x1x32x256,8,1,8,False,1,8
+bn_512_stat_or_param,1x1x1x512,1x1x32x512,16,1,16,False,1,16
+fc_bias_1000,1x1x1x1000,1x1x32x1024,32,1,32,False,1,32
+fc_weight_1000x512,1x1x1000x512,1x1x1024x512,512,32,16,False,32,130

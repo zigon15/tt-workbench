@@ -1,4 +1,4 @@
-"""Worker limits, isolation and cancellation."""
+"""Worker limits, isolation and selecting full traces from a screen."""
 
 import subprocess
 import threading
@@ -7,8 +7,10 @@ import pytest
 
 from profiler import activity, runner, scheduler
 from profiler.api import Progress, resolve_job
+from profiler.capture import manifest
 from profiler.cli import main, parser, request_from_args
-from tt_trace.artifacts import load, save
+from profiler.sweeps import confirmation
+from tt_trace.artifacts import load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
 
 
@@ -165,3 +167,120 @@ def test_six_slots_respect_budget_and_individual_cancel(tmp_path, monkeypatch):
         main(["cancel", state["suite_id"], "--models", "tiny_mlp--1", "--output", str(tmp_path)])
         == 1
     )
+
+
+def save_screen(tmp_path, job, *, invalid=False):
+    folder = tmp_path / "suites/screen"
+    folder.mkdir(parents=True)
+    info = {"build_id": "common"}
+    state = {"status": "mismatch", "models": {}, "provenance": info}
+    save(folder / "suite.json", state)
+    save(
+        folder / "configuration.json", {**job.suite, "profiles": [p.preset() for p in job.profiles]}
+    )
+    for index, p in enumerate(job.profiles):
+        run = folder / "models" / p.key
+        run.mkdir(parents=True)
+        meta = manifest(run, p, info)
+        meta.update(
+            status="completed",
+            numeric_pass=True,
+            fixture_sha256="fixture",
+            model_sha256="model",
+            fallbacks=[],
+        )
+        meta["benchmark"] = {
+            "summary": {"step": {"span_cycles": {"median": 100 - index, "steps": 1, "covered": 1}}}
+        }
+        state["models"][p.key] = {"status": "passed"}
+        if invalid and index == 7:
+            meta["fallbacks"] = ["aten.add"]
+        if invalid and index == 6:
+            meta["benchmark"]["summary"]["step"]["span_cycles"]["covered"] = 0
+        if invalid and index == 5:
+            meta["numeric_pass"] = False
+        assert saved_profile(meta) == p.preset()
+        save(run / "manifest.json", meta)
+    save(folder / "suite.json", state)
+    return folder
+
+
+def test_confirmation_selects_top_three_and_control(tmp_path):
+    args = [
+        "suite",
+        "--models",
+        "resnet18",
+        "--backend",
+        "ttsim",
+        "--forward-only",
+        "--compiler-sweep",
+        "baseline",
+    ]
+    job = resolve_job(request(*args, "--screen"))
+    assert job.suite["workers"] == 6
+    assert all(p.device_timing and not p.noc and p.warmup == p.steps == 1 for p in job.profiles)
+    assert resolve_job(request(*args)).profiles == job.profiles
+    folder = save_screen(tmp_path, job, invalid=True)
+    args = ["suite", "--confirm", "screen", "--output", str(tmp_path)]
+    full = resolve_job(request(*args))
+    assert full.suite["workers"] == 6
+    assert [p.key for p in full.profiles] == [job.profiles[i].key for i in (4, 3, 2, 0)]
+    assert all(p.noc and p.device_timing and p.steps == 3 and p.warmup == 1 for p in full.profiles)
+    for count in (1, 2, "auto"):
+        limited = resolve_job(request(*args, "--workers", str(count)))
+        assert limited.suite["workers"] == count and limited.profiles == full.profiles
+    with pytest.raises(ValueError, match="Workers"):
+        resolve_job(request(*args, "--workers", "0"))
+    with pytest.raises(ValueError, match="fixed"):
+        request(*args, "--workers", "2", "--steps", "1")
+    state = load(folder / "suite.json")
+    save(folder / "suite.json", {**state, "source_changed": True})
+    with pytest.raises(ValueError, match="stable"):
+        confirmation(folder)
+
+
+def test_combined_sweeps_share_slots_and_keep_separate_shortlists(tmp_path, monkeypatch):
+    args = ["suite", "--models", "resnet18", "--backend", "ttsim", "--forward-only", "--screen"]
+    flags = ["--compiler-sweep", "baseline", "--compiler-sweep", "stock"]
+    job = resolve_job(request(*args, *flags))
+    assert len(job.profiles) == 8 + 4
+    assert len({p.key for p in job.profiles}) == len(job.profiles)
+    folder = save_screen(tmp_path, job)
+    full = resolve_job(confirmation(folder))
+    expected = (7, 6, 5, 0, 11, 10, 9, 8)
+    assert [p.key for p in full.profiles] == [job.profiles[i].key for i in expected]
+    assert all(p.noc and p.steps == 3 and p.timeout is None for p in full.profiles)
+    state = {
+        "models": {p.key: {"status": "queued"} for p in full.profiles},
+        "provenance": {"workers": scheduler.worker_count(full.profiles, full.suite["workers"])},
+        "suite_id": "full",
+    }
+    first = threading.Barrier(6)
+    slots = set()
+
+    def capture(p, *args, provenance, **kwargs):
+        if provenance["slot"] not in slots:
+            slots.add(provenance["slot"])
+            first.wait(5)
+        return 0
+
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 48)
+    monkeypatch.setattr(scheduler, "capture", capture)
+    assert (
+        scheduler.schedule(
+            tmp_path,
+            tmp_path / "full",
+            full.profiles,
+            lambda _: None,
+            lambda *_: False,
+            state,
+            False,
+            None,
+        )
+        == 0
+    )
+    assert slots == set(range(6))
+    with pytest.raises(ValueError, match="only once"):
+        request(*args, *flags, "--compiler-sweep", "stock")
+    with pytest.raises(ValueError, match="no-patches"):
+        request(*args, *flags, "--patch", "compiler-controls")

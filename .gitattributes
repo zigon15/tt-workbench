@@ -1,2 +1,4 @@
 # Keep patch hashes stable. A blank context line in a unified diff is a space.
-patches/**/*.patch -text whitespace=-blank-at-eol
+patches/**/*.patch -text whitespace=-blank-at-eol,-blank-at-eof
+# Python's csv writer emits CRLF records.
+investigation/results/*.csv -text whitespace=cr-at-eol

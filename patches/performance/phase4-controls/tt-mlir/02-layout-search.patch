@@ -1,0 +1,85 @@
+diff --git a/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp b/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp
+--- a/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp
++++ b/lib/Dialect/TTNN/Analysis/MemoryLayoutPropagation.cpp
+@@ -28,6 +28,8 @@
+ #include "llvm/ADT/DenseSet.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
++#include <string_view>
+ #include <map>
+ 
+ namespace mlir::tt::ttnn {
+@@ -633,6 +635,48 @@
+                      return preferCandidate(op, a, b);
+                    });
+ 
++  // Rank only candidates which passed the op model. Keep the ordinary
++  // ordering for ties and retain incompatible layouts as fallbacks.
++  const char *policy = std::getenv("TT_WORKBENCH_SHARD_POLICY");
++  auto conv = dyn_cast<Conv2dOp>(op);
++  if (policy && conv && conv.getResult().getType().hasStaticShape() &&
++      conv.getInput().getType().hasStaticShape() && conv.getGroups() == 1 &&
++      conv.getOutChannels() > 0) {
++    std::string_view mode(policy);
++    int64_t channels = conv.getOutChannels();
++    int64_t nhw = conv.getResult().getType().getNumElements() / channels;
++    int64_t tiles = ((nhw + 31) / 32) * ((channels + 31) / 32);
++    int64_t reduction = static_cast<int64_t>(conv.getInChannels()) *
++                        conv.getKernelSize()[0] * conv.getKernelSize()[1];
++    int64_t inputBytes = conv.getInput().getType().getNumElements() * 2;
++    auto cost = [&](const BeamCandidate &c) -> int64_t {
++      if (!c.score.isL1 || !c.score.isSharded || c.outputLayouts.empty() ||
++          !c.outputLayouts.front() || !c.outputLayouts.front().getMemLayout()) {
++        return std::numeric_limits<int64_t>::max();
++      }
++      auto kind = c.outputLayouts.front().getMemLayout().getValue();
++      if (mode == "block") {
++        return kind != TensorMemoryLayout::BlockSharded;
++      }
++      if (mode == "height") {
++        return kind != TensorMemoryLayout::HeightSharded;
++      }
++      if (mode == "width") {
++        return kind != TensorMemoryLayout::WidthSharded;
++      }
++      // Screening heuristic for BF16 HiFi4: 64 cycles per tile product,
++      // plus a transfer and a measured launch gap if a reshard is needed.
++      int64_t cores = std::max<int64_t>(1, c.score.coreCount);
++      int64_t work = ((tiles + cores - 1) / cores) * ((reduction + 31) / 32);
++      return 64 * work +
++             (c.score.requiresReshard ? 1100 + inputBytes / (32 * cores) : 0);
++    };
++    std::stable_sort(candidates.begin(), candidates.end(),
++                     [&](const BeamCandidate &a, const BeamCandidate &b) {
++                       return cost(a) < cost(b);
++                     });
++  }
++
+   if (candidates.size() > beamWidth) {
+     candidates.resize(beamWidth);
+   }
+diff --git a/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp b/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp
+--- a/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp
++++ b/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp
+@@ -23,6 +23,7 @@
+ #include "mlir/Dialect/Func/IR/FuncOps.h"
+ #include "mlir/Pass/PassManager.h"
+ #include "mlir/Transforms/Passes.h"
++#include <cstdlib>
+ 
+ namespace mlir::tt::ttnn {
+ //===----------------------------------------------------------------------===//
+@@ -119,6 +120,12 @@
+     // Greedy optimizer: memory layout propagation + L1 spill management.
+     TTNNGreedyMemoryLayoutPropagationPipelineOptions propagationOptions;
+     propagationOptions.maxLegalLayouts = options.maxLegalLayouts;
++    if (const char *value = std::getenv("TT_WORKBENCH_BEAM")) {
++      int width = std::atoi(value);
++      if (width > 0 && width <= 32) {
++        propagationOptions.beamWidth = width;
++      }
++    }
+     propagationOptions.rowMajorEnabled = options.rowMajorEnabled;
+     propagationOptions.enableL1ShardingLayouts =
+         options.memoryLayoutAnalysisEnabled;

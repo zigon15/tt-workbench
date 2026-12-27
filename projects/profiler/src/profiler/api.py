@@ -85,6 +85,17 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
     else:
         profiles = [resolve(output, preset(request))]
         suite = None
+    patches = (suite or {}).get("performance_patches", [])
+    if (
+        "phase4-controls" in patches
+        and "compiler-controls" not in patches[: patches.index("phase4-controls")]
+    ):
+        raise ValueError("Use --patch compiler-controls before --patch phase4-controls")
+    for profile in profiles:
+        for key in profile.optimizations:
+            patch = OPTIONS[key].requires_patch
+            if patch and patch not in patches:
+                raise ValueError(f"{key} requires a TT-Sim suite with --patch {patch}")
     return Job(tuple(profiles), suite)
 
 

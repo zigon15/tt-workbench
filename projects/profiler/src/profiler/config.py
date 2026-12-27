@@ -10,7 +10,7 @@ from pathlib import Path
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, validate_variant
 
-from .optimizations import OPTIONS
+from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
 from .patches import available, validate_selection
 
 TOLERANCES = {
@@ -55,6 +55,7 @@ def catalog():
             "tolerances": TOLERANCES,
             "choices": {"experiment": list(MODELS), **CHOICES},
             "optimizations": {k: asdict(v) for k, v in OPTIONS.items()},
+            "maximum_performance": MAXIMUM_PERFORMANCE,
             "performance_patches": available(),
         }
     )
@@ -179,6 +180,16 @@ def resolve(output, options):
     if noc and not timing:
         raise ValueError("NoC capture requires device timing")
     overrides = {k: request[k] for k in OPTIONS if k in request}
+    if overrides.get("nhwc_input") and (backward != "none" or model.channels is None):
+        raise ValueError("NHWC input packing requires image inference")
+    if "conv_full_inner" in overrides and overrides.get("conv_tuning") in ("reuse", "full-inner"):
+        raise ValueError("Use conv_full_inner with buffering or the default convolution policy")
+    if overrides.get("conv_tuning") == "reuse" and overrides.get("conv_split_reader") is False:
+        raise ValueError("Activation reuse needs a split reader")
+    if overrides.get("conv_shards") == "auto-grid" and (
+        precision != "bfloat16" or overrides.get("math_fidelity") != "hifi4"
+    ):
+        raise ValueError("Automatic grid scoring requires BF16 and explicit HiFi4")
     count = values.get("profiler_program_support_count")
     if tt and timing and count is None:
         default = os.environ.get(
@@ -194,6 +205,10 @@ def resolve(output, options):
         raise ValueError("--profiler-program-support-count requires --noc or benchmark mode")
     if overrides.get("const_eval") is False and "const_eval_cpu" in overrides:
         raise ValueError("CPU constant evaluation requires constant evaluation")
+    for key, value in overrides.items():
+        minimum = OPTIONS[key].min_level
+        if value is not False and overrides.get("optimization_level", 0) < minimum:
+            raise ValueError(f"{key} requires optimization level {minimum} or higher")
     return Profile(
         name=values.get("name"),
         experiment=experiment,

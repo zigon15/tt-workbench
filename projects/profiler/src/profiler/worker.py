@@ -20,7 +20,7 @@ from tt_trace.artifacts import append, load, save
 
 from .activity import worker_memory
 from .graphs import Graphs, pointwise_backward
-from .optimizations import compiler_options
+from .optimizations import compiler_options, worker_environment
 from .tensors import read_tensors
 
 
@@ -60,6 +60,26 @@ def tracy_marker():
     return emit
 
 
+def image_input(model, x, run):
+    """Keep the checked fixture unchanged. Measure the one-time host conversion."""
+    start = time.perf_counter_ns()
+    packed = x.permute(0, 2, 3, 1).contiguous()
+    elapsed = time.perf_counter_ns() - start
+    save(
+        run / "traces/input_packing.json",
+        {
+            "layout": "NHWC",
+            "shape": list(packed.shape),
+            "host_ns": elapsed,
+        },
+    )
+
+    def from_nhwc(image):
+        return model(image.permute(0, 3, 1, 2))
+
+    return from_nhwc, packed
+
+
 def capture_steps(run, cfg, graphs, device, backend, sync, emit):
     fixture = read_tensors(run / "inputs/fixture.pt")
     model = make_model(cfg["experiment"], cfg["size"])
@@ -67,11 +87,15 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
     dtype = getattr(torch, cfg["precision"])
     training = cfg.get("backward") != "none"
     model.to(dtype=dtype).to(device).train(training)
-    x = fixture["x"].to(dtype).to(device).requires_grad_(training)
+    x = fixture["x"].to(dtype)
+    forward = model
+    if cfg.get("optimizations", {}).get("nhwc_input"):
+        forward, x = image_input(model, x, run)
+    x = x.to(device).requires_grad_(training)
     phases = ("forward", "backward") if training else ("forward",)
     if training:
         dy = fixture["dy"].to(dtype).to(device)
-    compiled = torch.compile(model, backend=backend, fullgraph=True, dynamic=False)
+    compiled = torch.compile(forward, backend=backend, fullgraph=True, dynamic=False)
     sync()
     for step in range(cfg["total_steps"]):
         graphs.step = step
@@ -145,6 +169,14 @@ def verify_libraries(run, provenance):
 
 
 def simulate(run, cfg, graphs):
+    # One isolated process per profile. The private TT-MLIR op model and
+    # runtime must make the same choice, including during weight preparation.
+    for key, value in worker_environment(cfg.get("optimizations", {})).items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
     import torch_xla
     import torch_xla.runtime as xr
     from torch_xla.debug import metrics
@@ -156,7 +188,7 @@ def simulate(run, cfg, graphs):
         raise RuntimeError(f"Unexpected device: {device} / {xr.device_type()}")
     backend = importlib.import_module("tt_torch.backend.backend")
     tagged = cfg["tt_mode"] == "metadata"
-    fx, pjrt = compiler_options(cfg.get("optimizations", {}))
+    fx, pjrt = compiler_options(cfg.get("optimizations", {}), run)
     options = {
         **pjrt,
         "export_path": str(run / "graphs"),

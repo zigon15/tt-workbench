@@ -1,0 +1,13 @@
+diff --git a/pjrt_implementation/src/api/module_builder/module_builder.cc b/pjrt_implementation/src/api/module_builder/module_builder.cc
+--- a/pjrt_implementation/src/api/module_builder/module_builder.cc
++++ b/pjrt_implementation/src/api/module_builder/module_builder.cc
+@@ -1046,6 +1046,9 @@
+       compile_options.experimental_enable_fusing_conv2d_with_multiply_pattern;
+   options.enablePermuteMatmulFusion =
+       compile_options.experimental_enable_permute_matmul_fusion;
++  // Let TTNNFusing absorb residual activations into eligible binary ops.
++  // The existing Conv2d activation patterns still run on the remaining graph.
++  options.enableEltwiseActivationFusion = true;
+ 
+   if (compile_options.experimental_kv_cache_dtype.has_value()) {
+     const std::string &dtype_str =

@@ -1,0 +1,7 @@
+image_size,mode,batch_size,total_fwd_mops,conv_avg_auto_cores,conv_min_auto_cores,conv_max_auto_cores,conv_avg_proposed_cores,convs_lt_32_cores,total_nchw_act_tiles,total_nhwc_act_tiles,nchw_vs_nhwc_tile_ratio,bwd_dw_4d_padded_total_mb,bwd_dw_2d_compact_total_mb,bwd_dw_permute_32b_noc_writes_M
+32,inference,1,74.0,6.6,1,16,63.6,20,4800,172,27.91,0.0,0.0,0.0
+32,training,2,148.0,9.8,1,32,72.5,16,9600,204,47.06,2852.5,22.3,81.47
+64,inference,1,296.1,19.2,1,64,92.1,16,4800,288,16.67,0.0,0.0,0.0
+64,training,2,592.2,23.4,1,64,106.1,11,9600,456,21.05,2852.5,22.3,81.47
+224,inference,1,3627.1,40.0,2,98,130.0,11,6528,2508,2.6,0.0,0.0,0.0
+224,training,2,7254.2,51.1,4,112,130.0,7,13056,4956,2.63,2852.5,22.3,81.47
