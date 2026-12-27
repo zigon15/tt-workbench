@@ -1,7 +1,8 @@
 # Performance patch sets
 
 The **standard build** uses the installed TT stack with the correctness
-fixes applied by [bootstrap](../README.md). Select it with `--no-patches`.
+fixes applied by [bootstrap](../fixes/README.md). Select it with `--no-patches`.
+Candidate fixes stay here only while being validated on isolated builds.
 
 With `--patch SET`, the TT-Sim suite runner applies the selected performance
 patches to an isolated copy of the standard build. All models and variants

@@ -91,10 +91,17 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
   RSS before cancelling a quiet worker. Record measured memory before changing
   reservations. Review [retention](#run-retention) after each sweep.
 
-### Performance patch experiments
+### Correctness fixes and performance experiments
 
-- Call the installed stack with bootstrap fixes the **standard build**.
-  Call an isolated copy with optional performance patches a **patched build**.
+- Classify changes by purpose. Put validated correctness fixes in
+  `patches/fixes/<repo>/NN-description.patch`. Bootstrap applies every fix in
+  order to the pinned sources for the **standard build**. `--no-patches` keeps
+  these fixes. Optional performance experiments use a separate **patched build**.
+- Document the failure, affected revisions, reproducer, regression coverage,
+  validation results, limitations, removal criteria and any existing upstream
+  references in the [fix guide](patches/fixes/README.md). Review fixes on
+  each upstream update. Do not open GitHub issues, PRs or submit upstream
+  changes without explicit user approval.
 - Test each patch or patch combination on ResNet-18 first, using the input
   sizes and inference or training modes relevant to the change.
 - If the ResNet-18 results show a speedup, summarize the measured gains,
@@ -113,8 +120,10 @@ Read only as needed: [Capture and export a model profile](docs/profile-capture.m
 - Report performance alongside CPU BF16 checks, fallbacks and, for training,
   parameter-gradient quality. Preserve native backward and strict tolerances.
   Report failures and missing measurements. Use one worker for host timings.
-- Promote a fix to the [bootstrap series](patches/README.md) only after
-  validating it across affected workloads and adding regression coverage.
+- Keep candidate fixes opt-in until they have regression tests and have
+  passed matched validation on affected workloads. Promote the tested fix
+  and its tests together. Remove the optional copy, preserve saved patch
+  snapshots and historical baselines, and verify the new standard build.
 
 ### Run retention
 

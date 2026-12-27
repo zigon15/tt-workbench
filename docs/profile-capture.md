@@ -221,7 +221,8 @@ Git diff into a new [patch set](../patches/performance/README.md).
 **Remove** clears its selection and keeps the file. Only use trusted patches:
 build scripts and workers can execute their code.
 
-The **standard build** includes the bootstrap correctness fixes. Selecting
+The **standard build** includes all [bootstrap correctness fixes](../patches/fixes/README.md).
+`--no-patches` keeps those fixes and clears optional patch sets. Selecting
 performance patches creates an isolated **patched build** shared by the
 entire suite. For an A/B test, run the baseline on the standard build with
 all sets cleared. Choose **Duplicate and edit**, select the
@@ -245,6 +246,9 @@ An invalid patch stops the suite before compilation.
 The suite archives the exact files under `patches/performance/`. Its
 `configuration.json` pins the archive with `patch_snapshot`. Retries and
 reruns verify and reuse those bytes even if the local library changes.
+If an old patch has since become a standard fix, use the original base
+revision to reproduce that suite. Start a fresh comparison on the updated
+standard build without the promoted set.
 Keep the original suite in the run store when reusing its saved configuration.
 To test revised files, duplicate the suite and choose **Use local files**
 or start a new suite with explicit `--patch` flags.

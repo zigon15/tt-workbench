@@ -236,6 +236,38 @@ def test_edited_cache_rejected(stack, tmp_path):
     assert len(captures) == 2 and stages == ["refresh", "check"]
 
 
+def test_promoted_fix_rejects_duplicate_archived_patch(stack, tmp_path, library):
+    stages, captures, repos = stack
+    config = request("first")
+    saved = tmp_path / "suites" / "previous"
+    info, files = patches.read_series(config, tmp_path)
+    assert patches.archive(config, tmp_path, saved) == info
+    save(
+        saved / "suite.json", {"suite_id": saved.name, "provenance": {"performance_patches": info}}
+    )
+    config["patch_snapshot"] = {"suite": saved.name, "sha256": info["sha256"]}
+    repo = patches.UPSTREAM / "tt-metal"
+    (repo / "value").write_text("one\n")
+    patches.git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qam",
+        "standard fix",
+    )
+    repos["tt-metal"] = provenance.repository(repo)[0]
+    assert patches.read_series(config, tmp_path) == (info, files)
+    result = run_profile(config, output=tmp_path)
+    assert result.code == 1
+    assert "already present" in load(result.path / "suite.json")["error"]
+    assert not captures and not stages
+    assert (repo / "value").read_text() == "one\n"
+    assert patches.read_series(config, tmp_path) == (info, files)
+
+
 def test_worker_uses_patched_build(stack, tmp_path, monkeypatch):
     _, captures, _ = stack
     config = request("first")

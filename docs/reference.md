@@ -576,13 +576,14 @@ upstream revisions in the lock and Workbench changes in [patches/](../patches/).
 
 ### Local compiler and training fixes
 
-Bootstrap applies each repository's numbered patches in filename order and
-checks out a reproducible local commit with a detached HEAD. An existing
+Bootstrap applies `patches/fixes/<repo>/NN-description.patch` in number order
+and checks out a reproducible local commit with a detached HEAD. It skips
+`patches/performance/`, which is reserved for opt-in suite patches. An existing
 branch based on the pin with the same patched tree is left in place. Rerun
 bootstrap after changing a patch. If a checkout has local edits or divergent
 commits, save your work and return to the locked revision first.
 
-The [patch guide](../patches/README.md) lists each fix and explains how the
+The [fix guide](../patches/fixes/README.md) lists each fix and explains how the
 BatchNorm running-variance correction works with TT-XLA's prebuilt PyTorch/XLA
 wheel. The next TT-Sim capture rebuilds the stack when its inputs change.
 

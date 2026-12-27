@@ -154,6 +154,17 @@ def check_series(repo, commit, paths):
         )
         git(repo, "read-tree", commit, env=env)
         for path in paths:
+            # Archived experiments may have since become standard fixes.
+            # Check the ordered candidate tree, leaving saved snapshots intact.
+            try:
+                git(repo, "apply", "--cached", "--check", "--reverse", path, env=env)
+            except ValueError:
+                pass
+            else:
+                raise ValueError(
+                    f"Cannot apply {path}: change already present. Check the standard build "
+                    "and earlier patches, or reproduce the suite on its original base."
+                )
             try:
                 git(repo, "apply", "--cached", "--whitespace=error", path, env=env)
             except ValueError as exc:

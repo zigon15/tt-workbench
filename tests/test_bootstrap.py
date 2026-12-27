@@ -46,7 +46,7 @@ def workspace(tmp_path):
     git(repo, "commit", "-qm", "pin")
     pin = git(repo, "rev-parse", "HEAD")
     (tmp_path / "revisions.lock").write_text(f"pytorch/xla example/pytorch-xla {pin}\n")
-    patches = tmp_path / "patches/pytorch-xla"
+    patches = tmp_path / "patches/fixes/pytorch-xla"
     patches.mkdir(parents=True)
     (patches / "02-second.patch").write_text(edit("middle", "final"))
     (patches / "01-first.patch").write_text(edit("base", "middle"))
@@ -72,11 +72,11 @@ def test_fresh_shallow_checkout(workspace, monkeypatch):
 def test_patches_are_ordered_clean_and_repeatable(workspace):
     root, repo, patches, pin = workspace
     before = set((repo / ".git/objects").rglob("*"))
-    bootstrap(root, check=True, error="patches missing")
+    bootstrap(root, check=True, error="fixes missing")
     assert set((repo / ".git/objects").rglob("*")) == before
     assert git(repo, "rev-parse", "HEAD") == pin
     assert (repo / "input").read_text() == "base\n"
-    assert "patches: 2" in bootstrap(root)
+    assert "fixes: 2" in bootstrap(root)
     patched = git(repo, "rev-parse", "HEAD")
     assert git(repo, "rev-parse", "HEAD^") == git(repo, "rev-parse", "main") == pin
     assert git(repo, "branch", "--show-current") == ""
@@ -103,6 +103,47 @@ def test_failure_leaves_no_partial_series(workspace):
     assert git(repo, "rev-parse", "HEAD") == pin
     assert (repo / "input").read_text() == "base\n"
     assert git(repo, "status", "--porcelain") == ""
+
+
+def test_only_fixes_are_applied_even_when_performance_patch_matches(workspace):
+    root, repo, _, _ = workspace
+    optional = root / "patches/performance/test/pytorch-xla"
+    optional.mkdir(parents=True)
+    (optional / "01-opt-in.patch").write_text(edit("final", "experimental"))
+    assert "fixes: 2" in bootstrap(root)
+    assert (repo / "input").read_text() == "final\n"
+    bootstrap(root, check=True)
+    (optional / "01-opt-in.patch").write_text("invalid diff")
+    bootstrap(root, check=True)
+
+
+def test_migration_preserves_existing_patched_tree_and_commit(workspace):
+    root, repo, patches, _ = workspace
+    for patch in sorted(patches.glob("*.patch")):
+        git(repo, "apply", str(patch))
+    git(repo, "commit", "-qam", "previously installed fixes")
+    before = git(repo, "rev-parse", "HEAD", "HEAD^{tree}")
+    bootstrap(root, check=True)
+    bootstrap(root)
+    assert git(repo, "rev-parse", "HEAD", "HEAD^{tree}") == before
+    assert git(repo, "branch", "--show-current") == "main"
+
+
+@pytest.mark.parametrize("name", ["01-duplicate.patch", "04-gap.patch", "oops.patch"])
+def test_reject_misnumbered_fixes(workspace, name):
+    root, repo, patches, pin = workspace
+    (patches / name).write_text(edit("final", "third"))
+    bootstrap(root, error="Expected a regular")
+    assert git(repo, "rev-parse", "HEAD") == pin
+
+
+def test_missing_directory_and_legacy_paths_are_not_silently_skipped(workspace):
+    root, repo, patches, pin = workspace
+    patches.rename(root / "patches/pytorch-xla")
+    bootstrap(root, error="legacy fixes")
+    patches.parent.rmdir()
+    bootstrap(root, check=True, error="correctness fix directory")
+    assert git(repo, "rev-parse", "HEAD") == pin
 
 
 def test_preserve_local_edits_and_branches(workspace):

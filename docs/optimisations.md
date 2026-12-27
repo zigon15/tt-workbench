@@ -8,7 +8,7 @@ Keep BF16, HiFi4 and FP32 accumulation fixed when comparing runs.
 ## Native compiler optimisations
 
 These [compiler settings](reference.md#compiler-settings) are available on the
-standard build, which includes the bootstrap correctness fixes.
+standard build, which includes all [bootstrap correctness fixes](../patches/fixes/README.md).
 
 | Technique | How it works | Status |
 |---|---|---|

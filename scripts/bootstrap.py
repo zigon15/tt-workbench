@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the locked upstream sources and patches, or verify them offline."""
+"""Apply the standard build's correctness fixes to locked sources, or verify them offline."""
 
 import argparse
 import os
@@ -38,6 +38,28 @@ def submodule_status(path):
         if not line.startswith((" ", "-")):
             raise ValueError(f"{path}: unexpected submodule revision or conflict: {line}")
     return modules
+
+
+def fix_series(repository):
+    """Only numbered, reviewed fixes belong in the standard build."""
+    root = ROOT / "patches" / "fixes"
+    directory = root / repository
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError(f"Missing or linked correctness fix directory: {root}")
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise ValueError(f"Invalid correctness fix directory: {directory}")
+    legacy = root.parent / repository
+    if any(legacy.glob("*.patch")):
+        raise ValueError(f"Move the legacy fixes from {legacy} to {directory}")
+    patches = sorted(directory.glob("*.patch"))
+    for number, patch in enumerate(patches, 1):
+        if (
+            not patch.is_file()
+            or patch.is_symlink()
+            or not re.fullmatch(rf"{number:02d}-[A-Za-z0-9][A-Za-z0-9._-]*\.patch", patch.name)
+        ):
+            raise ValueError(f"Expected a regular {number:02d}-description.patch, found {patch}")
+    return patches
 
 
 def patched_tree(path, commit, patches, check_only):
@@ -87,7 +109,7 @@ def ensure_patches(path, commit, patches, check_only):
     if current == tree:
         return  # Also accept equivalent local fixes committed on top of the pin.
     if check_only:
-        raise ValueError(f"{path}: patches missing or out of date; run scripts/bootstrap.py")
+        raise ValueError(f"{path}: fixes missing or out of date; run scripts/bootstrap.py")
     if head != commit and (
         git(path, "branch", "--show-current") or head != patch_commit(path, commit, current)
     ):
@@ -130,7 +152,9 @@ def check_repo(path, url, commit, tag, check_only, patches=()):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="verify pins and patches offline")
+    parser.add_argument(
+        "--check", action="store_true", help="verify pins and correctness fixes offline"
+    )
     args = parser.parse_args()
     if not args.check:
         for path in (UPSTREAM, TOOLCHAINS, DOWNLOADS, OUTPUT / "runs", OUTPUT / "logs"):
@@ -149,11 +173,11 @@ def main():
             raise ValueError(f"Invalid lock entry: {line}")
         print(f"{name:12} {commit[:12]}", end="  ", flush=True)
         url = f"https://github.com/{repo}.git"
-        patches = sorted((ROOT / "patches" / repo.split("/")[-1]).glob("*.patch"))
+        patches = fix_series(repo.split("/")[-1])
         count = check_repo(path, url, commit, tags[0] if tags else None, args.check, patches)
         if patches:
             print(f"-> {git(path, 'rev-parse', 'HEAD')[:12]}", end="  ")
-        print(f"OK (patches: {len(patches)}, submodules: {count})")
+        print(f"OK (fixes: {len(patches)}, submodules: {count})")
 
 
 if __name__ == "__main__":
