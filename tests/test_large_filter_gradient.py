@@ -67,3 +67,29 @@ def test_large_filter_window_order_and_contraction():
     )
     result = (dy.reshape(64, 3025) @ patches).T.reshape(11, 11, 3, 64)
     torch.testing.assert_close(result.permute(3, 2, 0, 1), expected, atol=1e-11, rtol=1e-11)
+
+
+def test_reduction_shard_controls(tmp_path):
+    _, stages = validate(
+        WORKSPACE / "benchmarks/campaigns/reduction-shards-validation.json", tmp_path
+    )
+    assert list(stages) == ["standard", "filter", "shards"]
+    assert not stages["standard"].get("performance_patches")
+    base = ["p2-residual-guard", "layout-safety", "large-filter-gradient"]
+    assert stages["filter"]["performance_patches"] == base
+    assert stages["shards"]["performance_patches"] == [*base, "reduction-shards"]
+    for suite in stages.values():
+        assert suite["workers"] == 1 and suite["adaptive_workers"] and suite["ram_target"] == 80
+        assert suite["profiles"] == stages["standard"]["profiles"]
+        for p in suite["profiles"]:
+            assert not p["noc"] and p["device_timing"]
+            assert p["profiler_program_support_count"] == 8000
+            assert p["backward"] == ("native" if p["variant"] == "train" else "none")
+    _, files = read_series(stages["shards"], tmp_path)
+    (path,) = [p for p in files if p.startswith("reduction-shards/tt-metal/")]
+    assert b"+++ b/tests/ttnn/" in files[path]
+    subprocess.run(
+        ["git", "apply", "--numstat", WORKSPACE / "patches/candidates" / path],
+        cwd=tmp_path,
+        check=True,
+    )

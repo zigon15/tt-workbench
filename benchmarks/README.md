@@ -132,3 +132,7 @@ The [training forward campaign](campaigns/training-forward-validation.json)
 compares the standard build, the layout candidates and the additional
 [precision candidate](../patches/candidates/training-forward/README.md).
 It probes native backward with BF16 inputs, one worker and no timing.
+
+The [reduction shard campaign](campaigns/reduction-shards-validation.json)
+checks [AlexNet bias gradients](../patches/candidates/reduction-shards/README.md)
+and device timing without detailed NoC on the large filter workloads.

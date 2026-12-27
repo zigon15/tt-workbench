@@ -108,10 +108,21 @@ targets changed BF16 activation masks. The standard compiler erases a
 lossy FP32 → BF16 → FP32 conversion in TTIR and TTNN, failing the isolated
 regression. Its contribution to the original errors is unconfirmed.
 The candidate also tests a training-only convolution and BatchNorm lowering.
-Check the [matched native training campaign](../../benchmarks/campaigns/training-forward-validation.json)
-before considering promotion. No upstream issue is known for these cases.
+[Matched native training](../candidates/training-forward/README.md#results)
+passed on three small CNNs. ResNet-18 failed nine elementwise gradient
+checks. No upstream issue is known for these cases.
 Retire the rewrite once the native operations pass, and review the cast
 guard independently when the upstream canonicalizers preserve narrowing.
+
+## Candidate: mismatched reduction shards
+
+On TT-Metal `d04395ed8`, the local height reduction can write to the
+wrong cores when the output is width-sharded differently from the input.
+The [reproducer and TT-NN regression](../candidates/reduction-shards/README.md)
+cover AlexNet's final bias gradient and orientation changes. Use the generic
+reader/writer for incompatible shards. Device validation is pending; no
+upstream issue is known for this case. Retire the guard once upstream routes
+the same cases correctly without it.
 
 ## BatchNorm and upgrades
 
