@@ -67,7 +67,8 @@ copy of the standard build. The suite shares the resulting patched build.
 | `compiler-controls` | Exposes existing TT-NN double buffering and TT-MLIR activation fusion via `--conv-tuning both-buffers --eltwise-activation-fusion`. | At 64×64, buffering alone saved 34.2% of device span, activation fusion alone 2.9%, and both together 36.8% versus native fusion. Larger buffers use more local L1. |
 | `residual-guard` | Candidate TT-MLIR correctness fix: keep dynamic 1×1 skip connections out of bias preparation. | Passed all nine ResNet-18 inference cases. Broader training failures block promotion; see below. |
 | `layout-safety` | Candidate TT-NN matmul tile validation and TT-MLIR gradient readback and grid checks. | [Opt-in reproducers and diagnostics](../patches/candidates/layout-safety/README.md); three passes, three mismatches and one failure. |
-| `large-filter-gradient` | Candidate TT-MLIR rewrite of the oversized AlexNet weight-gradient convolution. | [CPU indexing and contraction check](../patches/candidates/large-filter-gradient/README.md) passed. Device validation pending. |
+| `large-filter-gradient` | Candidate TT-MLIR rewrite of the oversized AlexNet weight-gradient convolution. | [Compiler tests and TT-Sim compilation](../patches/candidates/large-filter-gradient/README.md#validation-results) passed. Gradients failed. |
+| `training-forward` | TT-XLA ordered FP32 convolution sums, BatchNorm statistics and residual add rounding; TT-MLIR cast guards. | [Opt-in diagnostic](../patches/candidates/training-forward/README.md). CPU tests modelling the device scan passed; device validation pending. |
 | `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
 | `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
 | `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |
@@ -207,13 +208,20 @@ upstream operations produced the differences. Minimal capture peaks were
 9.64/27.50 GiB for ResNet-18 training, 1.01/5 for its inference control and
 0.78–0.93/5 for the small CNNs. Keep the full-trace reservations.
 
+### Large filter validation
+
+Campaign `04a2a544` completed AlexNet 224×224 native BF16 training with
+the [large filter candidate](../patches/candidates/large-filter-gradient/README.md#validation-results).
+The previous build failed to compile. No XLA fallbacks, but parameter cosine
+was 0.81678 and norm ratio 0.81737. ResNet-18 gradient metrics were unchanged.
+With 16,000 profiler programs each still missed one backward timing and
+logged dropped markers. Training RSS peaked at 27.16 GiB, within the
+27.90 GiB reservation. Avoid further buffer increases without reviewing RAM.
+
 ## Next checks
 
-Investigate convolution and BatchNorm rounding before ReLU and validate
-the [large filter campaign](../benchmarks/campaigns/large-filter-validation.json).
-Both incomplete backward traces in `134a4dda` logged dropped profiler
-markers. The new campaign requests 16,000 programs for both training cases;
-timing coverage needs verification. Preserve native backward and strict checks.
+Check the [forward rounding campaign](../benchmarks/campaigns/training-forward-validation.json)
+and isolate AlexNet's last bias reduction. Preserve native backward and strict checks.
 Validate trained weights and physical hardware. Repeat the [stock compiler
 search](profile-capture.md#search-compiler-settings) after stack upgrades,
 especially for D2M and small residuals. Track training separately: its batch

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Native training forward precision controls",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {"version": 1, "experiment": "resnet18", "variant": "infer", "size": 32, "backend": "ttsim", "backward": "none", "optimization_level": 1, "conv_multiply_fusion": true},
+    {"version": 1, "experiment": "resnet18", "variant": "train", "size": 64, "backend": "ttsim", "backward": "native", "optimization_level": 2, "conv_multiply_fusion": false, "probe_relu": "*"},
+    {"version": 1, "experiment": "tiny_cnn", "variant": "train", "size": 8, "backend": "ttsim", "backward": "native", "optimization_level": 2, "conv_multiply_fusion": false, "probe_relu": "*"},
+    {"version": 1, "experiment": "encoder_decoder_cnn", "variant": "train", "size": 32, "backend": "ttsim", "backward": "native", "optimization_level": 2, "conv_multiply_fusion": false, "probe_relu": "*"},
+    {"version": 1, "experiment": "residual_cnn", "variant": "train", "size": 16, "backend": "ttsim", "backward": "native", "optimization_level": 2, "conv_multiply_fusion": false, "probe_relu": "*"}
+  ]
+}

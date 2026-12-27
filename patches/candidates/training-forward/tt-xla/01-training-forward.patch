@@ -1,0 +1,228 @@
+diff --git a/python_package/tt_torch/backend/backend.py b/python_package/tt_torch/backend/backend.py
+--- a/python_package/tt_torch/backend/backend.py
++++ b/python_package/tt_torch/backend/backend.py
+@@ -809,6 +809,12 @@
+             fw_gm, param_names, buffer_names, flat_name_to_original_fqn
+         )
+         forward_signature_holder["signature"] = signature
++        # An opt-in correctness build. Rewrite only the already-partitioned
++        # training forward. AOTAutograd's native backward stays intact.
++        if torch._guards.TracingContext.get().fw_metadata.is_train:
++            from .training_forward import rewrite_training_forward
++
++            rewrite_training_forward(fw_gm)
+         return make_boxed_func(
+             fw_compiler(fw_gm, fw_example_inputs, options, signature)
+         )
+diff --git a/python_package/tt_torch/backend/training_forward.py b/python_package/tt_torch/backend/training_forward.py
+new file mode 100644
+--- /dev/null
++++ b/python_package/tt_torch/backend/training_forward.py
+@@ -0,0 +1,161 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Keep BF16 layer boundaries, using device FP32 for sensitive reductions."""
++
++import torch
++import torch.nn.functional as F
++
++
++def _windows(x, kernel, stride, padding):
++    """Construct [N*OH*OW, KH*KW*C] with contiguous slices only."""
++    n, c, h, w = x.shape
++    kh, kw = kernel
++    sh, sw = stride
++    ph, pw = padding
++    oh = (h + 2 * ph - kh) // sh + 1
++    ow = (w + 2 * pw - kw) // sw + 1
++    # Round the far edges to multiples of the stride. No kept patch
++    # includes the extra pixels, even when the last group is partial.
++    bh = (h + 2 * ph + sh - 1) // sh
++    bw = (w + 2 * pw + sw - 1) // sw
++    image = x.permute(0, 2, 3, 1)
++    if (bh * sh, bw * sw) != (h, w):
++        image = F.pad(image, (0, 0, pw, bw * sw - w - pw, ph, bh * sh - h - ph))
++    if kh == kw == sh == sw == 1:
++        return image.reshape(n * oh * ow, c), oh, ow
++    rows = image.reshape(n, bh, sh, bw * sw * c)
++    strips = [
++        rows[:, i // sh : i // sh + oh, : min(sh, kh - i)]
++        for i in range(0, kh, sh)
++    ]
++    cols = torch.cat(strips, dim=2).reshape(n * oh * kh, bw, sw * c)
++    pieces = [
++        cols[:, j // sw : j // sw + ow, : min(sw, kw - j) * c]
++        for j in range(0, kw, sw)
++    ]
++    tiles = torch.cat(pieces, dim=2).reshape(n * oh, kh, ow, kw * c)
++    return tiles.transpose(1, 2).reshape(n * oh * ow, kh * kw * c), oh, ow
++
++
++def _last_prefix(products):
++    return products.cumsum(0)[-1]
++
++
++def _four_lane_dot(patches, weight):
++    # Match the pinned contiguous CPU BF16 gemm_notrans_ in BlasKernel.cpp:
++    # four interleaved FP32 sums, remainder on lane 0, then a serial fold.
++    # TT-NN cumsum on dim 0 uses the ordered SFPU scan with FP32 reloads.
++    p, k = patches.shape
++    o, c, h, w = weight.shape
++    a = patches.reshape(p, h * w, c).transpose(1, 2).reshape(p, k).T.float()
++    b = weight.reshape(o, k).T.float()
++    end = k - k % 4
++    products = a[:end].reshape(-1, 4, p, 1) * b[:end].reshape(-1, 4, 1, o)
++    lanes = _last_prefix(products)
++    total = lanes[0]
++    for index in range(end, k):
++        total = total + a[index].unsqueeze(1) * b[index].unsqueeze(0)
++    return total + lanes[1] + lanes[2] + lanes[3]
++
++
++def precise_convolution(
++    x, weight, bias, stride, padding, dilation, transposed, output_padding, groups
++):
++    patches, oh, ow = _windows(x, weight.shape[2:], stride, padding)
++    result = _four_lane_dot(patches, weight)
++    if bias is not None:
++        result = result + bias.float()
++    nhwc = result.bfloat16().reshape(x.size(0), oh, ow, weight.size(0))
++    return nhwc.permute(0, 3, 1, 2).contiguous()
++
++
++def precise_batch_norm(
++    x, weight, bias, running_mean, running_var, training, momentum, eps, *, stat_dtypes
++):
++    # Eager CPU reduces in float, centering with the unrounded mean.
++    # The saved mean, variance sum and inverse std each round to BF16.
++    c = x.size(1)
++    rows = x.transpose(0, 1).reshape(c, -1).float()
++    count = rows.size(1)
++    center = rows.sum(1) * (1.0 / count)
++    deviations = rows - center.unsqueeze(1)
++    var_sum = (deviations * deviations).sum(1).bfloat16().float()
++    mean = center.bfloat16().float()
++    invstd = torch.rsqrt(var_sum * (1.0 / count) + eps).bfloat16().float()
++    scale = weight.float() * invstd
++    offset = bias.float() - mean * scale
++    out = rows * scale.unsqueeze(1) + offset.unsqueeze(1)
++    out = out.bfloat16().reshape(c, x.size(0), x.size(2), x.size(3))
++    out = out.transpose(0, 1).contiguous()
++    # Eager BF16 running_mean uses rounded coefficients and products.
++    m = torch.full_like(running_mean, momentum)
++    keep = (1.0 - m.float()).bfloat16()
++    next_mean = (running_mean.float() * keep.float()).bfloat16().float()
++    next_mean = next_mean + (mean * m.float()).bfloat16().float()
++    next_var = (running_var.float() * keep.float()).bfloat16().float()
++    denominator = torch.full_like(running_var, count - 1)
++    unbiased = (var_sum / denominator.float()).bfloat16().float()
++    next_var = next_var + unbiased * m.float()
++    stats = (mean, invstd, next_mean, next_var)
++    return (out, *(t.to(dt) for t, dt in zip(stats, stat_dtypes, strict=True)))
++
++
++def precise_add(a, b):
++    return (a.float() + b.float()).bfloat16()
++
++
++def _bf16(node, rank):
++    value = node.meta.get("val") if isinstance(node, torch.fx.Node) else None
++    return (
++        isinstance(value, torch.Tensor)
++        and value.dtype == torch.bfloat16
++        and value.ndim == rank
++        and all(type(d) is int and d > 0 for d in value.shape)
++    )
++
++
++def rewrite_training_forward(module):
++    """Bound temporary storage and leave unsupported operators unchanged."""
++    aten = torch.ops.aten
++    bn = aten._native_batch_norm_legit_functional.default
++    for node in module.graph.nodes:
++        if node.op != "call_function" or node.kwargs:
++            continue
++        args = node.args
++        if node.target is aten.convolution.default and len(args) == 9:
++            x, weight, bias, stride, padding, dilation, transposed, extra, groups = args
++            if not (_bf16(x, 4) and _bf16(weight, 4) and _bf16(node, 4)):
++                continue
++            if bias is not None and not _bf16(bias, 1):
++                continue
++            if transposed or groups != 1 or any(extra) or tuple(dilation) != (1, 1):
++                continue
++            if len(stride) != 2 or len(padding) != 2:
++                continue
++            if not all(s in (1, 2) for s in stride) or any(p < 0 for p in padding):
++                continue
++            _, depth, kh, kw = weight.meta["val"].shape
++            if depth * kh * kw < 4:
++                continue
++            if max(kh, kw) > 7 or node.meta["val"].numel() * depth * kh * kw > 20_000_000:
++                continue
++            if any(u.target in (bn, aten.relu.default) for u in node.users):
++                node.target = precise_convolution
++        elif node.target is bn and len(args) == 8 and args[5] is True:
++            if not _bf16(args[0], 4) or not all(_bf16(a, 1) for a in args[1:5]):
++                continue
++            val = args[0].meta["val"]
++            outputs = node.meta.get("val")
++            if not isinstance(outputs, (tuple, list)) or len(outputs) != 5:
++                continue
++            count = val.numel() // val.size(1)
++            # For power-of-two counts the population divisor is exact in BF16.
++            if 1 < count and not (count & (count - 1)) and val.numel() <= 1_000_000:
++                node.kwargs = {"stat_dtypes": tuple(t.dtype for t in outputs[1:])}
++                node.target = precise_batch_norm
++        elif node.target is aten.add.Tensor and len(args) == 2:
++            if all(_bf16(a, 4) for a in args) and any(
++                u.target is aten.relu.default for u in node.users
++            ):
++                node.target = precise_add
++    module.graph.lint()
++    module.recompile()
+diff --git a/tests/torch/training/test_training_forward.py b/tests/torch/training/test_training_forward.py
+new file mode 100644
+--- /dev/null
++++ b/tests/torch/training/test_training_forward.py
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: Apache-2.0
++import copy
++
++import pytest
++import torch
++import torch_xla
++import torch_xla.runtime as xr
++from torch_xla.debug import metrics
++
++
++@pytest.mark.push
++@pytest.mark.single_device
++def test_pointwise_relu_native_gradients():
++    xr.set_device_type("TT")
++    torch.manual_seed(7)
++    ref = torch.nn.Sequential(
++        torch.nn.Conv2d(32, 32, 1, bias=False),
++        torch.nn.ReLU(),
++        torch.nn.Conv2d(32, 32, 1, bias=False),
++    ).bfloat16()
++    x = torch.randn(1, 32, 8, 8).bfloat16().requires_grad_()
++    dy = torch.randn(x.shape).bfloat16()
++    device = torch_xla.device()
++    model = copy.deepcopy(ref).to(device)
++    actual_x = x.detach().to(device).requires_grad_()
++    metrics.clear_all()
++    compiled = torch.compile(
++        model, backend="tt", fullgraph=True, options={"tt_legacy_compile": True}
++    )
++    expected = ref(x)
++    actual = compiled(actual_x)
++    actual.backward(dy.to(device))
++    expected.backward(dy)
++    for a, b in [(actual, expected), (actual_x.grad, x.grad)] + [
++        (p.grad, q.grad) for p, q in zip(model.parameters(), ref.parameters(), strict=True)
++    ]:
++        a = a.cpu()
++        torch.testing.assert_close(a, b, rtol=0.05, atol=0.125)
++        assert (a.float() - b.float()).norm() <= 0.04 * b.float().norm()
++
++    assert not metrics.executed_fallback_ops()

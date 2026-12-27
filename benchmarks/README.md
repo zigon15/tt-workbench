@@ -127,3 +127,8 @@ the combined layout candidates and those candidates with the
 [filter-gradient fix](../patches/candidates/large-filter-gradient/README.md).
 It checks ResNet-18 first and runs AlexNet on the same build. Both native
 training profiles use a larger profiler buffer to investigate lost markers.
+
+The [training forward campaign](campaigns/training-forward-validation.json)
+compares the standard build, the layout candidates and the additional
+[precision candidate](../patches/candidates/training-forward/README.md).
+It probes native backward with BF16 inputs, one worker and no timing.

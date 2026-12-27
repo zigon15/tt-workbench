@@ -45,3 +45,43 @@ padding case and CPU fallback isolation.
 Keep this candidate opt-in until the affected native training and control
 cases pass. Retire it once the pinned stack supports this geometry within
 the hardware limit and passes matched device checks without the rewrite.
+
+## Validation results
+
+Campaign `04a2a544` used one worker, seed 7, BF16, HiFi4, FP32 accumulation,
+one cold step with NoC and 16,000 profiler programs for training. Both
+FileCheck modes passed on the isolated compiler. The CPU fallback control
+also passed on the standard compiler, which failed the TTNN rewrite check.
+Model and fixture hashes matched across stable captures.
+
+| Build | ResNet-18 inference / training | AlexNet inference / training |
+|---|---|---|
+| Standard `fcc5b9dca287` | Pass / grid validation failure | Both failed with floating-point exceptions |
+| Layout pair `c80bfd14286d` | Pass / mismatch | Pass / 98,528-page failure |
+| Pair + filter `49b7420683b7` | Pass / mismatch | Pass / mismatch |
+
+In the last two stages, ResNet-18 inference took 431,513 cycles (128/128
+timed), AlexNet inference 823,322 (46/46). ResNet-18 training had the same
+parameter cosine 0.89458 and norm ratio 0.98901 on both builds. The new
+AlexNet backward IR includes the expected 64×3025 by 3025×363 matmul.
+The first layer dispatched one matmul, two concatenations and seven slices.
+All 16 parameter gradients returned, but aggregate cosine was 0.81678 and
+norm ratio 0.81737. First-layer weight and input gradient relative L2 were
+22.04% and 22.07%. The worst tensor `classifier.5.bias.grad` (98.10%)
+comes from summing a 1×1000 tensor across the singleton batch. The input
+was width-sharded on 32 cores and the result on one. Investigate this
+independently of convolution.
+
+The completed runs recorded no XLA fallbacks. Both completed ResNet-18
+backward passes timed 1,726/1,727 dispatches and AlexNet timed 337/338;
+all logged dropped markers. No training speedup is established. Peak
+RSS/reservation in GiB, in stage order:
+
+| Workload | Standard | Layout pair | Pair + filter |
+|---|---:|---:|---:|
+| ResNet-18 inference | 4.05 / 5 | 4.04 / 5 | 3.96 / 5 |
+| ResNet-18 training | 14.75 / 25.68 | 27.16 / 27.90 | 26.76 / 30.62 |
+| AlexNet inference | 1.43 / 9 | 5.05 / 9 | 5.03 / 9 |
+| AlexNet training | 1.71 / 25.68 | 6.92 / 27.90 | 26.33 / 30.62 |
+
+Failed runs give partial memory measurements. Keep training exclusive.

@@ -93,9 +93,25 @@ weight-gradient convolution that exceeds the circular buffer page limit.
 The standard TTNN decomposition retains that operation and fails the new
 FileCheck as expected. Its CPU fallback control passes. The window indexing
 and contraction pass a separate [CPU test](../../tests/test_large_filter_gradient.py).
-Device validation is pending. No upstream issue is known for this reproducer.
+In [campaign `04a2a544`](../candidates/large-filter-gradient/README.md#validation-results)
+both compiler tests passed and AlexNet completed native backward. Gradient
+mismatches and dropped profiler markers still block promotion.
+No upstream issue is known for this reproducer.
 Retire the candidate once the unmodified lowering passes both the geometry
 and matched native-gradient checks on a supported stack.
+
+## Candidate: training forward precision
+
+On TT-XLA `9570c9b72` and TT-MLIR `c282803f8`, the
+[training-forward candidate](../candidates/training-forward/README.md)
+targets changed BF16 activation masks. The standard compiler erases a
+lossy FP32 → BF16 → FP32 conversion in TTIR and TTNN, failing the isolated
+regression. Its contribution to the original errors is unconfirmed.
+The candidate also tests a training-only convolution and BatchNorm lowering.
+Check the [matched native training campaign](../../benchmarks/campaigns/training-forward-validation.json)
+before considering promotion. No upstream issue is known for these cases.
+Retire the rewrite once the native operations pass, and review the cast
+guard independently when the upstream canonicalizers preserve narrowing.
 
 ## BatchNorm and upgrades
 

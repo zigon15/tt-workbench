@@ -10,6 +10,7 @@ to an isolated build. Only select trusted patches.
 | [residual-guard](residual-guard/tt-mlir/01-preserve-dynamic-residuals.patch) | Keep input-dependent 1×1 residual additions out of bias preparation. Includes [eight regression cases](residual-guard/tt-mlir/02-test-dynamic-residuals.patch). |
 | [layout-safety](layout-safety/README.md) | Reject zero-tile matmul and overflowing shard grids, and deshard unaligned gradients before readback. |
 | [large-filter-gradient](large-filter-gradient/README.md) | Lower the oversized AlexNet filter-gradient convolution to a packed matrix multiplication in TT-MLIR. |
+| [training-forward](training-forward/README.md) | Test ordered FP32 convolution sums and explicit BF16 rounding in training while preserving native backward. |
 
 After [TT-Sim setup](../../docs/profile-capture.md#choose-a-workload):
 
