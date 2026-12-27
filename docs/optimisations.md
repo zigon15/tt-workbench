@@ -32,10 +32,15 @@ reduced-fidelity comparisons are separate experiments.
 
 ## Workbench optimisations
 
-[TT-Crank](crank.md) adds experimental eager dispatch and regional or
-full-graph compilation at level 0. Only compiled regions expose adjacent
-operations to TT-MLIR. Fusion, correctness and performance on Blackhole
-TT-Sim are unverified; keep these captures separate from TT-XLA baselines.
+[TT-Crank](crank.md) adds eager dispatch and regional or full-graph compilation
+at level 0. Only compiled regions expose adjacent operations to TT-MLIR.
+Blackhole BF16 diagnostics (one step, seed 7, no warm-up, one worker) passed
+Tiny MLP 1×32 inference in eager and compiled modes and native backward in
+eager mode. A 32×32 Dynamic MLP regional capture (`f461f466`) crossed a
+Python `.item()` graph break and passed gradient checks. All 27 dispatches
+had timing and NoC data, with no CPU fallback or verified source links.
+These development captures establish functionality; fusion and matched
+ResNet-18 performance remain unverified.
 
 For [inference screens](profile-capture.md#screen-and-confirm-inference-variants),
 Workbench enables TT-Metal device timing without `PROFILE_NOC_EVENTS`. Both

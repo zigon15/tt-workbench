@@ -477,7 +477,6 @@ class ProfileDialog(QDialog):
             ),
             ("execution", self.catalog["frontends"][frontend]["execution"]),
             ("precision", self.catalog["frontends"][frontend]["precision"]),
-            ("noc", [False, "benchmark"] if crank else [False, "benchmark", True]),
         ):
             box = self.fields[key]
             for i in range(box.count()):

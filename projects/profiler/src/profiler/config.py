@@ -221,8 +221,6 @@ def resolve(output, options):
             raise ValueError("TT-Crank uses level 0; remove TT-XLA executor and compiler settings")
         if backward == "matmul":
             raise ValueError("TT-Crank requires native backward or inference")
-        if noc:
-            raise ValueError("TT-Crank NoC capture is unverified; use minimal or benchmark mode")
     if overrides.get("aot_autograd") is False and backward != "none":
         raise ValueError("Disabling AOTAutograd requires inference")
     if overrides.get("lazy_execution") and (values["tt_mode"] != "metadata" or backward != "none"):

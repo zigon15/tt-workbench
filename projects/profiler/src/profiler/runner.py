@@ -45,8 +45,9 @@ def prepare(run, cfg, tracy: TracyTools | None):
 
             simulator = crank_simulator
         shutil.copyfile(simulator / "soc_descriptor.yaml", run / "inputs/soc_descriptor.yaml")
-        if not crank:
-            prepare_runtime(run, cfg, root / "upstream/tt-metal")
+        prepare_runtime(run, cfg, root / "upstream/tt-metal")
+        if crank and cfg["device_timing"] and "noc_firmware" not in cfg:
+            raise ValueError("TT-Crank timing requires the verified Blackhole profiler firmware")
     save(run / "manifest.json", cfg)
 
 

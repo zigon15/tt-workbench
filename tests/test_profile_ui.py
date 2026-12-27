@@ -54,7 +54,8 @@ def test_crank_dialog_and_suite_round_trip(tmp_path, app):
     assert dialog.value("execution") == "eager"
     assert not fields["tt_mode"].isEnabled()
     assert not fields["optimization_level"].isEnabled()
-    assert not fields["noc"].model().item(fields["noc"].findData(True)).isEnabled()
+    select(fields["noc"], True)
+    assert resolve_job(dialog.validated()).profiles[0].noc
     select(fields["execution"], "regional")
     for multi in (False, True):
         dialog.multi.setChecked(multi)

@@ -1,9 +1,9 @@
 # TT-XLA compiler alignment
 
 **Decision: keep the reference stack as the default.** This is an opt-in
-compatibility investigation. Configuration, source checks and host tools
-have passed. A linked PJRT plugin, device validation and matched measurements
-are still required before promotion.
+compatibility investigation. Both aligned frontends passed a Blackhole
+addition and Tiny MLP inference. Matched ResNet-18 measurements and CNN
+gradient checks are still required before promotion.
 
 ## Configurations
 
@@ -51,6 +51,10 @@ and `output/toolchains/`. Each worktree has its own `output/`. The run store
 can be opened offline from any of them. Use separate writable builds even
 with common pins: XLA needs StableHLO and PJRT, while Crank builds a PyTorch
 extension. Their CMake options, Python packages and entry points differ.
+When consolidating an XLA build from a sibling checkout, the launcher detects
+the prior CMake source path and maps the current stack there inside Podman.
+The former checkout is unnecessary. Crank's native extension and virtual
+environment should remain at their original build paths.
 
 The aligned build records the image digest, exact source revisions, lock,
 requirements and library hashes. Optional builds also retain patch bytes,
@@ -83,8 +87,10 @@ path, environment and simulator descriptor local to each stack.
   Tracy `9c3ca7e5`. The simulator and BRISC firmware hashes differ from the
   reference. The SoC and P150 descriptor hashes match. An offline test
   exercises the completion-order overlay and 13×10 mock grid against the
-  new source. Live marker ordering, device cycles, NoC transfers, memory
-  pools and source attribution still require end-to-end captures.
+  new source. Tiny MLP inference recorded all eight dispatches with timing
+  and NoC on both frontends. TT-XLA linked seven to source and identified one
+  compiler-generated call. Crank eager linked all eight. Crank compiled and
+  regional calls have no verified source links. Pool coverage remains unchecked.
 
 ## Fix audit
 
@@ -101,6 +107,7 @@ path, environment and simulator descriptor local to each stack.
 | TT-Metal 04 | Candidate unchanged. Test first maximum on tied pooling windows. |
 | TT-Metal 05 | Candidate unchanged. Test singleton means and rounding. |
 | Residual guard, layout safety | Still optional. The combined series applies to the aligned source trees. |
+| Large filter gradient | Applies to the target TT-MLIR pin; keep optional pending the separate AlexNet investigation. |
 
 No correction has been shown obsolete yet. A clean patch application does
 not establish that a fix is needed. Run each [regression](../patches/fixes/README.md#reproducing-and-retiring-fixes)

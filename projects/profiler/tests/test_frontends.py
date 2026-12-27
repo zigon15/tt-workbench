@@ -55,7 +55,7 @@ def test_defaults_and_replay(tmp_path):
         {"backend": "ttsim", "execution": "eager"},
         {"backend": "ttsim", "frontend": "crank", "tt_mode": "metadata"},
         {"backend": "ttsim", "frontend": "crank", "precision": "float32"},
-        {"backend": "ttsim", "frontend": "crank", "noc": True},
+        {"backend": "ttsim", "frontend": "crank", "noc": True, "device_timing": False},
         {"backend": "ttsim", "frontend": "crank", "optimizations": {"optimization_level": 1}},
     ],
 )
@@ -180,7 +180,8 @@ def test_crank_device_capture(tmp_path, mode):
         frontend="crank",
         execution=mode,
         size=32,
-        backward="none",
+        backward="none" if mode == "compiled" else "native",
+        noc=True,
         steps=1,
     )
     result = run_profile(request, output=tmp_path, allow_dirty=True)
@@ -188,6 +189,13 @@ def test_crank_device_capture(tmp_path, mode):
     assert meta["status"] == "completed", meta.get("error")
     assert meta["fallbacks"] == [] and meta["numeric_pass"]
     assert any(e["step"] == 0 for e in load(result.path / "reports/events.json"))
+    assert meta["noc_firmware"]["source"] == "brisc.cc"
+    sample = next(s for s in meta["benchmark"]["samples"] if s["phase"] == "step")
+    assert sample["timed_calls"] == sample["traffic_calls"] == sample["calls"] > 0
+    if mode != "compiled":
+        assert meta["training_quality"] == "pass"
+    if mode == "regional":
+        assert any("item()" in reason for reason in load(result.path / "traces/graph_breaks.json"))
     if mode == "eager":
         assert meta["attribution"].get("source", 0) > 0
     else:

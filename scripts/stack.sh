@@ -41,6 +41,22 @@ if [[ ${1:-} != --inside ]]; then
     mkdir -p "$output/toolchains/container-home"
     workdir="$root"
     mounts=()
+    # An existing build can be moved from a sibling worktree. Keep its source,
+    # venv and Ninja paths valid inside the container. Never mount the sibling
+    # itself or take an arbitrary host source from a saved CMake file.
+    if [[ -f $xla/build/CMakeCache.txt ]]; then
+        source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$xla/build/CMakeCache.txt")
+        cached=${source_dir%/upstream/tt-xla}
+        suffix=${base#"$root"}
+        previous=${cached%"$suffix"}
+        if [[ $cached != "$base" && $cached == "$previous$suffix" &&
+              $source_dir == "$cached/upstream/tt-xla" &&
+              ${previous%/*} == "${root%/*}" && ${previous##*/} =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            mounts+=(-v "$base:$cached")
+            base="$cached"
+            output="$cached"
+        fi
+    fi
     if [[ -n "$private" ]]; then
         # CMake, the installed Python packages and libraries refer to these
         # absolute paths. Only this container sees the private replacements.
@@ -59,7 +75,7 @@ if [[ ${1:-} != --inside ]]; then
         output="$root"
     fi
     tty=()
-    if [[ $base != "$root/output" && ( $1 == build || $1 == refresh ) ]]; then
+    if [[ $base == */output/stacks/aligned && ( $1 == build || $1 == refresh ) ]]; then
         mounts+=(--cpus="$JOBS" --memory="${ALIGNED_BUILD_MEMORY:-16g}")
     fi
     if [[ -t 0 && -t 1 ]]; then tty=(-it); fi

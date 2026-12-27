@@ -34,8 +34,16 @@ if [[ $1 != --inside ]]; then
     if [[ $1 == worker || $1 == check ]]; then
         args+=(--network=host --cidfile "$2/logs/container.id")
         if [[ $2 != "$root/"* ]]; then args+=(-v "$2:$2"); fi
+        if [[ $1 == worker && ${TT_METAL_DEVICE_PROFILER:-0} == 1 ]]; then
+            # Crank's native initializer resets TT_METAL_RUNTIME_ROOT. Bind only
+            # the verified profiler source at its real path inside this worker.
+            brisc=tt_metal/hw/firmware/src/tt-1xx/brisc.cc
+            test -f "$2/inputs/brisc.cc"
+            args+=(-v "$2/inputs/brisc.cc:$metal/$brisc:ro")
+        fi
         for key in TRACY_PORT TMPDIR TT_METAL_CACHE TT_METAL_MEM_PROFILER TT_METAL_PROFILER_DIR \
             TT_METAL_DEVICE_PROFILER TT_METAL_PROFILER_MID_RUN_DUMP \
+            TT_METAL_DEVICE_PROFILER_NOC_EVENTS TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH \
             TT_METAL_PROFILER_DISABLE_PUSH_TO_TRACY TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT \
             TT_METAL_PROFILER_NO_CACHE_OP_INFO TTNN_OP_PROFILER OMP_NUM_THREADS; do
             if [[ -v "$key" ]]; then args+=(-e "$key"); fi
