@@ -16,6 +16,7 @@ from tt_trace.artifacts import METAL, OUTPUT, SIMULATOR, TOOLCHAINS, WORKSPACE, 
 from .config import resolve
 from .events import Progress
 from .optimizations import supported
+from .patches import CACHE, prepare_sources, verify_stack
 from .process import run_stage
 from .provenance import STACK, UPSTREAM, digest, inspect_sources, require_clean
 
@@ -39,7 +40,7 @@ def build_inputs(repos):
     }
 
 
-def artifacts():
+def artifacts(root=OUTPUT):
     paths = [PLUGIN, SIMULATOR / "libttsim.so", SIMULATOR / "soc_descriptor.yaml"]
     paths.extend(
         LIBS / name
@@ -53,12 +54,12 @@ def artifacts():
             "libtt_stl.so",
         )
     )
-    return {p.name: digest(p) for p in paths}
+    return {p.name: digest(root / p.relative_to(OUTPUT)) for p in paths}
 
 
-def previous_build():
+def previous_build(path=BUILD_RECORD):
     try:
-        record = load(BUILD_RECORD)
+        record = load(path)
         return record if isinstance(record, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -78,7 +79,17 @@ def build_lock(tt):
         yield
 
 
-def ensure_stack(folder, repos, notify, cancelled):
+def stack_command(root, *args):
+    prefix = ["--performance-stack", root] if root != OUTPUT else []
+    return ["bash", STACK_SCRIPT, *prefix, *args]
+
+
+def stack_root(provenance):
+    key = provenance.get("performance_stack")
+    return CACHE / key if key else OUTPUT
+
+
+def ensure_stack(folder, repos, notify, cancelled, patches=None):
     """Caller holds the build lock through the final worker's exit."""
     for key in ("TT_PJRT_PLUGIN_DIR", "TT_METAL_RUNTIME_ROOT"):
         if os.environ.get(key):
@@ -89,10 +100,15 @@ def ensure_stack(folder, repos, notify, cancelled):
     ):
         raise ValueError("Unset TT_METAL_SIMULATOR to use the verified simulator")
     inputs = build_inputs(repos)
-    old = previous_build()
+    root = OUTPUT
+    if patches:
+        root, trees = prepare_sources(folder, inputs, patches, notify, cancelled)
+        inputs.update(performance_patches=patches, patched_trees=trees)
+        inputs["requirements"] = digest(root / "upstream/tt-xla/python_package/requirements.txt")
+    old = previous_build(root / "build/profile-stack.json") if patches else previous_build()
     previous = old.get("inputs", {})
     try:
-        actual = artifacts()
+        actual = artifacts(root) if patches else artifacts()
     except FileNotFoundError:
         actual = {}
     saved = old.get("artifacts", {})
@@ -102,25 +118,34 @@ def ensure_stack(folder, repos, notify, cancelled):
         or previous.get("sim_script") != inputs["sim_script"]
         or any(not actual.get(k) or saved.get(k) != actual[k] for k in sim)
         or actual["soc_descriptor.yaml"]
-        != digest(UPSTREAM / "tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml")
+        != digest(root / "upstream/tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml")
     )
     if rebuild_sim:
-        run_stage(
-            folder, [sys.executable, "scripts/build_ttsim.py"], "Building TT-Sim", notify, cancelled
-        )
+        command = [sys.executable, "scripts/build_ttsim.py"]
+        if patches:
+            command.extend(["--output", root])
+        run_stage(folder, command, "Building TT-Sim", notify, cancelled)
     rebuild_stack = previous != inputs or not actual or actual != saved
     if rebuild_stack:
         refresh = not previous or previous.get("requirements") == inputs["requirements"]
+        if patches and not previous:
+            refresh = inputs["requirements"] == digest(
+                UPSTREAM / "tt-xla/python_package/requirements.txt"
+            )
         run_stage(
             folder,
-            ["bash", STACK_SCRIPT, "refresh" if refresh else "build"],
+            stack_command(root, "refresh" if refresh else "build"),
             "Building TT-Metal, TT-MLIR and TT-XLA",
             notify,
             cancelled,
         )
     if rebuild_stack or rebuild_sim:
-        actual = artifacts()
-    return {"runtime": "source", "inputs": inputs, "artifacts": actual}
+        actual = artifacts(root) if patches else artifacts()
+    record = {"runtime": "source", "inputs": inputs, "artifacts": actual}
+    if patches:
+        verify_stack(root, inputs["patched_trees"])
+        record["performance_stack"] = root.name
+    return record
 
 
 @dataclass(frozen=True)
@@ -159,17 +184,19 @@ def prepare_tracy(folder, notify, cancelled):
     return TracyTools(capture, export, tool("memory"), version)
 
 
-def prepare_stack(folder, profiles, repos, notify, cancelled):
+def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     if profiles[0].backend == "cpu":
         return {"runtime": "cpu"}, None
-    record = ensure_stack(folder, repos, notify, cancelled)
+    record = ensure_stack(folder, repos, notify, cancelled, patches)
+    root = stack_root(record)
     requested = {key for profile in profiles for key in profile.optimizations}
-    if requested and (missing := requested - supported(BACKEND, PLUGIN)):
+    backend, plugin = (root / path.relative_to(OUTPUT) for path in (BACKEND, PLUGIN))
+    if requested and (missing := requested - supported(backend, plugin)):
         raise ValueError(f"Unsupported compiler options: {', '.join(sorted(missing))}")
     tracy = prepare_tracy(folder, notify, cancelled)
     identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
     env = os.environ.copy()
-    command = ["bash", STACK_SCRIPT, "check", folder]
+    command = stack_command(root, "check", folder)
     env.update(
         TMPDIR=str(folder / "logs"),
         PJRT_DEVICE="TT",
@@ -183,6 +210,9 @@ def prepare_stack(folder, profiles, repos, notify, cancelled):
         "plugin_sha256": record["artifacts"]["pjrt_plugin_tt.so"],
         "artifacts": record["artifacts"],
     }
+    if patches:
+        provenance["performance_stack"] = root.name
+        provenance["patched_trees"] = record["inputs"]["patched_trees"]
     return provenance, tracy
 
 

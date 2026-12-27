@@ -8,9 +8,10 @@ from pathlib import Path
 @dataclass(frozen=True)
 class CapturePolicy:
     memory_gib: int = 3
-    training_timeout: int | None = None
     noc_program_count: int | None = None
     training_warning: str = ""
+    serial_training: bool = False
+    device_constants_gib: int | None = None
 
 
 @dataclass(frozen=True)
@@ -67,24 +68,31 @@ MODELS = {
     "tiny_cnn": pointwise("Tiny CNN", "TinyCNN"),
     "tiny_mlp": ModelSpec("Tiny MLP", "tiny_mlp", "TinyMLP", (128, 32, 64)),
     "alexnet": ModelSpec(
-        "AlexNet", "alexnet", "AlexNet", (224,), channels=3, policy=CapturePolicy(9, 3600, 8000)
+        "AlexNet",
+        "alexnet",
+        "AlexNet",
+        (224,),
+        channels=3,
+        policy=CapturePolicy(9, 8000, serial_training=True),
     ),
     "resnet18": ModelSpec(
         "ResNet-18",
         "resnet18",
         "ResNet18",
-        (32, 64, 224),
+        (64, 32, 224),
         channels=3,
         training_batch_size=2,
-        training_help="Train with two images per batch so BatchNorm can use 1×1 feature maps.",
+        training_help="Train with two images. At 64×64 the last BatchNorm layers see eight values per channel.",
         policy=CapturePolicy(
             6,
-            3600,
             8000,
             (
-                "ResNet-18 backward is experimental on TT-Sim. The pinned runtime can exceed "
-                "a kernel buffer limit. Use CPU to validate gradients or select Inference only."
+                "ResNet-18 backward is experimental on TT-Sim. At 32×32 the last BatchNorm "
+                "layers have only two values per channel, which can amplify rounding errors."
             ),
+            serial_training=True,
+            # 224×224 device constant evaluation peaked at 8.11 GiB (6ed36642).
+            device_constants_gib=9,
         ),
     ),
     "residual_cnn": ModelSpec(
@@ -100,7 +108,7 @@ MODELS = {
         (64, 32, 128),
         tokens=32,
         training_help="Encode 32 tokens with two attention heads. Size selects features per token.",
-        policy=CapturePolicy(4, 1200, 8000),
+        policy=CapturePolicy(4, 8000),
     ),
     "vit": ModelSpec(
         "Vision Transformer (ViT)",
@@ -109,7 +117,7 @@ MODELS = {
         (32,),
         channels=3,
         training_help="Classify an RGB image using 64 patches and two transformer blocks.",
-        policy=CapturePolicy(4, 1200, 8000),
+        policy=CapturePolicy(4, 8000),
     ),
     "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
 }

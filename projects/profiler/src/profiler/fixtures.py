@@ -7,6 +7,7 @@ import torch
 from tt_experiments import MODELS, make_model
 from tt_trace.artifacts import load, save
 
+from .activity import peak_rss, record_peak
 from .config import load_reference
 from .tensors import fingerprint, read_tensors
 
@@ -72,6 +73,7 @@ def prepare_inputs(run):
         reference_precision=cfg["precision"],
         reference_torch=torch.__version__,
     )
+    record_peak(cfg, "fixtures", peak_rss())
     save(run / "manifest.json", cfg)
 
 

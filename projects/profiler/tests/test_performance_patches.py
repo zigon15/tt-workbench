@@ -1,0 +1,262 @@
+"""Verify suite-wide performance patches with real Git trees and a fake TT compiler."""
+
+import subprocess
+
+import pytest
+
+from profiler import build, jobs, patches, provenance, runner, scheduler
+from profiler.api import Cancellation, SuiteRerun, resolve_job, run_profile
+from profiler.capture import manifest
+from profiler.cli import parser, request_from_args
+from tt_trace.artifacts import load, new_run, save, saved_profile, suite_profile
+
+
+def diff(before, after):
+    return f"--- a/value\n+++ b/value\n@@ -1 +1 @@\n-{before}\n+{after}\n"
+
+
+def put(root, name, repo, before, after):
+    path = root / name / repo / "01-change.patch"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(diff(before, after))
+    return path
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    root = tmp_path / "library"
+    monkeypatch.setattr(patches, "PATCHES", root)
+    put(root, "first", "tt-metal", "base", "one")
+    put(root, "second", "tt-metal", "one", "two")
+    put(root, "second", "tt-mlir", "base", "changed")
+    return root
+
+
+def args(*flags):
+    return request_from_args(parser().parse_args(["suite", *flags]))
+
+
+def request(*names):
+    row = {"version": 1, "experiment": "tiny_mlp", "backend": "ttsim"}
+    return {
+        "version": 1,
+        "profiles": [
+            {**row, "variant": mode, "math_fidelity": mode} for mode in ("hifi3", "hifi4")
+        ],
+        "performance_patches": list(names),
+        "workers": 2,
+    }
+
+
+def test_patch_options_are_suite_only(library, tmp_path):
+    config = args(
+        "--models", "resnet18", "--backend", "ttsim", "--patch", "first", "--patch", "second"
+    )
+    assert resolve_job(config).suite["performance_patches"] == ["first", "second"]
+    assert "performance_patches" not in config["profiles"][0]
+    file = tmp_path / "preset.json"
+    save(file, config)
+    assert "performance_patches" not in args("--config", str(file), "--no-patches")
+    assert args("--config", str(file), "--patch", "first")["performance_patches"] == ["first"]
+    for option in ("--retry", "--rerun"):
+        with pytest.raises(ValueError, match="reuse saved patches"):
+            args(option, "suite", "--patch", "first")
+    for names in ([".."], ["a/b"], [False], ["first", "first"], "first", None):
+        with pytest.raises(ValueError, match="patch"):
+            resolve_job({**config, "performance_patches": names})
+    with pytest.raises(ValueError, match="TT-Sim"):
+        resolve_job({**config, "profiles": [{"version": 1, "experiment": "tiny_mlp"}]})
+    with pytest.raises(ValueError, match="Unknown preset"):
+        resolve_job({"version": 1, "experiment": "tiny_mlp", "performance_patches": ["first"]})
+    with pytest.raises(ValueError, match="Missing"):
+        patches.read_series(request("missing"), tmp_path)
+    (library / "link").symlink_to(library / "first")
+    with pytest.raises(ValueError, match="Missing"):
+        patches.read_series(request("link"), tmp_path)
+    put(library, "invalid", "unsupported", "base", "bad")
+    with pytest.raises(ValueError, match="Unsupported patch target"):
+        patches.read_series(request("invalid"), tmp_path)
+
+
+@pytest.fixture
+def stack(tmp_path, monkeypatch, library):
+    upstream = tmp_path / "upstream"
+    cache = tmp_path / "cache"
+    baseline = tmp_path / "build/profile-stack.json"
+    baseline.parent.mkdir()
+    save(baseline, {"original": True})
+    for module in (build, patches):
+        monkeypatch.setattr(module, "UPSTREAM", upstream)
+        monkeypatch.setattr(module, "CACHE", cache)
+    for module in (build, jobs):
+        monkeypatch.setattr(module, "BUILD_RECORD", baseline)
+    repos = {"workbench": {"commit": "a" * 40, "dirty": False}}
+    for name in provenance.STACK:
+        path = upstream / name
+        path.mkdir(parents=True)
+        (path / "value").write_text("base\n")
+        if name == "tt-xla":
+            (path / "python_package").mkdir()
+            (path / "python_package/requirements.txt").write_text("example\n")
+        if name == "tt-metal":
+            descriptor = path / "tt_metal/soc_descriptors/blackhole_140_arch.yaml"
+            descriptor.parent.mkdir(parents=True)
+            descriptor.write_text("test\n")
+        subprocess.run(["git", "init", "-q", path], check=True)
+        patches.git(path, "add", ".")
+        patches.git(
+            path,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "base",
+        )
+        repos[name] = provenance.repository(path)[0]
+
+    monkeypatch.setattr(jobs, "inspect_sources", lambda *a, **kw: (repos, {}))
+    monkeypatch.setattr(build, "supported", lambda *_: {"math_fidelity"})
+    monkeypatch.setattr(build, "prepare_tracy", lambda *_: None)
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 16)
+    stages = []
+    captures = []
+
+    def stage(folder, command, *_):
+        if "--output" in command:
+            return
+        assert command[2] == "--performance-stack"
+        root = command[3]
+        stages.append(command[4])
+        if command[4] == "refresh":
+            (root / "plugin").write_bytes((root / "upstream/tt-metal/value").read_bytes())
+
+    def artifacts(root):
+        return {
+            "libttsim.so": "sim",
+            "soc_descriptor.yaml": provenance.digest(
+                root / "upstream/tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml"
+            ),
+            "pjrt_plugin_tt.so": provenance.digest(root / "plugin"),
+        }
+
+    def capture(profile, notify, cancelled, *, run, provenance, tracy):
+        captures.append(provenance)
+        result = manifest(run, profile, provenance)
+        result.update(status="completed", numeric_pass=True)
+        save(run / "manifest.json", result)
+        return 0
+
+    monkeypatch.setattr(build, "artifacts", artifacts)
+    monkeypatch.setattr(build, "run_stage", stage)
+    monkeypatch.setattr(scheduler, "capture", capture)
+    return stages, captures, repos
+
+
+def test_one_private_build_and_pinned_reruns(stack, tmp_path, library):
+    stages, captures, _ = stack
+    result = run_profile(request("first", "second"), output=tmp_path)
+    assert result.code == 0, load(result.path / "suite.json").get("error")
+    assert stages == ["refresh", "check"]
+    folder = result.path
+    configuration = load(folder / "configuration.json")
+    state = load(folder / "suite.json")
+    shared = state["provenance"]
+    info = shared["performance_patches"]
+    assert info["sets"] == ["first", "second"]
+    assert len(info["files"]) == 3
+    assert configuration["patch_snapshot"]["sha256"] == info["sha256"]
+    assert len(captures) == 2
+    assert all(
+        p["performance_patches"] == info and p["build_id"] == shared["build_id"] for p in captures
+    )
+    assert load(folder / "build.json")["inputs"]["performance_patches"] == info
+    assert load(jobs.BUILD_RECORD) == {"original": True}
+    root = build.stack_root(shared)
+    assert (root / "upstream/tt-metal/value").read_text() == "two\n"
+    assert (root / "upstream/tt-mlir/value").read_text() == "changed\n"
+    for repo in provenance.STACK:
+        assert (patches.UPSTREAM / repo / "value").read_text() == "base\n"
+        assert not provenance.repository(patches.UPSTREAM / repo)[0]["dirty"]
+    key = "tiny_mlp--hifi3"
+    single = saved_profile(load(folder / "models" / key / "manifest.json"))
+    assert single["patch_snapshot"] == configuration["patch_snapshot"]
+
+    # The library changes, but reruns and retries must still apply the archived bytes.
+    put(library, "second", "tt-metal", "one", "different")
+    rerun = SuiteRerun(folder.name, (key,))
+    assert run_profile(rerun, output=tmp_path).code == 0
+    assert captures[-1]["build_id"] == shared["build_id"]
+    assert stages == ["refresh", "check", "check"]
+    current = load(folder / "suite.json")
+    current["models"][key]["status"] = "mismatch"
+    save(folder / "suite.json", current)
+    retry = run_profile(suite_profile(folder, retry=True), output=tmp_path)
+    assert retry.code == 0
+    assert load(retry.path / "configuration.json")["patch_snapshot"]["suite"] == retry.path.name
+    assert captures[-1]["performance_patches"] == info
+    assert run_profile(request("first", "second"), output=tmp_path).code == 0
+    assert stages.count("refresh") == 2
+    assert captures[-1]["build_id"] != shared["build_id"]
+    assert build.stack_root(captures[-1]) != root
+    assert len(captures) == 6
+
+    (folder / "patches/performance" / info["files"][0]["path"]).write_text("modified")
+    assert run_profile(rerun, output=tmp_path).code == 1
+    assert load(folder / "suite.json") == current and len(captures) == 6
+
+
+def test_patch_failure_or_cancellation_starts_no_workers(stack, tmp_path):
+    stages, captures, repos = stack
+    result = run_profile(request("second", "first"), output=tmp_path)
+    assert result.code == 1
+    suite = load(result.path / "suite.json")
+    assert "Cannot apply" in suite["error"] and "01-change.patch" in suite["error"]
+    assert {row["status"] for row in suite["models"].values()} == {"skipped"}
+    token = Cancellation()
+    token.cancel()
+    assert run_profile(request("first"), output=tmp_path, cancelled=token).code == 130
+    repos["tt-metal"]["dirty"] = True
+    result = run_profile(request("first"), output=tmp_path, allow_dirty=True)
+    assert "clean standalone" in load(result.path / "suite.json")["error"]
+    assert not captures and not stages
+    assert not patches.CACHE.exists()
+    assert (patches.UPSTREAM / "tt-metal/value").read_text() == "base\n"
+
+
+def test_edited_cache_rejected(stack, tmp_path):
+    stages, captures, _ = stack
+    assert run_profile(request("first"), output=tmp_path).code == 0
+    root = build.stack_root(captures[0])
+    (root / "upstream/tt-metal/value").write_text("unexpected\n")
+    result = run_profile(request("first"), output=tmp_path)
+    assert (
+        result.code == 1 and "Changed private sources" in load(result.path / "suite.json")["error"]
+    )
+    assert len(captures) == 2 and stages == ["refresh", "check"]
+
+
+def test_worker_uses_private_stack(stack, tmp_path, monkeypatch):
+    _, captures, _ = stack
+    config = request("first")
+    assert run_profile(config, output=tmp_path).code == 0
+    profile = resolve_job(config).profiles[0]
+    info = captures[0]
+    root = build.stack_root(info)
+    simulator = root / "toolchains/ttsim/blackhole"
+    simulator.mkdir()
+    (simulator / "soc_descriptor.yaml").write_text("private")
+    run = new_run(tmp_path, profile.experiment, "ttsim")
+    cfg = manifest(run, profile, info)
+    tools = build.TracyTools(None, None, None, "test")
+    runner.prepare(run, cfg, tools)
+    assert (run / "inputs/soc_descriptor.yaml").read_text() == "private"
+
+    def launch(command, **kwargs):
+        assert command == ["bash", build.STACK_SCRIPT, "--performance-stack", root, "worker", run]
+        raise RuntimeError("worker launched")
+
+    monkeypatch.setattr(runner.subprocess, "Popen", launch)
+    with pytest.raises(RuntimeError, match="worker launched"):
+        runner.run_worker(run, cfg, None, None)

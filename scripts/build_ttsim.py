@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """Build Blackhole TT-Sim, verify its PCI ID, and stage it for TT-Metal."""
 
+import argparse
 import ctypes
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
-from workspace import TOOLCHAINS, UPSTREAM
+from workspace import OUTPUT
 
-SIM = UPSTREAM / "ttsim"
-DESCRIPTOR = UPSTREAM / "tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml"
 TARGET = Path("src/_out/release_bh/libttsim.so")
-DEST = TOOLCHAINS / "ttsim/blackhole"
 
 
 def check_device(library):
@@ -32,6 +30,12 @@ def check_device(library):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    output = parser.parse_args().output
+    SIM = output / "upstream/ttsim"
+    DESCRIPTOR = output / "upstream/tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml"
+    DEST = output / "toolchains/ttsim/blackhole"
     jobs = os.environ.get("JOBS") or "16"
     subprocess.run(["./make.py", "-j", jobs, TARGET], cwd=SIM, check=True)
     check_device(SIM / TARGET)

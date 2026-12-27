@@ -4,6 +4,7 @@ from PySide6.QtCore import QItemSelectionModel, QPointF, Qt
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -23,9 +24,11 @@ from PySide6.QtWidgets import (
 
 from tt_explorer.analysis.history import catalogue, read_entry
 from tt_explorer.exports.history import export_history
-from tt_explorer.runs.menu import model_menu, remove_runs, run_menu
+from tt_explorer.profiling.help import FIDELITIES
+from tt_explorer.runs.menu import can_change, model_menu, remove_runs, run_menu
+from tt_explorer.runs.store import check_entry
 from tt_explorer.ui.style import AMBER, BG, BLUE, ERROR, SUB, TEAL, font
-from tt_trace.artifacts import suite_profile
+from tt_trace.artifacts import SuiteRerun, suite_for_run, suite_profile
 from tt_trace.benchmarks import METRICS, compare_metric, metric
 
 
@@ -63,6 +66,7 @@ class Trend(QWidget):
         self.points = []
 
     def plot(self, entries, model, phase, key):
+        self.model = model
         self.points = []
         for entry in reversed(entries):
             if model in entry.models:
@@ -115,7 +119,8 @@ class Trend(QWidget):
             p.drawEllipse(point, 3, 3)
             if i % max(1, int(115 / max(space, 1)) + 1) == 0:
                 p.setPen(QColor(SUB))
-                rev = entry.revisions.get("tt-metal", entry.revisions.get("workbench", {}))
+                repos = entry.provenance(self.model).get("repositories", {})
+                rev = repos.get("tt-metal", repos.get("workbench", {}))
                 p.drawText(
                     int(point.x()) - 28,
                     self.height() - 9,
@@ -136,23 +141,33 @@ class RunsPage(QScrollArea):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(18, 12, 18, 16)
         layout.setSpacing(10)
-        top = QHBoxLayout()
-        layout.addLayout(top)
+        self.rows = []
+        top, actions = self.paired_row(layout)
         title = QLabel("Runs")
         title.setFont(font(21, True))
         top.addWidget(title)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search models, commits, branches, status…")
+        self.search.setPlaceholderText("Search models, patches, commits, branches, status…")
         self.search.setClearButtonEnabled(True)
         top.addWidget(self.search, 1)
         self.kind = QComboBox()
-        for label, key in (("All runs", ""), ("Suites", "suite"), ("Single", "single")):
+        for label, key in (
+            ("All runs", ""),
+            ("Suites", "suite"),
+            ("Single", "single"),
+            ("Archived", "archived"),
+            ("Unarchived", "full"),
+        ):
             self.kind.addItem(label, key)
         top.addWidget(self.kind)
         self.dirty = QCheckBox("Dirty only")
         top.addWidget(self.dirty)
-        button(top, "Refresh", lambda: self.reload(keep_filters=True))
-        button(top, "New run…", host.profile.primary).setStyleSheet(f"color:{TEAL};font-weight:600")
+        self.refresh_button = button(actions, "Refresh", lambda: self.reload(keep_filters=True))
+        self.open_folder = button(actions, "Open folder…", host.open_folder)
+        self.open_folder.setToolTip("Open a saved run or suite · Ctrl+O")
+        self.new_run = button(actions, "New run…", host.profile.primary)
+        self.new_run.setToolTip("Create a profile · Ctrl+N")
+        self.new_run.setStyleSheet(f"color:{TEAL};font-weight:600")
         self.runs = table(
             [
                 "Started · local",
@@ -163,6 +178,7 @@ class RunsPage(QScrollArea):
                 "TT-Metal",
                 "Models",
                 "Source",
+                "Storage",
             ]
         )
         self.runs.setAccessibleName("Profiling runs")
@@ -178,13 +194,12 @@ class RunsPage(QScrollArea):
         split.addWidget(bottom)
         details = QVBoxLayout(bottom)
         details.setContentsMargins(0, 6, 0, 0)
-        row = QHBoxLayout()
-        details.addLayout(row)
+        heading, row = self.paired_row(details)
         self.title = QLabel()
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setFont(font(16, True))
         self.title.setMinimumWidth(100)
-        row.addWidget(self.title, 1)
+        heading.addWidget(self.title, 1)
         self.rerun = button(row, "Run again", lambda: self.configure("again"))
         self.edit = button(row, "Duplicate and edit…", lambda: self.configure("duplicate"))
         self.retry = button(row, "Retry unfinished…", lambda: self.configure("retry"))
@@ -194,8 +209,7 @@ class RunsPage(QScrollArea):
         self.source.setTextFormat(Qt.TextFormat.PlainText)
         self.source.setObjectName("sub")
         details.addWidget(self.source)
-        controls = QHBoxLayout()
-        details.addLayout(controls)
+        controls, metrics = self.paired_row(details)
         controls.addWidget(QLabel("Baseline"))
         self.baseline = QComboBox()
         self.baseline.setMinimumContentsLength(16)
@@ -210,13 +224,13 @@ class RunsPage(QScrollArea):
         self.measure = QComboBox()
         for k, (label, unit) in METRICS.items():
             self.measure.addItem(f"{label} · {unit}", k)
-        controls.addWidget(self.measure)
-        controls.addWidget(QLabel("Flag increase above"))
+        metrics.addWidget(self.measure)
+        metrics.addWidget(QLabel("Flag increase above"))
         self.threshold = QDoubleSpinBox()
         self.threshold.setRange(0, 10000)
         self.threshold.setSuffix(" %")
         self.threshold.setValue(5)
-        controls.addWidget(self.threshold)
+        metrics.addWidget(self.threshold)
         self.results = table(
             [
                 "Model",
@@ -228,15 +242,39 @@ class RunsPage(QScrollArea):
                 "Change",
                 "Coverage",
                 "Notes",
+                "Attempt",
+                "TT-MLIR",
+                "Training quality",
+                "Peak host RSS",
             ]
         )
+        self.results.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.results.header().moveSection(9, 1)
+        self.results.header().moveSection(10, 2)
+        self.results.header().moveSection(11, 5)
+        self.results.setColumnWidth(11, 132)
+        self.results.headerItem().setToolTip(
+            12,
+            "Largest resident memory high-water mark across the CPU fixture, worker and reporting processes.",
+        )
+        self.results.headerItem().setToolTip(
+            11,
+            "Provisional parameter-gradient assessment across all steps. See Checks for details.",
+        )
+        self.results.setColumnWidth(9, 80)
+        self.results.setColumnWidth(10, 112)
         self.results.setColumnWidth(1, 248)
         self.results.setColumnWidth(5, 193)
         details.addWidget(self.results, 1)
-        nav = QHBoxLayout()
-        details.addLayout(nav)
+        caption, nav = self.paired_row(details)
         self.trend_title = QLabel()
-        nav.addWidget(self.trend_title, 1)
+        self.trend_title.setMinimumWidth(0)
+        caption.addWidget(self.trend_title, 1)
+        self.rerun_models = button(nav, "Rerun in suite", self.rerun_selected)
+        self.rerun_models.setToolTip(
+            "Run the selected models again in this suite using the current code. "
+            "Ctrl-click or Shift-click to select several. Previous traces are kept."
+        )
         self.open = button(nav, "Open trace", lambda: self.open_trace())
         self.compare = button(nav, "Compare operations", lambda: self.open_trace(True))
         self.export = button(nav, "Export history…", self.save)
@@ -258,10 +296,32 @@ class RunsPage(QScrollArea):
                 lambda pos, table=tree: self.show_menu(table, pos)
             )
         self.results.currentItemChanged.connect(self.plot)
+        self.results.itemSelectionChanged.connect(self.update_model_actions)
         self.phase.currentIndexChanged.connect(self.display)
         self.measure.currentIndexChanged.connect(self.display)
         self.baseline.currentIndexChanged.connect(self.display)
         self.threshold.valueChanged.connect(self.display)
+
+    def paired_row(self, parent):
+        row = QHBoxLayout()
+        left, right = QHBoxLayout(), QHBoxLayout()
+        row.addLayout(left, 1)
+        row.addLayout(right)
+        parent.addLayout(row)
+        self.rows.append(row)
+        return left, right
+
+    def resizeEvent(self, event):
+        direction = QBoxLayout.Direction
+        for row in self.rows:
+            row.setDirection(direction.TopToBottom if self.width() < 860 else direction.LeftToRight)
+        super().resizeEvent(event)
+        self.size_source()
+
+    def size_source(self):
+        # QSplitter needs an explicit minimum for the wrapping revision label.
+        width = self.viewport().width() - self.widget().layout().contentsMargins().left() * 2
+        self.source.setMinimumHeight(max(0, self.source.heightForWidth(max(400, width))))
 
     def selected_entries(self):
         return [self.visible[self.runs.indexOfTopLevelItem(i)] for i in self.runs.selectedItems()]
@@ -277,13 +337,31 @@ class RunsPage(QScrollArea):
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(tree.viewport().mapToGlobal(pos))
 
+    def return_from_trace(self, path):
+        # Keep the live dashboard (including both tables' scroll positions and
+        # any temporary baseline) when returning to the model we opened.
+        name = self.current_model()
+        if self.selected and name:
+            selected = self.selected.models[name][0]
+            if selected and selected.resolve() == path and (path / "manifest.json").is_file():
+                return
+        # A direct launch or a newly captured trace has no dashboard selection.
+        if not (path / "manifest.json").is_file():
+            self.reload(keep_filters=True)
+        elif suite := suite_for_run(path):
+            self.reload(suite)
+            self.select_models([path.name])
+        else:
+            self.reload(path)
+
     def reload(self, path=None, *, keep_filters=False):
         if keep_filters and not path and self.selected:
             path = self.selected.path
         previous = self.baseline.currentData() if keep_filters else None
-        self.entries = list(catalogue(self.host.output))
-        if path and not keep_filters and not any(e.path == path for e in self.entries):
-            self.entries.insert(0, read_entry(path))
+        entries = list(catalogue(self.host.output))
+        if path and not keep_filters and not any(e.path == path for e in entries):
+            entries.insert(0, read_entry(path))
+        self.entries = entries
         self.baseline.blockSignals(True)
         self.baseline.clear()
         self.baseline.addItem("None", None)
@@ -296,7 +374,6 @@ class RunsPage(QScrollArea):
             self.kind.setCurrentIndex(0)
             self.dirty.setChecked(False)
         self.filter(path=path)
-        self.host.update_run_list()
 
     def filter(self, *_, path=None):
         self.visible = [
@@ -308,15 +385,19 @@ class RunsPage(QScrollArea):
         self.runs.clear()
         chosen = None
         for e in self.visible:
-            prov = e.meta.get("provenance", {})
             models = list(e.models.values())
             count = sum(
                 m.get("numeric_pass") is True and m.get("status") == "completed" for _, m in models
             )
+            shared = e.revisions
             revisions = [
-                e.revisions.get(k, {}).get("commit", "—")[:9] for k in ("workbench", "tt-metal")
+                shared.get(k, {}).get("commit", "—")[:9] for k in ("workbench", "tt-metal")
             ]
-            status = "Dirty" if prov.get("dirty") else "Clean" if e.revisions else "Unknown"
+            status = "Dirty" if e.dirty else "Clean" if shared else "Unknown"
+            if e.meta.get("mixed_revisions"):
+                status = "Mixed · dirty" if e.dirty else "Mixed"
+            if e.patch_label:
+                status += " · patched"
             item = QTreeWidgetItem(
                 self.runs,
                 [
@@ -327,9 +408,11 @@ class RunsPage(QScrollArea):
                     *revisions,
                     f"{count}/{len(models)} passed",
                     status,
+                    e.storage,
                 ],
             )
             item.setToolTip(1, str(e.path))
+            item.setToolTip(7, e.patch_label)
             item.setForeground(
                 3,
                 QColor(
@@ -340,7 +423,7 @@ class RunsPage(QScrollArea):
                     else ERROR
                 ),
             )
-            if prov.get("dirty"):
+            if e.dirty or e.meta.get("mixed_revisions"):
                 item.setForeground(7, QColor(AMBER))
             if e.path == path:
                 chosen = item
@@ -350,7 +433,10 @@ class RunsPage(QScrollArea):
 
     def select(self):
         i = self.runs.indexOfTopLevelItem(self.runs.currentItem())
-        self.selected = entry = self.visible[i] if i >= 0 else None
+        entry = self.visible[i] if i >= 0 else None
+        if self.selected and (not entry or entry.path != self.selected.path):
+            self.results.clearSelection()
+        self.selected = entry
         for control in (self.rerun, self.edit, self.pin, self.export):
             control.setEnabled(bool(entry))
         self.retry.setEnabled(
@@ -381,6 +467,10 @@ class RunsPage(QScrollArea):
                 f"{k} {v.get('branch') or 'detached'} @ {v['commit'][:9]}{' *' if v.get('dirty') else ''}"
                 for k, v in entry.revisions.items()
             ]
+            if entry.meta.get("mixed_revisions"):
+                info.insert(0, "Mixed revisions · see each model’s attempt for source details")
+            if entry.patch_label:
+                info.insert(0, "Performance patches: " + entry.patch_label)
             info.append(entry.description)
             info.append(entry.meta.get("error"))
             self.source.setText(
@@ -394,6 +484,7 @@ class RunsPage(QScrollArea):
             )
         else:
             self.source.setText("Select New run to profile models, or open a saved run folder.")
+        self.size_source()
         self.display()
 
     def set_baseline(self):
@@ -411,19 +502,44 @@ class RunsPage(QScrollArea):
 
     def display(self):
         current = self.current_model()
+        selected = self.selected_models()
         self.results.blockSignals(True)
         self.results.clear()
         chosen = None
         base = self.baseline_entry()
+        self.baseline.setToolTip(f"Baseline patches: {base.patch_label or 'none'}" if base else "")
         phase, key = self.phase.currentData(), self.measure.currentData()
-        for name, (_, meta) in self.selected.models.items() if self.selected else ():
+        models = self.selected.models if self.selected else {}
+        reruns = self.selected and any(
+            "rerun_id" in job for job in self.selected.meta.get("models", {}).values()
+        )
+        self.results.setColumnHidden(9, not reruns)
+        self.results.setColumnHidden(10, not reruns)
+        tt = any(meta.get("backend") == "ttsim" for _, meta in models.values())
+        self.results.headerItem().setText(10, "TT-MLIR" if tt else "Workbench")
+        for name, (_, meta) in models.items():
+            provenance = self.selected.provenance(name)
+            repos = provenance.get("repositories", {})
+            revision = repos.get("tt-mlir" if tt else "workbench", {})
             before = base.models.get(name, (None, {}))[1] if base else {}
             row = compare_metric(before, meta, phase, key, self.threshold.value())
             stats = metric(meta, phase, key)
             delta = row["change_pct"]
             notes = row["warnings"] if before else ["No match"] if base else []
+            if before and base.patch_label != self.selected.patch_label:
+                notes.append(
+                    f"Patches: {base.patch_label or 'none'} → {self.selected.patch_label or 'none'}"
+                )
             if meta.get("fallbacks"):
                 notes.append("CPU fallback")
+            if archived := meta.get("archive"):
+                before = archived.get("before_bytes", 0)
+                saved = before - archived.get("after_bytes", before)
+                notes.append(
+                    f"Archived · {saved / 1024**2:.1f} MiB saved"
+                    if archived.get("state") == "complete"
+                    else "Archive cleanup pending"
+                )
             if meta.get("error"):
                 notes.append(meta["error"])
             checks = meta.get("status", "unknown")
@@ -433,11 +549,27 @@ class RunsPage(QScrollArea):
                 checks = "Cancelled"
             shape = "×".join(map(str, meta.get("input_shape", [meta.get("size", "—")] * 2)))
             mode = "inference" if meta.get("backward") == "none" else meta.get("backward", "")
+            quality = meta.get("training_quality")
+            title = meta.get("model_title", meta.get("experiment", name))
+            if meta.get("variant"):
+                title += f" · {meta['variant']}"
+            configuration = f"{shape} · {mode} · {meta.get('precision', '')}"
+            if meta.get("backend") == "ttsim":
+                configuration += " · " + (
+                    "Full"
+                    if meta.get("noc")
+                    else "Benchmark"
+                    if meta.get("device_timing")
+                    else "Minimal"
+                )
+            fidelity = meta.get("optimizations", {}).get("math_fidelity")
+            if fidelity:
+                configuration += f" · {FIDELITIES.get(fidelity, fidelity)}"
             item = QTreeWidgetItem(
                 self.results,
                 [
-                    meta.get("model_title", name),
-                    f"{shape} · {mode} · {meta.get('precision', '')}",
+                    title,
+                    configuration,
                     checks,
                     value(row["baseline"]),
                     value(row["candidate"]),
@@ -445,16 +577,43 @@ class RunsPage(QScrollArea):
                     f"{delta:+.2f}%" if delta is not None else "—",
                     f"{stats['covered']}/{stats['steps']} steps" if stats else "—",
                     ", ".join(notes),
+                    str(self.selected.attempt(name) or "—"),
+                    revision.get("commit", "—")[:9] + ("*" if revision.get("dirty") else ""),
+                    quality.capitalize() if quality else "—",
+                    f"{meta['peak_host_rss_bytes'] / 1024**2:.1f} MiB"
+                    if meta.get("peak_host_rss_bytes")
+                    else "—",
                 ],
             )
             item.setData(0, Qt.ItemDataRole.UserRole, name)
+            item.setToolTip(0, name)
+            item.setToolTip(1, configuration)
             item.setToolTip(8, ", ".join(notes))
+            item.setToolTip(
+                12,
+                "\n".join(
+                    f"{stage}: {peak / 1024**2:.1f} MiB"
+                    for stage, peak in meta.get("host_rss_by_stage", {}).items()
+                ),
+            )
+            details = "\n".join(
+                [provenance.get("started_at", "")]
+                + [f"{k}: {v['commit']}" for k, v in repos.items()]
+            )
+            item.setToolTip(9, details)
+            item.setToolTip(10, details)
             item.setForeground(2, QColor(TEAL if checks == "Passed" else AMBER))
+            if quality:
+                color = {"pass": TEAL, "warning": AMBER, "fail": ERROR}.get(quality, SUB)
+                item.setForeground(11, QColor(color))
+                item.setToolTip(11, self.results.headerItem().toolTip(11))
             if row["regression"] or (delta is not None and delta < 0 and key != "core_pct"):
                 item.setForeground(6, QColor(ERROR if row["regression"] else TEAL))
             if name == current:
                 chosen = item
         self.results.setCurrentItem(chosen or self.results.topLevelItem(0))
+        if chosen:
+            self.select_models(selected)
         self.results.blockSignals(False)
         self.plot()
 
@@ -462,7 +621,44 @@ class RunsPage(QScrollArea):
         item = self.results.currentItem()
         return item.data(0, Qt.ItemDataRole.UserRole) if item else None
 
+    def selected_models(self):
+        return tuple(
+            item.data(0, Qt.ItemDataRole.UserRole) for item in self.results.selectedItems()
+        )
+
+    def select_models(self, names):
+        items = [self.results.topLevelItem(i) for i in range(self.results.topLevelItemCount())]
+        selected = [item for item in items if item.data(0, Qt.ItemDataRole.UserRole) in names]
+        if selected:
+            if self.results.currentItem() not in selected:
+                self.results.setCurrentItem(selected[0])
+            for item in items:
+                item.setSelected(item in selected)
+
+    def update_model_actions(self):
+        entry = self.selected
+        count = len(self.selected_models())
+        self.rerun_models.setVisible(bool(entry and entry.suite))
+        self.rerun_models.setText("Rerun in suite" + (f" ({count})" if count > 1 else ""))
+        self.rerun_models.setEnabled(
+            bool(entry and entry.suite and count and can_change(self, [entry]))
+        )
+
+    def rerun_selected(self):
+        entry = self.selected
+        if not entry or not entry.suite or not can_change(self, [entry]):
+            return
+        try:
+            check_entry(self.host.output, entry)
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.warning(self, "Cannot rerun models", str(exc))
+            return
+        names = self.selected_models()
+        if names:
+            self.host.profile.configure("rerun", SuiteRerun(entry.path.name, names))
+
     def plot(self):
+        self.update_model_actions()
         name = self.current_model()
         base = self.baseline_entry()
         path = self.selected.models[name][0] if name and self.selected else None
@@ -488,16 +684,16 @@ class RunsPage(QScrollArea):
             return
         name = self.current_model()
         base = self.baseline_entry() if self.compare.isEnabled() else None
-        self.host.refresh(self.selected.models[name][0])
+        self.host.select_run(self.selected.models[name][0])
         if compare and self.host.run:
-            self.host.file_menu.compare(base.models[name][0] if base else None)
+            self.host.compare_operations(base.models[name][0] if base else None)
 
     def configure(self, mode):
         entry = self.selected
         try:
             values = suite_profile(entry.path, retry=mode == "retry") if entry.suite else entry.meta
             self.host.profile.configure(mode, values)
-        except (OSError, KeyError, ValueError, TypeError) as exc:
+        except (ImportError, OSError, KeyError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Cannot load settings", str(exc))
 
     def save(self):

@@ -18,6 +18,7 @@ import torch
 from tt_experiments import make_model
 from tt_trace.artifacts import append, load, save
 
+from .activity import worker_memory
 from .graphs import Graphs, pointwise_backward
 from .optimizations import compiler_options
 from .tensors import read_tensors
@@ -223,4 +224,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with worker_memory(Path.cwd()):
+        main()

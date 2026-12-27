@@ -9,12 +9,13 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from threading import Lock
 
 from tt_experiments import MODELS
 from tt_trace.artifacts import OUTPUT, SIMULATOR, WORKSPACE, save
 
-from .build import STACK_SCRIPT, TracyTools
+from .build import TracyTools, stack_command, stack_root
 from .events import Progress
 from .op_model import prepare_runtime, runtime_root
 from .provenance import digest
@@ -31,8 +32,10 @@ def prepare(run, cfg, tracy: TracyTools | None):
     if tracy:
         cfg["tracy_capture"] = tracy.version
         cfg["simulator_sha256"] = cfg["provenance"]["artifacts"]["libttsim.so"]
-        shutil.copyfile(SIMULATOR / "soc_descriptor.yaml", run / "inputs/soc_descriptor.yaml")
-        prepare_runtime(run, cfg)
+        root = stack_root(cfg["provenance"])
+        simulator = SIMULATOR if root == OUTPUT else root / "toolchains/ttsim/blackhole"
+        shutil.copyfile(simulator / "soc_descriptor.yaml", run / "inputs/soc_descriptor.yaml")
+        prepare_runtime(run, cfg, root / "upstream/tt-metal")
     save(run / "manifest.json", cfg)
 
 
@@ -56,9 +59,17 @@ def simulator_env(run, cfg, port):
         TTMLIR_RUNTIME_LOGGER_LEVEL="DEBUG",
         TTMLIR_RUNTIME_LOGGER_FILE=str(run / "logs/runtime.log"),
     )
-    if cfg["noc"]:
-        folder = run / "traces/noc"
-        folder.mkdir(exist_ok=True)
+    # The preset owns instrumentation even when launched from a profiling shell.
+    for key in (
+        "TT_METAL_DEVICE_PROFILER",
+        "TT_METAL_DEVICE_PROFILER_NOC_EVENTS",
+        "TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH",
+        "TT_METAL_PROFILER_MID_RUN_DUMP",
+        "TT_METAL_PROFILER_DISABLE_PUSH_TO_TRACY",
+        "TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT",
+    ):
+        env.pop(key, None)
+    if cfg.get("device_timing", cfg["noc"]):
         if "profiler_program_support_count" in cfg:
             env["TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT"] = str(
                 cfg["profiler_program_support_count"]
@@ -67,22 +78,29 @@ def simulator_env(run, cfg, port):
         env.update(
             TT_METAL_DEVICE_PROFILER="1",
             TT_METAL_PROFILER_MID_RUN_DUMP="1",
-            TT_METAL_DEVICE_PROFILER_NOC_EVENTS="1",
-            TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH=str(folder),
             TT_METAL_PROFILER_DISABLE_PUSH_TO_TRACY="1",
         )
+    if cfg["noc"]:
+        folder = run / "traces/noc"
+        folder.mkdir(exist_ok=True)
+        env.update(
+            TT_METAL_DEVICE_PROFILER_NOC_EVENTS="1",
+            TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH=str(folder),
+        )
+    elif cfg.get("device_timing"):
+        env["TT_METAL_CACHE"] = str(Path(env["TT_METAL_CACHE"]) / "timing")
     return env
 
 
 def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout if timeout is not None else None
     phases = 2 if training else 1
     total = steps * phases
     with (run / "logs/worker.log").open(errors="replace") as progress:
         while True:
             if cancelled():
                 raise KeyboardInterrupt
-            remaining = deadline - time.monotonic()
+            remaining = deadline - time.monotonic() if deadline is not None else 0.25
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(proc.args, timeout)
             try:
@@ -136,7 +154,7 @@ def tracy_port():
 def run_worker(run, cfg, notify, cancelled, *, env=None):
     tt = cfg["backend"] == "ttsim"
     command = (
-        ["bash", STACK_SCRIPT, "worker", run]
+        stack_command(stack_root(cfg["provenance"]), "worker", run)
         if tt
         else [sys.executable, "-u", "-m", "profiler.worker"]
     )
@@ -150,7 +168,7 @@ def run_worker(run, cfg, notify, cancelled, *, env=None):
             code = wait_worker(
                 proc,
                 run,
-                cfg["timeout"],
+                cfg.get("timeout"),
                 notify,
                 cancelled,
                 steps=cfg["total_steps"],
@@ -204,7 +222,8 @@ def execute(run, cfg, notify, cancelled, tracy: TracyTools | None):
     trace = run / "traces/metal.tracy"
     with tracy_port() as port, (run / "logs/tracy.log").open("w") as log:
         env = simulator_env(run, cfg, port)
-        with runtime_root(run, cfg, env):
+        metal = stack_root(cfg["provenance"]) / "upstream/tt-metal"
+        with runtime_root(run, cfg, env, metal):
             capture = subprocess.Popen(
                 [tracy.capture, "-a", "127.0.0.1", "-p", port, "-o", trace],
                 stdout=log,

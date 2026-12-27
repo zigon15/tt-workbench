@@ -4,6 +4,8 @@ import csv
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .compact import archive_path, read_header
+
 
 @dataclass(frozen=True)
 class KernelSpan:
@@ -17,8 +19,13 @@ class KernelSpan:
         return self.end - self.start if self.end is not None else None
 
 
-def read_kernel_cycles(run):
+def read_kernel_cycles(run, *, strict=False):
     """Match markers per core and RISC, then take the envelope across parallel kernels."""
+    if snapshot := archive_path(run):
+        return {
+            (device, dispatch): KernelSpan(start, end)
+            for device, dispatch, start, end in read_header(snapshot)["cycles"]
+        }
     path = run / "traces/metal/.logs/profile_log_device.csv"
     if not path.is_file():
         return {}
@@ -28,7 +35,19 @@ def read_kernel_cycles(run):
     try:
         with path.open(newline="") as stream:
             next(stream, None)  # Architecture and chip frequency
-            for row in csv.DictReader(stream, skipinitialspace=True):
+            reader = csv.DictReader(stream, skipinitialspace=True)
+            if strict and not {
+                "PCIe slot",
+                "run host ID",
+                "zone name",
+                "type",
+                "time[cycles since reset]",
+                "core_x",
+                "core_y",
+                "RISC processor type",
+            } <= set(reader.fieldnames or []):
+                raise ValueError(f"Invalid device timing header: {path}")
+            for row in reader:
                 zone = row.get("zone name")
                 if zone not in ("BRISC-KERNEL", "NCRISC-KERNEL", "TRISC-KERNEL"):
                     continue
@@ -54,6 +73,8 @@ def read_kernel_cycles(run):
                     continue
                 pair[phase] = tick
     except (OSError, UnicodeError, csv.Error):
+        if strict:
+            raise
         return {}  # An unreadable optional profile must not prevent replay.
 
     spans = {}

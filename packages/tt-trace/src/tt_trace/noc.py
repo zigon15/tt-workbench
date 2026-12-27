@@ -8,7 +8,8 @@ import yaml
 
 from tt_topology import Point, Topology
 
-from .artifacts import METAL, SIMULATOR, load
+from .artifacts import METAL, SIMULATOR
+from .compact import archive_path, read_header, traffic_files
 from .traffic import core_usage, measure
 
 
@@ -137,6 +138,8 @@ class Traffic:
 
 
 def clock_mhz(run):
+    if snapshot := archive_path(run):
+        return read_header(snapshot)["clock_mhz"]
     path = run / "traces/metal/.logs/profile_log_device.csv"
     if path.is_file():
         with path.open() as stream:
@@ -150,12 +153,12 @@ def read_traffic(run, topology):
     records = defaultdict(Traffic)
     if topology is None:
         return records
-    for file in sorted((run / "traces/noc").glob("noc_trace*.json")):
-        identity = re.fullmatch(r"noc_trace_dev(\d+).*_ID(\d+)\.json", file.name)
+    for filename, rows in traffic_files(run):
+        identity = re.fullmatch(r"noc_trace_dev(\d+).*_ID(\d+)\.json", filename)
         if not identity:
             continue
         device, dispatch = map(int, identity.groups())
-        for row in load(file):
+        for row in rows:
             if (row.get("src_device_id"), row.get("run_host_id")) != (device, dispatch):
                 continue
             group = records[device, dispatch]

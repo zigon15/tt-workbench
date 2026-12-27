@@ -8,6 +8,7 @@ from tt_experiments import MODELS
 from tt_trace.artifacts import RUN_FORMAT, load, run_id, save
 from tt_trace.worker_log import read_worker_log
 
+from .activity import Monitor, record_peak
 from .events import Failure, Progress, Report, RunStarted
 from .process import run_stage
 from .runner import execute, prepare
@@ -51,6 +52,8 @@ def record_failure(run, profile, provenance, error, *, cancelled=False):
 
 def capture(profile, notify, cancelled, *, run, provenance, tracy):
     path = run / "manifest.json"
+    monitor = Monitor(run, notify, cancelled)
+    notify, cancelled = monitor.event, monitor.poll
     try:
         prepare(run, manifest(run, profile, provenance), tracy)
         notify(RunStarted(run))
@@ -63,6 +66,7 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
             log_name="fixtures",
         )
         cfg = load(path)
+        monitor.refresh(cfg.get("peak_host_rss_bytes"))
     except CAPTURE_ERRORS as exc:
         stopped = isinstance(exc, KeyboardInterrupt)
         error = "Capture cancelled" if stopped else str(exc)
@@ -82,6 +86,8 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
         else:
             cfg["error"] = read_worker_log(run).error or str(exc) or "Worker failed"
         notify(Failure(cfg["error"]))
+    record_peak(cfg, "worker", monitor.worker_peak())
+    monitor.refresh(cfg.get("peak_host_rss_bytes"))
     if (run / "logs/versions.json").exists():
         cfg["versions"] = load(run / "logs/versions.json")
     if cfg.get("cancelled"):
@@ -111,6 +117,7 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
         save(path, cfg)
         notify(Failure(cfg["error"]))
         return 130 if cfg.get("cancelled") else 1
+    monitor.refresh(cfg.get("peak_host_rss_bytes"))
     if not worker_error and cfg.get("error"):
         notify(Failure(cfg["error"]))
     notify(
@@ -120,6 +127,7 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
             cfg["attribution"],
             cfg["numeric_pass"],
             cfg.get("mock_dispatches"),
+            cfg.get("training_quality"),
         )
     )
     if cfg["status"] == "failed":

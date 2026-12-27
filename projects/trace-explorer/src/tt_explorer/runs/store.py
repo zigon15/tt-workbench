@@ -1,11 +1,13 @@
 """Guard edits and deletion of whole captures in the selected run store."""
 
-import os
 import shutil
-from pathlib import Path
+from contextlib import ExitStack
 
 from tt_explorer.analysis.history import read_entry
-from tt_trace.artifacts import load, save
+from tt_trace.archive import disk_usage
+from tt_trace.artifacts import load, model_path, run_id, save, suite_lock
+
+__all__ = ["check_entry", "delete_entries", "disk_usage", "edit_label", "editable", "references"]
 
 
 def editable(output, entry):
@@ -29,21 +31,13 @@ def check_entry(output, entry):
 
 
 def edit_label(output, entry, field, text):
-    check_entry(output, entry)
     if field not in ("name", "description") or (field == "name" and not text.strip()):
         raise ValueError("Enter a nonempty name.")
-    # Keep the folder ID, recorded preset and references intact.
-    marker = entry.path / ("suite.json" if entry.suite else "manifest.json")
-    save(marker, {**entry.meta, field: text.strip()})
-
-
-def disk_usage(folder):
-    """Allocated bytes, without following links to sources or toolchains."""
-    total = 0
-    for root, dirs, files in os.walk(folder):
-        for name in dirs + files:
-            total += (Path(root) / name).lstat().st_blocks * 512
-    return total
+    with suite_lock(entry.path):
+        check_entry(output, entry)
+        # Keep the folder ID, recorded preset and references intact.
+        marker = entry.path / ("suite.json" if entry.suite else "manifest.json")
+        save(marker, {**entry.meta, field: text.strip()})
 
 
 def references(entries, targets):
@@ -58,6 +52,9 @@ def references(entries, targets):
                 ids.add(meta["run_id"])
             if entry.suite:
                 ids.add(f"{entry.path.name}:{name}")
+                for job in entry.previous(name):
+                    prior = model_path(entry.path, name, job)
+                    ids.update((str(prior), run_id(prior)))
         ids.add(str(entry.path))
     for other in entries:
         if other.path in paths:
@@ -81,7 +78,11 @@ def references(entries, targets):
 def delete_entries(output, entries):
     # Recheck the entire selection after the confirmation dialog. Never derive
     # a deletion path from a manifest's run ID, model names or references.
-    for entry in entries:
-        check_entry(output, entry)
-    for entry in entries:
-        shutil.rmtree(entry.path)
+    with ExitStack() as stack:
+        for entry in entries:
+            if not editable(output, entry):
+                raise ValueError(f"Only inactive runs in this store can be changed: {entry.path}")
+            stack.enter_context(suite_lock(entry.path))
+            check_entry(output, entry)
+        for entry in entries:
+            shutil.rmtree(entry.path)

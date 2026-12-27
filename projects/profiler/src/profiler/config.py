@@ -8,22 +8,25 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from tt_experiments import MODELS, benchmark_names
-from tt_trace.artifacts import load, resolve_run, step_counts
+from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, validate_variant
 
 from .optimizations import OPTIONS
+from .patches import available, validate_selection
 
 TOLERANCES = {
     "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
     "bfloat16": {"atol": 0.125, "rtol": 0.05, "relative_l2": 0.04},
 }
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
-DEFAULTS = {"seed": 7, "steps": 2, "timeout": 600, "tt_mode": "metadata"}
+DEFAULT_WORKERS = 6
+DEFAULTS = {"seed": 7, "steps": 2, "timeout": None, "tt_mode": "metadata"}
 CHOICES = {
     "backend": list(PRECISION),
     "precision": list(TOLERANCES),
     "backward": list(dict.fromkeys(p for m in MODELS.values() for p in m.backward_paths)),
     "tt_mode": ["metadata", "default"],
     "noc": [True, False],
+    "device_timing": [True, False],
     **{k: option.choices for k, option in OPTIONS.items()},
 }
 
@@ -40,7 +43,6 @@ def catalog():
                     "vector": m.channels is None,
                     "forward_only": m.backward_paths == ("none",),
                     "backward_paths": m.backward_paths,
-                    "tt_training_timeout": m.policy.training_timeout or DEFAULTS["timeout"],
                     "training_help": m.training_help,
                     "training_warning": m.policy.training_warning,
                     "noc_program_count": m.policy.noc_program_count,
@@ -48,10 +50,12 @@ def catalog():
                 for k, m in MODELS.items()
             },
             "defaults": DEFAULTS,
+            "default_workers": DEFAULT_WORKERS,
             "precision": PRECISION,
             "tolerances": TOLERANCES,
             "choices": {"experiment": list(MODELS), **CHOICES},
             "optimizations": {k: asdict(v) for k, v in OPTIONS.items()},
+            "performance_patches": available(),
         }
     )
 
@@ -68,6 +72,9 @@ def preset(data):
     for key, value in options.items():
         if key == "experiment":
             valid = isinstance(value, str) and value in MODELS
+        elif key == "variant":
+            validate_variant(value)
+            continue
         elif key in CHOICES:
             valid = type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
         elif key in ("size", "steps", "timeout", "profiler_program_support_count"):
@@ -101,13 +108,19 @@ class Profile:
     backward: str
     tolerances: dict
     reference: Path | None
-    timeout: int
+    timeout: int | None
     tt_mode: str | None
     optimizations: dict
     profiler_program_support_count: int | None
     noc: bool
+    device_timing: bool
     warmup: int = 0
     description: str | None = None
+    variant: str | None = None
+
+    @property
+    def key(self):
+        return suite_key(self.experiment, self.variant)
 
     def preset(self):
         values = asdict(self)
@@ -161,27 +174,30 @@ def resolve(output, options):
         )
     precision = values.get("precision", PRECISION[backend])
     tt = backend == "ttsim"
-    if tt and backward != "none" and "timeout" not in request:
-        values["timeout"] = model.policy.training_timeout or DEFAULTS["timeout"]
+    noc = values.get("noc", False)
+    timing = values.get("device_timing", noc)
+    if noc and not timing:
+        raise ValueError("NoC capture requires device timing")
     overrides = {k: request[k] for k in OPTIONS if k in request}
     count = values.get("profiler_program_support_count")
-    if tt and values.get("noc") and count is None:
+    if tt and timing and count is None:
         default = os.environ.get(
             "TT_METAL_PROFILER_PROGRAM_SUPPORT_COUNT", model.policy.noc_program_count
         )
         if default is not None:
             count = int(default)
             if count < 1:
-                raise ValueError("NoC program count must be positive")
-    if not tt and ("tt_mode" in request or values.get("noc") or overrides):
+                raise ValueError("Profiler program count must be positive")
+    if not tt and ("tt_mode" in request or timing or overrides):
         raise ValueError("TT-specific options require --backend ttsim")
-    if count is not None and not values.get("noc"):
-        raise ValueError("--profiler-program-support-count requires --noc")
+    if count is not None and not timing:
+        raise ValueError("--profiler-program-support-count requires --noc or benchmark mode")
     if overrides.get("const_eval") is False and "const_eval_cpu" in overrides:
         raise ValueError("CPU constant evaluation requires constant evaluation")
     return Profile(
         name=values.get("name"),
         experiment=experiment,
+        variant=values.get("variant"),
         backend=backend,
         steps=values["steps"],
         seed=values["seed"],
@@ -194,7 +210,8 @@ def resolve(output, options):
         tt_mode=values["tt_mode"] if tt else None,
         optimizations=overrides,
         profiler_program_support_count=count,
-        noc=values.get("noc", False),
+        noc=noc,
+        device_timing=timing,
         warmup=values.get("warmup", 0),
         description=values.get("description"),
     )
@@ -211,6 +228,8 @@ def resolve_suite_config(output, data):
         "description",
         "baseline",
         "retry_of",
+        "performance_patches",
+        "patch_snapshot",
     }
     if unknown:
         raise ValueError(f"Unknown suite fields: {', '.join(sorted(unknown))}")
@@ -225,9 +244,13 @@ def resolve_suite_config(output, data):
     if n != "auto" and (type(n) is not int or n < 1):
         raise ValueError("Workers must be auto or a positive integer")
     profiles = [resolve(output, preset(item)) for item in data["profiles"]]
-    names = {p.experiment for p in profiles}
-    if len(profiles) != len(names) or not names.issubset(benchmark_names()):
-        raise ValueError("Choose each benchmark model at most once")
+    if not {p.experiment for p in profiles}.issubset(benchmark_names()):
+        raise ValueError("Choose benchmark models for suites")
+    if len({p.key for p in profiles}) != len(profiles):
+        raise ValueError("Give repeated benchmark models distinct variant names")
     if len({p.backend for p in profiles}) != 1:
         raise ValueError("Suite models must share the same backend")
+    validate_selection(data)
+    if data.get("performance_patches") and profiles[0].backend != "ttsim":
+        raise ValueError("Performance patches require a TT-Sim suite")
     return profiles

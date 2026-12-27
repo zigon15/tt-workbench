@@ -23,13 +23,15 @@ def _matches(path, expected):
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
-def prepare_runtime(run, cfg):
+def prepare_runtime(run, cfg, metal=None):
     """Apply private replacements to known file contents only."""
+    metal = metal or METAL
     grid = (
         cfg["optimizations"].get("optimization_level")
         and "TTMLIR_DISABLE_MOCK_DEVICE" not in os.environ
     )
-    if not (grid or cfg["noc"]):
+    timing = cfg.get("device_timing", cfg["noc"])
+    if not (grid or timing):
         return
     if "TT_METAL_RUNTIME_ROOT" in os.environ or "TT_PJRT_PLUGIN_DIR" in os.environ:
         return
@@ -37,11 +39,11 @@ def prepare_runtime(run, cfg):
         run / "inputs/soc_descriptor.yaml", SOC_SHA256
     ):
         return
-    if cfg["noc"]:
-        prepare_firmware(run, cfg, METAL)
+    if timing:
+        prepare_firmware(run, cfg, metal)
     if not grid:
         return
-    descriptor = METAL / P150
+    descriptor = metal / P150
     if not _matches(descriptor, P150_SHA256):
         return
     # The P150 mock removes two of 14 columns (mask 0xc0).
@@ -71,9 +73,9 @@ def _overlay(source, root, replacements):
 
 
 @contextmanager
-def runtime_root(run, cfg, env):
+def runtime_root(run, cfg, env, metal=None):
     """Overlay the selected files for this worker, including on cancellation."""
-    source = METAL
+    source = metal or METAL
     replacements = {}
     if "op_model" in cfg:
         replacements[source / P150] = run / "inputs" / P150.name

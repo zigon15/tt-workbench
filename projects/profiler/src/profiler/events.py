@@ -36,6 +36,16 @@ class Progress(Event):
 
 
 @dataclass(frozen=True)
+class Activity(Event):
+    event = "activity"
+    stage: str
+    elapsed_s: int
+    idle_s: int
+    peak_host_rss_bytes: int | None
+    warning: bool
+
+
+@dataclass(frozen=True)
 class Failure(Event):
     event = "error"
     message: str
@@ -61,6 +71,7 @@ class SuiteStarted(PathEvent):
     event = "suite"
     workers: int
     models: tuple[str, ...]
+    rerun_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -79,12 +90,14 @@ class Report(PathEvent):
     attribution: dict
     numeric_pass: bool
     mock_dispatches: int | None = None
+    training_quality: str | None = None
 
 
 @dataclass(frozen=True)
 class SuiteReport(PathEvent):
     event = "suite_report"
     status: str
+    rerun_status: str | None = None
 
 
 class Cancellation:

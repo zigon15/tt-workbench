@@ -130,7 +130,18 @@ TOPICS = {
     ),
     "checks": (
         "Checks",
-        "Each row compares a tensor to its CPU reference. Hover a cell for the full result. The worker log is below.",
+        (
+            "Each row compares a tensor to its CPU reference. Sort by clicking a heading. "
+            "Hover a cell for the full result. Filters select whole steps and passes.<br><br>"
+            "<b>Training quality</b> is a provisional measure of gradient agreement. "
+            "Parameter gradients determine direction (cosine) and scale (candidate norm divided by reference norm). "
+            "Sign flips % counts opposite nonzero signs among positions where either value is nonzero. "
+            "Input gradients are shown separately.<br><br>"
+            "Pass: overall cosine ≥ 0.999, every parameter cosine ≥ 0.99 and norm ratio 0.95–1.05. "
+            "Warning: overall cosine ≥ 0.99, every parameter cosine ≥ 0.95 and ratio 0.90–1.10. "
+            "Lower agreement or invalid gradients fail. Two near-zero gradients use absolute error. "
+            "The worst step determines the rating. The strict numerical checks still determine the run result."
+        ),
     ),
     "chip": (
         "Chip / NoC",

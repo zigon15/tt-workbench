@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from tt_explorer.profiling.dialog import ProfileDialog
 from tt_explorer.profiling.progress import CaptureProgress
-from tt_trace.artifacts import saved_profile
+from tt_trace.artifacts import SuiteRerun, saved_profile
 
 
 class CaptureThread(QThread):
@@ -74,6 +74,9 @@ class CaptureController(QObject):
             )
             return
         try:
+            if mode == "rerun":
+                self.capture(source)
+                return
             if mode != "new" and source is None:
                 source = self.host.run.meta
             if source and "profiles" not in source:
@@ -93,9 +96,19 @@ class CaptureController(QObject):
     def capture(self, values, *, allow_dirty=False):
         if self.thread_job:
             return
+        if isinstance(values, SuiteRerun):
+            request = values
+            try:
+                values = request.configuration(self.host.output)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                QMessageBox.warning(self.host, "Cannot rerun models", str(exc))
+                return
+        else:
+            request = {"version": 1, **values}
         self.path = self.suite = None
+        self.model_started = False
         self.failure = ""
-        job = CaptureThread(self.host.output, {"version": 1, **values}, allow_dirty)
+        job = CaptureThread(self.host.output, request, allow_dirty)
         self.thread_job = job
         job.update.connect(self.receive)
         job.finished.connect(self.finished)
@@ -107,14 +120,18 @@ class CaptureController(QObject):
     def receive(self, update):
         if update.event == "suite":
             self.suite = update.path
-            self.progress.watch_build(update.path)
+            self.progress.watch_build(update.rerun_path or update.path)
             self.progress.start_suite(update, self.thread_job.cancelled.cancel)
         elif update.event == "preparing":
             self.progress.watch_build(update.path)
         elif update.event == "model":
             self.progress.model_event(update)
+        elif update.event == "activity":
+            self.progress.show_activity(update)
         elif update.event == "run":
-            if not update.model:
+            if update.model:
+                self.model_started = True
+            else:
                 self.path = update.path
             self.progress.begin(update.path)
         elif update.event == "report":
@@ -191,8 +208,13 @@ class CaptureController(QObject):
         self.thread_job = None
         has_trace = bool(self.suite or (self.path and (self.path / "manifest.json").is_file()))
         self.progress.finish(code, self.failure, has_trace=has_trace)
-        if self.suite:
+        # A failed build leaves the suite unchanged. Keep its diagnostics on
+        # screen instead of returning immediately to the previous results.
+        rerunning = isinstance(job.request, SuiteRerun)
+        if self.suite and (not rerunning or self.model_started):
             self.host.show_runs(self.suite)
+            if rerunning:
+                self.host.runs_page.select_models(job.request.models)
         elif code in (0, 2):
             self.host.refresh(self.path)
             if code == 2 and self.host.run:

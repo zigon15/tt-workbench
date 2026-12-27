@@ -57,12 +57,18 @@ def settings(run):
         )
     }
     values["batch_size"] = meta.get("batch_size", 1)
+    values["device_timing"] = meta.get("device_timing", bool(meta.get("noc")))
     values.update(meta.get("tolerances", {}))
     values.update(meta.get("optimizations", {"fp32_acc": True} if meta.get("fp32_acc") else {}))
     values["warmup_steps"], values["measured_steps"], values["total_steps"] = step_counts(meta)
     values["timeout"] = meta.get("timeout", meta.get("profile", {}).get("timeout"))
     values.update({f"runtime.{k}": v for k, v in meta.get("versions", {}).items()})
     provenance = meta.get("provenance", {})
+    if patches := provenance.get("performance_patches"):
+        values["performance_patches"] = " → ".join(patches["sets"])
+        values["performance_patch_sha256"] = patches["sha256"]
+        for patch in patches["files"]:
+            values[f"patch.{patch['path']}"] = patch["sha256"]
     for key in ("runtime", "workers", "build_id", "dirty"):
         values[f"runtime.{key}"] = provenance.get(key)
     for repo, info in provenance.get("repositories", {}).items():
@@ -115,6 +121,7 @@ def compare_runs(baseline, candidate, filters):
         "batch_size",
         "precision",
         "noc",
+        "device_timing",
         "backward",
         "profiler_program_support_count",
         "noc_firmware",

@@ -1,10 +1,11 @@
 """Python entry points for desktop and headless profiling."""
 
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from tt_trace.artifacts import DEFAULT_RUNS, saved_profile
+from tt_trace.artifacts import DEFAULT_RUNS, SuiteRerun, saved_profile, suite_lock
 
 from .config import Profile, catalog, preset, resolve, resolve_suite_config
 from .events import Cancellation, Event, Progress, Result
@@ -19,6 +20,7 @@ __all__ = [
     "ProfileRequest",
     "Progress",
     "Result",
+    "SuiteRerun",
     "catalog",
     "resolve_job",
     "run_profile",
@@ -28,6 +30,7 @@ __all__ = [
 @dataclass(frozen=True, kw_only=True)
 class ProfileRequest:
     experiment: str | None = None
+    variant: str | None = None
     backend: str | None = None
     name: str | None = None
     description: str | None = None
@@ -41,6 +44,7 @@ class ProfileRequest:
     timeout: int | None = None
     tt_mode: str | None = None
     noc: bool | None = None
+    device_timing: bool | None = None
     profiler_program_support_count: int | None = None
     atol: float | None = None
     rtol: float | None = None
@@ -66,7 +70,9 @@ class Job:
     suite: dict | None = None
 
 
-def resolve_job(request: ProfileRequest | Mapping, output=DEFAULT_RUNS) -> Job:
+def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_RUNS) -> Job:
+    if isinstance(request, SuiteRerun):
+        request = request.configuration(output)
     if isinstance(request, ProfileRequest):
         request = request.preset()
     if not isinstance(request, Mapping):
@@ -75,12 +81,15 @@ def resolve_job(request: ProfileRequest | Mapping, output=DEFAULT_RUNS) -> Job:
         request = saved_profile(request)
     if "profiles" in request:
         profiles = resolve_suite_config(output, request)
-        return Job(tuple(profiles), {k: v for k, v in request.items() if k != "profiles"})
-    return Job((resolve(output, preset(request)),))
+        suite = {k: v for k, v in request.items() if k != "profiles"}
+    else:
+        profiles = [resolve(output, preset(request))]
+        suite = None
+    return Job(tuple(profiles), suite)
 
 
 def run_profile(
-    request: ProfileRequest | Mapping,
+    request: ProfileRequest | SuiteRerun | Mapping,
     *,
     output: Path = DEFAULT_RUNS,
     on_progress: Callable[[Event], None] = lambda event: None,
@@ -90,12 +99,15 @@ def run_profile(
     """Run synchronously. Suite callbacks may originate on parallel worker threads."""
     from .jobs import run_job
 
-    job = resolve_job(request, output)
-    return run_job(
-        output,
-        job.profiles,
-        on_progress,
-        cancelled or Cancellation(),
-        suite=job.suite,
-        allow_dirty=allow_dirty,
-    )
+    lock = suite_lock(request.folder(output)) if isinstance(request, SuiteRerun) else nullcontext()
+    with lock as target:
+        job = resolve_job(request, output)
+        return run_job(
+            output,
+            job.profiles,
+            on_progress,
+            cancelled or Cancellation(),
+            suite=job.suite,
+            allow_dirty=allow_dirty,
+            rerun=target,
+        )

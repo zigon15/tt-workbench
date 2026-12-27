@@ -5,6 +5,13 @@ from html import escape
 from PySide6.QtGui import QTextDocumentFragment
 
 PRECISIONS = {"float32": "FP32", "bfloat16": "BF16"}
+FIDELITIES = {
+    "lofi": "LoFi",
+    "hifi2": "HiFi2",
+    "hifi3": "HiFi3",
+    "hifi4": "HiFi4",
+    "ttnn_default": "TTNN auto",
+}
 
 
 def set_guidance(field, label, *paragraphs, reason="", status=""):
@@ -48,13 +55,20 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
     steps = "The first step can include compilation. Later steps reuse the compiled graph."
     if backward != "none":
         steps += " Each step clears gradients. The profiler never updates the weights."
-    noc = "Core activity and per-link traffic require device instrumentation, which adds overhead."
-    buffer = "An undersized program buffer can drop NoC records from later layers."
+    noc = (
+        "Minimal records operations. Benchmark adds device cycles. Full also captures "
+        "NoC transfers and core participation. Compare timings with the same instrumentation."
+    )
+    buffer = (
+        "An undersized program buffer can drop NoC records or kernel timings from later layers."
+    )
     if count := model["noc_program_count"]:
         buffer += (
             f" Automatic sizing requests {count:,} programs unless the environment overrides it."
         )
     tips = {
+        "variant": "Identifies one configuration of a model in suites and benchmark history. "
+        "Use letters, digits, underscores or hyphens.",
         "description": "Explain the change being evaluated. Saved with this run.",
         "warmup": "Additional passes before measurement. Traces and numerical checks include them.",
         "backend": (
@@ -73,7 +87,7 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
             "BF16 has fewer significant bits than FP32 and looser default error limits."
         ),
         "noc": noc,
-        "timeout": "One time limit covers worker startup, compilation and all steps. "
+        "timeout": "Leave blank for unlimited execution. A positive limit covers worker startup, compilation and all steps. "
         "Trace export runs separately.",
         "profiler_program_support_count": buffer,
         "output": "Set the run directory when launching Trace Explorer with --output DIR.",
@@ -86,6 +100,9 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
         "relative_l2": "The tensor can fail even if every element passes individually. "
         "The limit applies to ‖result − reference‖₂ / max(‖reference‖₂, 1e-12).",
     }.items():
-        limit = catalog["tolerances"][precision][key]
-        tips[key] = f"{description}\n{precision_name} default when blank: {limit}."
+        if precision is None:
+            tips[key] = f"{description}\nWhen blank, each run uses its precision's default."
+        else:
+            limit = catalog["tolerances"][precision][key]
+            tips[key] = f"{description}\n{precision_name} default when blank: {limit}."
     return tips

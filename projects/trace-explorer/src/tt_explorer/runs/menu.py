@@ -1,8 +1,19 @@
 """Context actions for the Runs dashboard and individual suite captures."""
 
-from PySide6.QtCore import Qt, QUrl
+import json
+
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QInputDialog,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressDialog,
+    QVBoxLayout,
+)
 
 from tt_explorer.analysis.history import catalogue
 from tt_explorer.analysis.operations import size_text
@@ -14,7 +25,29 @@ from tt_explorer.runs.store import (
     editable,
     references,
 )
-from tt_trace.artifacts import run_id
+from tt_trace.archive import archive_runs, plan_archive
+from tt_trace.artifacts import load, model_path, run_id
+
+
+def view_configuration(parent, meta, suite=None):
+    data = meta
+    if suite:
+        try:
+            data = {"configuration": load(suite / "configuration.json"), "suite": meta}
+        except FileNotFoundError:
+            pass  # An incomplete suite can still have useful metadata.
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(parent, "Cannot read suite configuration", str(exc))
+            return
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Suite configuration" if suite else "Run configuration")
+    dialog.resize(640, 540)
+    layout = QVBoxLayout(dialog)
+    text = QPlainTextEdit(json.dumps(data, indent=2, ensure_ascii=False))
+    text.setReadOnly(True)
+    layout.addWidget(text)
+    dialog.exec()
+    dialog.deleteLater()
 
 
 def can_change(page, entries):
@@ -22,8 +55,96 @@ def can_change(page, entries):
         bool(entries)
         and not page.host.profile.action
         and not page.host.export_job
+        and not page.host.archive_job
         and all(editable(page.host.output, entry) for entry in entries)
     )
+
+
+class ArchiveJob(QThread):
+    progress = Signal(str)
+
+    def __init__(self, plan):
+        super().__init__()
+        self.plan = plan
+        self.error = None
+        self.saved = 0
+
+    def run(self):
+        try:
+            self.saved = archive_runs(
+                self.plan, lambda i, n, name: self.progress.emit(f"Archiving {i} of {n} · {name}")
+            )
+        except Exception as exc:  # noqa: BLE001 - surface worker errors on the GUI thread
+            self.error = str(exc)
+
+
+def archive_selection(page, entries, *, models=(), previous_only=False):
+    if not can_change(page, entries):
+        return
+    try:
+        for entry in entries:
+            check_entry(page.host.output, entry)
+        plan = plan_archive(
+            page.host.output,
+            [e.path.name for e in entries],
+            models=models,
+            previous_only=previous_only,
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        QMessageBox.warning(page, "Cannot archive selection", str(exc))
+        return
+    if not plan.captures:
+        QMessageBox.information(page, "Archive", "No unarchived captures in this selection.")
+        return
+    box = QMessageBox(page)
+    box.setWindowTitle("Archive saved runs")
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setIcon(QMessageBox.Icon.Warning)
+    count = len(plan.captures)
+    box.setText(f"Archive {count} capture{'s' if count != 1 else ''} ({size_text(plan.size)})?")
+    box.setInformativeText(
+        f"Up to {size_text(plan.removable)} can be reclaimed before compression costs. "
+        "Results, comparisons, CPU fixtures and settings stay available. "
+        "Raw profiler logs and output tensors are permanently removed. "
+        "Replay and tensor comparison require a new capture."
+    )
+    box.setDetailedText("\n".join(f"{run_id(c.path)} · {size_text(c.size)}" for c in plan.captures))
+    confirm = box.addButton("Archive", QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    accepted = box.clickedButton() == confirm
+    box.deleteLater()
+    if not accepted or not can_change(page, entries):
+        return
+    job = ArchiveJob(plan)
+    page.host.archive_job = job
+    progress = QProgressDialog("Preparing archive…", "", 0, 0, page)
+    progress.setWindowTitle("Archive saved runs")
+    progress.setWindowModality(Qt.WindowModality.WindowModal)
+    progress.setCancelButton(None)
+    progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+    progress.setMinimumDuration(0)
+    job.progress.connect(progress.setLabelText)
+
+    def finished():
+        progress.close()
+        progress.deleteLater()
+        page.host.archive_job = None
+        page.reload(keep_filters=True)
+        if job.error:
+            QMessageBox.warning(
+                page, "Archive interrupted", job.error + "\nRun Archive again to resume cleanup."
+            )
+        else:
+            page.host.status.setText(f"Archived {count} · {size_text(job.saved)} freed")
+            page.host.status.show()
+        job.deleteLater()
+
+    job.finished.connect(finished)
+    progress.show()
+    job.start()
 
 
 def confirm_delete(page, entries, warnings):
@@ -132,6 +253,10 @@ def run_menu(page, entries):
             if e.path != entry.path and not e.active and e.models.keys() & entry.models.keys()
         ]
         menu.addAction("Open suite" if entry.suite else "Open run", page.open_run)
+        menu.addAction(
+            "View configuration…",
+            lambda: view_configuration(page, entry.meta, entry.path if entry.suite else None),
+        )
         menu.addAction("Compare against…", lambda: choose_baseline(page, choices)).setEnabled(
             bool(choices)
         )
@@ -166,16 +291,100 @@ def run_menu(page, entries):
         copy_action(menu, "Copy run IDs", "\n".join(e.path.name for e in entries))
         menu.addAction("Export selected runs…", lambda: page.export_entries(entries, "selection"))
     menu.addSeparator()
+    archive = "Archive run…" if len(entries) == 1 else f"Archive {len(entries)} runs…"
+    menu.addAction(archive, lambda: archive_selection(page, entries)).setEnabled(
+        mutable and any(e.storage != "Archived" for e in entries)
+    )
+    if (
+        len(entries) == 1
+        and entries[0].suite
+        and any(entries[0].previous(n) for n in entries[0].models)
+    ):
+        menu.addAction(
+            "Archive previous attempts…",
+            lambda: archive_selection(page, entries, previous_only=True),
+        ).setEnabled(mutable and entries[0].storage != "Archived")
     label = "Delete run…" if len(entries) == 1 else f"Delete {len(entries)} runs…"
     menu.addAction(f"{label}\tDel", lambda: remove_runs(page, entries)).setEnabled(mutable)
     return menu
+
+
+def previous_attempts(page, menu, name, current):
+    entry = page.selected
+    previous = entry.previous(name)
+    if not previous:
+        return
+    history = menu.addMenu("Previous attempts")
+    for number, job in reversed(list(enumerate(previous, 1))):
+        path = model_path(entry.path, name, job)
+        label = f"Attempt {number} · {job['status']}"
+        try:
+            meta = load(path / "manifest.json")
+        except (OSError, ValueError):
+            history.addAction(f"{label} · unavailable").setEnabled(False)
+            continue
+        info = meta.get("provenance", {})
+        repos = info.get("repositories", {})
+        repo = repos.get("tt-mlir") or repos.get("workbench", {})
+        commit = repo.get("commit", "—")[:9] + ("*" if repo.get("dirty") else "")
+        label += f" · {info.get('started_at', '')} · {commit}"
+        history.addAction(label, lambda checked=False, p=path: page.host.select_run(p))
+
+    baseline = model_path(entry.path, name, previous[-1])
+
+    def compare():
+        page.host.select_run(current)
+        if page.host.run:
+            page.host.compare_operations(baseline)
+
+    menu.addAction("Compare with previous attempt", compare).setEnabled(
+        bool(current and (baseline / "manifest.json").is_file())
+    )
 
 
 def model_menu(page):
     menu = QMenu(page)
     name = page.current_model()
     path, meta = page.selected.models[name]
+    if page.selected.suite:
+        page.update_model_actions()
+        button = page.rerun_models
+        menu.addAction(button.text(), button.click).setEnabled(button.isEnabled())
+        selected = page.selected_models()
+        entry = page.selected
+        menu.addAction(
+            "Archive selected captures…", lambda: archive_selection(page, [entry], models=selected)
+        ).setEnabled(
+            can_change(page, [entry])
+            and any(
+                entry.models[k][0]
+                and entry.models[k][1].get("archive", {}).get("state") != "complete"
+                for k in selected
+            )
+        )
+        if len(page.selected_models()) > 1:
+            return menu
+        previous_attempts(page, menu, name, path)
+        peers = [
+            (key, other)
+            for key, (other, info) in page.selected.models.items()
+            if key != name and other and info.get("experiment") == meta.get("experiment")
+        ]
+        if path and peers:
+            variants = menu.addMenu("Compare with variant")
+
+            def compare(baseline):
+                page.host.select_run(path)
+                if page.host.run:
+                    page.host.compare_operations(baseline)
+
+            for key, other in peers:
+                variants.addAction(key, lambda checked=False, p=other: compare(p))
+        menu.addSeparator()
     menu.addAction("Open trace", page.open_trace).setEnabled(bool(path))
+    menu.addAction("View configuration…", lambda: view_configuration(page, meta)).setEnabled(
+        bool(path)
+    )
     menu.addAction("Compare operations…", lambda: page.open_trace(True)).setEnabled(bool(path))
     menu.addSeparator()
     for title, mode in (("Run again", "again"), ("Duplicate and edit…", "duplicate")):

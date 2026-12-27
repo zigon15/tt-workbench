@@ -2,12 +2,14 @@
 
 from datetime import UTC, datetime
 
-from tt_trace.artifacts import load, new_folder, new_run, save
+from tt_trace.artifacts import load, model_path, new_folder, new_run, save
 
 from . import scheduler
-from .build import BUILD_RECORD, build_lock, prepare_stack
+from .build import BUILD_RECORD, build_lock, prepare_stack, stack_root
 from .capture import CAPTURE_ERRORS, capture, record_failure
+from .config import DEFAULT_WORKERS
 from .events import Failure, Preparing, Result, RunStarted, SuiteReport, SuiteStarted
+from .patches import archive, verify_stack
 from .provenance import dirty_names, inspect_sources, require_clean, save_patches
 
 
@@ -15,15 +17,74 @@ def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=None):
+def previous_attempts(folder, name, job):
+    prior = dict(job)
+    attempts = list(prior.pop("previous", []))
+    if (model_path(folder, name, prior) / "manifest.json").is_file():
+        attempts.append(prior)
+    return attempts
+
+
+def publish_rerun(folder, batch, state):
+    """Publish just the new captures in one update, keeping old paths and IDs valid."""
+    suite = load(folder / "suite.json")
+    jobs = suite["models"]
+    updated = False
+    for name, result in state["models"].items():
+        # Setup errors, skipped jobs and cancellations before launch have no
+        # capture. Their diagnostics remain with the rerun batch.
+        if not (batch / "models" / name / "manifest.json").is_file():
+            continue
+        previous = previous_attempts(folder, name, jobs[name])
+        jobs[name] = {**result, "rerun_id": batch.name, "previous": previous}
+        updated = True
+    if not updated:
+        return suite["status"]
+
+    # Legacy suites may only carry this flag on the original suite.
+    original_changed = suite.setdefault(
+        "original_source_changed", suite.get("source_changed", False)
+    )
+    sources = []
+    changed = False
+    for name, job in jobs.items():
+        manifest = model_path(folder, name, job) / "manifest.json"
+        if not manifest.is_file():
+            continue
+        meta = load(manifest)
+        changed |= bool(meta.get("source_changed") or (original_changed and "rerun_id" not in job))
+        info = meta.get("provenance", suite.get("provenance", {}))
+        sources.append((info.get("repositories"), info.get("build_id")))
+    statuses = {job["status"] for job in jobs.values()}
+    if changed or statuses - {"passed", "mismatch", "cancelled"}:
+        status = "failed"
+    elif "cancelled" in statuses:
+        status = "cancelled"
+    else:
+        status = "mismatch" if "mismatch" in statuses else "completed"
+    suite.pop("error", None)
+    suite.pop("cancelled", None)
+    suite.update(
+        status=status,
+        ended_at=state["ended_at"],
+        source_changed=changed,
+        mixed_revisions=any(source != sources[0] for source in sources),
+    )
+    save(folder / "suite.json", suite)
+    return status
+
+
+def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=None, rerun=None):
     tt = profiles[0].backend == "ttsim"
-    repos, patches = inspect_sources(tt, output, preview=True)
+    repos, source_diffs = inspect_sources(tt, output, preview=True)
     if "error" in repos["workbench"]:
         raise ValueError(repos["workbench"]["error"])
     missing = [info["error"] for info in repos.values() if "error" in info]
     repos = {name: info for name, info in repos.items() if "error" not in info}
     require_clean(repos, allow_dirty)
-    workers = scheduler.worker_count(profiles, suite.get("workers", "auto") if suite else 1)
+    workers = scheduler.worker_count(
+        profiles, suite.get("workers", DEFAULT_WORKERS) if suite else 1
+    )
     provenance = {
         "repositories": repos,
         "dirty": bool(dirty_names(repos)),
@@ -34,41 +95,78 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
     # A rejected request can save its diagnostic without waiting on a live TT job.
     with build_lock(tt and not missing):
         if suite:
-            folder = new_folder(output, "suites", suite.get("name") or "suite")
-            save(
-                folder / "configuration.json", {**suite, "profiles": [p.preset() for p in profiles]}
+            folder = (
+                new_folder(rerun, "reruns", "rerun")
+                if rerun
+                else new_folder(output, "suites", suite.get("name") or "suite")
             )
+            if rerun:
+                provenance["rerun_id"] = folder.name
+            config = {
+                "workers": DEFAULT_WORKERS,
+                **suite,
+                "profiles": [p.preset() for p in profiles],
+            }
+            save(folder / "configuration.json", config)
             state = {
                 "version": 1,
-                "suite_id": folder.name,
+                "suite_id": (rerun or folder).name,
                 "name": suite.get("name"),
                 "description": suite.get("description"),
                 "baseline": suite.get("baseline"),
                 "retry_of": suite.get("retry_of"),
                 "status": "running",
                 "provenance": provenance,
-                "models": {p.experiment: {"status": "queued"} for p in profiles},
+                "models": {
+                    p.key: {
+                        "status": "queued",
+                        **({"experiment": p.experiment, "variant": p.variant} if p.variant else {}),
+                    }
+                    for p in profiles
+                },
             }
+            if rerun:
+                prior = load(rerun / "suite.json")["models"]
+                for name, job in state["models"].items():
+                    job["attempt"] = 1 + len(previous_attempts(rerun, name, prior[name]))
             save(folder / "suite.json", state)
-            notify(SuiteStarted(folder, workers, tuple(state["models"])))
+            notify(
+                SuiteStarted(
+                    rerun or folder, workers, tuple(state["models"]), folder if rerun else None
+                )
+            )
         else:
             first = profiles[0]
             folder = new_run(output, first.experiment, first.backend)
             notify(Preparing(folder))
         try:
-            save_patches(folder, patches)
+            save_patches(folder, source_diffs)
             if cancelled():
                 raise KeyboardInterrupt
             if missing:
                 raise ValueError(
                     "Missing TT sources. Run python3 scripts/bootstrap.py. " + "; ".join(missing)
                 )
-            stack, tracy = prepare_stack(folder, profiles, repos, notify, cancelled)
+            patches = None
+            if suite and suite.get("performance_patches"):
+                patches = archive(suite, output, folder)
+                provenance["performance_patches"] = patches
+                config["patch_snapshot"] = {
+                    "suite": state["suite_id"],
+                    "sha256": patches["sha256"],
+                }
+                save(folder / "configuration.json", config)
+                save(folder / "suite.json", state)
+            stack, tracy = prepare_stack(folder, profiles, repos, notify, cancelled, patches)
             provenance.update(stack)
             if tt and inspect_sources(tt, output)[0] != repos:
                 raise ValueError("Sources changed during setup. Start a new run.")
             if provenance["runtime"] == "source":
-                save(BUILD_RECORD, load(folder / "build.json"))
+                record = BUILD_RECORD
+                if patches:
+                    record = stack_root(stack) / "build/profile-stack.json"
+                    verify_stack(stack_root(stack), stack["patched_trees"])
+                save(record, load(folder / "build.json"))
             if cancelled():
                 raise KeyboardInterrupt
             if suite:
@@ -100,6 +198,8 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
                 notify(RunStarted(folder))
         try:
             changed = not missing and repos != inspect_sources(tt, output)[0]
+            if "patched_trees" in provenance:
+                verify_stack(stack_root(provenance), provenance["patched_trees"])
         except (OSError, ValueError):
             changed = True
         if changed:
@@ -111,9 +211,10 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
                     save(path, {**load(path), "source_changed": True})
             if code != 130:
                 code = 1
-        result = Result(folder, code)
+        result = Result(rerun or folder, code)
         if suite:
             state.update(status=result.status, ended_at=now(), source_changed=changed)
             save(folder / "suite.json", state)
-            notify(SuiteReport(folder, result.status))
+            overall = publish_rerun(rerun, folder, state) if rerun else result.status
+            notify(SuiteReport(result.path, overall, result.status if rerun else None))
         return result

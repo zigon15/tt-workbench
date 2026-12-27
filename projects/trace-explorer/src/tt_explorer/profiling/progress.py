@@ -30,7 +30,7 @@ def failure_detail(error, profile):
         spec = catalog()["models"].get(profile.get("experiment"), {})
         if "matmul" not in spec.get("backward_paths", ()):
             return f"{error}\nUse the CPU backend to capture gradients."
-        return f"{error}\nTry File → Duplicate and edit → Backward path → matmul."
+        return f"{error}\nIn Runs, select Duplicate and edit → Backward path → matmul."
     if "noc_at_len_be=0" in error and profile.get("noc"):
         return (
             f"{error}\nNoC records may be incomplete. Check manifest.json for noc_firmware "
@@ -91,6 +91,8 @@ class CaptureProgress(QWidget):
         self.summary.setObjectName("sub")
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.summary, 1)
+        self.activity = QLabel()
+        row.addWidget(self.activity)
         self.cancel = QPushButton("Cancel capture")
         self.cancel.clicked.connect(cancel)
         row.addWidget(self.cancel)
@@ -98,7 +100,9 @@ class CaptureProgress(QWidget):
         self.partial.clicked.connect(open_partial)
         row.addWidget(self.partial)
         self.queue = QTreeWidget()
-        self.queue.setHeaderLabels(["Model", "Status", "Progress", ""])
+        self.queue.setHeaderLabels(
+            ["Model", "Status", "Stage", "Elapsed", "Last activity", "Peak host RSS", ""]
+        )
         self.queue.setRootIsDecorated(False)
         self.queue.setAlternatingRowColors(True)
         self.queue.setMaximumHeight(260)
@@ -176,29 +180,66 @@ class CaptureProgress(QWidget):
             row = QTreeWidgetItem(self.queue, [name, "queued", ""])
             button = QPushButton("Cancel")
             button.clicked.connect(lambda _, key=name: cancel(key))
-            self.queue.setItemWidget(row, 3, button)
+            self.queue.setItemWidget(row, 6, button)
             self.models[name] = row
         self.queue.setColumnWidth(0, 200)
-        self.queue.setColumnWidth(2, 260)
+        self.queue.setColumnWidth(2, 220)
+        self.queue.setColumnWidth(5, 118)
         self.queue.show()
-        self.summary.setText(f"{len(self.models)} models · up to {event.workers} workers")
+        self.workers = event.workers
+        self.counts()
+
+    def counts(self):
+        states = [row.text(1) for row in self.models.values()]
+        running, queued = states.count("running"), states.count("queued")
+        done = len(states) - running - queued
+        self.summary.setText(
+            f"{running} running · {queued} queued · {done} finished · up to {self.workers} workers"
+        )
+        self.bar.setRange(0, len(states))
+        self.bar.setValue(done)
+        self.caption(f"{done} / {len(states)} models finished")
+
+    def show_activity(self, event):
+        idle = f"{event.idle_s}s ago"
+        peak = (
+            f"{event.peak_host_rss_bytes / 1024**2:.1f} MiB" if event.peak_host_rss_bytes else "—"
+        )
+        if event.warning:
+            idle = "⚠ " + idle
+        if event.model:
+            row = self.models[event.model]
+            row.setText(3, f"{event.elapsed_s}s")
+            row.setText(4, idle)
+            row.setToolTip(
+                4,
+                "No recent log activity. Capture continues."
+                if event.warning
+                else "Last observed progress or log change",
+            )
+            row.setText(5, peak)
+        else:
+            self.activity.setText(f"Last activity {idle} · Peak host RSS {peak}")
+            self.activity.setStyleSheet(f"color: {AMBER}" if event.warning else "")
 
     def model_event(self, data):
         row = self.models[data.model]
         if data.event == "progress":
-            row.setText(2, data.message)
+            text = (
+                f"Step {data.step + 1}/{data.steps} · {data.phase}" if data.phase else data.message
+            )
+            row.setText(2, text)
+            row.setToolTip(2, text)
+            row.setText(4, "Now")
             return
         status = data.status
         row.setText(1, status)
-        row.setText(
-            2, data.error or (f"{data.elapsed_s:.1f} s" if data.elapsed_s is not None else "")
-        )
+        row.setText(2, data.error or "")
+        row.setText(3, f"{data.elapsed_s:.1f}s" if data.elapsed_s is not None else "")
+        row.setText(4, "")
         row.setToolTip(2, row.text(2))
-        self.queue.itemWidget(row, 3).setEnabled(status in ("running", "queued"))
-        done = sum(r.text(1) not in ("running", "queued") for r in self.models.values())
-        self.bar.setRange(0, len(self.models))
-        self.bar.setValue(done)
-        self.caption(f"{done} / {len(self.models)} models finished")
+        self.queue.itemWidget(row, 6).setEnabled(status in ("running", "queued"))
+        self.counts()
 
     def read_logs(self, final=False):
         # Keep UI work bounded even when the compiler emits megabytes at once.
@@ -242,6 +283,7 @@ class CaptureProgress(QWidget):
         )
 
     def start(self, profile):
+        self.activity.clear()
         self.queue.clear()
         self.queue.hide()
         self.models.clear()

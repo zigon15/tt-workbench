@@ -11,6 +11,17 @@ In `report.json`, check `format_version` (currently `1`), `run_id`,
 `manifest.status`, `manifest.numeric_pass` and `checks`. Execution can
 complete with failed numerical checks. Report affected tensors, steps,
 phases, maximum absolute error and relative L2 error where available.
+For training, also inspect `training_quality` and `gradient_steps`. They
+describe agreement on the recorded backward passes. They cannot establish
+whether a model will converge over many optimizer updates.
+
+For [performance patch experiments](profile-capture.md#test-performance-patches),
+check `manifest.provenance.performance_patches` for ordered set names, file
+hashes and the combined SHA-256. `history.json` and `history.csv` include
+`performance_patches` and `performance_patch_sha256` on every metric row.
+An empty list and missing hash indicate no optional patches. Compare matched
+fixtures and base revisions across suites. Within a batch, confirm the same
+patch hash and `build_id` for all models.
 
 Compare `totals.calls` with `run_calls` to identify a subset. Totals sum
 known measurements. Check `timed_calls`, `host_calls`, `compute_calls`,
@@ -35,6 +46,8 @@ also updates the saved reports and manifest.
 |---|---|
 | `summary.md` | Ranked groups, observations and interpretation notes for the selection. |
 | `report.json` | Manifest, checks, totals, observations, data flow, CSV-equivalent arrays, pool peaks and available topology and NoC summaries. |
+| `checks.csv` | One row per selected tensor check, including strict pass/fail and backward gradient metrics. Matches `checks` in JSON. |
+| `gradient_steps.csv` | One row per selected backward step. Matches `gradient_steps` in JSON. |
 | `totals.csv` | One row with `run_calls` and every field in `report.json` → `totals`, including the timeline's Performance values and coverage counts. |
 | `operations.csv` | One CPU call or device dispatch per row in execution order. `number` is the one-based viewer position in the full run; `step` is zero-based. |
 | `op_path.csv` | Model, pass, layer, compiler, runtime, execution and kernel blocks for all three Op path views, including hidden rows. |
@@ -67,13 +80,60 @@ investigate a costly group:
 
 ## Metric meanings
 
+### Checks and training quality
+
+**Checks** compares each saved tensor with its reference. The strict result
+requires finite values, identical shapes, the configured elementwise tolerances
+and relative L2 limit. It still determines `numeric_pass`, the suite result,
+CLI exit codes and eligibility for performance regressions. The **Training
+quality** column on **Runs** gives a separate, provisional rating. All steps,
+including warm-ups, contribute. The worst rating wins.
+
+Let `r` be the reference and `g` the candidate. For each backward step,
+the overall metrics use all parameter gradients as one vector. The profiler
+sums dot products, squared norms and counts across tensors, so large and small
+gradients contribute according to their values. `x.grad` has its own row and
+does not contribute to the parameter metrics.
+
+| Checks column | Export field | Calculation |
+|---|---|---|
+| Cosine | `cosine_similarity` | `dot(g, r) / (‖g‖₂ × ‖r‖₂)`, unitless, from −1 to 1. |
+| Norm ratio | `norm_ratio` | `‖g‖₂ / ‖r‖₂`, unitless. A value of 2 means twice the reference magnitude. |
+| Sign flips % | `sign_disagreement_pct` | 100 × positions with strictly opposite signs / positions where either value is nonzero. Informational only. |
+| Min cosine, lowest cosine parameter | `worst_cosine`, `worst_tensor` | Minimum defined parameter cosine and its tensor name for that step. `parameter_tensors` counts valid parameter tensors. |
+| Gradient, quality | `gradient_quality`, `training_quality` | Parameter and step ratings respectively. Hover a cell for the saved details, including `gradient_reason` or `reason`. |
+
+| Rating | Overall cosine | Each parameter cosine | Overall norm ratio |
+|---|---:|---:|---:|
+| Pass | ≥ 0.999 | ≥ 0.99 | 0.95–1.05 |
+| Warning | ≥ 0.99 | ≥ 0.95 | 0.90–1.10 |
+
+The first row meeting all three conditions applies. Falling outside both
+rows, a missing gradient, incompatible shapes or any non-finite gradient
+fails the step. Incomplete steps omit aggregate metrics. Norms ≤ 1e−12
+are treated as zero: two such vectors use `max_abs ≤ atol`, and only one
+such vector fails. Cosine is unavailable for either zero norm, norm ratio
+for a zero reference norm and opposite signs for no active positions.
+Forward-only runs and older captures have no rating. `tt-profile replay RUN_ID`
+can calculate it from saved tensors without rerunning the model.
+
+The Checks tables and trace exports select entire `(step, phase)` pairs
+represented by matching calls, including when filtering by layer. A forward-only
+selection has no gradient rows. `report.json` records the selected rating,
+`gradient_limits` and the whole-run `manifest.training_quality`. In a history
+ZIP, `history.json` and both check CSVs include `run`, `model`, `run_id` and
+`attempt` to identify each current capture. `history.csv` includes its overall
+`training_quality`.
+
 ### Runs dashboard and history chart
 
 Choose a saved baseline and a candidate. Each model row and its history chart
 use the median of measured steps for **Full step**, **Forward** or **Backward**.
 The x-axis follows the filtered run list, oldest first, with TT-Metal commit
 labels (Workbench for CPU); `*` indicates local changes in that repository.
-The chart shows the selected model across all matching runs. Check the input
+The chart shows the selected model across all matching runs. For a suite
+with reruns, the point and revision label use the latest attempt for that
+model. The suite keeps its original position in the run list. Check the input
 configuration before interpreting a trend. Red points flag unsuccessful or
 changed-source captures. **Min – max** spans available samples and **Coverage**
 counts measured steps with a value. A missing step suppresses the median.
@@ -82,6 +142,30 @@ counts measured steps with a value. A missing step suppresses the median.
 `history.csv` and `samples.csv`. All model, phase and metric combinations are
 included for the matching runs, even when hidden. `candidate` and `baseline`
 are medians; `min`, `max`, `covered` and `steps` describe the candidate.
+For [suite variants](profile-capture.md#compare-variants-of-a-model), `model`
+is the suite key (`MODEL--VARIANT` or `MODEL`). History metrics, samples and
+checks also carry `experiment` and `variant` (null/blank if unnamed).
+History and cross-suite baselines match the full key. Within a suite, use
+**Compare with variant** for operation totals and review **Checks** before
+interpreting timing differences. Different workloads or failed checks can
+make the measurements unsuitable for regression decisions.
+The `archived` flag in `history.csv` and `history.json` identifies compacted
+captures. Archiving preserves measured values and missing-data coverage.
+Check `device_timing` and `noc` before comparing captures. Benchmark mode
+omits network traffic and NoC-derived core participation. Full mode records
+both. History excludes timing comparisons across instrumentation modes.
+
+**Peak host RSS** (`peak_host_rss_bytes` in the manifest and history exports)
+is the largest Linux resident memory high-water mark among the fixture,
+worker and reporting processes. `host_rss_by_stage` gives each value in
+bytes. The worker measures itself inside Podman. An interrupted worker may
+only have its last sample. Missing values display as a dash. These figures
+exclude other processes, including compiler children and Tracy, and cannot
+be summed to obtain concurrent system usage.
+
+History metrics and samples include the current `run_id` and `attempt` (one
+for the original capture). Metrics use that attempt's `started_at`, `commits`,
+`dirty` and `build_id`. Missing capture details are left empty.
 `manifest.json` → `benchmark` stores the `summary` by phase and metric, plus
 `samples` with zero-based step numbers. Trace ZIPs include the same whole-run
 benchmark in `report.json` → `benchmarks`, `manifest.benchmark.samples`,
@@ -310,8 +394,8 @@ traversed link; summing them would overstate injected payload.
 
 ## Compare an optimization
 
-Open the candidate and choose **File → Compare with…**. Select a
-baseline run or browse to its directory. The same step, pass, layer and search
+Open the candidate, right-click the trace title and choose **Compare operations**.
+Select a baseline run or browse to its directory. The same step, pass, layer and search
 filters apply to both captures. Clear the checkbox to compare entire runs.
 Check the warnings, numerical results and **Settings** tab before interpreting
 the differences. The **Operations** tab groups calls by layer, phase and

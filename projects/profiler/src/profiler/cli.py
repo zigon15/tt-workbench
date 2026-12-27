@@ -23,9 +23,9 @@ from tt_trace.artifacts import (
     suite_profile,
 )
 
-from .api import PROFILE_KEYS, Cancellation, catalog, run_profile
+from .api import PROFILE_KEYS, Cancellation, SuiteRerun, catalog, run_profile
 from .build import build_lock
-from .config import CHOICES
+from .config import CHOICES, DEFAULT_WORKERS
 from .optimizations import OPTIONS
 
 BUILDS = {
@@ -42,6 +42,13 @@ def positive(value):
     if int(value) < 1:
         raise argparse.ArgumentTypeError("must be positive")
     return int(value)
+
+
+def age_days(value):
+    days = int(value.removesuffix("d"))
+    if not 0 <= days <= 36500:
+        raise argparse.ArgumentTypeError("expected an age between 0 and 36500 days")
+    return days
 
 
 def tolerance(value):
@@ -80,11 +87,17 @@ def parser():
     )
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("--backend", choices=CHOICES["backend"])
-    run.add_argument(
+    instrumentation = run.add_mutually_exclusive_group()
+    instrumentation.add_argument(
         "--noc",
         action=argparse.BooleanOptionalAction,
         default=None,
         help="instrument TT-Metal kernels to record NoC transfers and cores",
+    )
+    instrumentation.add_argument(
+        "--capture-mode",
+        choices=("minimal", "benchmark", "full"),
+        help="TT-Sim: operations only, device cycles, or cycles plus NoC traffic",
     )
     run.add_argument(
         "--size", type=int, choices=sorted({s for m in MODELS.values() for s in m.sizes})
@@ -111,7 +124,9 @@ def parser():
         help="tagged TT-XLA legacy path or unmodified default executor",
     )
     run.add_argument(
-        "--profiler-program-support-count", type=positive, help="NoC buffer program count"
+        "--profiler-program-support-count",
+        type=positive,
+        help="device profiler buffer program count",
     )
     for name, option in OPTIONS.items():
         flag = "--" + name.replace("_", "-")
@@ -124,13 +139,40 @@ def parser():
             run.add_argument(flag, type=type(option.choices[0]), choices=option.choices, help=hint)
     for flag in ("atol", "rtol", "relative-l2"):
         run.add_argument(f"--{flag}", type=tolerance, help="override the limit before running")
-    run.add_argument("--timeout", type=positive, help="worker time limit in seconds")
+    deadline = run.add_mutually_exclusive_group()
+    deadline.add_argument(
+        "--timeout", type=positive, help="worker time limit in seconds (default unlimited)"
+    )
+    deadline.add_argument("--no-timeout", action="store_true", help="remove a saved time limit")
     suite = subs.add_parser("suite", parents=[run], help="profile a selection of models")
-    suite.add_argument("--models", nargs="+", choices=benchmark_names())
-    suite.add_argument("--workers", help="concurrent captures (auto or a positive integer)")
+    suite.add_argument(
+        "--models",
+        nargs="+",
+        metavar="MODEL",
+        help="benchmark names or, with --rerun, saved MODEL--VARIANT keys: "
+        + ", ".join(benchmark_names()),
+    )
+    suite.add_argument(
+        "--workers",
+        help=f"concurrent captures (auto or positive integer; default {DEFAULT_WORKERS})",
+    )
     suite.add_argument("--fail-fast", action=argparse.BooleanOptionalAction, default=None)
     suite.add_argument("--retry", help="retry unfinished or failed models from a suite")
+    suite.add_argument(
+        "--rerun", metavar="SUITE_ID", help="rerun --models within this suite using saved settings"
+    )
     suite.add_argument("--baseline", help="suite ID for comparison in Explorer")
+    patches = suite.add_mutually_exclusive_group()
+    patches.add_argument(
+        "--patch",
+        dest="performance_patches",
+        action="append",
+        metavar="SET",
+        help="apply patches/performance/SET to the entire TT-Sim suite (repeat in order)",
+    )
+    patches.add_argument(
+        "--no-patches", action="store_true", help="clear a preset's performance patches"
+    )
     run = subs.add_parser("run", parents=[run], help="capture a training or inference experiment")
     run.add_argument("experiment", choices=MODELS, nargs="?")
     run.add_argument("--reference", help="reuse a CPU run's fixture, seed and shape")
@@ -139,43 +181,123 @@ def parser():
     diff.add_argument("candidate")
     replay = subs.add_parser("replay", help="rebuild reports offline from a run ID or path")
     replay.add_argument("run_id")
-    for sub in (run, suite, diff, replay, build, options):
+    cancel = subs.add_parser("cancel", help="stop selected queued or running captures in a suite")
+    cancel.add_argument("suite_id")
+    cancel.add_argument("--models", nargs="+", required=True, metavar="KEY")
+    archive = subs.add_parser("archive", help="compact saved runs in place, retaining comparisons")
+    archive.add_argument("ids", nargs="*", metavar="ID", help="run or suite IDs in this store")
+    archive.add_argument("--models", nargs="+", help="current suite model or variant keys")
+    archive.add_argument("--previous-only", action="store_true", help="only prior suite attempts")
+    archive.add_argument(
+        "--superseded",
+        action="store_true",
+        help="select older runs with a newer matching trace at least 5%% faster",
+    )
+    archive.add_argument(
+        "--older-than",
+        type=age_days,
+        metavar="DAYS",
+        help="minimum age with --superseded (default 7 days)",
+    )
+    archive.add_argument(
+        "--keep",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="protect a run or suite during --superseded",
+    )
+    action = archive.add_mutually_exclusive_group()
+    action.add_argument("--dry-run", action="store_true", help="preview only (default)")
+    action.add_argument(
+        "--yes", action="store_true", help="permanently remove raw files after verification"
+    )
+    for sub in (run, suite, diff, replay, build, options, archive, cancel):
         sub.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     return cli
 
 
-def terminal(update):
+def terminal(update, statuses=None):
+    prefix = f"{update.model}: " if update.model else ""
     match update.event:
-        case "suite" | "suite_report":
-            print(f"Suite: {update.path} {getattr(update, 'status', '')}", flush=True)
+        case "suite":
+            print(f"Suite: {update.path}", flush=True)
+            print(f"{len(update.models)} queued · up to {update.workers} workers", flush=True)
+            if statuses is not None:
+                statuses.update(dict.fromkeys(update.models, "queued"))
+            if update.rerun_path:
+                print(f"Rerun: {update.rerun_path}", flush=True)
+        case "suite_report":
+            if update.rerun_status:
+                print(f"Selected models: {update.rerun_status}", flush=True)
+            print(f"Suite: {update.path} {update.status}", flush=True)
         case "model":
-            print(f"{update.model}: {update.status}", flush=True)
-        case "progress" if not update.phase:
-            print(update.message, flush=True)
+            counts = ""
+            if statuses is not None:
+                statuses[update.model] = update.status
+                current = list(statuses.values())
+                running, queued = current.count("running"), current.count("queued")
+                counts = f" · {running} running, {queued} queued, {len(current) - running - queued} finished"
+            print(f"{prefix}{update.status}{counts}", flush=True)
+        case "progress":
+            print(prefix + update.message, flush=True)
+        case "activity":
+            peak = update.peak_host_rss_bytes
+            memory = f" · peak host RSS {peak / 1024**2:.1f} MiB" if peak else ""
+            warning = "Warning: no recent log activity · " if update.warning else ""
+            print(
+                f"{prefix}{warning}{update.stage} · {update.elapsed_s}s elapsed · last activity {update.idle_s}s ago{memory}",
+                flush=True,
+            )
         case "run":
             print(f"Run: {update.path}", flush=True)
         case "error":
-            print(update.message, file=sys.stderr)
+            print(prefix + update.message, file=sys.stderr)
         case "report":
             print(f"Report: {update.path}")
             print(f"Events: {update.events} {update.attribution}")
             print("CPU comparison:", "pass" if update.numeric_pass else "failed")
+            if update.training_quality:
+                print(f"Training quality (provisional): {update.training_quality}")
 
 
 def request_from_args(args):
     """Apply explicit flags to a preset. The profiler validates the merged request."""
     values = {k: v for k, v in vars(args).items() if k in PROFILE_KEYS and v is not None}
     data = {"version": 1}
+    if args.capture_mode:
+        values.update(device_timing=args.capture_mode != "minimal", noc=args.capture_mode == "full")
+    elif args.noc is not None:
+        values["device_timing"] = args.noc
+    if (
+        args.command == "suite"
+        and (args.performance_patches or args.no_patches)
+        and (args.rerun or args.retry)
+    ):
+        raise ValueError("Reruns and retries reuse saved patches; start a new suite to change them")
+    if args.command == "suite" and args.rerun is not None:
+        options = (args.config, args.retry, args.workers, args.fail_fast, args.baseline)
+        if not args.models or args.no_timeout or values or any(v is not None for v in options):
+            raise ValueError("Use --rerun SUITE_ID with --models and no configuration overrides")
+        return SuiteRerun(args.rerun, tuple(args.models))
     if args.config:
         data = json.load(sys.stdin) if str(args.config) == "-" else load(args.config)
         if not isinstance(data, dict):
             raise ValueError("Expected a JSON object in --config")
+    if "format" in data and "run_id" in data:
+        data = saved_profile(data)
+
+    def override(profile):
+        result = {**profile, **values}
+        if args.no_timeout:
+            result.pop("timeout", None)
+        if values.get("device_timing") is False and args.profiler_program_support_count is None:
+            result.pop("profiler_program_support_count", None)
+        return result
+
     if args.command == "run":
-        if "format" in data and "run_id" in data:
-            data = saved_profile(data)
         if "profiles" in data:
-            raise ValueError("Use tt-profile suite for a multi-model preset")
-        return {**data, **values}
+            raise ValueError("Use tt-profile suite for a suite preset or patched capture")
+        return override(data)
     if sum(map(bool, (args.models, args.retry, args.config))) != 1:
         raise ValueError("Specify one of --models, --config or --retry")
     if args.retry:
@@ -184,12 +306,17 @@ def request_from_args(args):
         data["profiles"] = [{"version": 1, "experiment": m} for m in args.models]
     if not isinstance(data.get("profiles"), list):
         raise TypeError("Expected a suite with profiles")
+    if args.performance_patches or args.no_patches:
+        data.pop("patch_snapshot", None)
+        data.pop("performance_patches", None)
+        if args.performance_patches:
+            data["performance_patches"] = args.performance_patches
     for key in ("name", "description", "workers", "fail_fast", "baseline"):
         value = getattr(args, key)
         values.pop(key, None)
         if value is not None:
             data[key] = int(value) if key == "workers" and value != "auto" else value
-    data["profiles"] = [{**p, **values} for p in data["profiles"]]
+    data["profiles"] = [override(p) for p in data["profiles"]]
     return data
 
 
@@ -197,6 +324,7 @@ def run_experiment(args):
     request = request_from_args(args)
     lock = threading.Lock()
     cancelled = Cancellation()
+    statuses = {}
 
     def emit(update):
         with lock:
@@ -204,7 +332,7 @@ def run_experiment(args):
                 data = {k: v for k, v in asdict(update).items() if v is not None}
                 print(json.dumps({"event": update.event, **data}, default=str), flush=True)
             else:
-                terminal(update)
+                terminal(update, statuses)
 
     previous = {
         s: signal.signal(s, lambda *_: cancelled.cancel()) for s in (signal.SIGINT, signal.SIGTERM)
@@ -222,6 +350,44 @@ def run_experiment(args):
             signal.signal(s, handler)
 
 
+def archive_command(args):
+    from tt_trace.archive import archive_runs, plan_archive
+    from tt_trace.retention import superseded
+
+    if args.superseded:
+        if args.ids or args.models or args.previous_only:
+            raise ValueError("Use --superseded without IDs, --models or --previous-only")
+        days = args.older_than if args.older_than is not None else 7
+        plans = []
+        for name, models, evidence in superseded(args.output, days, args.keep):
+            print(*evidence, sep="\n")
+            plans.append(plan_archive(args.output, [name], models=models))
+    else:
+        if args.keep or args.older_than is not None:
+            raise ValueError("--keep and --older-than require --superseded")
+        plans = [
+            plan_archive(
+                args.output, args.ids, models=args.models or (), previous_only=args.previous_only
+            )
+        ]
+    captures = [c for p in plans for c in p.captures]
+    for c in captures:
+        print(
+            f"{run_id(c.path)}: {c.size:,} bytes on disk, up to {c.removable:,} bytes reclaimable"
+        )
+    if not captures:
+        print("No captures to archive.")
+    elif not args.yes:
+        print("Preview only. Use --yes to permanently discard raw traces and result tensors.")
+    else:
+        saved = sum(
+            archive_runs(p, lambda i, n, name: print(f"[{i}/{n}] {name}", flush=True))
+            for p in plans
+        )
+        print(f"Archived {len(captures)} captures; freed {saved:,} bytes.")
+    return 0
+
+
 def main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
@@ -231,6 +397,14 @@ def main(argv=None):
             return 0
         if args.command == "options":
             print(json.dumps(catalog()))
+            return 0
+        if args.command == "archive":
+            return archive_command(args)
+        if args.command == "cancel":
+            from .scheduler import request_cancel
+
+            request_cancel(resolve_suite(args.output, args.suite_id), args.models)
+            print("Cancellation requested:", ", ".join(args.models))
             return 0
         if args.command == "build":
             target = args.target

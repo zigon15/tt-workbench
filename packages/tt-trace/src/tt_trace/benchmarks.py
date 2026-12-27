@@ -124,6 +124,10 @@ def compare_metric(before, after, phase, key, threshold):
     reasons = []
     if step_counts(before) != step_counts(after):
         reasons.append("step counts")
+    if before.get("device_timing", bool(before.get("noc"))) != after.get(
+        "device_timing", bool(after.get("noc"))
+    ):
+        reasons.append("device timing")
     for field in (
         "experiment",
         "backend",

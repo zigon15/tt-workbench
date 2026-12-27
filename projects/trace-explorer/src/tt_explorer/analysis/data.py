@@ -10,6 +10,7 @@ from tt_explorer.analysis.operations import kernels, shape_text, short_op
 from tt_explorer.analysis.statistics import Statistics
 from tt_memory import read_pools, tensor_rows
 from tt_trace.artifacts import METAL, READABLE_FORMATS, load, run_files, sort_key
+from tt_trace.checks import read_checks, select_checks
 from tt_trace.cycles import read_kernel_cycles
 from tt_trace.noc import clock_mhz, read_traffic, topology_for_run
 from tt_trace.traces import (
@@ -182,8 +183,8 @@ class Run:
         self.links = defaultdict(list)
         for link in links:
             self.links[link["event_id"]].append(link)
-        check = reports / "comparison.json"
-        self.checks = load(check)["tensors"] if check.exists() else []
+        self.comparison = read_checks(self.path)
+        self.checks = self.comparison.get("tensors", [])
         memory = self.path / "traces/allocations.csv"
         self.pools, self.core_pools = read_pools(memory, self.meta.get("mock_meshes", []))
         self.chip = None if self.cpu else topology_for_run(self.path)
@@ -217,6 +218,12 @@ class Run:
     def stats(self):
 
         return Statistics(self)
+
+    def selected_checks(self, indices=None):
+        passes = None
+        if indices is not None and len(indices) != len(self.events):
+            passes = {(self.events[i]["step"], self.events[i]["phase"]) for i in indices}
+        return select_checks(self.comparison, passes)
 
     def _recover_tensors(self):
         # Older reports omit tensor metadata. Use matching raw events in memory

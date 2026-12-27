@@ -14,28 +14,30 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QSizePolicy,
 )
 
 from tt_explorer.analysis.data import Run, run_choices
 from tt_explorer.chip.pane import ChipPane
-from tt_explorer.file_menu import FileMenu
 from tt_explorer.panes import Pane, Workspace
 from tt_explorer.profiling.job import CaptureController
 from tt_explorer.runs.dashboard import RunsPage
+from tt_explorer.runs.menu import view_configuration
 from tt_explorer.selection import Selection
 from tt_explorer.ui.controls import MetricLabel, box, button, combo, label, split
 from tt_explorer.ui.formatting import link_name
 from tt_explorer.ui.help import help_button
 from tt_explorer.ui.rich_text import browser, update_in_place
 from tt_explorer.ui.style import STYLE, font, icon, palette
+from tt_explorer.views.compare_dialog import CompareDialog
 from tt_explorer.views.graph_view import GraphView
 from tt_explorer.views.inspector import Inspector, RunStatus
 from tt_explorer.views.operations import OperationPanel
 from tt_explorer.views.path_view import PathView
 from tt_explorer.views.performance import ExportJob, Performance
 from tt_explorer.views.timeline import TimelinePanel
-from tt_trace.artifacts import load, run_id, step_counts
+from tt_trace.artifacts import run_id, step_counts
 from tt_trace.traffic import DEFAULT_CAPACITY
 
 
@@ -71,13 +73,16 @@ class Viewer(QMainWindow):
         self.selection = Selection(clock, link_capacity)
         self.selection.seek.connect(self.seek)
         self.export_job = None
+        self.archive_job = None
         self.active_chip = None
         self.animate = QTimer(self)
         self.animate.timeout.connect(self.animate_traffic)
         base, root = box(True, spacing=1)
         base.setObjectName("base")
         self.setCentralWidget(base)
-        root.addWidget(self.header())
+        self.profile = CaptureController(self)
+        self.trace_header = self.header()
+        root.addWidget(self.trace_header)
         self.inspector = Inspector()
         self.inspector.setObjectName("inspectorTabs")
         corner, buttons = box(margin=6)
@@ -155,6 +160,9 @@ class Viewer(QMainWindow):
             self.tabs.open_view(view)
 
     def closeEvent(self, event):
+        if self.archive_job:
+            event.ignore()
+            return
         if not self.profile.allow_close():
             event.ignore()
             return
@@ -305,10 +313,18 @@ class Viewer(QMainWindow):
         row.addWidget(self.logo)
         self.brand = label("Trace Explorer", "brand")
         row.addWidget(self.brand)
-        self.profile = CaptureController(self)
-        self.file_menu = FileMenu(self, self.profile)
-        row.addWidget(self.file_menu)
+        self.runs_button = QPushButton("← Runs")
+        self.runs_button.setAccessibleName("Back to Runs")
+        self.runs_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.runs_button.clicked.connect(lambda: self.show_runs())
+        self.profile.started.connect(lambda: self.runs_button.setEnabled(False))
+        self.profile.completed.connect(lambda _: self.runs_button.setEnabled(True))
+        row.addWidget(self.runs_button)
         self.project = MetricLabel()
+        self.project.addAction(
+            "View configuration…", lambda: view_configuration(self, self.run.meta)
+        )
+        self.project.addAction("Compare operations…", lambda: self.compare_operations())
         row.addWidget(self.project, 1)
         self.badge = label("Offline", "tag")
         self.badge.setFixedHeight(30)
@@ -380,16 +396,17 @@ class Viewer(QMainWindow):
         return w
 
     def wrap_header(self, width):
+        if self.trace_header.isHidden():
+            return
         capture = not self.profile.progress.isHidden()
-        dashboard = hasattr(self, "runs_page") and not self.runs_page.isHidden()
         # Keep the filters and search together. At the smallest widths the
         # steppers stay beside the project to keep the header to two rows.
         self.logo.setVisible(width >= 640)
         self.position.setVisible(width >= 600)
-        self.badge.setVisible(not dashboard and (capture or width >= 760))
-        self.check_button.setVisible(not dashboard and not capture and width >= 760)
+        self.badge.setVisible(capture or width >= 760)
+        self.check_button.setVisible(not capture and width >= 760)
         self.brand.setVisible(width >= 1650)
-        if capture or dashboard:
+        if capture:
             return
         groups = (self.run_controls, self.navigation, self.filters, self.view_controls)
         required = sum(group.minimumSizeHint().width() for group in groups)
@@ -475,13 +492,21 @@ class Viewer(QMainWindow):
         if self.profile.action == "capture":
             return
         folder = QFileDialog.getExistingDirectory(
-            self, "Open run containing manifest.json", str(self.output)
+            self, "Open run or suite folder", str(self.output)
         )
         if folder:
             try:
-                self.refresh(Path(folder))
+                path = Path(folder)
+                if not any((path / marker).is_file() for marker in ("manifest.json", "suite.json")):
+                    raise ValueError("Choose a folder containing manifest.json or suite.json.")
+                self.refresh(path)
             except (OSError, KeyError, ValueError) as exc:
                 QMessageBox.warning(self, "Cannot open run", str(exc))
+
+    def compare_operations(self, baseline=None):
+        dialog = CompareDialog(self, baseline)
+        dialog.exec()
+        dialog.deleteLater()
 
     def export_stats(self, filtered):
         if not self.selection.run or self.export_job:
@@ -527,50 +552,57 @@ class Viewer(QMainWindow):
             self.show_runs(Path(path).resolve())
             return
         if not path and not self.runs_page.isHidden():
-            self.show_runs()
+            self.runs_page.reload(keep_filters=True)
             return
-        choices = dict(run_choices(self.output))
-        if path:
-            path = Path(path).resolve()
-            if path not in choices:
-                choices[path] = load(path / "manifest.json")
-        self.saved_runs = {
-            folder: f"{self.project_name(folder, meta)}   ·   {meta['status']}"
-            for folder, meta in choices.items()
-        }
-        self.select_run(path or next(iter(choices), None), step, phase, module)
+        if not path:
+            path = next((p for p, _ in run_choices(self.output)), None)
+        self.select_run(Path(path).resolve() if path else None, step, phase, module)
 
     @staticmethod
     def project_name(folder, meta):
-        name = meta.get("name") or meta.get("profile", {}).get("name") or meta["experiment"]
-        suffix = " · dirty" if meta.get("provenance", {}).get("dirty") else ""
-        return f"{name} / {run_id(folder)}{suffix}"
+        name = (
+            meta.get("name")
+            or meta.get("profile", {}).get("name")
+            or meta.get("model_title")
+            or meta["experiment"]
+        )
+        if meta.get("variant"):
+            name += f" · {meta['variant']}"
+        if meta.get("archive"):
+            name += " · archived"
+        provenance = meta.get("provenance", {})
+        commit = provenance.get("repositories", {}).get("workbench", {}).get("commit")
+        suffix = " · dirty" if provenance.get("dirty") else ""
+        return (f"{name} · {commit[:8]}" if commit else f"{name} / {run_id(folder)}") + suffix
 
     def show_project(self, title):
         self.project.display(title)
+        policy = Qt.ContextMenuPolicy
+        self.project.setContextMenuPolicy(
+            policy.ActionsContextMenu if self.run else policy.NoContextMenu
+        )
         self.project.setMinimumWidth(min(80, self.project.full_width))
         self.project.setMaximumWidth(self.project.full_width)
 
     def show_runs(self, path=None):
         if self.profile.action == "capture":
             return
+        if path:
+            self.runs_page.reload(path)
+        elif self.run:
+            self.runs_page.return_from_trace(self.run.path)
+        else:
+            self.runs_page.reload(self.profile.path, keep_filters=True)
         self.release_capture()
         self.setWindowTitle("Runs · Trace Explorer")
-        self.show_project("Trace Explorer  /  Profiling")
-        self.runs_page.reload(path if isinstance(path, Path) else None)
         self.set_capture_visible(False, dashboard=True)
-
-    def update_run_list(self):
-        self.saved_runs = {
-            folder: f"{self.project_name(folder, meta)}   ·   {meta['status']}"
-            for folder, meta in run_choices(self.output)
-        }
-        self.status.setText("No runs found" if not self.runs_page.entries else "")
-        self.status.setVisible(not self.runs_page.entries)
+        self.runs_page.runs.setFocus()
 
     def set_capture_visible(self, visible, dashboard=False):
-        for group in (self.navigation, self.filters, self.view_controls, self.vertical):
-            group.setVisible(not visible and not dashboard)
+        self.trace_header.setVisible(not dashboard)
+        for group in (self.navigation, self.filters, self.view_controls):
+            group.setVisible(not visible)
+        self.vertical.setVisible(not visible and not dashboard)
         self.runs_page.setVisible(dashboard)
         self.profile.progress.setVisible(visible)
         self.wrap_header(self.width())
@@ -580,7 +612,7 @@ class Viewer(QMainWindow):
         self.animate.stop()
         self.status.hide()
         self.selection.clear()
-        self.selected_path = self.active_chip = None
+        self.active_chip = None
         with QSignalBlocker(self.operations_panel.ops):
             self.operations_panel.ops.clear()
         self.operations_panel.set_axis(None)
@@ -609,7 +641,6 @@ class Viewer(QMainWindow):
             return
         if not self.profile.progress.isHidden() or not self.runs_page.isHidden():
             self.set_capture_visible(False)
-        self.selected_path = path
         self.selection.clear()
         if path:
             try:
@@ -623,6 +654,9 @@ class Viewer(QMainWindow):
         r = self.selection.run
         meta = r.meta
         self.show_project(self.project_name(r.path, meta))
+        self.project.setToolTip(
+            f"{self.project.full}\n{r.path}\nRight-click for configuration and comparison"
+        )
         self.setWindowTitle(f"{meta['experiment']}  ·  {run_id(r.path)}  —  Trace Explorer")
         dtype = {"float32": "FP32", "bfloat16": "BF16"}.get(meta.get("precision"), "")
         backend = "CPU" if r.cpu else "TT-Sim"

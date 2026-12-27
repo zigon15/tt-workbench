@@ -32,14 +32,15 @@ def test_backend_defaults(tmp_path):
     cpu = resolve(tmp_path, {})
     assert (cpu.experiment, cpu.size, cpu.precision) == ("tiny_cnn", 8, "float32")
     tt = resolve(tmp_path, {"experiment": "resnet18", "backend": "ttsim"})
-    assert (tt.size, tt.precision, tt.tt_mode) == (32, "bfloat16", "metadata")
+    assert (tt.size, tt.precision, tt.tt_mode) == (64, "bfloat16", "metadata")
     assert tt.backward == "native"
     training = {"experiment": "resnet18", "backend": "ttsim", "backward": "native"}
     assert tt == resolve(tmp_path, training)
-    assert tt.timeout == 3600
-    assert resolve(tmp_path, {**training, "backward": "none"}).timeout == 600
+    assert resolve(tmp_path, {**training, "size": 32}).size == 32
+    assert tt.timeout is None
+    assert resolve(tmp_path, {**training, "backward": "none"}).timeout is None
     assert resolve(tmp_path, {**training, "timeout": 90}).timeout == 90
-    assert resolve(tmp_path, {**training, "backend": "cpu"}).timeout == 600
+    assert resolve(tmp_path, {**training, "backend": "cpu"}).timeout is None
     with pytest.raises(ValueError, match="TT-specific"):
         resolve(tmp_path, {"tt_mode": "metadata"})
 

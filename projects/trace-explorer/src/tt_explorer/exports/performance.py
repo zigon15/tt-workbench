@@ -8,8 +8,8 @@ from tt_explorer.analysis.data import dependency_graph
 from tt_explorer.analysis.history import Entry, history_rows
 from tt_explorer.analysis.operations import short_op
 from tt_explorer.analysis.path_data import MODES, path_rows, spans
-from tt_explorer.exports.archive import archive_writer, encode, write_csv
-from tt_trace.artifacts import run_id
+from tt_explorer.exports.archive import archive_writer, encode, write_checks, write_csv
+from tt_trace.artifacts import profile_key, run_id
 from tt_trace.benchmarks import host_times
 from tt_trace.traffic import METRICS, TILE_METRICS, distance
 
@@ -27,6 +27,7 @@ NOTES = [
     "Graph definitions and memory pool peaks describe the whole run. Selected calls identify their graph origins.",
     "Filtered memory records include buffers live at selected calls. Peak live is the largest sampled total across pools.",
     "Whole-phase host times include all work in that pass, even for a filtered selection.",
+    "Checks cover whole selected passes. Provisional training quality uses parameter gradients across selected backward steps.",
 ]
 
 
@@ -170,6 +171,11 @@ def summary(report):
         f"# {meta['experiment']} · {report['run_id']} · {meta['backend']}",
         "",
         f"Execution: {meta['status']} · Run comparison passed: {meta.get('numeric_pass', 'unavailable')}",
+        *(
+            [f"Training quality (provisional, selected steps): {report['training_quality']}"]
+            if report.get("training_quality")
+            else []
+        ),
         "",
         *([f"Failure: {meta['error']}", ""] if meta.get("error") else []),
         *(
@@ -225,7 +231,6 @@ def summary(report):
 def write_report(archive, run, indices, clock):
     report = run.stats.selection(indices)
     tables = ("operations", "steps", "phases", "layers", "by_operation", "hotspots", "kernels")
-    selected = {(r["step"], r["phase"]) for r in report["operations"]}
     host = host_times(run.path)
     for row in report["phases"]:
         row["whole_phase_host_ns"] = host.get((row["step"], row["phase"]))
@@ -268,12 +273,7 @@ def write_report(archive, run, indices, clock):
         notes=NOTES,
         topology_captured=run.chip.captured if run.chip else None,
         run_peak_bytes={name: pool.peak for name, pool in run.pools.items()},
-        checks=[
-            c
-            for c in run.checks
-            if len(indices) == len(run.events)
-            or any(c.get("step") == s and c.get("phase", p) == p for s, p in selected)
-        ],
+        **run.selected_checks(indices),
         dataflow=dataflow(run, indices),
         tensors=[
             {
@@ -288,10 +288,11 @@ def write_report(archive, run, indices, clock):
     )
     archive.writestr("summary.md", summary(report))
     archive.writestr("dataflow.json", encode(report["dataflow"]))
+    write_checks(archive, report)
     if run.meta.get("benchmark"):
         # The benchmark is whole-run context, independent of operation filtering.
 
-        entry = Entry(run.path, run.meta, {run.meta["experiment"]: (run.path, run.meta)})
+        entry = Entry(run.path, run.meta, {profile_key(run.meta): (run.path, run.meta)})
         rows = list(history_rows([entry]))
         report["benchmarks"] = rows
         write_csv(archive, "benchmarks", rows, rows[0].keys())

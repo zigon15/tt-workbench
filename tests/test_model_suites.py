@@ -8,8 +8,8 @@ from zipfile import ZipFile
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog
 
+from profiler.api import catalog, resolve_job
 from profiler.cli import parser, request_from_args
-from profiler.config import catalog
 from tt_explorer.analysis.data import Run
 from tt_explorer.exports.history import export_history
 from tt_explorer.exports.performance import export_run
@@ -24,11 +24,18 @@ def test_suite_editor(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     schema = catalog()
     dialog = ProfileDialog(None, schema, tmp_path)
-    dialog.multi.setChecked(True)
-    dialog.picker.choose(True)
+    assert dialog.multi.isChecked()
     assert list(dialog.picker.rows) == schema["benchmarks"]
     assert {"simple_transformer", "vit"} <= dialog.picker.rows.keys()
     assert "single_conv" not in dialog.picker.rows
+    default = dialog.validated()
+    assert default["workers"] == 6 and default["fail_fast"] is False
+    assert [p["experiment"] for p in default["profiles"]] == schema["benchmarks"]
+    assert next(p["size"] for p in default["profiles"] if p["experiment"] == "resnet18") == 64
+    assert all(
+        p["backend"] == "ttsim" and p["noc"] is True and p["backward"] == "native"
+        for p in default["profiles"]
+    )
     assert dialog.submit_button.isEnabled()
     dialog.allow_dirty.setChecked(True)
     assert dialog.submit_button.isEnabled()
@@ -61,6 +68,24 @@ def test_suite_editor(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_saved_suite_keeps_selection_and_execution_settings(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    suite = {
+        "version": 1,
+        "workers": "auto",
+        "fail_fast": True,
+        "profiles": [
+            {"version": 1, "experiment": name, "backend": "ttsim", "backward": "none", "noc": False}
+            for name in ("tiny_mlp", "resnet18")
+        ],
+    }
+    dialog = ProfileDialog(None, catalog(), tmp_path, suite)
+    assert dialog.multi.isChecked()
+    assert resolve_job(dialog.validated(), tmp_path) == resolve_job(suite, tmp_path)
+    dialog.close()
+    app.processEvents()
+
+
 def test_desktop_suite(tmp_path):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     w = Viewer(tmp_path)
@@ -84,6 +109,9 @@ def test_desktop_suite(tmp_path):
     loop.exec()
     assert results == [0], w.profile.progress.logs.toPlainText()
     assert w.profile.progress.queue.topLevelItemCount() == 2
+    assert "MiB" in w.profile.progress.queue.topLevelItem(0).text(5)
+    assert "2 finished" in w.profile.progress.summary.text()
+    assert "MiB" in page.results.topLevelItem(0).text(12)
     assert page.isVisible() and page.results.topLevelItemCount() == 2
     folder = w.profile.suite
     meta = load(folder / "suite.json")
@@ -126,7 +154,6 @@ def test_desktop_suite(tmp_path):
 
 
 def test_registered_model_needs_no_ui_or_cli_branches(tmp_path, monkeypatch):
-    from profiler.api import resolve_job
     from profiler.scheduler import reservation
     from tt_experiments import MODELS, CapturePolicy, ModelSpec, make_model
 
@@ -136,10 +163,12 @@ def test_registered_model_needs_no_ui_or_cli_branches(tmp_path, monkeypatch):
         "tiny_mlp",
         "TinyMLP",
         (64,),
-        policy=CapturePolicy(8, 1200, 4000, "Check custom gradients"),
+        policy=CapturePolicy(8, 4000, "Check custom gradients"),
     )
     monkeypatch.setitem(MODELS, "custom", extra)
     dialog = ProfileDialog(None, catalog(), tmp_path)
+    assert dialog.picker.rows["custom"][0].isChecked()
+    dialog.multi.setChecked(False)
     select(dialog.fields["experiment"], "custom")
     assert dialog.fields["experiment"].currentText() == "Custom network"
     assert dialog.warning.text() == "Check custom gradients"
@@ -148,7 +177,7 @@ def test_registered_model_needs_no_ui_or_cli_branches(tmp_path, monkeypatch):
     job = resolve_job(request_from_args(args), tmp_path)
     assert job == resolve_job(dialog.configuration(), tmp_path)
     profile = job.profiles[0]
-    assert profile.timeout == 1200 and profile.profiler_program_support_count == 4000
+    assert profile.timeout is None and profile.profiler_program_support_count == 4000
     assert reservation(profile) == 8
     assert make_model(profile.experiment, profile.size).fc1.in_features == 64
     dialog.close()

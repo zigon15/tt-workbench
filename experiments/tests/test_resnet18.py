@@ -9,11 +9,12 @@ from tt_experiments.resnet18 import BasicBlock, ResNet18
 
 def test_resnet18_architecture():
     spec = MODELS["resnet18"]
-    model = spec.create(32)
+    model = spec.create(spec.sizes[0])
     assert isinstance(model, ResNet18)
     assert spec.backward_paths == ("native", "none")
     assert spec.input_shape(32, True) == (2, 3, 32, 32)
-    assert spec.sizes == (32, 64, 224)
+    assert spec.sizes == (64, 32, 224)
+    assert spec.input_shape(spec.sizes[0], True) == (2, 3, 64, 64)
     assert sum(p.numel() for p in model.parameters()) == 11_689_512
     for i, channels in enumerate((64, 128, 256, 512), start=1):
         stage = getattr(model, f"layer{i}")

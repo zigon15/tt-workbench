@@ -1,0 +1,131 @@
+"""Performance patch selection in Trace Explorer and offline comparisons."""
+
+import csv
+import json
+from io import StringIO
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
+
+from profiler import patches
+from profiler.api import catalog, resolve_job
+from tt_explorer.analysis.comparison import settings
+from tt_explorer.analysis.history import read_entry
+from tt_explorer.exports.history import export_history
+from tt_explorer.profiling.dialog import ProfileDialog
+from tt_explorer.ui.controls import select
+from tt_trace.artifacts import save
+
+
+def test_patch_editor_and_import(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    library = tmp_path / "patches"
+    monkeypatch.setattr(patches, "PATCHES", library)
+    file = tmp_path / "change.diff"
+    file.write_text("--- a/example\n+++ b/example\n@@ -1 +1 @@\n-before\n+after\n")
+    patches.import_patch("base", "tt-mlir", file)
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.show()
+    app.processEvents()
+    dialog.picker.choose(False)
+    dialog.picker.rows["tiny_mlp"][0].setChecked(True)
+    assert "profiles" not in dialog.validated()
+    dialog.patch_button.click()
+    panel = dialog.patches
+    assert dialog.tabs.currentWidget() is panel
+    assert "+after" in panel.preview.toPlainText()
+    panel.sets.item(0).setCheckState(Qt.CheckState.Checked)
+    config = dialog.validated()
+    assert config["performance_patches"] == ["base"]
+    assert len(config["profiles"]) == 1
+    assert "performance_patches" not in config["profiles"][0]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(file), ""))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_: ("tt-metal", True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("new", True))
+    panel.add.click()
+    assert (library / "new/tt-metal/01-imported.patch").read_bytes() == file.read_bytes()
+    assert dialog.validated()["performance_patches"] == ["base", "new"]
+    panel.up.click()
+    dialog.picker.rows["resnet18"][0].setChecked(True)
+    preset = dialog.validated()
+    assert resolve_job(preset).suite["performance_patches"] == ["new", "base"]
+    assert all("performance_patches" not in p for p in preset["profiles"])
+    dialog.populate(preset)
+    assert dialog.validated() == preset
+    select(dialog.fields["backend"], "cpu")
+    assert not dialog.tabs.isTabVisible(dialog.patch_tab)
+    assert "performance_patches" not in dialog.validated()
+    select(dialog.fields["backend"], "ttsim")
+    assert dialog.validated() == preset
+    dialog.multi.setChecked(False)
+    assert "performance_patches" not in dialog.validated()
+    dialog.multi.setChecked(True)
+    panel.remove.click()
+    assert dialog.validated()["performance_patches"] == ["base"]
+    assert (library / "new").is_dir()
+    dialog.close()
+    app.processEvents()
+
+
+def test_snapshot_preview_and_history(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "library")
+    file = tmp_path / "change.patch"
+    file.write_text("original")
+    patches.import_patch("speed", "tt-metal", file)
+    folder = tmp_path / "suites/example"
+    row = {"version": 1, "experiment": "tiny_mlp", "backend": "ttsim"}
+    suite = {"version": 1, "profiles": [row], "performance_patches": ["speed"]}
+    info = patches.archive(suite, tmp_path, folder)
+    suite["patch_snapshot"] = {"suite": folder.name, "sha256": info["sha256"]}
+    provenance = {"performance_patches": info}
+    save(
+        folder / "suite.json",
+        {
+            "suite_id": folder.name,
+            "version": 1,
+            "provenance": provenance,
+            "models": {"tiny_mlp": {"status": "passed"}},
+        },
+    )
+    meta = {**row, "provenance": provenance, "status": "completed"}
+    (folder / "models/tiny_mlp").mkdir(parents=True)
+    save(folder / "models/tiny_mlp/manifest.json", meta)
+    (patches.PATCHES / "speed/tt-metal/01-imported.patch").write_text("replacement")
+    dialog = ProfileDialog(None, catalog(), tmp_path, suite)
+    assert "original" in dialog.patches.preview.toPlainText()
+    assert dialog.validated()["patch_snapshot"] == suite["patch_snapshot"]
+    dialog.patches.local.click()
+    assert "replacement" in dialog.patches.preview.toPlainText()
+    assert "patch_snapshot" not in dialog.validated()
+    dialog.populate({**suite, "retry_of": folder.name})
+    assert not dialog.patches.remove.isEnabled()
+    select(dialog.fields["backend"], "cpu")
+    assert dialog.validated() is None
+    dialog.close()
+    app.processEvents()
+
+    entry = read_entry(folder)
+    assert "speed" in entry.patch_label and entry.matches("speed", "suite", False)
+    fields = settings(SimpleNamespace(meta=meta))
+    assert fields["performance_patches"] == "speed"
+    assert fields["patch.speed/tt-metal/01-imported.patch"] == info["files"][0]["sha256"]
+    path = tmp_path / "history.zip"
+    export_history([entry], path)
+    with ZipFile(path) as archive:
+        rows = json.loads(archive.read("history.json"))["metrics"]
+        csv_rows = list(csv.DictReader(StringIO(archive.read("history.csv").decode())))
+        assert rows and len(rows) == len(csv_rows)
+        for row, csv_row in zip(rows, csv_rows, strict=True):
+            assert (
+                row["performance_patches"]
+                == json.loads(csv_row["performance_patches"])
+                == ["speed"]
+            )
+            assert (
+                row["performance_patch_sha256"]
+                == csv_row["performance_patch_sha256"]
+                == info["sha256"]
+            )

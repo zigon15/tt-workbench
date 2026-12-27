@@ -216,6 +216,64 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
     assert load(path / "suite.json") == state
 
 
+@pytest.mark.parametrize("workers", [1, 6])
+def test_inference_launch_order_and_exclusive_training(tmp_path, monkeypatch, workers):
+    def profile(variant, size, model="resnet18", backward="none", **options):
+        return resolve(
+            tmp_path,
+            dict(
+                experiment=model,
+                variant=variant,
+                size=size,
+                backend="ttsim",
+                backward=backward,
+                noc=True,
+                **options,
+            ),
+        )
+
+    small = profile("small", 64)
+    training = profile("train", 64, backward="native")
+    large = profile("large", 224)
+    slow = profile("device", 64, const_eval_cpu=False)
+    light = profile("light", 32, model="tiny_mlp")
+    profiles = [small, training, large, slow, light]
+    assert [scheduler.reservation(p) for p in (small, slow, light)] == [6, 9, 3]
+    assert scheduler.worker_count([training, profile("other", 224, "alexnet", "native")], 6) == 1
+    state = {
+        "models": {p.key: {"status": "queued"} for p in profiles},
+        "provenance": {"workers": scheduler.worker_count(profiles, workers)},
+        "suite_id": "test",
+    }
+    launches = []
+    pair = threading.Barrier(2)
+
+    def notify(event):
+        if event.status == "running":
+            launches.append(event.model)
+            active = [p for p in profiles if state["models"][p.key]["status"] == "running"]
+            assert sum(map(scheduler.reservation, active)) <= 12
+            if training in active:
+                assert active == [training]
+
+    def fake(p, *args, **kwargs):
+        if workers > 1 and p in (slow, light):
+            pair.wait(5)  # Fill the remaining 3 GiB while larger captures wait.
+        return 0
+
+    monkeypatch.setattr(scheduler, "capture", fake)
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 12)
+    assert (
+        scheduler.schedule(
+            tmp_path, tmp_path, profiles, notify, lambda *args: False, state, False, None
+        )
+        == 0
+    )
+    order = profiles if workers == 1 else [slow, light, large, small, training]
+    assert launches == [p.key for p in order]
+    assert list(state["models"]) == [p.key for p in profiles]
+
+
 def test_stop_and_cancel(tmp_path, monkeypatch):
     def fake(profile, notify, cancelled, *, run, provenance, tracy):
         save(run / "manifest.json", {"status": "failed"})

@@ -15,7 +15,7 @@ and verify it with `uv run tt-profile smoke`.
 | `tiny_cnn` | 8, 16, 32 | Native backward by default; `--backward matmul` also available |
 | `tiny_mlp` | 128, 32, 64 features | Two linear layers with a hidden width of twice the input |
 | `alexnet` | 224 | Full classifier with dropout omitted for repeatable checks |
-| `resnet18` | 32, 64, 224 | Native backward by default; training uses two images |
+| `resnet18` | 64, 32, 224 | Native backward by default; training uses two images |
 | `residual_cnn` | 16, 8, 32 | Two padded convolutions with a skip connection |
 | `encoder_decoder_cnn` | 32, 16, 64 | RGB downsampling, nearest-neighbour upsampling and reconstruction |
 | `simple_transformer` | 64, 32, 128 features per token | One pre-norm encoder block with two attention heads over 32 tokens |
@@ -46,32 +46,172 @@ fingerprinted; keep them separately to reproduce the run.
 uv run tt-profile suite --models tiny_cnn tiny_mlp residual_cnn \
   --backend ttsim --forward-only --noc --warmup 1 --steps 3 --workers 2
 uv run tt-profile suite --config output/runs/suites/SUITE_ID/configuration.json
+uv run tt-profile suite --rerun SUITE_ID --models tiny_cnn residual_cnn
 uv run tt-profile suite --retry SUITE_ID
 uv run tt-explorer-ui SUITE_ID --export output/suite.zip
 ```
 
-Replace `SUITE_ID` with the printed directory name. In **New run**, enable
-**Select multiple models** and choose input size, passes and measured steps
-for each model. Compiler settings, seed, precision and instrumentation are shared.
+Replace `SUITE_ID` with the printed directory name. **New run** opens with
+all eight models selected, **Train · native** for each, up to six concurrent workers
+and **Continue after failure** enabled. Choose input size, passes and measured
+steps for each model. For TT-Sim, **Math fidelity** on the Workload tab lets
+each model or variant use **LoFi**, **HiFi2**, **HiFi3** or **HiFi4**.
+**Default** keeps the compiler default (currently HiFi4); **TTNN auto** lets
+each operation choose. **Compiler → TT-NN → Math fidelity** shows **Mixed**
+when selected rows differ. Choose a mode there to apply it to all rows, or
+pass `--math-fidelity hifi4` to `tt-profile suite`. [Input precision and FP32
+accumulation](reference.md#precision-on-blackhole) are separate settings.
 **Save preset** writes a version 1 suite with a `profiles` array of individual
-presets. Choose **Compare against** to remember a baseline. Selecting one
-model for a new run makes a single capture. Reopening an existing suite
+presets. Choose **Compare against** to remember a baseline. Selecting just
+one original row for a new run makes a single capture unless you select
+performance patches. Reopening an existing suite
 preserves its suite identity and any per-model overrides. The editor lists
 fields that differ; changing a shared field applies its new value to the selection.
 
 Each simulator runs in its own process with its own Tracy connection, temporary
-files and compilation cache slot. **Auto** limits concurrency to two workers.
-The scheduler also uses a memory budget and can serialize large models.
-Set `--workers 1` for comparable host timings. A failure normally leaves other
-models running. `--fail-fast` skips queued models after the first unsuccessful
-result. Cancel one model in the queue or cancel the whole suite. **Retry
+files and compilation cache slot. The CLI and desktop default to six worker
+slots. `--workers auto` uses half the available logical CPUs, capped at six.
+The scheduler checks available RAM once before scheduling, leaves 1 GiB spare
+and uses static per-model estimates. One capture can always start. A 30 GiB
+budget fits five 6 GiB ResNet-18 reservations. ResNet-18 with device constant
+evaluation reserves 9 GiB. Workers can exceed their estimates. AlexNet and
+ResNet-18 training run alone on TT-Sim, including in mixed suites.
+
+With multiple slots, TT-Sim starts inference trials with slow constant
+preparation first (device evaluation or disabled evaluation), then prioritises
+larger inputs and more steps. Smaller trials can use spare slots while a larger
+trial waits for RAM. The saved preset order stays unchanged. Use `--workers 1`
+to run in preset order for final verification or comparable host timings.
+A failure normally leaves other models running. `--fail-fast` skips queued
+models after the first unsuccessful result. Cancel one model in the queue
+or cancel the whole suite. **Retry
 unfinished** creates a fresh suite for failed, mismatched or interrupted work.
+
+Use Ctrl+C for the entire CLI job. From another terminal, request cancellation
+of specific queued or running model keys in the same store:
+
+```bash
+uv run tt-profile cancel SUITE_ID --models resnet18--infer-64--device-constants
+```
+
+Workers run indefinitely by default. Use `--timeout SECONDS` for an explicit
+startup, compilation and execution limit or `--no-timeout` to clear a saved
+limit. The desktop accepts a blank timeout for unlimited execution. Stage,
+elapsed time, last activity and peak host RSS appear during capture. After
+five minutes without observed progress or log changes the profiler warns
+and continues. `--json` emits `activity` events. Trace export and shutdown
+retain their separate time limits.
+
+### Test performance patches
+
+In **New run**, select **TT-Sim** and **Select multiple models**, then open
+**Performance patches**. Check the sets to apply, inspect their diffs and use
+**Move up** or **Move down** to set the order. **Add patch…** copies a local
+Git diff into a new [patch set](../patches/performance/README.md).
+**Remove** clears its selection and keeps the file. Only use trusted patches:
+build scripts and workers can execute their code.
+
+Every model and variant uses the same patched build. For an A/B test, run the
+baseline with all sets cleared. Choose **Duplicate and edit**, select the
+patches, and set **Compare against** to the baseline. The CLI equivalent is:
+
+```bash
+uv run tt-profile suite --models tiny_cnn resnet18 --backend ttsim \
+  --precision bfloat16 --seed 7 --workers 1 --name baseline
+uv run tt-profile suite --config output/runs/suites/BASELINE_ID/configuration.json \
+  --baseline BASELINE_ID --patch fp32-reload --name candidate
+```
+
+Replace `BASELINE_ID` with the first suite's ID. Repeat `--patch SET` in
+dependency order. These flags replace a preset's top-level `performance_patches`
+list; `--no-patches` clears it. The suite runner validates every diff against
+the current clean upstream checkouts, applies the series to a private copy
+and builds once before starting any worker. `--allow-dirty` can authorize
+Workbench changes but cannot override this upstream cleanliness check.
+An invalid patch stops the suite before compilation.
+
+The suite archives the exact files under `patches/performance/`. Its
+`configuration.json` pins the archive with `patch_snapshot`. Retries and
+reruns verify and reuse those bytes even if the local library changes.
+Keep the original suite in the run store when reusing its saved configuration.
+To test revised files, duplicate the suite and choose **Use local files**
+or start a new suite with explicit `--patch` flags.
+**Runs** shows the selected sets and hash; **Compare operations** lists
+file-level hash changes. Check `fixture_sha256`, numerical checks, training
+quality and fallbacks before interpreting timing changes.
+
+### Compare variants of a model
+
+In **New run**, click **+** beside a model to add another run with the same
+settings. Accept the suggested name or enter a label such as `hifi3`. Choose
+the new settings and click **Add run**. Copies appear beside their original.
+For example, select HiFi4 for ResNet-18, then add a HiFi3 copy while keeping
+the same seed, image size, precision and training mode.
+
+Use **Options…** on either row to change its input precision, execution path
+or compiler settings. Input size, passes, measured steps and math fidelity
+are editable directly in the table. Clear a checkbox to omit a run, or click
+**×** to remove a copy from the setup. Saved results are unaffected.
+Shared precision and compiler fields show **Mixed** when the selected rows
+differ. Changing one of those fields applies it to all rows and leaves the
+other settings alone. The backend is shared across the suite.
+Right-click a result in **Runs** and choose **Compare with variant** to compare
+two captures of the same model in the suite.
+
+The CLI accepts the same version 1 suite preset. For example, save this as `variants.json`:
+
+```json
+{
+  "version": 1,
+  "profiles": [
+    {"version": 1, "experiment": "tiny_mlp", "variant": "small", "size": 32},
+    {"version": 1, "experiment": "tiny_mlp", "variant": "large", "size": 128}
+  ]
+}
+```
+
+```bash
+uv run tt-profile suite --config variants.json --backend cpu --steps 1
+uv run tt-profile suite --rerun SUITE_ID --models tiny_mlp--small
+uv run tt-explorer-ui SUITE_ID --export output/variants.zip
+```
+
+Each `experiment` can have one unlabelled row and any number of distinct
+variants. Names are case-sensitive: use 1–64 ASCII letters, digits, `_` or `-`,
+starting with a letter or digit. The suite key is `MODEL--VARIANT` (or `MODEL`
+for an unlabelled row). This key identifies the row in `suite.json`, capture
+directories, progress events, reruns and history. The manifest keeps the
+original `experiment` and the optional `variant` separately. Shared CLI flags
+override the corresponding fields in **every** profile.
+
+### Rerun models in an existing suite
+
+Select an inactive suite in **Runs**. In its model table, Ctrl-click individual
+rows or Shift-click a range, then click **Rerun in suite**. The CLI equivalent
+is `tt-profile suite --rerun SUITE_ID --models MODEL [MODEL ...]`. Both use
+the saved settings and worker limit with the current code and compiler.
+Use **Duplicate and edit** for different settings or **Run again** for a
+separate capture.
+
+The suite keeps its ID, name and unselected results. Once the batch finishes,
+each new capture becomes the current attempt, including failures and partial
+traces. A skipped model or a cancellation before launch keeps its prior result.
+The command exit code covers the selected jobs; the suite status reflects all
+current results. Right-click one model to open **Previous attempts** or
+**Compare with previous attempt**. **Mixed** indicates different source
+revisions or builds among the current results. Hover an attempt for details.
+
+### Suite files
 
 Under `output/runs/suites/<suite-id>/`, `suite.json` tracks progress,
 `configuration.json` holds the resolved workload, including queued models, and
-`models/<experiment>/manifest.json` holds each capture's results and provenance.
-Use `SUITE_ID:tiny_cnn` as a model capture ID. The suite records shared provenance
-in `suite.json`; `build.json` records TT build inputs and binary hashes.
+`models/<experiment>/manifest.json` holds the original capture. Its ID stays
+`SUITE_ID:tiny_cnn`. Reruns store their configuration, logs, patches, build
+metadata and captures under `reruns/<rerun-id>/`. Their capture IDs include
+`@<rerun-id>`. Use `suite.json` → `models` → `<experiment>` → `run_id` to
+find the latest capture and `previous` for earlier attempts, oldest first.
+Each manifest records its own provenance; suite-level provenance describes
+the initial capture. `build.json` records TT build inputs and binary hashes.
 Scripts reading older suites should use `suite.json` → `models` for statuses
 and each model manifest for benchmarks. New captures omit the redundant
 `results.json` and `provenance.json` files.
@@ -80,14 +220,14 @@ from regression decisions.
 
 ## Capture from Trace Explorer
 
-From the workspace root, run `uv run tt-explorer-ui`. Choose **New run** or **File → New profile**
+From the workspace root, run `uv run tt-explorer-ui`. Choose **New run**
 (Ctrl+N), even with no saved runs. New profiles start with **TT-Sim** and
-**Capture NoC traffic** on. Select **CPU** for a local run without the simulator.
-Choose a model and either generate an eager CPU reference in this run or reuse
-a completed CPU capture.
-The latter fixes the fixture, seed, shape and training/inference mode.
+**Capture mode → Full**. Select **CPU** for a local run without the simulator.
+For a single model, clear **Select multiple models**. Either generate an eager
+CPU reference in this run or reuse a completed CPU capture. The latter fixes
+the fixture, seed, shape and training/inference mode.
 Select **Compiler** for TT options and **Checks & runtime** for tolerances,
-the worker timeout and NoC buffer size.
+the optional worker timeout and device profiler buffer size.
 
 In **New profile** and **Duplicate and edit**, hover over **Backward path**
 to see which gradients `matmul` rewrites and when it can bypass a TT-Sim
@@ -113,16 +253,15 @@ to read earlier lines. **Copy** copies the selection or the displayed log.
 and may skip large bursts. Full logs remain in the run's `logs/` folder.
 **Cancel capture** stops the worker. After cancellation or execution failure,
 the logs stay visible. Choose **Open partial trace** if a run was saved, or
-**File → Saved runs** to return to an earlier capture.
+**← Runs** to return to the dashboard.
 
 Completion opens the captured run. Numerical mismatches also open **Checks**.
 The status beside the backend and precision describes the open run. Green means all tensor
 checks passed, amber means at least one failed, red means execution failed,
 and gray means cancellation or no checks. Hover for the first mismatch or
 failure reason. Click the status to open **Checks**.
-The **File** menu offers
-**View configuration**, **Run again**, **Duplicate and edit** and
-**Compare with…**. **Run again** submits the saved settings directly.
+Right-click a dashboard run or model for **View configuration**, **Run again**
+or **Duplicate and edit**. **Run again** submits the saved settings directly.
 **Duplicate and edit** opens the editor. Both use the currently installed model
 code and runtime.
 
@@ -190,7 +329,7 @@ gates](reference.md#backward-path-and-numerical-gates).
 For ResNet-18 inference, use the CPU ID from this pair:
 
 ```bash
-uv run tt-profile run resnet18 --backend cpu --size 32 --steps 1 --forward-only
+uv run tt-profile run resnet18 --backend cpu --precision bfloat16 --size 64 --steps 1 --forward-only
 uv run tt-profile run resnet18 --backend ttsim --reference CPU_RUN_ID --steps 1 --noc
 ```
 
@@ -200,14 +339,13 @@ For a ResNet-18 training capture, keep **Native** under **Backward path** or run
 uv run tt-profile run resnet18 --backend cpu --steps 1
 ```
 
-Training uses two images so BatchNorm has two samples per channel at the
-smallest feature maps. Inference keeps a batch of one. A CPU reference
+The 64×64 default keeps 2×2 feature maps in the last stage. Training uses two
+images, giving BatchNorm eight values per channel. At `--size 32` only two
+values remain per channel, so small rounding differences can cause large
+gradient changes. Inference keeps a batch of one. A CPU reference
 selects the matching mode automatically. The `matmul` rewrite only supports
 the smaller CNN fixtures. Native ResNet-18 backward on TT-Sim is experimental.
-On the pinned stack, a 32×32 BF16 run exceeded the logit error limits and
-stopped during backward at a reader buffer limit (136 bytes vs 128).
-New TT-Sim ResNet-18 training profiles allow 3,600
-seconds for all steps. Explicit timeouts, including saved presets, take precedence.
+Existing presets keep their explicit time limits unless overridden.
 
 ## Check the capture
 
@@ -217,7 +355,7 @@ execution failure or missing events, and **2** means a numerical mismatch.
 The TinyCNN BF16 example can exit 2. Preserve the run for diagnosis and
 report the failed checks before drawing performance conclusions.
 
-For `--noc` on the pinned Blackhole simulator and compatible source build, the profiler
+For Benchmark and Full on the pinned Blackhole simulator and compatible source build, the profiler
 uses a private `inputs/brisc.cc` and a separate TT-Metal cache. The firmware
 signals host completion after flushing the profiler buffers. Earlier captures
 could lose traffic or stop with `noc_at_len_be=0` if the host reset those
@@ -231,6 +369,44 @@ Other firmware hashes keep their original implementation. Unset
 - `uv run tt-profile compare CPU_RUN_ID TT_RUN_ID` checks tensor agreement.
 - `uv run tt-profile replay TT_RUN_ID` rebuilds the saved profiler reports
   offline. Export directly when the saved run should remain unchanged.
+
+## Archive saved runs
+
+In **Runs**, right-click one or more inactive runs or suites and choose
+**Archive**. Review the size estimate and list of captures before confirming.
+The **Storage** column and **Archived** / **Unarchived** filters include
+partly archived suites in both filters. Right-click model rows to archive
+just those current captures. **Archive previous attempts** keeps the latest
+results in full.
+
+```bash
+uv run tt-profile archive RUN_ID SUITE_ID --dry-run
+uv run tt-profile archive RUN_ID SUITE_ID --yes
+uv run tt-profile archive SUITE_ID --models resnet18--infer-64 --yes
+uv run tt-profile archive SUITE_ID:resnet18--infer-64@RERUN_ID --yes
+uv run tt-profile archive SUITE_ID --previous-only --yes
+uv run tt-profile archive --superseded --older-than 7d --keep SUITE_ID --dry-run
+```
+
+Use IDs in the selected `--output` store. The CLI previews by default.
+`--yes` permanently removes raw device and host profiler files, saved output
+tensors and redundant generated artefacts after verifying the compact
+snapshot. A whole suite includes earlier attempts. `--models` selects current
+captures unless combined with `--previous-only`. Repeating Archive resumes
+interrupted cleanup and skips completed archives.
+
+Runs keep their IDs, checks, gradient statistics, histories, compiler settings,
+patches and CPU reference fixtures. Trace Explorer can still compare operations,
+filter calls, inspect NoC traffic and export results. Repeating the workload
+creates a fresh capture. `tt-profile replay` and raw tensor `compare` require
+the discarded files.
+
+`--superseded` selects older TT-Sim results only when a newer matching full
+trace improves median full-step device span by at least 5%. The default age is
+seven days. The policy checks fixture, model, mode, precision, instrumentation,
+timing coverage, numerical checks, training quality and fallbacks. Stock and
+patched captures are considered separately. Review every suggestion and use
+`--keep ID` repeatedly to exclude extra controls before adding `--yes`.
 
 ## Export a saved run
 

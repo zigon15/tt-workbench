@@ -267,7 +267,7 @@ def test_header_wraps_without_resetting_filters(viewer, app):
             assert gap == w.run_controls.layout().spacing()
             assert w.check_button.y() == w.badge.y()
         positions = [control.mapTo(w, QPoint()) for control in (w.prev, w.next, *fields)]
-        first = w.file_menu.mapTo(w, QPoint()).y()
+        first = w.runs_button.mapTo(w, QPoint()).y()
         assert len({p.y() for p in positions[2:]}) == 1
         assert positions[0].y() == positions[1].y()
         if width >= 1510:

@@ -21,13 +21,14 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.analysis.data import run_choices
-from tt_explorer.profiling.help import PRECISIONS, guidance, set_guidance
+from tt_explorer.profiling.help import FIDELITIES, PRECISIONS, guidance, set_guidance
 from tt_explorer.profiling.model_picker import ModelPicker
+from tt_explorer.profiling.patches import PatchPicker
 from tt_explorer.ui.controls import combo, select
 from tt_explorer.ui.style import AMBER
 from tt_trace.artifacts import load, save, saved_profile, step_counts
 
-SINGLE_MODEL_FIELDS = ("experiment", "reference", "size", "steps", "backward")
+SINGLE_MODEL_FIELDS = ("experiment", "variant", "reference", "size", "steps", "backward")
 
 
 class CompilerField(QWidget):
@@ -55,7 +56,7 @@ class CompilerField(QWidget):
 
     @property
     def modified(self):
-        return self.box.currentData() != self.default
+        return self.box.currentIndex() < 0 or self.box.currentData() != self.default
 
     def refresh(self, label, reason, inference):
         option = self.option
@@ -72,6 +73,9 @@ class CompilerField(QWidget):
             self.box,
             label,
             option["help"],
+            f"Requires suite patch: {option['requires_patch']}."
+            if option.get("requires_patch")
+            else "",
             option.get("tradeoff"),
             option.get("measure"),
             advice if not reason else "",
@@ -84,7 +88,8 @@ class ProfileDialog(QDialog):
     def __init__(self, parent, catalog, output, profile=None):
         super().__init__(parent)
         self.setWindowTitle("Duplicate profile" if profile else "New profile")
-        self.resize(750, min(830, self.screen().availableGeometry().height() - 60))
+        screen = self.screen().availableGeometry()
+        self.resize(min(900, screen.width() - 20), min(830, screen.height() - 60))
         self.catalog, self.output = catalog, output
         self.fields = {}
         self.request = None
@@ -105,10 +110,17 @@ class ProfileDialog(QDialog):
         self.choice("backend", "Backend")
         self.multi = QCheckBox("Select multiple models")
         self.multi.setEnabled(bool(catalog["benchmarks"]))
-        self.form.addRow(self.multi)
-        self.picker = ModelPicker(catalog, output)
+        selection = QHBoxLayout()
+        selection.addWidget(self.multi)
+        selection.addStretch()
+        self.patch_button = QPushButton()
+        self.patch_button.setAutoDefault(False)
+        selection.addWidget(self.patch_button)
+        self.form.addRow(selection)
+        self.picker = ModelPicker(catalog, output, self.form_values)
         self.form.addRow(self.picker)
         self.choice("experiment", "Model")
+        self.text("variant", "Variant", "Optional label for this configuration")
         model_box = self.fields["experiment"]
         for name, spec in catalog["models"].items():
             row = model_box.findData(name)
@@ -121,7 +133,11 @@ class ProfileDialog(QDialog):
         self.text("warmup", "Warm-up steps", "0")
         self.choice("backward", "Backward path")
         self.choice("precision", "Input precision")
-        self.choice("noc", "Capture NoC traffic", [False, True])
+        self.choice("noc", "Capture mode", [False, "benchmark", True])
+        for index, title in enumerate(
+            ("Minimal · operations", "Benchmark · device cycles", "Full · cycles and NoC traffic")
+        ):
+            self.fields["noc"].setItemText(index, title)
         self.warning = QLabel()
         self.warning.setWordWrap(True)
         self.warning.setObjectName("sub")
@@ -162,11 +178,15 @@ class ProfileDialog(QDialog):
         ]:
             self.text(key, label)
         self.heading("Execution")
-        self.text("timeout", "Timeout (seconds)")
-        self.text("profiler_program_support_count", "NoC buffer (programs)", "Automatic")
+        self.text("timeout", "Timeout (seconds)", "Unlimited")
+        self.text("profiler_program_support_count", "Profiler buffer (programs)", "Automatic")
         self.directory = QLabel(str(output.resolve()))
         self.directory.setWordWrap(True)
         self.add_row("output", "Output", self.directory)
+        self.patches = PatchPicker(output, catalog.get("performance_patches", ()))
+        self.patch_tab = self.tabs.addTab(self.patches, "Performance patches")
+        self.patch_button.clicked.connect(lambda: self.tabs.setCurrentIndex(self.patch_tab))
+        self.patches.changed.connect(self.patch_summary)
         self.allow_dirty = QCheckBox("Allow dirty working trees for this run")
         self.allow_dirty.setToolTip(
             "Saves tracked diffs and fingerprints of untracked files. Check patches before sharing."
@@ -195,11 +215,18 @@ class ProfileDialog(QDialog):
         self.fields["experiment"].currentIndexChanged.connect(self.model_changed)
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
+        for key in self.picker.option_keys:
+            shared = self.fields[key]
+            shared.setPlaceholderText("Mixed · choose to set all")
+            shared.currentIndexChanged.connect(lambda _, k=key: self.shared_changed(k))
+        self.picker.options_changed.connect(self.sync_options)
         for key in ("experiment", "reference", "noc", "precision", "backward", *self.compiler):
             self.fields[key].currentIndexChanged.connect(self.update_options)
         if profile is None:
-            profile = {"version": 1, "backend": "ttsim", "noc": True}
-        self.populate(profile)
+            self.populate({"version": 1, "backend": "ttsim", "noc": True})
+            self.multi.setChecked(bool(self.picker.rows))
+        else:
+            self.populate(profile)
 
     def mode_changed(self):
         multi = self.multi.isChecked()
@@ -208,6 +235,34 @@ class ProfileDialog(QDialog):
             self.workload.setRowVisible(self.fields[k], not multi)
         if multi:
             select(self.fields["reference"], None)
+        self.sync_options()
+
+    def patch_summary(self):
+        names = self.patches.configuration().get("performance_patches", [])
+        self.patch_button.setText(f"Performance patches: {len(names)}…")
+        self.patch_button.setToolTip(" → ".join(names) or "Use the installed stack")
+
+    def shared_changed(self, key):
+        if self.multi.isChecked():
+            self.picker.set_shared(key, self.value(key))
+
+    def sync_options(self):
+        """Reflect row choices without applying the shared control back to every row."""
+        backend = self.value("backend")
+        for key in self.picker.option_keys:
+            shared = self.fields[key]
+            with QSignalBlocker(shared):
+                if self.multi.isChecked():
+                    choices = self.picker.selected_values(key, backend)
+                    if len(choices) > 1:
+                        shared.setCurrentIndex(-1)
+                    elif choices:
+                        select(shared, choices.pop())
+                elif shared.currentIndex() < 0:
+                    default = self.catalog["defaults"].get(key)
+                    if key == "precision":
+                        default = self.catalog["precision"][backend]
+                    select(shared, default)
         self.update_options()
 
     def page(self, name):
@@ -254,6 +309,8 @@ class ProfileDialog(QDialog):
             **PRECISIONS,
             None: "Compiler default",
         }
+        if key == "math_fidelity":
+            names.update(FIDELITIES)
         if key == "optimization_level":
             names.update(
                 {
@@ -277,8 +334,9 @@ class ProfileDialog(QDialog):
             self.add_row(key, label, box)
 
     def restore_compiler(self):
-        for field in self.compiler.values():
+        for key, field in self.compiler.items():
             field.restore()
+            self.shared_changed(key)
 
     def value(self, key):
         return self.fields[key].currentData()
@@ -328,20 +386,13 @@ class ProfileDialog(QDialog):
     def backend_changed(self):
         select(self.fields["noc"], self.value("backend") == "ttsim" and self.tt_noc)
         select(self.fields["precision"], self.catalog["precision"][self.value("backend")])
-        self.update_options()
+        self.shared_changed("precision")
+        self.sync_options()
 
     def update_options(self):
         tt = self.value("backend") == "ttsim"
         if tt:
             self.tt_noc = self.value("noc")
-        timeout = self.fields["timeout"]
-        if not timeout.isModified():
-            seconds = self.catalog["defaults"]["timeout"]
-            if tt and self.value("backward") != "none":
-                model = self.catalog["models"][self.value("experiment")]
-                seconds = model["tt_training_timeout"]
-            timeout.setPlaceholderText("Per model" if self.multi.isChecked() else "")
-            timeout.setText("" if self.multi.isChecked() else str(seconds))
         warning = ""
         if tt and self.value("backward") == "native":
             warning = self.catalog["models"][self.value("experiment")]["training_warning"]
@@ -354,6 +405,10 @@ class ProfileDialog(QDialog):
         self.warning.setText(warning)
         self.warning.setVisible(bool(warning))
         self.compiler_notice.setVisible(not tt)
+        self.picker.show_fidelity(tt and "math_fidelity" in self.compiler)
+        suite_tt = tt and self.multi.isChecked()
+        self.patch_button.setVisible(suite_tt)
+        self.tabs.setTabVisible(self.patch_tab, suite_tt)
         self.update_profile_fields()
         for key, field in self.compiler.items():
             reason = ""
@@ -363,7 +418,9 @@ class ProfileDialog(QDialog):
                 reason = "Constant evaluation is Off. Select On or Compiler default first."
             field.refresh(self.labels[key], reason, self.value("backward") == "none")
         self.reset_compiler.setEnabled(tt and any(f.modified for f in self.compiler.values()))
-        for key, default in self.catalog["tolerances"][self.value("precision")].items():
+        precision = self.value("precision")
+        for key in ("atol", "rtol", "relative_l2"):
+            default = self.catalog["tolerances"][precision][key] if precision else "per run"
             self.fields[key].setPlaceholderText(f"Default: {default}")
 
     def update_profile_fields(self):
@@ -378,7 +435,7 @@ class ProfileDialog(QDialog):
             disabled["noc"] = "Select TT-Sim on the Workload tab."
         if backend != "ttsim" or not self.value("noc"):
             disabled["profiler_program_support_count"] = (
-                "Select TT-Sim and turn on Capture NoC traffic on the Workload tab."
+                "Select TT-Sim and Benchmark or Full capture on the Workload tab."
             )
         tips = guidance(
             self.catalog, model, backend, self.value("precision"), self.value("backward"), reference
@@ -400,15 +457,19 @@ class ProfileDialog(QDialog):
         spec = job.profiles[0]
         multi = job.suite is not None
         reference = None
-        if multi:
-            profile = self.picker.populate(profile, job.profiles)
-        else:
-            if spec.reference:
-                reference = str(spec.reference)
-                if reference not in self.references:
-                    self.references[reference] = load(spec.reference / "manifest.json")
-            self.picker.clear_overrides()
+        with QSignalBlocker(self.picker):
+            if multi:
+                profile = self.picker.populate(profile, job.profiles)
+            else:
+                if spec.reference:
+                    reference = str(spec.reference)
+                    if reference not in self.references:
+                        self.references[reference] = load(spec.reference / "manifest.json")
+                self.picker.clear_overrides(
+                    {**profile, "precision": spec.precision, "tt_mode": spec.tt_mode}
+                )
 
+        self.patches.populate(job.suite or {})
         # Populate related controls together, without reacting to intermediate choices.
         values = {**self.catalog["defaults"], **profile}
         with ExitStack() as blockers:
@@ -417,8 +478,10 @@ class ProfileDialog(QDialog):
             self.multi.setChecked(multi)
             for key, field in self.fields.items():
                 if isinstance(field, QLineEdit):
-                    field.setText(str(values.get(key, "")))
-            self.fields["timeout"].setModified("timeout" in profile)
+                    field.setText("" if values.get(key) is None else str(values[key]))
+            self.fields["timeout"].setPlaceholderText(
+                "Mixed · per model" if multi and "timeout" in self.picker.mixed else "Unlimited"
+            )
             select(self.fields["backend"], spec.backend)
             select(self.fields["experiment"], spec.experiment)
             self.model_changed(reference=reference)
@@ -426,7 +489,9 @@ class ProfileDialog(QDialog):
             select(self.fields["size"], spec.size)
             select(self.fields["backward"], spec.backward)
             select(self.fields["precision"], spec.precision)
-            select(self.fields["noc"], spec.noc)
+            select(
+                self.fields["noc"], "benchmark" if spec.device_timing and not spec.noc else spec.noc
+            )
             select(self.fields["tt_mode"], spec.tt_mode or self.catalog["defaults"]["tt_mode"])
             for key in self.catalog["optimizations"]:
                 select(self.fields[key], spec.optimizations.get(key))
@@ -443,21 +508,21 @@ class ProfileDialog(QDialog):
     def form_values(self):
         result = {"version": 1}
         for key, field in self.fields.items():
-            if self.multi.isChecked() and (
-                key in SINGLE_MODEL_FIELDS or (key == "timeout" and not field.isModified())
-            ):
+            if self.multi.isChecked() and key in SINGLE_MODEL_FIELDS:
                 continue
             if not field.isEnabled() and key != "backward":
                 continue
             if isinstance(field, QComboBox):
                 value = field.currentData()
-                if value is not None:
+                if key == "noc":
+                    result.update(noc=value is True, device_timing=value is not False)
+                elif value is not None:
                     result[key] = value
                 continue
             text = field.text().strip()
-            if not text and key not in ("steps", "seed", "timeout"):
+            if not text and key not in ("steps", "seed"):
                 continue
-            if key in ("name", "description"):
+            if key in ("name", "description", "variant"):
                 result[key] = text
             elif key in ("atol", "rtol", "relative_l2"):
                 result[key] = float(text)
@@ -467,7 +532,16 @@ class ProfileDialog(QDialog):
 
     def configuration(self):
         result = self.form_values()
-        return self.picker.configuration(result) if self.multi.isChecked() else result
+        if (
+            self.patches.locked
+            and self.patches.original
+            and (not self.multi.isChecked() or result["backend"] != "ttsim")
+        ):
+            raise ValueError("Retry this patched suite with TT-Sim and Select multiple models.")
+        if not self.multi.isChecked():
+            return result
+        patches = self.patches.configuration() if result["backend"] == "ttsim" else {}
+        return self.picker.configuration(result, patches)
 
     def validated(self):
         from profiler.api import resolve_job

@@ -5,6 +5,7 @@ from shutil import copytree
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QFileDialog
 
 from tt_explorer import command as cli
 from tt_explorer.analysis.data import Document, Run
@@ -53,8 +54,8 @@ def test_capture_releases_hidden_trace_views(trace, app):
 
 def test_empty_store_and_cli(tmp_path, app, trace, monkeypatch):
     w = Viewer(tmp_path / "empty")
-    assert not w.indices and "No runs" in w.status.text()
-    assert not w.status.isHidden()
+    assert not w.indices and w.runs_page.title.text() == "Start your first profile"
+    assert w.trace_header.isHidden() and w.status.isHidden()
     assert not w.check_button.isEnabled()
     w.select_run(tmp_path / "missing")
     assert "Cannot load run" in w.status.text() and not w.status.isHidden()
@@ -125,18 +126,22 @@ def test_run_status_tracks_open_capture_and_links_to_checks(viewer, trace, app):
     assert "cancelled" not in button.toolTip()
 
 
-def test_file_menu_switches_and_reloads_saved_runs(viewer, trace, app, monkeypatch):
+def test_runs_button_folder_picker_and_shortcuts(viewer, trace, app, monkeypatch):
     w = viewer
-    menu = w.file_menu.menu()
-    menu.aboutToShow.emit()
-    actions = {a.text().split("\t")[0]: a for a in menu.actions()}
+    page = w.runs_page
     modes = []
     monkeypatch.setattr(w.profile, "configure", modes.append)
-    for title in ("New profile…", "Duplicate and edit…", "Run again"):
-        actions[title].trigger()
-    assert modes == ["new", "duplicate", "again"]
+    QTest.keyClick(w, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+    assert modes == ["new"]
     assert w.project.text() == "cnn / trial"
     assert w.badge.x() == w.project.x() + w.project.full_width + w.run_controls.layout().spacing()
+    w.runs_button.click()
+    app.processEvents()
+    assert page.isVisible() and w.trace_header.isHidden()
+    assert page.selected.path == trace and page.runs.topLevelItemCount() == 1
+    page.new_run.click()
+    QTest.keyClick(w, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+    assert modes == ["new"] * 3
 
     other = copytree(trace, trace.with_name("second"))
     manifest = other / "manifest.json"
@@ -144,17 +149,30 @@ def test_file_menu_switches_and_reloads_saved_runs(viewer, trace, app, monkeypat
     meta = json.loads(manifest.read_text())
     meta.update(profile={"name": name}, precision="bfloat16")
     manifest.write_text(json.dumps(meta))
-    actions["Reload runs"].trigger()
-    assert w.run.path == trace
-    saved = actions["Saved runs"].menu()
-    saved.aboutToShow.emit()
-    assert [a.isChecked() for a in saved.actions()] == [True, False]
-    saved.actions()[1].trigger()
+    page.refresh_button.click()
+    assert page.selected.path == trace and page.runs.topLevelItemCount() == 2
+    folders = iter((str(other), str(trace), str(other)))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: next(folders))
+    page.open_folder.click()
     app.processEvents()
-    assert w.run.path == other
-    assert w.project.toolTip() == f"{name} / second"
+    assert w.run.path == other and w.trace_header.isVisible()
+    assert w.project.toolTip().startswith(f"{name} / second")
     assert w.project.text().endswith("…")
     assert w.badge.text() == "TT-Sim   ·   BF16"
-    menu.aboutToShow.emit()
-    saved.aboutToShow.emit()
-    assert [a.isChecked() for a in saved.actions()] == [False, True]
+    QTest.keyClick(w, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
+    assert w.run.path == trace
+    w.runs_button.click()
+    QTest.keyClick(w, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
+    assert w.run.path == other
+
+
+def test_trace_title_comparison_keeps_filters(viewer, monkeypatch):
+    viewer.step.setCurrentIndex(1)
+    viewer.search.setText("Matmul")
+    filters = []
+    monkeypatch.setattr(
+        viewer, "compare_operations", lambda: filters.append(viewer.selection.filters)
+    )
+    actions = {a.text(): a for a in viewer.project.actions()}
+    actions["Compare operations…"].trigger()
+    assert filters[0]["step"] == 0 and filters[0]["query"] == "Matmul"

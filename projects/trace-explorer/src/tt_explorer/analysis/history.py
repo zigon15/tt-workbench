@@ -1,11 +1,11 @@
 """Read the profiling catalogue without opening traces or importing PyTorch."""
 
-import re
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 
-from tt_trace.artifacts import READABLE_FORMATS, load, sort_key
+from tt_trace.artifacts import READABLE_FORMATS, load, model_path, profile_key, sort_key
 from tt_trace.benchmarks import METRICS, compare_metric, metric
 
 
@@ -32,6 +32,13 @@ class Entry:
         return self.meta.get("description", self.meta.get("profile", {}).get("description")) or ""
 
     @property
+    def patch_label(self):
+        patches = self.meta.get("provenance", {}).get("performance_patches")
+        if not patches:
+            return ""
+        return " → ".join(patches["sets"]) + " · " + patches["sha256"][:12]
+
+    @property
     def active(self):
         return any(
             m.get("status") in ("running", "queued")
@@ -55,9 +62,55 @@ class Entry:
         except (ValueError, TypeError):
             return self.path.name
 
+    def provenance(self, name):
+        return self.models[name][1].get("provenance") or self.meta.get("provenance", {})
+
+    def previous(self, name):
+        return self.meta.get("models", {}).get(name, {}).get("previous", [])
+
+    @cached_property
+    def storage(self):
+        """Count current and previous captures without opening trace data."""
+        records = [m.get("archive") for path, m in self.models.values() if path]
+        for name in self.models:
+            for attempt in self.previous(name):
+                file = model_path(self.path, name, attempt) / "manifest.json"
+                if file.is_file() and file.resolve() == file:
+                    try:
+                        records.append(load(file).get("archive"))
+                    except (OSError, ValueError, AttributeError):
+                        records.append(None)
+        archived = [r for r in records if r]
+        if any(r.get("state") == "cleaning" for r in archived):
+            return "Cleanup pending"
+        if not archived:
+            return "Full"
+        return "Archived" if len(archived) == len(records) else "Part archived"
+
+    def attempt(self, name):
+        if self.models[name][0]:
+            return self.provenance(name).get("attempt", len(self.previous(name)) + 1)
+        return None
+
+    @property
+    def dirty(self):
+        return any(self.provenance(name).get("dirty") for name in self.models)
+
     @property
     def revisions(self):
-        return self.meta.get("provenance", {}).get("repositories", {})
+        """Only show a shared commit when it applies to all current captures."""
+        sources = [
+            self.provenance(name).get("repositories", {})
+            for name, (path, _) in self.models.items()
+            if path
+        ]
+        if not sources:
+            return self.meta.get("provenance", {}).get("repositories", {})
+        return {
+            key: repo
+            for key, repo in sources[0].items()
+            if all(other.get(key) == repo for other in sources[1:])
+        }
 
     @property
     def status(self):
@@ -71,22 +124,29 @@ class Entry:
         return status.capitalize()
 
     def matches(self, query, kind, dirty):
+        if kind in ("archived", "full"):
+            if self.storage == ("Full" if kind == "archived" else "Archived"):
+                return False
+            kind = ""
         if kind and kind != ("suite" if self.suite else "single"):
             return False
-        if dirty and not self.meta.get("provenance", {}).get("dirty"):
+        if dirty and not self.dirty:
             return False
         text = " ".join(
             [
                 self.title,
                 self.path.name,
                 self.status,
+                self.storage,
                 *self.models,
                 *(
                     f"{name} {info.get('branch')} {info.get('commit')} {info.get('subject')}"
-                    for name, info in self.revisions.items()
+                    for model in self.models
+                    for name, info in self.provenance(model).get("repositories", {}).items()
                 ),
                 *(str(meta.get("backend", "")) for _, meta in self.models.values()),
                 self.description,
+                self.patch_label,
             ]
         ).casefold()
         return all(word in text for word in query.casefold().split())
@@ -101,21 +161,20 @@ def read_entry(path):
             raise ValueError("Unsupported suite version")
         models = {}
         for name, job in suite["models"].items():
-            if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
-                raise ValueError("Invalid model directory")
-            run = path / "models" / name
+            run = model_path(path, name, job)
             if (run / "manifest.json").is_file():
                 meta = load(run / "manifest.json")
-                if suite.get("source_changed"):
+                original_changed = suite.get("original_source_changed", suite.get("source_changed"))
+                if original_changed and "rerun_id" not in job:
                     meta["source_changed"] = True
                 models[name] = (run, meta)
             else:
-                models[name] = (None, {**job, "experiment": name})
+                models[name] = (None, {"experiment": name, **job})
         return Entry(path, suite, models)
     meta = load(path / "manifest.json")
     if meta.get("format") not in READABLE_FORMATS:
         raise ValueError("Unsupported run format")
-    return Entry(path, meta, {meta["experiment"]: (path, meta)})
+    return Entry(path, meta, {profile_key(meta): (path, meta)})
 
 
 def catalogue(output):
@@ -133,6 +192,8 @@ def history_rows(entries, baseline=None, threshold=5):
     for entry in entries:
         for name, (_, meta) in entry.models.items():
             before = baseline.models.get(name, (None, {}))[1] if baseline else {}
+            provenance = entry.provenance(name)
+            patches = provenance.get("performance_patches", {})
             for phase in ("step", "forward", "backward"):
                 for key, (_, unit) in METRICS.items():
                     stats = metric(meta, phase, key)
@@ -142,20 +203,33 @@ def history_rows(entries, baseline=None, threshold=5):
                     yield {
                         "run": entry.path.name,
                         "run_id": meta.get("run_id"),
+                        "attempt": entry.attempt(name),
+                        "started_at": provenance.get("started_at"),
                         "date": entry.date,
                         "model": name,
+                        "experiment": meta.get("experiment", name),
+                        "variant": meta.get("variant"),
                         "phase": phase,
                         "metric": key,
                         "unit": unit,
                         "status": meta.get("status"),
+                        "archived": bool(meta.get("archive")),
                         "source_changed": meta.get("source_changed", False),
                         "cancelled": meta.get("cancelled", False),
                         "numeric_pass": meta.get("numeric_pass"),
-                        "dirty": entry.meta.get("provenance", {}).get("dirty"),
-                        "commits": {k: v["commit"] for k, v in entry.revisions.items()},
-                        "build_id": meta.get("provenance", {}).get("build_id"),
+                        "training_quality": meta.get("training_quality"),
+                        "dirty": provenance.get("dirty"),
+                        "commits": {
+                            k: v["commit"] for k, v in provenance.get("repositories", {}).items()
+                        },
+                        "build_id": provenance.get("build_id"),
+                        "performance_patches": patches.get("sets", []),
+                        "performance_patch_sha256": patches.get("sha256"),
                         "fixture_sha256": meta.get("fixture_sha256"),
-                        "workers": meta.get("provenance", {}).get("workers"),
+                        "workers": provenance.get("workers"),
+                        "peak_host_rss_bytes": meta.get("peak_host_rss_bytes"),
+                        "device_timing": meta.get("device_timing", bool(meta.get("noc"))),
+                        "noc": meta.get("noc"),
                         "baseline_id": before.get("run_id"),
                         "threshold_pct": threshold,
                         "min": stats.get("min"),

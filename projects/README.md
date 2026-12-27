@@ -39,9 +39,13 @@ uv run tt-profile run resnet18 --backend ttsim --steps 1 --noc --forward-only
 uv run tt-explorer-ui --view chip
 ```
 
-New profiles default to native backward. For ResNet-18, run
+Suites request six workers within the memory budget. TT-Sim runs AlexNet
+and ResNet-18 training alone. Leave the worker timeout blank for unlimited
+execution. Use `--workers 1` for final verification and comparable host
+times. New profiles default to native backward. For ResNet-18, run
 `uv run tt-profile run resnet18 --backend cpu --steps 1`.
-Training uses two images per batch for BatchNorm.
+ResNet-18 defaults to 64×64 images. Training uses two images per batch for
+BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 
 ## Trace Explorer
 
@@ -50,25 +54,48 @@ commit or branch. Select **Set baseline**, choose another run and inspect each
 model's measured steps, medians, ranges and regression flags. The history chart
 follows the selected model, phase and metric. **Export history** includes every
 metric in JSON and CSV for matching runs. **Open trace** loads one capture.
-Right-click a run or model for actions. Use Ctrl or Shift to select several
-runs for export or deletion. **Delete** asks for confirmation before permanently
+In a suite, Ctrl-click or Shift-click model rows and choose **Rerun in suite**
+to capture them again with the current code. The dashboard and history exports
+use the latest attempt for each model. Right-click a model to open or compare
+[previous attempts](../docs/profile-capture.md#rerun-models-in-an-existing-suite).
+Use **← Runs** to return to the same selection, filters, baseline and scroll
+position. Right-click a run or model for **View configuration** and other
+actions. Use Ctrl or Shift to select several runs for export, archiving or
+deletion. **[Archive](../docs/profile-capture.md#archive-saved-runs)** frees
+space while retaining comparisons, checks and history. Preview with
+`uv run tt-profile archive RUN_ID --dry-run`.
+**Delete** asks for confirmation before permanently
 removing the selected folders, including all models in a selected suite.
-Browsing and comparison work offline. Use **File → Saved runs**
-to switch runs or **File → Open run folder** (Ctrl+O) to browse for a run.
-**File → New profile**
-(Ctrl+N) opens the optional profiler. Enable **Select multiple models** for
-Tiny CNN, Tiny MLP, AlexNet, ResNet-18, Residual CNN, Encoder-decoder CNN,
-Simple Transformer and Vision Transformer (ViT).
+Browsing and comparison work offline. **Open folder** (Ctrl+O) opens a saved
+run or suite. **New run** (Ctrl+N) defaults to TT-Sim with NoC capture, up to six
+workers and native training for Tiny CNN, Tiny MLP, AlexNet, ResNet-18,
+Residual CNN, Encoder-decoder CNN, Simple Transformer and Vision Transformer
+(ViT). Clear **Select multiple models** to configure a single model.
 The profiler checks and builds the local stack once before launching isolated
 simulators. Captures require the profiler in the viewer's Python environment.
 The standalone viewer remains usable offline. Use one worker for host timing. Starting a capture closes
-the current trace and shows progress above live logs. Completed runs open
+the current trace and shows stage, elapsed time, last activity and peak host
+RSS above live logs. Cancel individual rows or the entire suite. Completed runs open
 automatically. After cancellation or failure, use **Open partial trace** when available.
-Use **File → Duplicate and edit** to modify a copy or **File → Compare with…** to select
-a baseline and export differences in totals, operation groups and settings.
+Use **Duplicate and edit** on the dashboard to modify a copy. Right-click the
+trace title and choose **Compare operations** to compare filtered traces and
+export differences in totals, operation groups and settings.
+In **New run**, click **+** beside a model to copy its settings. Set **Math
+fidelity** on each TT-Sim row or use **Options…** for precision and compiler settings.
+Right-click a result and choose **Compare with variant**. The
+[CLI and UI](../docs/profile-capture.md#compare-variants-of-a-model) share
+presets, variant IDs, rerun history and exports.
+Use [Performance patches](../docs/profile-capture.md#test-performance-patches)
+to build a private TT stack once for every model in a suite. Compare a separate
+baseline suite with the same settings. **Runs** shows patch names and hashes.
 See [profile presets](../docs/profile-capture.md#capture-from-trace-explorer).
 
 Select an operation to see its graph, source and numerical checks.
+**Runs** shows strict checks and provisional **Training quality** separately.
+In **Checks**, sort parameter gradients by cosine similarity, norm ratio or
+opposite signs. The step table shows overall agreement and the lowest cosine
+parameter. [Rating thresholds](../docs/profile-analysis.md#checks-and-training-quality)
+leave the numerical pass/fail result unchanged.
 **Op path** opens in **Model** scope. Follow a pass from PyTorch layers to
 runtime calls and kernels. Select a layer and choose **Layer** to focus on it.
 Hover over menu options in **Op path** and **Chip / NoC** for explanations.
@@ -106,7 +133,9 @@ uv run tt-explorer-ui --export output/stats.zip
 
 The ZIP includes `report.json`, `totals.csv`, all three Op path views in
 `op_path.csv` and tables for compute, cycles, throughput,
-memory, padding, core participation and NoC traffic. `flows.csv` groups repeated
+memory, padding, core participation and NoC traffic. Trace and history ZIPs
+include `checks.csv` and `gradient_steps.csv` alongside the JSON results.
+`flows.csv` groups repeated
 transfers. Link, endpoint pair and tile tables include hidden metrics,
 per-network values and differences.
 The pinned link timeline and exported link rows use the same payload totals.

@@ -10,6 +10,7 @@ from tt_trace.benchmarks import measurements
 from tt_trace.noc import summarize
 from tt_trace.traces import lowering, read_trace
 
+from .activity import peak_rss, record_peak
 from .compare import compare
 
 
@@ -86,6 +87,10 @@ def capture_summary(cfg, traffic):
         f"- {cfg['precision']} · {shape} · batch {cfg.get('batch_size', 1)} · seed {cfg['seed']}",
         f"- Backward: {cfg.get('backward', 'native')} · warm-up: {warmup} · measured steps: {measured}",
     ]
+    if peak := cfg.get("peak_host_rss_bytes"):
+        lines.append(f"- Peak host RSS: {peak / 1024**2:.1f} MiB (largest individual stage)")
+    if cfg.get("training_quality"):
+        lines.append(f"- Training quality (provisional): **{cfg['training_quality']}**")
     for repo, info in cfg.get("provenance", {}).get("repositories", {}).items():
         lines.append(f"- {repo}: `{info['commit']}`{' (dirty)' if info['dirty'] else ''}")
     if cfg.get("error"):
@@ -129,6 +134,10 @@ def capture_summary(cfg, traffic):
 
 def report(run):
     cfg = load(run / "manifest.json")
+    if cfg.get("archive"):
+        raise ValueError(
+            "Cannot replay an archived capture. Open the saved results or run it again."
+        )
     if cfg.get("stage") == "setup":
         raise ValueError(f"Capture stopped during setup: {cfg['error']}")
     out = run / "reports"
@@ -138,7 +147,8 @@ def report(run):
     mock = []
     events, runtime, links, _ = read_trace(run, cfg, mock_events=mock)
     # The coordinator keeps the run active until this report is published.
-    if cfg.pop("stage", None) == "report":
+    publishing = cfg.pop("stage", None) == "report"
+    if publishing:
         if not events and not cfg.get("error"):
             cfg["error"] = (
                 "No device records. Check logs/tracy.log and run tt-profile build tracy."
@@ -158,6 +168,7 @@ def report(run):
         "events": len(events),
         "attribution": dict(Counter(e["attribution"] for e in events)),
         "numeric_pass": result["pass"],
+        "training_quality": result["training_quality"],
     }
     traffic = None
     if cfg["backend"] == "ttsim":
@@ -172,6 +183,8 @@ def report(run):
     fallbacks = run / "traces/fallbacks.json"
     cfg["fallbacks"] = load(fallbacks) if fallbacks.is_file() else None
     cfg.update(summary)
+    if publishing:
+        record_peak(cfg, "report", peak_rss())
     (out / "summary.md").write_text(capture_summary(cfg, traffic))
     save(run / "manifest.json", cfg)
     return summary

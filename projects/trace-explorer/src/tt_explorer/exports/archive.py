@@ -41,3 +41,25 @@ def write_csv(archive, name, rows, fields):
                 encode(v) if isinstance(v, (tuple, list, dict)) else v
                 for v in (row[k] for k in fields)
             )
+
+
+def write_checks(archive, report, *, history=False):
+    """Keep stable headers even for empty selections and missing gradients."""
+    identity = "run model experiment variant run_id attempt " if history else ""
+    metrics = "cosine_similarity norm_ratio sign_disagreement_pct"
+    for name, columns in (
+        (
+            "checks",
+            (
+                "step phase tensor shape reference_shape dtype finite reference_finite max_abs "
+                f"relative_l2 pass reason {metrics} gradient_quality gradient_reason"
+            ),
+        ),
+        (
+            "gradient_steps",
+            f"step parameter_tensors {metrics} worst_tensor worst_cosine training_quality reason",
+        ),
+    ):
+        fields = (identity + columns).split()
+        rows = ({k: row.get(k) for k in fields} for row in report[name])
+        write_csv(archive, name, rows, fields)

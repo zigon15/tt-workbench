@@ -112,6 +112,13 @@ print(result.status, result.path)
 
 `run_profile` also accepts a version 1 preset, a suite configuration or a saved
 manifest. `resolve_job` validates the request without starting a build or a worker.
+For [in-suite reruns](profile-capture.md#rerun-models-in-an-existing-suite),
+import `SuiteRerun` from `profiler.api` and call
+`run_profile(SuiteRerun(suite_id, ("tiny_cnn", "tiny_mlp")))`.
+The suite must be inactive and belong to the specified output store.
+Use `variant` on a profile to distinguish repeated models. For example,
+`SuiteRerun(suite_id, ("resnet18--fp32",))` targets the `fp32` variant.
+See [suite variants](profile-capture.md#compare-variants-of-a-model).
 `catalog()` returns static metadata without loading PyTorch or inspecting the stack.
 The desktop starts a `QThread` and forwards typed callbacks through Qt signals.
 Suite callbacks may run concurrently. Call `token.cancel()` from another thread
@@ -129,7 +136,9 @@ To add a model, put its implementation in `experiments/src/tt_experiments/`
 and register a `ModelSpec` in the [catalogue](../experiments/src/tt_experiments/__init__.py).
 Set `channels` for image inputs; vector models take the feature count in their
 constructor. The first size and backward path are the defaults. Use `CapturePolicy`
-for memory reservations, simulator timeouts, NoC buffers and training warnings.
+for memory reservations, profiler buffers and training warnings. Set
+`serial_training=True` for heavy TT-Sim training and `device_constants_gib`
+for a separate reservation when constant evaluation runs on the device.
 
 ### Compiler settings
 
@@ -148,30 +157,49 @@ for explanations.
 | Option | Effect |
 |---|---|
 | `--fx-fusion`, `--composite-ops` | Control TT's PyTorch FX fusion passes and composite operation handling. Fusion can change source attribution. |
-| `--optimization-level 0/1/2` | Select baseline, optimizer with convolution fusion, or additional memory layout optimization. |
+| `--optimization-level 0/1/2` | Select baseline, optimizer with convolution weight preparation, or additional memory layout optimization. |
 | `--const-eval`, `--const-eval-cpu` | Evaluate constant subgraphs ahead of time and choose whether to run them on CPU. Omit CPU placement when constant evaluation is off. |
 | `--permute-matmul-fusion`, `--dram-saving` | Experimental transpose fusion and DRAM memory management. |
 | `--math-fidelity` | `lofi`, `hifi2`, `hifi3`, `hifi4` or `ttnn_default` (let each operation choose). Check accuracy after changing this. |
 | `--fp32-acc` | Request FP32 destination accumulation; `--no-fp32-acc` explicitly disables it. |
-| `--profiler-program-support-count N` | Override the device profiler program buffer count with `--noc`. |
+| `--profiler-program-support-count N` | Override the device profiler program buffer count in benchmark or full mode. |
+### Precision on Blackhole
+
+| Control | Choices | What it changes |
+|---|---|---|
+| `--precision` | `bfloat16` (TT-Sim default), `float32` (CPU default) | Model parameters and input tensors, including the eager reference. Individual operations can impose additional dtype constraints. |
+| `--math-fidelity` | `lofi`, `hifi2`, `hifi3`, `hifi4` | One, two, three or four matrix multiply phases. `ttnn_default` delegates to the operation. |
+| `--fp32-acc` / `--no-fp32-acc` | On or off | Destination register precision during accumulation. Storage and reload of intermediate results also depend on the kernel. |
+
+At level 0 the pinned compiler requests HiFi4 and FP32 destination accumulation.
+At levels 1 and 2 omitted settings delegate to the operation. Set both explicitly
+for a matched comparison. The matrix engine aligns products in groups of eight.
+Rounding there can change a result even when the accumulator is FP32.
+The [vector engine](https://github.com/tenstorrent/tt-metal/blob/d04395ed862b4c65eb6877000c40200f456cb74e/docs/source/tt-metalium/tt_metal/advanced_topics/fp32_accuracy.rst)
+can do FP32 arithmetic independently of matrix fidelity.
+
+At the [TTNN matmul API](https://github.com/tenstorrent/tt-metal/blob/d04395ed862b4c65eb6877000c40200f456cb74e/ttnn/cpp/ttnn/operations/matmul/matmul_nanobind.cpp#L775),
+`bfloat8_b` and `bfloat4_b` are block floating-point formats with shared
+exponents. Workbench does not expose these as model-wide precision choices.
 
 ### ResNet-18 inference
 
 `resnet18` uses seeded random weights and a 1,000-class classifier.
 It defaults to native backward. `--size` accepts
-32 (default), 64 or 224. The smaller images keep the same stem and eight
+64 (default), 32 or 224. The smaller images keep the same stem and eight
 residual blocks, but change the spatial workload and core participation.
 Use `--forward-only` to run one RGB image in evaluation mode without gradients.
 
 For training, keep **Native** or pass `--backward native`. A batch of
-two supports training-mode BatchNorm even at 1×1 spatial resolution. Each step
+two gives the final BatchNorm layers eight values per channel at 64×64.
+At 32×32 they have only two, making gradients sensitive to rounding. Each step
 checks logits, the input gradient and all 62 parameter gradients against eager
 CPU results at the selected precision. The saved fixture retains the initial
 BatchNorm buffers. No optimizer step is performed. Use CPU for validation;
 TT-Sim training is experimental.
 
 ```bash
-uv run tt-profile run resnet18 --backend cpu --size 32 --steps 1 --forward-only
+uv run tt-profile run resnet18 --backend cpu --precision bfloat16 --size 64 --steps 1 --forward-only
 # After simulator setup, use the CPU run ID printed above:
 uv run tt-profile run resnet18 --backend ttsim --reference CPU_RUN_ID --steps 1 --noc
 uv run tt-explorer-ui TT_RUN_ID --view chip
@@ -217,13 +245,19 @@ uv run tt-explorer-ui /path/to/run --view chip
 
 ![A PyTorch convolution traced through TT-XLA, compiler IR and device kernels](images/operation-path.png)
 
-The viewer reads the saved JSON, CSV and source files without executing a
-model. Choose a run from the header, or open a run folder with **Ctrl+O**.
+The viewer reads saved JSON, CSV and source files without executing a model.
+Choose a run on the dashboard or use **Open folder** (**Ctrl+O**) to open a
+run or suite. **← Runs** returns from a trace to the selected model, keeping
+the dashboard filters, baseline and scroll position. **Ctrl+N** starts a new
+profile from either view.
 
 On **Runs**, right-click a row to compare, rename, edit its description,
 open its folder, copy an ID or Git commit, rerun or export. Renaming keeps the
 original folder, run ID and capture preset. Right-click an individual model
 in the results table to open, compare, rerun or export that trace.
+**View configuration** is available by right-clicking a run, suite, model or
+the title of an open trace. Use **Compare operations** on the trace title to
+apply current trace filters to a baseline.
 
 Use **Ctrl** or **Shift** to select multiple runs. **Delete** or the context
 menu opens a confirmation with disk usage and warnings about baselines and
@@ -392,6 +426,13 @@ marker and are displayed separately.
 
 For a new capture, first prepare TT-Sim, Tracy and the TT-XLA environment
 as described below. `--noc` instruments kernels and adds profiling overhead.
+
+`--capture-mode minimal` records operations without device profiling (the
+ordinary CLI default, also `--no-noc`). `benchmark` enables device kernel
+timing, mid-run dumps and the existing memory trace. `full` adds detailed
+NoC traffic (`--noc`, the desktop default). In presets and `ProfileRequest`,
+set `device_timing=True` and `noc=False` for benchmark mode. Older `noc=True`
+profiles implicitly enable timing.
 
 ```bash
 uv run tt-profile run tiny_cnn --backend ttsim --backward matmul --noc
@@ -562,7 +603,11 @@ indexes IR operations, files, line numbers and surviving node markers.
 carry actual dispatch IDs, program hashes, reported cache flags and kernel
 information where available. `kernels.json` groups compute and data-movement
 kernel sources by compiled name and lists their dispatches. The unmodified
-raw capture stays in `traces/`.
+raw capture stays in `traces/` until [archiving](profile-capture.md#archive-saved-runs).
+An archived manifest records `archive.version`, creation time, cleanup state,
+disk usage and the SHA-256 of `reports/measurements.zip`. This ZIP holds
+device timing spans, clock frequency, compressed NoC records and the worker
+log when available. Explorer reads it without extracting files.
 
 Version 2 manifests use `warmup_steps`, `measured_steps` and `total_steps`.
 For version 1, `steps` included warm-up. Use `tt_trace.artifacts.step_counts`
@@ -641,8 +686,8 @@ gradient limits on the pinned source build. `--fp32-acc` requests FP32 destinati
 the [matrix engine](https://github.com/tenstorrent/tt-metal/blob/d04395ed862b4c65eb6877000c40200f456cb74e/docs/source/tt-metalium/tt_metal/advanced_topics/fp32_accuracy.rst)
 can still use reduced precision. `run` exits 1 for execution or missing-trace
 failures and 2 for numerical mismatches; `compare` exits 2 on mismatches.
-Use `--timeout` to override the worker limit for the entire capture. It defaults
-to 600 seconds, or 3,600 seconds for ResNet-18 training on TT-Sim.
+Worker execution has no default deadline. `--timeout SECONDS` limits startup,
+compilation and all steps. `--no-timeout` clears a preset limit.
 
 ## Ubuntu 24.04 source build
 

@@ -35,6 +35,11 @@ def test_api_roundtrip(tmp_path):
     assert any(isinstance(event, Progress) and event.completed == 2 for event in updates)
     meta = load(result.path / "manifest.json")
     assert step_counts(meta) == (1, 1, 2)
+    assert set(meta["host_rss_by_stage"]) == {"fixtures", "worker", "report"}
+    assert meta["peak_host_rss_bytes"] == max(meta["host_rss_by_stage"].values()) > 0
+    assert "timeout" not in meta
+    activity = [u for u in updates if u.event == "activity"]
+    assert activity[-1].peak_host_rss_bytes == meta["peak_host_rss_bytes"]
     assert resolve_job(meta) == resolve_job(request)
 
 

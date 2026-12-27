@@ -7,7 +7,15 @@ import pytest
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QInputDialog,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+)
 
 from tt_explorer.analysis.history import read_entry
 from tt_explorer.runs import menu as run_menu
@@ -116,7 +124,7 @@ def test_actions_target_clicked_run(page, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("New title", True))
     other["Rename…"].trigger()
     assert page.selected.path == path and page.selected.title == "New title"
-    assert "New title" in page.host.saved_runs[path]
+    assert page.runs.currentItem().text(1) == "New title"
     monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *a: ("First\nSecond", True))
     actions(page.runs, row(page, "second"))["Edit description…"].trigger()
     assert read_entry(path).description == "First\nSecond"
@@ -169,7 +177,7 @@ def test_bulk_delete_cancel_and_confirm(page, app):
     assert page.pinned == "" == page.host.settings.value("baseline")
     assert page.baseline_entry() is None
     assert [e.path for e in page.visible] == [other.parent]
-    assert list(page.host.saved_runs) == [other.parent]
+    assert page.baseline.count() == 2 and page.baseline.itemData(1) == "second"
     assert len(page.trend.points) == 1
 
 
@@ -193,6 +201,78 @@ def test_model_menu_uses_individual_capture(page, tmp_path, monkeypatch, app):
     assert page.host.run is None
     actions(page.results, 1)["Open trace"].trigger()
     assert page.host.run.meta["experiment"] == "tiny_mlp"
+    page.host.runs_button.click()
+    assert page.selected.suite and page.current_model() == "tiny_mlp"
+
+
+def test_inspect_run_suite_and_model_without_loading_traces(page, monkeypatch):
+    displayed = []
+
+    def inspect(dialog):
+        text = dialog.findChild(QPlainTextEdit)
+        assert text.isReadOnly()
+        displayed.append(json.loads(text.toPlainText()))
+
+    monkeypatch.setattr(QDialog, "exec", inspect)
+    actions(page.runs, row(page, "first"))["View configuration…"].trigger()
+    assert displayed[-1]["run_id"] == "first"
+    actions(page.runs, row(page, "suite-id"))["View configuration…"].trigger()
+    assert displayed[-1]["suite"]["suite_id"] == "suite-id"
+    assert len(displayed[-1]["configuration"]["profiles"]) == 2
+    actions(page.results, 1)["View configuration…"].trigger()
+    assert displayed[-1]["run_id"] == "suite-id:tiny_mlp" and page.host.run is None
+    page.open_trace()
+    assert page.host.project.full == "tiny_mlp · aaaaaaaa"
+    title_actions = {a.text(): a for a in page.host.project.actions()}
+    title_actions["View configuration…"].trigger()
+    assert len(displayed) == 4 and displayed[-1] == displayed[-2]
+
+
+def test_back_preserves_dashboard_selection_scroll_and_comparison(page, app, monkeypatch):
+    for n in range(35):
+        capture(page.host.output / f"single/benchmark-{n:02}", provenance={"dirty": True})
+    page.host.resize(520, 700)
+    page.refresh_button.click()
+    page.kind.setCurrentIndex(page.kind.findData("single"))
+    page.search.setText("benchmark")
+    page.dirty.setChecked(True)
+    page.pin.click()
+    page.runs.setCurrentItem(page.runs.topLevelItem(22))
+    page.baseline.setCurrentIndex(page.baseline.findData("benchmark-25"))
+    page.phase.setCurrentIndex(1)
+    page.measure.setCurrentIndex(page.measure.findData("calls"))
+    app.processEvents()
+    for control in (page.new_run, page.open_folder, page.refresh_button):
+        assert control.mapTo(page, control.rect().topRight()).x() < page.width()
+    entry, baseline = page.selected, page.baseline_entry()
+    assert page.pinned != baseline.path.name
+    scroll = page.runs.verticalScrollBar()
+    scroll.setValue(18)
+    previous = scroll.value()
+    assert previous > 0
+    compared = []
+    monkeypatch.setattr(page.host, "compare_operations", compared.append)
+    page.compare.click()
+    app.processEvents()
+    assert page.host.run.path == entry.path and compared == [baseline.path]
+    page.host.runs_button.click()
+    app.processEvents()
+    assert page.isVisible() and page.host.trace_header.isHidden()
+    assert page.selected.path == entry.path and page.baseline_entry().path == baseline.path
+    assert page.search.text() == "benchmark" and page.dirty.isChecked()
+    assert page.kind.currentData() == "single" and scroll.value() == previous
+    assert page.phase.currentData() == "forward" and page.measure.currentData() == "calls"
+
+
+def test_return_to_suite_from_direct_model_launch(page, app):
+    suite = page.host.output / "suites/suite-id"
+    viewer = Viewer(page.host.output, suite / "models/tiny_mlp")
+    viewer.show()
+    app.processEvents()
+    viewer.runs_button.click()
+    assert viewer.runs_page.selected.path == suite
+    assert viewer.runs_page.current_model() == "tiny_mlp"
+    viewer.close()
 
 
 def test_protect_active_and_changed_runs(page, monkeypatch):

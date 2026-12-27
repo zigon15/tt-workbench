@@ -215,8 +215,7 @@ QToolButton {{ padding:3px; }}
 QToolButton#help {{
     padding:0; border-radius:10px; color:{SUB}; font-weight:600;
 }}
-QToolButton#stages::menu-indicator, QToolButton#settings::menu-indicator,
-QToolButton#fileMenu::menu-indicator {{ image:none; }}
+QToolButton#stages::menu-indicator, QToolButton#settings::menu-indicator {{ image:none; }}
 QMenu {{ background:{CONTROL}; border:1px solid {BORDER}; }}
 QMenu::item:selected {{ background:{SELECTED}; }}
 QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background:{HOVER}; border-color:{DIM}; }}

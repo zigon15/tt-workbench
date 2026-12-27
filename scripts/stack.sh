@@ -4,6 +4,13 @@ set -eo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 output="$root/output"
+private=""
+if [[ ${1:-} == --performance-stack ]]; then
+    private="$2"
+    shift 2
+    [[ "$private" == "$root/output/cache/performance/"* && -d "$private/upstream" ]] || exit 1
+    output="$private"
+fi
 if [[ ${1:-} == --inside ]]; then output="$STACK_OUTPUT"; fi
 mlir="$output/upstream/tt-mlir"
 xla="$output/upstream/tt-xla"
@@ -18,13 +25,21 @@ if [[ ${1:-} != --inside ]]; then
     mkdir -p "$output/toolchains/container-home"
     workdir="$root"
     mounts=()
+    if [[ -n "$private" ]]; then
+        # CMake, the installed Python packages and libraries refer to these
+        # absolute paths. Only this container sees the private replacements.
+        output="$root/output"
+        mounts+=(-v "$private/upstream:$output/upstream"
+                 -v "$private/toolchains/ttsim:$output/toolchains/ttsim"
+                 -v "$private/toolchains/container-home:$output/toolchains/container-home")
+    fi
     # Existing CMake trees, venv scripts and native libraries embed the pre-move
     # paths. Provide those paths only inside Podman until the stack is rebuilt.
     if grep -Fq "CMAKE_HOME_DIRECTORY:INTERNAL=$root/upstream/" \
         "$xla/build/CMakeCache.txt" "$mlir/env/build/CMakeCache.txt" 2>/dev/null; then
         workdir="$root/workbench"
-        mounts=(-v "$output:$output" -v "$output/upstream:$root/upstream"
-                -v "$output/toolchains:$root/toolchains")
+        mounts+=(-v "$output:$output" -v "${private:-$output}/upstream:$root/upstream"
+                 -v "${private:-$output}/toolchains:$root/toolchains")
         output="$root"
     fi
     tty=()

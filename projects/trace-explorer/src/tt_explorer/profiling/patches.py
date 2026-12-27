@@ -1,0 +1,174 @@
+"""Select an ordered set of performance patches shared by the entire suite."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class PatchPicker(QWidget):
+    changed = Signal()
+
+    def __init__(self, output, available):
+        super().__init__()
+        self.output = output
+        self.available = list(available)
+        self.original = []
+        self.snapshot = None
+        self.locked = False
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Select trusted patches in application order. Every model and variant uses the same "
+            "private build. Leave all boxes clear to use the installed stack."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.sets = QListWidget()
+        self.sets.setAccessibleName("Performance patches in application order")
+        layout.addWidget(self.sets, 1)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        self.add = self.button(actions, "Add patch…", self.import_patch)
+        self.local = self.button(actions, "Use local files", self.use_local)
+        self.local.setToolTip("Replace the saved snapshot with the current local patch sets.")
+        self.up = self.button(actions, "Move up", lambda: self.reorder(-1))
+        self.down = self.button(actions, "Move down", lambda: self.reorder(1))
+        self.remove = self.button(actions, "Remove", self.uncheck)
+        self.remove.setToolTip("Omit this patch set from the suite. Keep the source files.")
+        actions.addStretch()
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        layout.addWidget(QLabel("Patch diff"))
+        self.preview = QPlainTextEdit()
+        self.preview.setAccessibleName("Patch diff")
+        self.preview.setReadOnly(True)
+        self.preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        layout.addWidget(self.preview, 2)
+        self.sets.itemChanged.connect(self.refresh)
+        self.sets.currentRowChanged.connect(self.refresh)
+
+    @staticmethod
+    def button(layout, label, action):
+        button = QPushButton(label)
+        button.setAutoDefault(False)
+        button.clicked.connect(action)
+        layout.addWidget(button)
+        return button
+
+    def populate(self, suite):
+        self.original = suite.get("performance_patches", [])
+        self.snapshot = suite.get("patch_snapshot")
+        self.locked = bool(suite.get("retry_of"))
+        self.sets.blockSignals(True)
+        self.sets.clear()
+        for name in dict.fromkeys([*self.original, *self.available]):
+            item = QListWidgetItem(name, self.sets)
+            checked = name in self.original
+            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            if self.locked:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+        self.sets.setCurrentRow(0)
+        self.sets.blockSignals(False)
+        self.refresh()
+
+    def configuration(self):
+        names = [
+            self.sets.item(i).text()
+            for i in range(self.sets.count())
+            if self.sets.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        result = {"performance_patches": names} if names else {}
+        if self.snapshot and names == self.original:
+            result["patch_snapshot"] = self.snapshot
+        return result
+
+    def reorder(self, offset):
+        index = self.sets.currentRow()
+        self.sets.insertItem(index + offset, self.sets.takeItem(index))
+        self.sets.setCurrentRow(index + offset)
+
+    def uncheck(self):
+        self.sets.currentItem().setCheckState(Qt.CheckState.Unchecked)
+
+    def use_local(self):
+        self.snapshot = None
+        self.refresh()
+
+    def refresh(self):
+        from profiler.patches import read_series
+
+        row = self.sets.currentRow()
+        item = self.sets.currentItem()
+        config = self.configuration()
+        names = config.get("performance_patches", [])
+        self.add.setEnabled(not self.locked)
+        self.local.setVisible(not self.locked and "patch_snapshot" in config)
+        self.up.setEnabled(not self.locked and row > 0)
+        self.down.setEnabled(not self.locked and 0 <= row < self.sets.count() - 1)
+        self.remove.setEnabled(not self.locked and bool(item and item.text() in names))
+        if "patch_snapshot" in config:
+            message = "Saved patches · " + self.snapshot["sha256"][:12]
+        elif names:
+            message = "Local patches · " + " → ".join(names)
+        else:
+            message = "No performance patches selected."
+        self.status.setText(message)
+        self.changed.emit()
+        if not item:
+            self.preview.clear()
+            return
+        name = item.text()
+        if name not in names:
+            config = {"performance_patches": [name]}
+        try:
+            _, files = read_series(config, self.output)
+            text = "\n".join(
+                f"{path}\n\n{contents.decode(errors='replace')}"
+                for path, contents in files.items()
+                if path.startswith(name + "/")
+            )
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            text = str(exc)
+        self.preview.setPlainText(text)
+
+    def import_patch(self):
+        from pathlib import Path
+
+        from profiler.patches import STACK, import_patch
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose a trusted patch", "", "Git patches (*.patch *.diff)"
+        )
+        if not path:
+            return
+        repo, ok = QInputDialog.getItem(self, "Add patch", "Target repository", STACK, 0, False)
+        if not ok:
+            return
+        name, ok = QInputDialog.getText(
+            self,
+            "Add patch",
+            "Copy to patches/performance/ under a new set name:",
+            text=Path(path).stem,
+        )
+        if not ok:
+            return
+        try:
+            import_patch(name, repo, Path(path))
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Cannot import patch", str(exc))
+            return
+        self.available.append(name)
+        item = QListWidgetItem(name, self.sets)
+        item.setCheckState(Qt.CheckState.Checked)
+        self.sets.setCurrentItem(item)

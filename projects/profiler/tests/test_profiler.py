@@ -27,6 +27,7 @@ def cpu(tmp_path_factory):
 def test_cpu_attribution_and_replay(cpu):
     manifest = load(cpu / "manifest.json")
     assert manifest["numeric_pass"]
+    assert manifest["training_quality"] == "pass"
     assert manifest["reference_precision"] == "float32"
     assert compare(cpu)["reference"] == "eager_float32"
     assert manifest["total_steps"] == 2
@@ -60,6 +61,7 @@ def test_cpu_attribution_and_replay(cpu):
     summary = (cpu / "reports/summary.md").read_text()
     assert f"{len(events)} source-attributed" in summary
     assert "Numerical checks: **passed**" in summary
+    assert "Training quality (provisional): **pass**" in summary
     assert "## Executions" not in summary and "| Step |" not in summary
     for name in ("comparison", "events", "associations", "runtime", "groups", "lowering"):
         assert f"]({name}.json)" in summary
@@ -127,6 +129,7 @@ def test_saved_inputs_and_matmul(cpu, tmp_path):
     (other / "tensors/1_backward.pt").unlink()
     assert not compare(other, cpu)["pass"]
     report(other)
+    assert load(other / "manifest.json")["training_quality"] == "fail"
     assert "Numerical checks: **failed**" in (other / "reports/summary.md").read_text()
 
 
@@ -300,8 +303,8 @@ def test_inference_fixture_and_comparison(tmp_path):
         (1, "y", [1, 1000]),
     ]
     assert not list((path / "tensors").glob("*backward*"))
-    fixture, expected = fixture_and_reference("resnet18", 7, 32, path, backward="none")
-    assert fixture["x"].shape == (1, 3, 32, 32)
+    fixture, expected = fixture_and_reference("resnet18", 7, 64, path, backward="none")
+    assert fixture["x"].shape == (1, 3, 64, 64)
     assert "dy" not in fixture
     assert fingerprint(fixture) == meta["fixture_sha256"]
     assert expected.keys() == {"y"}
@@ -319,8 +322,9 @@ def test_resnet18_native_backward(tmp_path):
     assert meta["batch_size"] == 2
     profile = resolve(tmp_path, {"reference": str(run), "backend": "ttsim"})
     assert profile.backward == "native"
-    fixture, expected = fixture_and_reference("resnet18", 7, 32, run, backward=profile.backward)
-    assert fixture["x"].shape == (2, 3, 32, 32)
+    assert profile.size == 64
+    fixture, expected = fixture_and_reference("resnet18", 7, 64, run, backward=profile.backward)
+    assert fixture["x"].shape == (2, 3, 64, 64)
     assert fixture["dy"].shape == (2, 1000)
     assert fixture["bn1.num_batches_tracked"].item() == 0
     assert fingerprint(fixture) == meta["fixture_sha256"]

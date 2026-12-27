@@ -27,6 +27,7 @@ def app():
 def test_dialog_cli_parity(tmp_path, app, monkeypatch):
     schema = catalog()
     dialog = ProfileDialog(None, schema, tmp_path)
+    dialog.multi.setChecked(False)
     fields = dialog.fields
     initial = dialog.configuration()
     assert initial["backend"] == "ttsim" and initial["noc"] is True
@@ -44,6 +45,7 @@ def test_dialog_cli_parity(tmp_path, app, monkeypatch):
     assert dialog.warning.isHidden()
     assert "noc_firmware" in failure_detail("noc_at_len_be=0", dialog.configuration())
     select(fields["experiment"], "resnet18")
+    assert dialog.value("size") == 64
     assert dialog.value("backward") == "native"
     select(fields["backward"], "none")
     assert dialog.warning.isHidden()
@@ -66,6 +68,27 @@ def test_dialog_cli_parity(tmp_path, app, monkeypatch):
     assert resolve_job(dialog.configuration(), tmp_path) == expected
     fields["steps"].setText("0")
     assert dialog.validated() is None
+    dialog.close()
+
+
+def test_benchmark_mode_and_clearing_saved_limit(tmp_path, app):
+    profile = {"version": 1, "backend": "ttsim", "backward": "none", "noc": True, "timeout": 900}
+    suite = {
+        "version": 1,
+        "profiles": [{**profile, "experiment": k} for k in ("tiny_mlp", "resnet18")],
+    }
+    dialog = ProfileDialog(None, catalog(), tmp_path, suite)
+    select(dialog.fields["noc"], "benchmark")
+    dialog.fields["timeout"].clear()
+    config = dialog.validated()
+    assert config["workers"] == 6
+    assert all(
+        p.device_timing and not p.noc and p.timeout is None for p in resolve_job(config).profiles
+    )
+    dialog.populate(config)
+    assert dialog.configuration() == config
+    select(dialog.fields["noc"], True)
+    assert all(p.device_timing and p.noc for p in resolve_job(dialog.configuration()).profiles)
     dialog.close()
 
 
@@ -131,6 +154,7 @@ def test_profile_guidance_on_fields_and_labels(tmp_path, app, duplicate):
 
 def test_backward_help_distinguishes_gradient_paths(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
     fields = dialog.fields
     paths = fields["backward"].accessibleDescription()
     assert "Native:" in paths and "circular buffer" in paths
@@ -151,6 +175,7 @@ def test_profile_help_follows_workload_and_runtime(tmp_path, app):
     schema = json.loads(json.dumps(catalog()))
     schema["tolerances"]["bfloat16"] = {"atol": 0.2, "rtol": 0.06, "relative_l2": 0.03}
     dialog = ProfileDialog(None, schema, tmp_path)
+    dialog.multi.setChecked(False)
     fields = dialog.fields
     select(fields["backend"], "cpu")
     assert "FP32" in fields["atol"].toolTip()
@@ -163,7 +188,7 @@ def test_profile_help_follows_workload_and_runtime(tmp_path, app):
     assert "Unavailable" not in fields["noc"].toolTip()
     select(fields["noc"], False)
     buffer = fields["profiler_program_support_count"]
-    assert "turn on Capture NoC traffic" in buffer.toolTip()
+    assert "Benchmark or Full" in buffer.toolTip()
     select(fields["noc"], True)
     assert "Unavailable" not in buffer.toolTip()
     select(fields["experiment"], "resnet18")
@@ -176,9 +201,10 @@ def test_profile_help_follows_workload_and_runtime(tmp_path, app):
     assert dialog.value("backward") == "native"
     assert "experimental" in dialog.warning.text()
     values = dialog.configuration()
-    assert values["timeout"] == 3600
+    assert "timeout" not in values
+    assert fields["timeout"].placeholderText() == "Unlimited"
     select(fields["backend"], "cpu")
-    assert dialog.configuration()["timeout"] == 600
+    assert "timeout" not in dialog.configuration()
     select(fields["backend"], "ttsim")
     fields["timeout"].selectAll()
     fields["timeout"].insert("120")
@@ -221,6 +247,7 @@ def test_compiler_help(tmp_path, app):
 @pytest.mark.parametrize("tab,key", [(0, "steps"), (1, "optimization_level"), (2, "rtol")])
 def test_profile_help_hover(tmp_path, app, tab, key):
     dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
     select(dialog.fields["backend"], "ttsim")
     dialog.tabs.setCurrentIndex(tab)
     dialog.show()
@@ -239,6 +266,7 @@ def test_profile_help_hover(tmp_path, app, tab, key):
 def test_compiler_guidance_and_resets_follow_workload(tmp_path, app):
     schema = catalog()
     dialog = ProfileDialog(None, schema, tmp_path)
+    dialog.multi.setChecked(False)
     fields, compiler = dialog.fields, dialog.compiler
     select(fields["backend"], "ttsim")
     assert fields["dram_saving"].isEnabled()
@@ -300,6 +328,7 @@ def test_resnet_training_reference(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     dialog.populate({"version": 1, "backend": "ttsim", "reference": str(path)})
     backward = dialog.fields["backward"]
+    assert dialog.value("size") == 32
     assert dialog.value("backward") == "native"
     assert resolve(tmp_path, dialog.configuration()).backward == "native"
     for choice in ("none", "matmul"):
@@ -325,6 +354,7 @@ def test_reference_fields(tmp_path, app):
     }
     (path / "manifest.json").write_text(json.dumps(meta))
     dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
     select(dialog.fields["backend"], "cpu")
     select(dialog.fields["reference"], str(path))
     for key in ("seed", "size", "backward"):
@@ -379,6 +409,7 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
     assert button.progress.isHidden()
 
     def choose_cpu(dialog):
+        dialog.multi.setChecked(False)
         select(dialog.fields["backend"], "cpu")
         dialog.allow_dirty.setChecked(True)
         dialog.submit()
@@ -403,6 +434,7 @@ def test_desktop_capture_and_duplicate(tmp_path, app, monkeypatch):
         if button.action != "capture":
             return
         assert button.progress.isVisible() and window.vertical.isHidden()
+        assert not window.runs_button.isEnabled()
         assert window.run is None and not window.indices
         assert all(not pane.rendered for pane in window.tabs.panes)
         assert window.history_panel.timeline.run is None
@@ -484,6 +516,9 @@ def test_failed_capture_keeps_logs_and_partial_trace(tmp_path, app, monkeypatch)
     assert run_job(button, lambda: button.capture({**values, "steps": 0})) == 1
     assert page.detail.isVisible() and page.partial.isHidden()
     assert not page.timer.isActive()
+    assert window.runs_button.isEnabled()
+    window.runs_button.click()
+    assert window.runs_page.isVisible() and page.isHidden()
     window.close()
 
 
