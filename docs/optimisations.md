@@ -185,6 +185,14 @@ timing. AlexNet backward failed convolution validation. No XLA fallbacks were
 recorded. These diagnostic runs have no matched speedup baseline.
 [Results and remaining issues](../patches/candidates/layout-safety/README.md#validation).
 
+The 3 GiB reservation was too low for native training: Tiny CNN reached
+3.70 GiB, residual CNN 3.78 GiB and encoder-decoder CNN 4.38 GiB in
+`134a4dda`. Full inference in `4a01ddf8` also peaked at 3.28 GiB for
+residual CNN and 3.31 GiB for encoder-decoder CNN across the two builds.
+Workbench now [reserves](profile-capture.md#profile-a-suite) 5 GiB for
+these training cases and 4 GiB for the two full inference cases. The
+training measurements cover one step; longer runs may need more memory.
+
 ## Next checks
 
 Isolate the first diverging gradients and the AlexNet circular buffer limit
