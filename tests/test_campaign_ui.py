@@ -30,9 +30,15 @@ def test_monitor_reads_cli_campaign(tmp_path):
         },
     )
     folder = create(path, tmp_path, allow_dirty=True)
+    state = status(folder)
+    state["stages"][0]["models"] = {
+        "tiny_mlp": {"status": "passed", "compilation": {"jit_hits": 8, "jit_requests": 10}}
+    }
+    save(folder / "campaign.json", state)
     dialog.refresh()
     assert dialog.choice.currentData() == folder.name
     assert dialog.stages.currentItem().text(0) == "base"
+    assert "JIT 8/10 hits" in dialog.workers.topLevelItem(0).text(4)
     assert dialog.actions["resume"].isEnabled()
     dialog.close()
     assert status(folder)["status"] == "queued"

@@ -68,6 +68,12 @@ def parser():
     from .campaign_cli import add_commands
 
     add_commands(subs)
+    compilation = subs.add_parser(
+        "compilation", help="inspect capture, suite or campaign cache statistics"
+    )
+    compilation.add_argument("id")
+    compilation.add_argument("--json", action="store_true")
+    compilation.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     analysis = subs.add_parser("analyse", help="inspect compiler and dispatch evidence offline")
     analysis.add_argument("run_id")
     analysis.add_argument("--baseline")
@@ -115,6 +121,11 @@ def parser():
     )
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("--backend", choices=CHOICES["backend"])
+    run.add_argument(
+        "--jit-diagnostics",
+        action=argparse.BooleanOptionalAction,
+        help="request verbose TT-Metal cache logs; excludes the capture from ranking",
+    )
     instrumentation = run.add_mutually_exclusive_group()
     instrumentation.add_argument(
         "--noc",
@@ -545,6 +556,16 @@ def main(argv=None):
             return dispatch(args)
         if args.command == "leaderboard":
             return leaderboard_command(args)
+        if args.command == "compilation":
+            from tt_trace.compilation import rows, summary
+
+            results = rows(args.output, args.id)
+            if args.json:
+                print(json.dumps(results))
+            else:
+                for result in results:
+                    print(f"{result['run_id']} · {summary(result)}")
+            return 0
         if args.command == "analyse":
             from tt_trace.effectiveness import inspect_capture
             from tt_trace.reports import bundle

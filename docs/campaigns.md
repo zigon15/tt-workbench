@@ -70,6 +70,14 @@ actual storage use depends on the build and filesystem. Review
 Each ZIP includes `report.json` and CSV tables for captures, samples, checks
 and gradient steps. After export failure, resume retries export without
 recapturing. Original suites remain in `suites/`.
+Use `tt-profile compilation ID [--json]` with a campaign, suite or run ID
+to inspect warm-up and measured host times, XLA compilation, TT-Metal JIT
+source hits and CPU reference reuse. Completed workers show the summary in
+Trace Explorer. Exports include `compilation.csv`. XLA and JIT accumulators
+can overlap; stack preparation is shared by a suite. Build-once deduplication
+is local to a process. Missing counters remain unavailable. Older captures
+use the rounded XLA log when present. `--jit-diagnostics` requests verbose
+native logs for separate diagnostic captures excluded from rankings.
 `shortlists.csv` compares ranks across screen and full traces using only
 variants eligible in both captures. Ties share rank. Hover over a confirmation
 stage in Trace Explorer to see the same ranks.

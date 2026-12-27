@@ -181,6 +181,10 @@ def test_cpu_campaign_cli(tmp_path, capsys):
     with ZipFile(folder / "exports/campaign.zip") as archive:
         report = json.loads(archive.read("report.json"))
         assert report["captures"][0]["numeric_pass"] and report["samples"]
+        metrics = report["compilation"][0]
+        assert metrics["capture_s"] >= metrics["fixtures_s"] > 0
+        assert metrics["measured_s"] > 0 and "jit_hits" not in metrics
+        assert "compilation.csv" in archive.namelist()
         assert "samples.csv" in archive.namelist()
 
 

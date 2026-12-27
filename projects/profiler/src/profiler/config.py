@@ -24,6 +24,7 @@ CHOICES = {
     "tt_mode": ["metadata", "default"],
     "noc": [True, False],
     "device_timing": [True, False],
+    "jit_diagnostics": [True, False],
     **{k: option.choices for k, option in OPTIONS.items()},
 }
 
@@ -115,6 +116,7 @@ class Profile:
     warmup: int = 0
     description: str | None = None
     variant: str | None = None
+    jit_diagnostics: bool | None = None
 
     @property
     def key(self):
@@ -204,7 +206,7 @@ def resolve(output, options):
             count = int(default)
             if count < 1:
                 raise ValueError("Profiler program count must be positive")
-    if not tt and ("tt_mode" in request or timing or overrides):
+    if not tt and ("tt_mode" in request or timing or overrides or values.get("jit_diagnostics")):
         raise ValueError("TT-specific options require --backend ttsim")
     if count is not None and not timing:
         raise ValueError("--profiler-program-support-count requires --noc or benchmark mode")
@@ -218,6 +220,7 @@ def resolve(output, options):
         name=values.get("name"),
         experiment=experiment,
         variant=values.get("variant"),
+        jit_diagnostics=values.get("jit_diagnostics"),
         backend=backend,
         steps=values["steps"],
         seed=values["seed"],

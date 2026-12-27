@@ -2,10 +2,12 @@
 
 import subprocess
 import sys
+import time
 from dataclasses import asdict
 
 from tt_experiments import MODELS
 from tt_trace.artifacts import RUN_FORMAT, load, run_id, save
+from tt_trace.compilation import collect
 from tt_trace.worker_log import read_worker_log
 
 from .activity import Monitor, record_peak
@@ -57,6 +59,7 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
     try:
         prepare(run, manifest(run, profile, provenance), tracy)
         notify(RunStarted(run))
+        started = time.monotonic()
         run_stage(
             run,
             [sys.executable, "-m", "profiler.fixtures", run],
@@ -66,6 +69,8 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
             log_name="fixtures",
         )
         cfg = load(path)
+        stats = cfg.setdefault("compilation", {})
+        stats["fixtures_s"] = time.monotonic() - started
         monitor.refresh(cfg.get("peak_host_rss_bytes"))
     except CAPTURE_ERRORS as exc:
         stopped = isinstance(exc, KeyboardInterrupt)
@@ -73,6 +78,7 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
         record_failure(run, profile, provenance, error, cancelled=stopped)
         notify(Failure(error))
         return 130 if stopped else 1
+    started = time.monotonic()
     try:
         if cancelled():
             raise KeyboardInterrupt
@@ -86,6 +92,8 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
         else:
             cfg["error"] = read_worker_log(run).error or str(exc) or "Worker failed"
         notify(Failure(cfg["error"]))
+    stats["execution_s"] = time.monotonic() - started
+    stats.update(collect(run, cfg))
     record_peak(cfg, "worker", monitor.worker_peak())
     monitor.refresh(cfg.get("peak_host_rss_bytes"))
     if (run / "logs/versions.json").exists():
@@ -96,6 +104,7 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
     cfg["stage"] = "report"
     save(path, cfg)
     worker_error = cfg.get("error")
+    started = time.monotonic()
     try:
         # Allow partial results to be inspected even when a worker crashed.
         run_stage(
@@ -107,6 +116,10 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy):
             log_name="report",
         )
         cfg = load(path)
+        cfg["compilation"].update(
+            report_s=time.monotonic() - started, capture_s=time.monotonic() - monitor.start
+        )
+        save(path, cfg)
     except CAPTURE_ERRORS as exc:
         if isinstance(exc, KeyboardInterrupt):
             cfg.update(cancelled=True, error="Capture cancelled")

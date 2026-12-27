@@ -169,6 +169,8 @@ def verify_libraries(run, provenance):
 
 
 def simulate(run, cfg, graphs):
+    stats = {"jit_forced": "TT_METAL_FORCE_JIT_COMPILE" in os.environ}
+    save(run / "logs/compilation.json", stats)
     # One isolated process per profile. The patched TT-MLIR op model and
     # runtime must make the same choice, including during weight preparation.
     for key, value in worker_environment(cfg.get("optimizations", {})).items():
@@ -233,12 +235,19 @@ def simulate(run, cfg, graphs):
         finally:
             save(run / "traces/fallbacks.json", metrics.executed_fallback_ops())
             (run / "logs/xla-metrics.txt").write_text(metrics.metrics_report())
+            # The text report rounds each component separately. Keep raw XLA nanoseconds.
+            for metric in ("Compile", "Execute"):
+                if data := metrics.metric_data(metric + "Time"):
+                    stats[f"xla_{metric.lower()}_s"] = data[1] / 1e9
+            save(run / "logs/compilation.json", stats)
 
 
 def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     run = Path.cwd()
     cfg = load(run / "manifest.json")
+    if cfg.get("jit_diagnostics"):
+        os.environ.update(TT_METAL_LOGGER_LEVEL="TRACE", TT_LOGGER_LEVEL="TRACE")
     info = versions()
     provenance = cfg.get("provenance", {})
     if cfg["backend"] == "ttsim" and provenance.get("build_id"):

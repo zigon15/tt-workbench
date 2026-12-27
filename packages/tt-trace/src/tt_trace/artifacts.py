@@ -72,6 +72,7 @@ def saved_profile(meta):
         "tt_mode",
         "noc",
         "device_timing",
+        "jit_diagnostics",
         "profiler_program_support_count",
         "timeout",
     )

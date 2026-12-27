@@ -81,6 +81,8 @@ class ModelStatus(Event):
     run_id: str | None = None
     elapsed_s: float | None = None
     error: str | None = None
+    compilation: dict | None = None
+    peak_host_rss_bytes: int | None = None
 
 
 @dataclass(frozen=True)

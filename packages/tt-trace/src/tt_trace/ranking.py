@@ -85,7 +85,7 @@ def failures(meta):
         reasons.append("missing fixture or model identity")
     if meta.get("backward") != "none" and meta.get("training_quality") != "pass":
         reasons.append("gradient quality")
-    if any(
+    if meta.get("jit_diagnostics") or any(
         meta.get("optimizations", {}).get(k)
         for k in ("compiler_perf_metrics", "optimizer_decision_trace")
     ):

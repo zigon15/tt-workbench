@@ -19,6 +19,7 @@ from tt_trace.artifacts import (
 )
 from tt_trace.campaigns import configuration, read_campaign
 from tt_trace.checks import read_checks
+from tt_trace.compilation import row as compilation_row
 from tt_trace.ranking import candidates, fingerprint, winners
 from tt_trace.reports import bundle
 from tt_trace.retention import superseded
@@ -68,6 +69,7 @@ def export(folder, destination, stages=None):
         "campaign": state,
         "configuration": configuration(folder, state),
         "captures": [],
+        "compilation": [],
         "samples": [],
         "checks": [],
         "gradient_steps": [],
@@ -90,12 +92,17 @@ def export(folder, destination, stages=None):
                 "run_id": meta.get("run_id"),
             }
             report["captures"].append({**meta, **labels, "excluded": reasons})
+            report["compilation"].append({**compilation_row(run, meta, reasons), **labels})
             for sample in meta.get("benchmark", {}).get("samples", []):
                 report["samples"].append({**labels, **sample})
             checks = read_checks(run)
             for source, target in (("tensors", "checks"), ("gradient_steps", "gradient_steps")):
                 report[target].extend({**labels, **row} for row in checks.get(source, []))
-    bundle(destination, report, ("captures", "samples", "checks", "gradient_steps", "shortlists"))
+    bundle(
+        destination,
+        report,
+        ("captures", "compilation", "samples", "checks", "gradient_steps", "shortlists"),
+    )
 
 
 def estimates(output, profiles, workers):

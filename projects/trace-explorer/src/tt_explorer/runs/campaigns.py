@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from tt_explorer.ui.controls import label
 from tt_trace.campaigns import campaigns, store_path
+from tt_trace.compilation import summary
 
 from .dashboard import button, table
 
@@ -45,7 +46,9 @@ class CampaignDialog(QDialog):
         layout.addWidget(self.bar)
         self.stages = table(["Stage", "Status", "Captures", "Workers", "Suite"])
         layout.addWidget(self.stages, 2)
-        self.workers = table(["Variant", "Status", "Elapsed (s)", "Peak RSS (MiB)", "Activity"])
+        self.workers = table(
+            ["Variant", "Status", "Elapsed (s)", "Peak RSS (MiB)", "Activity / compilation"]
+        )
         self.workers.setColumnWidth(0, 320)
         layout.addWidget(self.workers, 2)
         self.logs = QPlainTextEdit()
@@ -160,7 +163,13 @@ class CampaignDialog(QDialog):
                             m.get("status", ""),
                             str(m.get("elapsed_s", "")),
                             f"{peak / 2**20:.1f}" if peak else "—",
-                            m.get("error") or m.get("message") or m.get("stage", ""),
+                            m.get("error")
+                            or m.get("message")
+                            or (
+                                summary(m["compilation"])
+                                if m.get("compilation")
+                                else m.get("stage", "")
+                            ),
                         ]
                     )
                 )

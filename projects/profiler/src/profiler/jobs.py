@@ -1,5 +1,6 @@
 """Prepare and finalize a capture or suite, including its source identity."""
 
+import time
 from datetime import UTC, datetime
 
 from tt_trace.artifacts import load, model_path, new_folder, new_run, save
@@ -163,7 +164,10 @@ def run_job(
                 }
                 save(folder / "configuration.json", config)
                 save(folder / "suite.json", state)
+            started = time.monotonic()
             stack, tracy = prepare_stack(folder, profiles, repos, notify, cancelled, patches)
+            if tt:
+                provenance["stack_prepare_s"] = time.monotonic() - started
             provenance.update(stack)
             if tt and inspect_sources(tt, output)[0] != repos:
                 raise ValueError("Sources changed during setup. Start a new run.")

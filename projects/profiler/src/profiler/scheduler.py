@@ -161,8 +161,11 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                 data = {"elapsed_s": round(time.monotonic() - start, 3)}
                 try:
                     code = future.result()
-                    if code:
-                        data["error"] = load(run / "manifest.json").get("error")
+                    if (run / "manifest.json").is_file():
+                        meta = load(run / "manifest.json")
+                        for key in ("compilation", "peak_host_rss_bytes", "error"):
+                            if key in meta:
+                                data[key] = meta[key]
                 except CAPTURE_ERRORS as exc:
                     code = 130 if isinstance(exc, KeyboardInterrupt) else 1
                     data["error"] = "Capture cancelled" if code == 130 else str(exc)
