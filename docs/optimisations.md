@@ -51,6 +51,12 @@ All had 378,085 median cycles. All 25 captures passed CPU BF16 checks
 [5 GiB folded reservation](profile-capture.md#profile-a-suite); six simultaneous
 device captures under that reservation remain unmeasured.
 
+For queued suites, [adaptive workers](profile-capture.md#adaptive-workers)
+can increase concurrency after RAM stabilises. The scheduler samples memory
+every second and considers prior peaks for matching captures. CPU smoke
+testing and simulated admission tests passed. The TT-Sim throughput effect
+is unmeasured; the timings above used static scheduling.
+
 The [suite runner](profile-capture.md#test-optional-patches) applies
 [candidate fixes](../patches/candidates/README.md) and
 [performance experiments](../patches/performance/README.md) to an isolated
@@ -60,7 +66,7 @@ copy of the standard build. The suite shares the resulting patched build.
 |---|---|---|
 | `compiler-controls` | Exposes existing TT-NN double buffering and TT-MLIR activation fusion via `--conv-tuning both-buffers --eltwise-activation-fusion`. | At 64×64, buffering alone saved 34.2% of device span, activation fusion alone 2.9%, and both together 36.8% versus native fusion. Larger buffers use more local L1. |
 | `residual-guard` | Candidate TT-MLIR correctness fix: keep dynamic 1×1 skip connections out of bias preparation. | Passed all nine ResNet-18 inference cases. Broader training failures block promotion; see below. |
-| `layout-safety` | Candidate TT-NN matmul tile validation and TT-MLIR gradient readback and grid checks. | [Opt-in reproducers and diagnostics](../patches/candidates/layout-safety/README.md); device validation pending. |
+| `layout-safety` | Candidate TT-NN matmul tile validation and TT-MLIR gradient readback and grid checks. | [Opt-in reproducers and diagnostics](../patches/candidates/layout-safety/README.md); three passes, three mismatches and one failure. |
 | `p1-nhwc` | Runs pointwise operations on flattened channels-last rows to reduce layout conversions. | CPU checks only. |
 | `p2-bn-fold` / `p3-activation-fusion` | P2 folds inference BatchNorm in TT-XLA. P3 enables binary activation fusion. | Prefer the native folding flag and the selectable `compiler-controls` option. |
 | `p4-l1-residency` | Favours compatible sharded L1 edges across residual blocks. | No change at 64×64: 378,086 cycles with or without P4. |
@@ -157,8 +163,21 @@ and all five native training workloads failed or stalled after a crash on
 both builds. Gradient quality and training speedups are unavailable.
 Small CNNs exceeded 3 GiB reservations, reaching 4.08 GiB in backward.
 
+### Combined correctness candidates
+
+Campaign `134a4dda` combined both candidates for single-step BF16 full traces
+without warm-up. ResNet-18 and AlexNet inference and residual CNN training
+passed. ResNet-18 completed backward (parameter cosine 0.89458, norm ratio
+0.98901). Its gradients and those of Tiny CNN and encoder-decoder CNN failed
+strict tensor checks. ResNet-18 and encoder-decoder each missed one backward
+timing. AlexNet backward failed convolution validation. No XLA fallbacks were
+recorded. These diagnostic runs have no matched speedup baseline.
+[Results and remaining issues](../patches/candidates/layout-safety/README.md#validation).
+
 ## Next checks
 
+Isolate the first diverging gradients and the AlexNet circular buffer limit
+before promoting either candidate. Preserve native backward and strict checks.
 Validate trained weights and physical hardware. Repeat the [stock compiler
 search](profile-capture.md#search-compiler-settings) after stack upgrades,
 especially for D2M and small residuals. Track training separately: its batch
