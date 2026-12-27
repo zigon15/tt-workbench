@@ -10,6 +10,16 @@ class WorkerLog:
     error: str | None = None
 
 
+def fatal_worker_error(line):
+    """Identify process failures without treating rejected layout probes as fatal."""
+    if line.startswith(("LLVM ERROR:", "Fatal Python error:")) or (
+        line.startswith("python")
+        and re.match(r"^python(?:\d+(?:\.\d+)?)?: .*:\d+: .*Assertion .+ failed\.$", line)
+    ):
+        return line.strip()
+    return None
+
+
 def read_worker_log(run):
     result = WorkerLog()
     path = run / "logs/worker.log"
@@ -29,7 +39,11 @@ def read_worker_log(run):
                 result.mock_meshes.add(int(match[1]))
                 awaiting_mesh = False
 
-            if line.startswith("LLVM ERROR:") or re.match(r"^\[\d+\] ERROR:", line):
+            if fatal := fatal_worker_error(line):
+                # Preserve a Python exception that triggered a secondary teardown abort.
+                if not result.error or result.error.startswith("TT_FATAL:"):
+                    result.error = fatal
+            elif re.match(r"^\[\d+\] ERROR:", line):
                 result.error = line.strip()
             elif "TT_FATAL:" in line and not mock:
                 result.error = line[line.index("TT_FATAL:") :].strip()

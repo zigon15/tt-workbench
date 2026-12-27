@@ -1,6 +1,7 @@
 """Run one experiment in an isolated process. A fatal PJRT error must leave a report."""
 
 import ctypes
+import faulthandler
 import hashlib
 import importlib
 import importlib.metadata as packages
@@ -96,6 +97,10 @@ def capture_steps(run, cfg, graphs, device, backend, sync, emit):
     if training:
         dy = fixture["dy"].to(dtype).to(device)
     compiled = torch.compile(forward, backend=backend, fullgraph=True, dynamic=False)
+    if cfg["backend"] == "ttsim":
+        # Install after loading the native libraries. Report fatal signals to
+        # the coordinator even if Tracy stalls handling the re-raised signal.
+        faulthandler.enable()
     sync()
     for step in range(cfg["total_steps"]):
         graphs.step = step

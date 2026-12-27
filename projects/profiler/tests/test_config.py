@@ -62,6 +62,34 @@ def test_native_failure_is_reported_without_waiting_for_timeout(tmp_path):
     assert "UnsupportedFunctionality" in read_worker_log(tmp_path).error
 
 
+@pytest.mark.parametrize(
+    "fatal",
+    [
+        "Fatal Python error: Floating point exception",
+        "Fatal Python error: Segmentation fault",
+        "python: /lib/SingletonDeviceContext.cpp:131: ~Context(): Assertion `closed' failed.",
+    ],
+)
+def test_native_crash_stops_unlimited_worker(tmp_path, fatal):
+    class Worker:
+        returncode = None
+        waited = False
+
+        def wait(self, timeout):
+            assert not self.waited
+            self.waited = True
+
+    log = tmp_path / "logs/worker.log"
+    log.parent.mkdir()
+    log.write_text("critical | TT_FATAL: rejected layout\n" + fatal + "\n")
+    with pytest.raises(RuntimeError) as caught:
+        wait_worker(Worker(), tmp_path, None, None, lambda: False, steps=1, training=False)
+    assert str(caught.value) == fatal
+    assert read_worker_log(tmp_path).error == fatal
+    log.write_text("ValueError: invalid shard grid\n" + fatal + "\n")
+    assert read_worker_log(tmp_path).error == "ValueError: invalid shard grid"
+
+
 def test_terminal_failure_ignores_recovered_compiler_errors(tmp_path):
     log = tmp_path / "logs/worker.log"
     log.parent.mkdir()

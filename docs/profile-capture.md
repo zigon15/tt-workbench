@@ -112,7 +112,10 @@ startup, compilation and execution limit or `--no-timeout` to clear a saved
 limit. The desktop accepts a blank timeout for unlimited execution. Stage,
 elapsed time, last activity and peak host RSS appear during capture. After
 five minutes without observed progress or log changes the profiler warns
-and continues. `--json` emits `activity` events. Trace export and shutdown
+and continues. A fatal Python signal, native Python process assertion or
+LLVM abort logged by the worker ends that capture even if Tracy stalls
+during shutdown. Recoverable TT-Metal layout diagnostics do not stop it.
+`--json` emits `activity` events. Trace export and shutdown
 retain their separate time limits.
 
 ### CPU fixtures and kernel cache

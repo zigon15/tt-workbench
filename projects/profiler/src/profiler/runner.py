@@ -13,6 +13,7 @@ from threading import Lock
 
 from tt_experiments import MODELS
 from tt_trace.artifacts import OUTPUT, SIMULATOR, WORKSPACE, save
+from tt_trace.worker_log import fatal_worker_error
 
 from .build import TracyTools, stack_command, stack_root
 from .events import Progress
@@ -119,9 +120,9 @@ def wait_worker(proc, run, timeout, notify, cancelled, *, steps, training):
                             total=total,
                         )
                     )
-                elif line.startswith("LLVM ERROR:"):
-                    # Native teardown can hang with an open simulator.
-                    raise RuntimeError(line.strip())
+                elif fatal := fatal_worker_error(line):
+                    # Tracy can wait indefinitely for shutdown after a fatal signal.
+                    raise RuntimeError(fatal)
             if proc.returncode is not None:
                 if proc.returncode == 0:
                     notify(Progress("Finalizing traces", completed=total, total=total))
