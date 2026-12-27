@@ -1,0 +1,381 @@
+"""One local coordinator per campaign. Suite manifests own the per-capture journal."""
+
+import shutil
+import threading
+from collections import Counter
+from contextlib import nullcontext
+from dataclasses import asdict
+from pathlib import Path
+from statistics import median
+
+from tt_trace.artifacts import (
+    append,
+    load,
+    model_path,
+    profile_key,
+    save,
+    suite_lock,
+    validate_variant,
+)
+from tt_trace.campaigns import configuration, read_campaign
+from tt_trace.checks import read_checks
+from tt_trace.ranking import candidates, fingerprint, winners
+from tt_trace.reports import bundle
+from tt_trace.retention import superseded
+
+from .api import resolve_job
+from .campaign import checked_suite, identity, materialize
+from .events import Cancellation, ModelStatus, SuiteStarted
+from .jobs import now, publish_rerun, run_job
+from .patches import read_series
+from .provenance import inspect_sources, require_clean
+
+
+class Paused(RuntimeError):
+    pass
+
+
+def export(folder, destination, stages=None):
+    state = read_campaign(folder)
+    output = folder.parents[1]
+    report = {
+        "version": 1,
+        "campaign": state,
+        "configuration": configuration(folder, state),
+        "captures": [],
+        "samples": [],
+        "checks": [],
+        "gradient_steps": [],
+        "suites": {},
+    }
+    for stage in stages or state["stages"]:
+        if not stage.get("suite"):
+            continue
+        path = checked_suite(output, stage)
+        report["suites"][path.name] = load(path / "configuration.json")
+        for run, meta, reasons in candidates(path):
+            labels = {
+                "stage": stage["id"],
+                "suite": path.name,
+                "key": run.name,
+                "run_id": meta.get("run_id"),
+            }
+            report["captures"].append({**meta, **labels, "excluded": reasons})
+            for sample in meta.get("benchmark", {}).get("samples", []):
+                report["samples"].append({**labels, **sample})
+            checks = read_checks(run)
+            for source, target in (("tensors", "checks"), ("gradient_steps", "gradient_steps")):
+                report[target].extend({**labels, **row} for row in checks.get(source, []))
+    bundle(destination, report, ("captures", "samples", "checks", "gradient_steps"))
+
+
+def estimates(output, profiles, workers):
+    """Median prior elapsed and allocated bytes for matching captures, with coverage."""
+
+    def key(meta):
+        return tuple(
+            meta.get(k)
+            for k in (
+                "experiment",
+                "backend",
+                "size",
+                "backward",
+                "precision",
+                "device_timing",
+                "noc",
+                "warmup_steps",
+                "measured_steps",
+            )
+        ) + (meta.get("optimizations", {}).get("const_eval_cpu") is False,)
+
+    history = {}
+    for marker in Path(output).glob("suites/*/suite.json"):
+        try:
+            for name, job in load(marker)["models"].items():
+                if job["status"] != "passed" or not job.get("elapsed_s"):
+                    continue
+                path = model_path(marker.parent, name, job)
+                if path.resolve() != path.absolute():
+                    continue
+                meta = load(path / "manifest.json")
+                size = job.get("bytes") or meta.get("archive", {}).get("before_bytes")
+                history.setdefault(key(meta), []).append((job["elapsed_s"], size))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    times, sizes = [], []
+    for p in profiles:
+        samples = history.get(
+            key({**vars(p), "measured_steps": p.steps, "warmup_steps": p.warmup}), []
+        )
+        if samples:
+            times.append(median(t for t, _ in samples))
+            if known := [n for _, n in samples if n]:
+                sizes.append(median(known))
+    slots = [0] * workers
+    for seconds in sorted(times, reverse=True):
+        slots[slots.index(min(slots))] += seconds
+    return {
+        "seconds": round(max(slots)) if len(times) == len(profiles) else None,
+        "bytes": sum(sizes) if len(sizes) == len(profiles) else None,
+        "matched": len(times),
+    }
+
+
+def recover(folder, stage):
+    """Close an abandoned batch under the suite lock, preserving finished attempts."""
+    batch = folder
+    if key := stage.get("batch"):
+        from tt_trace.campaigns import store_path
+
+        batch = store_path(folder, "reruns", key)
+    data = load(batch / "suite.json")
+    if data["status"] == "running":
+        for name, job in data["models"].items():
+            if job["status"] not in ("running", "queued"):
+                continue
+            path = model_path(batch, name, job) / "manifest.json"
+            if path.resolve() != path:
+                raise ValueError("Linked capture in interrupted suite")
+            job["status"] = "skipped"
+            if path.exists():
+                meta = load(path)
+                if meta["status"] == "completed":
+                    job["status"] = "passed" if meta.get("numeric_pass") else "mismatch"
+                else:
+                    save(
+                        path,
+                        {**meta, "status": "failed", "cancelled": True, "error": "Interrupted"},
+                    )
+                    job["status"] = "cancelled"
+        data.update(status="failed", ended_at=now())
+        save(batch / "suite.json", data)
+    if batch != folder:
+        prior = load(folder / "suite.json")["models"]
+        if not any(job.get("rerun_id") == batch.name for job in prior.values()):
+            publish_rerun(folder, batch, data)
+        stage.pop("batch", None)
+    return load(folder / "suite.json")
+
+
+class Runner(Cancellation):
+    def __init__(self, folder, *, allow_dirty=False, retry=False):
+        super().__init__()
+        self.folder = folder.resolve()
+        self.output = self.folder.parents[1]
+        self.allow_dirty = allow_dirty
+        self.retry = retry
+        self.lock = threading.RLock()
+
+    def __call__(self, model=None):
+        return super().__call__(model) or (self.folder / "cancel").exists()
+
+    def checkpoint(self, **changes):
+        self.state.update(changes, updated_at=now())
+        save(self.folder / "campaign.json", self.state)
+
+    def event(self, event):
+        with self.lock:
+            data = {
+                k: str(v) if isinstance(v, Path) else v
+                for k, v in asdict(event).items()
+                if v is not None
+            }
+            append(
+                self.folder / "events.jsonl",
+                {"time": now(), "stage_id": self.stage["id"], "event": event.event, **data},
+            )
+            if isinstance(event, SuiteStarted):
+                self.stage.update(suite=event.path.name, workers=event.workers)
+                if event.rerun_path:
+                    self.stage["batch"] = event.rerun_path.name
+            elif isinstance(event, ModelStatus):
+                self.stage.setdefault("models", {})[event.model] = data
+            elif event.model and event.event in ("activity", "progress", "error"):
+                self.stage.setdefault("models", {}).setdefault(event.model, {}).update(data)
+            self.checkpoint()
+
+    def pause(self):
+        if (self.folder / "pause").exists() or shutil.disk_usage(self.output).free < self.spec[
+            "min_free_gib"
+        ] * 2**30:
+            with self.lock:
+                if self.state["status"] != "pausing":
+                    self.checkpoint(
+                        status="pausing",
+                        reason="Pause requested"
+                        if (self.folder / "pause").exists()
+                        else "Low disk space",
+                    )
+            return True
+        return False
+
+    def check(self):
+        if self():
+            raise KeyboardInterrupt
+        if self.pause():
+            raise Paused(self.state["reason"])
+
+    def waiting(self):
+        self.check()
+        if self.state["status"] != "waiting":
+            self.checkpoint(status="waiting", reason="Waiting for the TT stack lock")
+
+    def before_start(self, repos):
+        self.check()
+        if any(self.state["sources"].get(k) != v for k, v in repos.items()):
+            raise Paused("Campaign sources changed")
+        if (
+            self.stage["patch"]
+            and self.stage["patch"] not in self.state.get("builds", {})
+            and shutil.disk_usage(self.output).free < self.spec["build_free_gib"] * 2**30
+        ):
+            raise Paused("Low disk space for private build")
+        self.checkpoint(status="running", reason=None)
+
+    def prepared(self, info):
+        build = info.get("build_id")
+        patch = info.get("performance_patches", {}).get("sha256")
+        if patch != self.stage["patch"] or self.stage.get("build_id", build) != build:
+            raise ValueError("Patch or build changed")
+        key = patch or "stock"
+        if build and self.state.setdefault("builds", {}).setdefault(key, build) != build:
+            raise ValueError("Campaign build changed")
+        self.stage["build_id"] = build
+        self.checkpoint()
+
+    def capture(self, data, existing):
+        stage = self.stage
+        with suite_lock(existing) if existing else nullcontext():
+            if existing:
+                owner = load(existing / "suite.json")["provenance"]
+                if (
+                    owner.get("campaign_id") != self.folder.name
+                    or owner.get("campaign_stage") != stage["id"]
+                ):
+                    raise Paused("Suite does not belong to this campaign stage")
+                state = recover(existing, stage)
+                saved = load(existing / "configuration.json")
+                if saved["profiles"] != data["profiles"]:
+                    raise Paused("Saved profiles changed")
+                repeat = {"skipped", "cancelled"}
+                if self.retry:
+                    repeat.update({"failed", "mismatch"})
+                missing = [
+                    p
+                    for p in data["profiles"]
+                    if state["models"][profile_key(p)]["status"] in repeat
+                ]
+                if not missing:
+                    return existing
+                if not state["provenance"].get("runtime"):
+                    if any(j.get("run_id") for j in state["models"].values()):
+                        raise Paused("Missing patch snapshot")
+                    existing = None
+                else:
+                    data = {**saved, "profiles": missing}
+            job = resolve_job(data, self.output)
+            result = run_job(
+                self.output,
+                job.profiles,
+                self.event,
+                self,
+                allow_dirty=self.allow_dirty,
+                suite=job.suite,
+                rerun=existing,
+                campaign=self,
+            )
+            if batch := stage.get("batch"):
+                batch_state = load(result.path / "reruns" / batch / "suite.json")
+                if batch_state.get("error") and result.code != 130:
+                    raise Paused(batch_state["error"])
+            stage.pop("batch", None)
+            if result.code == 130:
+                raise KeyboardInterrupt
+            self.check()
+            return result.path
+
+    def execute(self):
+        previous = {}
+        for spec, stage in zip(self.spec["stages"], self.state["stages"], strict=True):
+            if spec["id"] != stage["id"]:
+                raise Paused("Campaign stage changed")
+            self.stage = stage
+            key = stage["id"]
+            validate_variant(key)
+            path = checked_suite(self.output, stage) if stage.get("suite") else None
+            if stage["status"] == "completed":
+                previous[key] = path
+                continue
+            self.checkpoint(current=key)
+            self.check()
+            if stage["status"] != "captured":
+                data = materialize(spec, self.output, previous)
+                if "from" in spec:
+                    stage["selected"] = winners(
+                        previous[spec["from"]], variant=spec.get("variant")
+                    )[1]
+                if stage.setdefault("preset_sha256", fingerprint(data)) != fingerprint(data):
+                    raise Paused("Resolved campaign preset changed")
+                if stage["patch"] and read_series(data, self.output)[0]["sha256"] != stage["patch"]:
+                    raise Paused("Performance patches changed")
+                stage.update(status="running", profiles=len(data["profiles"]))
+                stage.setdefault("started_at", now())
+                save(self.folder / "presets" / f"{key}.json", data)
+                self.checkpoint()
+                path = self.capture(data, path)
+                suite = load(path / "suite.json")
+                if (
+                    suite.get("error")
+                    or suite.get("source_changed")
+                    or suite.get("mixed_revisions")
+                ):
+                    raise Paused(suite.get("error") or "Unstable capture sources")
+                stage["counts"] = dict(Counter(j["status"] for j in suite["models"].values()))
+                if not stage["counts"].get("passed"):
+                    raise Paused(
+                        "No passing variants. Inspect errors and resume with --retry-failed"
+                    )
+                stage.update(status="captured", identity=identity(path))
+                self.checkpoint()
+            self.check()
+            try:
+                preset, ids = winners(path)
+            except ValueError as exc:
+                stage["selection_error"] = str(exc)
+            else:
+                stage["winners"] = ids
+                save(self.folder / "presets" / f"{key}.best.json", preset)
+            self.checkpoint()
+            export(self.folder, self.folder / "exports" / f"{key}.zip", [stage])
+            stage.update(status="completed", ended_at=now())
+            previous[key] = path
+            self.checkpoint()
+        self.checkpoint(status="completed", current=None, reason=None, ended_at=now())
+
+    def run(self):
+        with suite_lock(self.folder):
+            self.state = read_campaign(self.folder)
+            if self.state["status"] in ("completed", "cancelled"):
+                raise ValueError("Campaign is finished")
+            self.spec = configuration(self.folder, self.state)
+            for name in ("presets", "exports"):
+                if (self.folder / name).is_symlink():
+                    raise ValueError("Linked campaign output directory")
+            self.checkpoint(status="running", reason=None)
+            try:
+                sources = self.state["sources"]
+                repos = inspect_sources("tt-xla" in sources, self.output)[0]
+                require_clean(repos, self.allow_dirty)
+                if sources != repos:
+                    raise Paused("Campaign sources changed; restore the original checkout")
+                self.execute()
+            except KeyboardInterrupt:
+                self.checkpoint(status="cancelled", ended_at=now(), reason="Cancelled")
+                return 130
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                advice = []
+                if "disk space" in str(exc):
+                    advice = [name for name, _, _ in superseded(self.output)]
+                self.checkpoint(status="paused", reason=str(exc), archive_suggestions=advice)
+                return 1
+            return 0

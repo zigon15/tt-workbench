@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from tt_experiments import MODELS
+from tt_trace.archive import disk_usage
 from tt_trace.artifacts import load, new_run, run_id, save
 
 from .capture import CAPTURE_ERRORS, capture
@@ -86,7 +87,7 @@ def worker_count(profiles, requested):
     return min(requested, max(1, sum(not serial_training(p) for p in profiles)))
 
 
-def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, tracy):
+def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, tracy, *, pause=None):
     jobs = state["models"]
     provenance = state["provenance"]
     pending = list(profiles)
@@ -135,6 +136,11 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                     update(p.key, "cancelled" if cancelled() else "skipped")
                 pending.clear()
             while pending and slots:
+                if pause and pause():
+                    for p in pending:
+                        update(p.key, "skipped")
+                    pending.clear()
+                    break
                 available = budget - sum(costs[x[0].key] for x in active.values())
                 p = next((x for x in pending if not active or costs[x.key] <= available), None)
                 if not p:
@@ -162,6 +168,10 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                     data["error"] = "Capture cancelled" if code == 130 else str(exc)
                     notify(Failure(data["error"], model=p.key))
                 status = STATUS[code] if code else "passed"
+                try:
+                    jobs[p.key]["bytes"] = disk_usage(run)
+                except OSError:
+                    pass
                 update(p.key, status, **data)
                 stop |= bool(code and fail_fast)
     statuses = {entry["status"] for entry in jobs.values()}

@@ -3,6 +3,7 @@
 import fcntl
 import os
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .artifacts import load
@@ -49,6 +50,22 @@ def status(folder):
         state = read_campaign(folder)
         if state["status"] in ("running", "waiting", "pausing"):
             state["status"] = "interrupted"
+    remaining = []
+    for stage in state["stages"]:
+        if stage["status"] in ("captured", "completed"):
+            continue
+        estimate = stage.get("estimate", {}).get("seconds")
+        if estimate is None:
+            state["eta_seconds"] = None
+            return state
+        if stage.get("started_at"):
+            elapsed = datetime.now(UTC) - datetime.fromisoformat(stage["started_at"])
+            estimate -= int(elapsed.total_seconds())
+            if estimate <= 0:
+                state["eta_seconds"] = None
+                return state
+        remaining.append(estimate)
+    state["eta_seconds"] = sum(remaining)
     return state
 
 

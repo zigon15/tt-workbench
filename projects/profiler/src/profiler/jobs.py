@@ -74,7 +74,9 @@ def publish_rerun(folder, batch, state):
     return status
 
 
-def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=None, rerun=None):
+def run_job(
+    output, profiles, notify, cancelled, *, allow_dirty=False, suite=None, rerun=None, campaign=None
+):
     tt = profiles[0].backend == "ttsim"
     repos, source_diffs = inspect_sources(tt, output, preview=True)
     if "error" in repos["workbench"]:
@@ -93,7 +95,11 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
         "started_at": now(),
     }
     # A rejected request can save its diagnostic without waiting on a live TT job.
-    with build_lock(tt and not missing):
+    with build_lock(tt and not missing, campaign.waiting if campaign else None):
+        if campaign:
+            campaign.before_start(repos)
+            provenance["campaign_id"] = campaign.folder.name
+            provenance["campaign_stage"] = campaign.stage["id"]
         if suite:
             folder = (
                 new_folder(rerun, "reruns", "rerun")
@@ -170,6 +176,9 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
             if cancelled():
                 raise KeyboardInterrupt
             if suite:
+                if campaign:
+                    save(folder / "suite.json", state)
+                    campaign.prepared(provenance)
                 code = scheduler.schedule(
                     output,
                     folder,
@@ -179,6 +188,7 @@ def run_job(output, profiles, notify, cancelled, *, allow_dirty=False, suite=Non
                     state,
                     suite.get("fail_fast", False),
                     tracy,
+                    pause=campaign.pause if campaign else None,
                 )
             else:
                 code = capture(

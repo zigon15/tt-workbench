@@ -65,6 +65,9 @@ def parser():
     )
     cli.add_argument("--allow-dirty", action="store_true", help="accept uncommitted changes once")
     subs = cli.add_subparsers(dest="command")
+    from .campaign_cli import add_commands
+
+    add_commands(subs)
     options = subs.add_parser("options", help="describe available profile settings as JSON")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS)
@@ -471,6 +474,10 @@ def main(argv=None):
         if args.command is None:
             cli.print_help()
             return 0
+        if args.command == "campaign":
+            from .campaign_cli import dispatch
+
+            return dispatch(args)
         if args.command == "options":
             print(json.dumps(catalog()))
             return 0

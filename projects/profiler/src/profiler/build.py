@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,16 +67,23 @@ def previous_build(path=BUILD_RECORD):
 
 
 @contextmanager
-def build_lock(tt):
+def build_lock(tt, wait=None):
     if not tt:
         yield
         return
     BUILD_RECORD.parent.mkdir(parents=True, exist_ok=True)
     with BUILD_RECORD.with_suffix(".lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Another TT build or profiling job is using this stack") from None
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if wait is None:
+                    raise ValueError(
+                        "Another TT build or profiling job is using this stack"
+                    ) from None
+                wait()
+                time.sleep(0.25)
         yield
 
 

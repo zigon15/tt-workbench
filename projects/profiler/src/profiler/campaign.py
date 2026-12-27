@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from tt_trace.artifacts import load, new_folder, save, validate_variant
+from tt_trace.artifacts import load, model_path, new_folder, save, validate_variant
 from tt_trace.campaigns import store_path
 from tt_trace.ranking import fingerprint, winners
 
@@ -157,15 +157,28 @@ def validate(path, output):
 
 
 def create(path, output, *, allow_dirty=False):
+    from .campaign_runner import estimates
+    from .scheduler import worker_count
+
     spec, previews = validate(path, output)
     tt = any(data["profiles"][0]["backend"] == "ttsim" for data in previews.values())
     repos = inspect_sources(tt, output)[0]
     require_clean(repos, allow_dirty)
     stages = []
+    if (output / "campaigns").is_symlink():
+        raise ValueError("Invalid campaign store")
     for key, data in previews.items():
         patch = read_series(data, output)[0]["sha256"] if data.get("performance_patches") else None
+        job = resolve_job(data, output)
+        workers = worker_count(job.profiles, data["workers"])
         stages.append(
-            {"id": key, "status": "queued", "profiles": len(data["profiles"]), "patch": patch}
+            {
+                "id": key,
+                "status": "queued",
+                "profiles": len(data["profiles"]),
+                "patch": patch,
+                "estimate": estimates(output, job.profiles, workers),
+            }
         )
     folder = new_folder(output, "campaigns", spec["name"])
     for name in ("presets", "exports"):
@@ -203,4 +216,16 @@ def checked_suite(output, stage):
 
 def identity(folder):
     state = load(folder / "suite.json")
-    return fingerprint([load(folder / "configuration.json"), state["models"], state["provenance"]])
+    results = []
+    for key, job in state["models"].items():
+        file = model_path(folder, key, job) / "manifest.json"
+        if file.resolve() != file:
+            raise ValueError("Linked campaign result")
+        if file.exists():
+            meta = load(file)
+            for field in ("archive", "name", "description"):
+                meta.pop(field, None)
+            results.append(fingerprint(meta))
+    return fingerprint(
+        [load(folder / "configuration.json"), state["models"], state["provenance"], results]
+    )
