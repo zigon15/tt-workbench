@@ -80,7 +80,7 @@ def inspect_sources(tt, output, *, preview=False):
         exclude = []
         if output.resolve().is_relative_to(path):
             base = output.resolve().relative_to(path)
-            exclude = [f":(exclude,literal){base / d}" for d in ("single", "suites")]
+            exclude = [f":(exclude,literal){base / d}" for d in ("single", "suites", "campaigns")]
         try:
             repos[name], patches[name] = repository(path, exclude)
         except (OSError, ValueError) as exc:

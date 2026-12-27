@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .artifacts import load, model_path
 from .benchmarks import compare_metric, metric
+from .campaigns import protected_suites
 from .ranking import failures
 
 
@@ -17,7 +18,7 @@ def superseded(output, days=7, keep=()):
     now = datetime.now(UTC)
     cutoff = now - timedelta(days=days)
     output = Path(output).resolve()
-    protected = set(keep)
+    protected = set(keep) | protected_suites(output)
     # Linux QSettings NativeFormat. The standalone CLI has no Qt dependency.
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     settings = config / "TT Workbench/Trace Explorer.conf"
