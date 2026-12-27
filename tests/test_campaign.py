@@ -3,11 +3,12 @@ from zipfile import ZipFile
 
 import pytest
 
-from profiler import campaign_runner, scheduler
+from profiler import build, campaign, campaign_runner, jobs, scheduler
 from profiler.campaign import create, validate
 from profiler.campaign_cli import launch, request
+from profiler.capture import manifest
 from profiler.cli import main
-from tt_trace.artifacts import load, save
+from tt_trace.artifacts import WORKSPACE, load, save
 from tt_trace.campaigns import configuration, status, store_path
 
 
@@ -64,6 +65,61 @@ def test_campaign_validate_dependencies(tmp_path):
     assert len(stages["base"]["profiles"]) == 8
     assert stages["full"]["profiles"][0]["noc"]
     assert stages["reuse"]["workers"] == 1
+
+
+def test_search_previews_and_selection(tmp_path, monkeypatch):
+    config = WORKSPACE / "investigation/resnet18-campaign.json"
+    _, preview = validate(config, tmp_path)
+    assert len(preview["spatial-full"]["profiles"]) == 4
+    assert len(preview["input-full"]["profiles"]) == 2
+    assert [
+        len(preview[key]["profiles"]) for key in ("stock", "stock-full", "input", "spatial")
+    ] == [24, 12, 2, 6]
+    # Exercise the coordinator with simulated suite outcomes only.
+    monkeypatch.setattr(build, "BUILD_RECORD", tmp_path / "test-stack.json")
+    base = cpu()
+    base["profiles"][0].update(backend="ttsim", experiment="resnet18")
+    path = spec(
+        tmp_path,
+        {"id": "stock", "config": base, "sweeps": ["baseline"], "screen": True},
+        {"id": "full", "confirm": "stock"},
+        {"id": "level2", "from": "full", "where": {"optimization_level": 2}, "workers": 1},
+    )
+    repos = {"workbench": {"dirty": False}, "tt-xla": {"dirty": False}}
+    for module in (campaign, campaign_runner, jobs):
+        monkeypatch.setattr(module, "inspect_sources", lambda *a, **k: (repos, {}))
+    monkeypatch.setattr(
+        jobs, "prepare_stack", lambda *_: ({"build_id": "test", "runtime": "mock"}, None)
+    )
+
+    def simulate(profile, notify, cancelled, *, run, provenance, tracy):
+        meta = manifest(run, profile, provenance)
+        span = {"default--native-o1": 10, "default--native": 20}.get(profile.variant, 100)
+        if not profile.noc and profile.variant == "default--native":
+            span = 5
+        stats = {"steps": profile.steps, "covered": profile.steps, "median": span}
+        meta.update(
+            status="completed",
+            model_sha256="model",
+            fixture_sha256="fixture",
+            numeric_pass=True,
+            fallbacks=[],
+            benchmark={"summary": {"step": {"span_cycles": stats}}},
+        )
+        save(run / "manifest.json", meta)
+        return 0
+
+    monkeypatch.setattr(scheduler, "capture", simulate)
+    folder = create(path, tmp_path)
+    assert launch(folder, background=False) == 0
+    result = status(folder)
+    assert result["stages"][1]["winners"][0].endswith("--native-o1")
+    promoted = next(
+        row for row in result["stages"][1]["shortlist"] if row["key"].endswith("--native-o1")
+    )
+    assert (promoted["screen_rank"], promoted["full_rank"]) == (2, 1)
+    assert result["stages"][2]["selected"][0].endswith("--native")
+    assert load(folder / "presets/level2.json")["workers"] == 1
 
 
 def test_campaign_pause_resume_and_export_only(tmp_path, monkeypatch):
@@ -140,8 +196,6 @@ def test_disk_pause_and_cancel(tmp_path, monkeypatch):
 
 
 def test_waiting_for_stack_can_be_cancelled(tmp_path, monkeypatch):
-    from profiler import build
-
     monkeypatch.setattr(build, "BUILD_RECORD", tmp_path / "build.json")
 
     def cancel():

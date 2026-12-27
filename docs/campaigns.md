@@ -33,7 +33,9 @@ Each stage has a unique ID and one input: `config` (suite object or path
 relative to the campaign file), `confirm` (earlier screen ID), or `from`
 (earlier stage ID, lowest eligible median device span per matched workload).
 Use `variant` with `from` to require a specific passing variant, including a
-control. `set` applies profile overrides; `patches` replaces the ordered patch
+control. `where` filters the original profile fields before ranking, for
+example `{"size":224,"optimization_level":2}`. A missing qualifying
+reference pauses execution. `set` applies profile overrides; `patches` replaces the ordered patch
 list, with `[]` selecting the stock build. Only use trusted configurations
 and patches. A confirmation allows only `workers` as an override.
 
@@ -42,6 +44,9 @@ and worker pool. [Screening and confirmation](profile-capture.md#screen-and-conf
 retain the normal numerical gates and instrumentation. CPU suites can exercise
 the runner but cannot produce device winners. Validation previews dependent
 stages before winners are known; the runner validates resolved settings again.
+Instead of `sweeps`, a stage can supply a `matrix` object using the sweep
+format below. Keep `screen` at stage level. Campaign matrices reject invalid
+or duplicate trials. See the [ResNet-18 campaign](../investigation/resnet18-campaign.json).
 Duration estimates use historical medians for matching captures and the
 worker limit; build time, lock contention and RAM throttling can extend them.
 
@@ -62,6 +67,9 @@ stack) in the campaign JSON. Low disk space pauses work. Review
 Each ZIP includes `report.json` and CSV tables for captures, samples, checks
 and gradient steps. After export failure, resume retries export without
 recapturing. Original suites remain in `suites/`.
+`shortlists.csv` compares ranks across screen and full traces using only
+variants eligible in both captures. Ties share rank. Hover over a confirmation
+stage in Trace Explorer to see the same ranks.
 
 ## Leaderboard
 

@@ -154,6 +154,28 @@ def expand_sweep(data, mode):
     return {**data, "profiles": rows}
 
 
+def trial_group(row, *, separate_sweeps=True):
+    parts = row.get("variant", "").rsplit("--", 2)
+    sweep = parts[1] if len(parts) == 3 and parts[1] in SWEEPS else None
+    return tuple(
+        row.get(k)
+        for k in (
+            "experiment",
+            "size",
+            "seed",
+            "reference",
+            "precision",
+            "math_fidelity",
+            "fp32_acc",
+            "tt_mode",
+            "nhwc_input",
+            "weight_dtype",
+            "aot_autograd",
+            "lazy_execution",
+        )
+    ) + (sweep if separate_sweeps else None,)
+
+
 def confirmation(folder):
     """Build a normal suite from the fastest comparable screens, retaining controls."""
     state = load(folder / "suite.json")
@@ -174,25 +196,7 @@ def confirmation(folder):
         ):
             raise ValueError("Confirmation requires a TT-Sim inference screen without NoC")
         # A combined screen must give each sweep its own shortlist and control.
-        parts = row.get("variant", "").rsplit("--", 2)
-        sweep = parts[1] if len(parts) == 3 and parts[1] in SWEEPS else None
-        group = tuple(
-            row.get(k)
-            for k in (
-                "experiment",
-                "size",
-                "seed",
-                "reference",
-                "precision",
-                "math_fidelity",
-                "fp32_acc",
-                "tt_mode",
-                "nhwc_input",
-                "weight_dtype",
-                "aot_autograd",
-                "lazy_execution",
-            )
-        ) + (sweep,)
+        group = trial_group(row)
         trials = groups.setdefault(group, [])
         key = profile_key(row)
         job = state["models"][key]

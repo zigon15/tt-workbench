@@ -29,6 +29,31 @@ from .events import Cancellation, ModelStatus, SuiteStarted
 from .jobs import now, publish_rerun, run_job
 from .patches import read_series
 from .provenance import inspect_sources, require_clean
+from .sweeps import trial_group
+
+
+def shortlist_ranks(screen, full):
+    """Compare order on the same passing shortlist. Never compare cycles across trace modes."""
+
+    def scores(path):
+        return {
+            run.name: meta["benchmark"]["summary"]["step"]["span_cycles"]["median"]
+            for run, meta, errors in candidates(path)
+            if not errors
+        }
+
+    first, last = scores(screen), scores(full)
+    groups = {}
+    for row in load(full / "configuration.json")["profiles"]:
+        key = profile_key(row)
+        if key in first and key in last:
+            groups.setdefault(trial_group(row), []).append(key)
+    changes = []
+    for keys in groups.values():
+        for key in keys:
+            a, b = (1 + sum(scores[k] < scores[key] for k in keys) for scores in (first, last))
+            changes.append({"key": key, "screen_rank": a, "full_rank": b, "trials": len(keys)})
+    return changes
 
 
 class Paused(RuntimeError):
@@ -47,11 +72,15 @@ def export(folder, destination, stages=None):
         "checks": [],
         "gradient_steps": [],
         "suites": {},
+        "shortlists": [],
     }
     for stage in stages or state["stages"]:
         if not stage.get("suite"):
             continue
         path = checked_suite(output, stage)
+        report["shortlists"].extend(
+            {"stage": stage["id"], **row} for row in stage.get("shortlist", [])
+        )
         report["suites"][path.name] = load(path / "configuration.json")
         for run, meta, reasons in candidates(path):
             labels = {
@@ -66,7 +95,7 @@ def export(folder, destination, stages=None):
             checks = read_checks(run)
             for source, target in (("tensors", "checks"), ("gradient_steps", "gradient_steps")):
                 report[target].extend({**labels, **row} for row in checks.get(source, []))
-    bundle(destination, report, ("captures", "samples", "checks", "gradient_steps"))
+    bundle(destination, report, ("captures", "samples", "checks", "gradient_steps", "shortlists"))
 
 
 def estimates(output, profiles, workers):
@@ -186,6 +215,9 @@ class Runner(Cancellation):
             )
             if isinstance(event, SuiteStarted):
                 self.stage.update(suite=event.path.name, workers=event.workers)
+                self.stage.setdefault("models", {}).update(
+                    {key: {"status": "queued"} for key in event.models}
+                )
                 if event.rerun_path:
                     self.stage["batch"] = event.rerun_path.name
             elif isinstance(event, ModelStatus):
@@ -195,6 +227,8 @@ class Runner(Cancellation):
             self.checkpoint()
 
     def pause(self):
+        if self.state["status"] == "pausing":
+            return True
         if (self.folder / "pause").exists() or shutil.disk_usage(self.output).free < self.spec[
             "min_free_gib"
         ] * 2**30:
@@ -222,6 +256,8 @@ class Runner(Cancellation):
 
     def before_start(self, repos):
         self.check()
+        if self.state["status"] == "waiting" and inspect_sources(True, self.output)[0] != repos:
+            raise Paused("Sources changed while waiting for the TT stack")
         if any(self.state["sources"].get(k) != v for k, v in repos.items()):
             raise Paused("Campaign sources changed")
         if (
@@ -331,6 +367,8 @@ class Runner(Cancellation):
                     raise Paused(
                         "No passing variants. Inspect errors and resume with --retry-failed"
                     )
+                if "confirm" in spec:
+                    stage["shortlist"] = shortlist_ranks(previous[spec["confirm"]], path)
                 stage.update(status="captured", identity=identity(path))
                 self.checkpoint()
             self.check()
@@ -357,7 +395,7 @@ class Runner(Cancellation):
             for name in ("presets", "exports"):
                 if (self.folder / name).is_symlink():
                     raise ValueError("Linked campaign output directory")
-            self.checkpoint(status="running", reason=None)
+            self.checkpoint(status="running", reason=None, archive_suggestions=[])
             try:
                 sources = self.state["sources"]
                 repos = inspect_sources("tt-xla" in sources, self.output)[0]
@@ -366,6 +404,9 @@ class Runner(Cancellation):
                     raise Paused("Campaign sources changed; restore the original checkout")
                 self.execute()
             except KeyboardInterrupt:
+                for stage in self.state["stages"]:
+                    if stage["status"] in ("running", "queued"):
+                        stage["status"] = "cancelled"
                 self.checkpoint(status="cancelled", ended_at=now(), reason="Cancelled")
                 return 130
             except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:

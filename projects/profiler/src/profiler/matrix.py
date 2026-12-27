@@ -6,7 +6,6 @@ from math import prod
 from tt_trace.ranking import fingerprint
 
 from .api import resolve_job
-from .campaign_runner import estimates
 from .config import DEFAULT_WORKERS, TOLERANCES
 from .optimizations import OPTIONS
 from .scheduler import worker_count
@@ -34,10 +33,11 @@ def combinations(spec):
     return [dict(zip(axes, values, strict=True)) for values in product(*axes.values())]
 
 
-def preview(data, spec, output):
+def preview(data, spec, output, *, estimate=True):
     if (
         not isinstance(spec, dict)
         or not spec.get("mode")
+        or type(spec.get("screen", True)) is not bool
         or spec.keys() - {"mode", "axes", "variants", "templates", "screen"}
     ):
         raise ValueError("Invalid sweep specification")
@@ -98,5 +98,8 @@ def preview(data, spec, output):
     cost = None
     if accepted:
         job = resolve_job(suite, output)
-        cost = estimates(output, job.profiles, worker_count(job.profiles, suite["workers"]))
+        if estimate:
+            from .campaign_runner import estimates
+
+            cost = estimates(output, job.profiles, worker_count(job.profiles, suite["workers"]))
     return {"suite": suite, "generated": len(generated), "rejected": rejected, "estimate": cost}

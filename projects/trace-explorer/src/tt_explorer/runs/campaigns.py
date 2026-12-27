@@ -121,6 +121,14 @@ class CampaignDialog(QDialog):
                 ]
             )
             self.stages.addTopLevelItem(item)
+            if s.get("shortlist"):
+                item.setToolTip(
+                    0,
+                    "Screen → full trace\n"
+                    + "\n".join(
+                        f"{r['key']}: {r['screen_rank']} → {r['full_rank']}" for r in s["shortlist"]
+                    ),
+                )
             if s["id"] == (keep or state.get("current")):
                 focus = item
         self.stages.setCurrentItem(focus or self.stages.topLevelItem(0))

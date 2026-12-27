@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "name": "ResNet-18 inference search",
+  "stages": [
+    {
+      "id": "stock", "config": "resnet18-inference.json",
+      "patches": [], "sweeps": ["baseline"], "screen": true
+    },
+    {"id": "stock-full", "confirm": "stock"},
+    {
+      "id": "executor-precision", "from": "stock-full", "variant": "infer-64--native",
+      "sweeps": ["executor", "precision"], "screen": true
+    },
+    {"id": "executor-precision-full", "confirm": "executor-precision"},
+    {
+      "id": "input", "from": "stock-full", "where": {"size": 224},
+      "sweeps": ["input"], "screen": true
+    },
+    {"id": "input-full", "confirm": "input"},
+    {
+      "id": "combined", "from": "stock-full", "variant": "infer-64--native",
+      "patches": ["compiler-controls"], "sweeps": ["combined"], "screen": true
+    },
+    {"id": "combined-full", "confirm": "combined"},
+    {
+      "id": "convolution", "from": "stock-full", "variant": "infer-64--native",
+      "patches": ["compiler-controls", "phase4-controls"],
+      "sweeps": ["convolution"], "screen": true
+    },
+    {"id": "convolution-full", "confirm": "convolution"},
+    {
+      "id": "spatial", "from": "stock-full", "where": {"size": 224, "optimization_level": 2},
+      "patches": ["compiler-controls", "phase4-controls"],
+      "set": {"conv_tuning": "both-buffers", "eltwise_activation_fusion": true},
+      "screen": true,
+      "matrix": {
+        "mode": "explicit",
+        "variants": [
+          {"variant": "control"},
+          {"variant": "reader-on", "conv_split_reader": true},
+          {"variant": "reader-off", "conv_split_reader": false},
+          {"variant": "auto", "conv_shards": "auto-grid"},
+          {"variant": "block", "conv_shards": "block"},
+          {"variant": "halo", "conv_halo_reallocation": false}
+        ]
+      }
+    },
+    {"id": "spatial-full", "confirm": "spatial"}
+  ]
+}

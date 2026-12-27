@@ -8,6 +8,19 @@ level 2 with HiFi4 and FP32 accumulation.
 
 ## Capture and compare
 
+The [campaign](resnet18-campaign.json) combines the stock, executor, precision,
+input, combined, convolution and spatial searches with full-trace shortlists.
+Validate without starting captures:
+
+```bash
+uv run tt-profile campaign validate investigation/resnet18-campaign.json
+```
+
+The 64×64 follow-ups require the CPU-constant native trial to qualify.
+The spatial search selects the fastest qualifying 224×224 level 2 trial.
+Check the [campaign guide](../docs/campaigns.md) before running; final matched
+one-worker verification remains separate.
+
 For matched patch experiments use `resnet18-inference.json` (32, 64 and 224
 pixels at level 2) or `resnet18-native.json` (one cold 64×64 training step at
 level 0, matching the compiler pipeline where the gradient cost was observed).

@@ -5,14 +5,15 @@ from pathlib import Path
 from tt_trace.artifacts import load, model_path, new_folder, save, validate_variant
 from tt_trace.campaigns import store_path
 from tt_trace.leaderboard import pins
-from tt_trace.ranking import fingerprint, winners
+from tt_trace.ranking import fingerprint, matches, winners
 
 from .api import resolve_job
 from .config import DEFAULT_WORKERS, TOLERANCES
 from .jobs import now
+from .matrix import preview as preview_matrix
 from .patches import read_series
 from .provenance import inspect_sources, require_clean
-from .sweeps import confirmation, expand_sweeps
+from .sweeps import confirmation, expand_sweeps, trial_group
 
 
 def normalize(data, output):
@@ -22,7 +23,23 @@ def normalize(data, output):
     return {"workers": DEFAULT_WORKERS, **job.suite, "profiles": [p.preset() for p in job.profiles]}
 
 
-def materialize(stage, output, previous, *, preview=False, record=None):
+def forecast(rows, confirm):
+    """Representative rows for estimating counts only, never for promotion."""
+    groups = {}
+    for p in rows:
+        groups.setdefault(trial_group(p, separate_sweeps=confirm), []).append(p)
+    selected = []
+    for trials in groups.values():
+        if confirm:
+            ordinary = [p for p in trials if (p.get("variant") or "").split("--")[-1] != "control"]
+            selected.extend(ordinary[:3])
+            selected.extend(p for p in trials if p not in ordinary)
+        else:
+            selected.append(trials[0])
+    return selected
+
+
+def materialize(stage, output, previous, *, preview=False, record=None, estimate=False):
     if "confirm" in stage:
         screen = previous[stage["confirm"]]
         if preview:
@@ -38,6 +55,8 @@ def materialize(stage, output, previous, *, preview=False, record=None):
                     {**p, "steps": 3, "warmup": 1, "noc": True} for p in screen["profiles"]
                 ],
             }
+            if estimate:
+                data["profiles"] = forecast(data["profiles"], True)
         else:
             data = confirmation(screen)
     else:
@@ -56,6 +75,7 @@ def materialize(stage, output, previous, *, preview=False, record=None):
                     variant=stage.get("variant"),
                     selections=pins(output),
                     role=stage.get("selection", "fastest"),
+                    where=stage.get("where"),
                 )
                 if record is not None:
                     record["selected"] = ids
@@ -64,7 +84,15 @@ def materialize(stage, output, previous, *, preview=False, record=None):
         if "patches" in stage:
             data = {**data, "performance_patches": stage["patches"]}
             data.pop("patch_snapshot", None)
-        rows = [{**p, **stage.get("set", {})} for p in data["profiles"]]
+        rows = [
+            {**p, **stage.get("set", {})}
+            for p in data["profiles"]
+            if matches(p, stage.get("where"))
+        ]
+        if not rows:
+            raise ValueError("No source profiles match the stage filter")
+        if estimate and "from" in stage:
+            rows = forecast(rows, False)
         if stage.get("screen"):
             for p in rows:
                 if (
@@ -80,7 +108,13 @@ def materialize(stage, output, previous, *, preview=False, record=None):
         data = {**data, "profiles": rows}
         if stage.get("sweeps"):
             data = expand_sweeps(data, stage["sweeps"])
-        if stage.get("sweeps") or stage.get("screen"):
+        if "matrix" in stage:
+            matrix = {**stage["matrix"], "screen": stage.get("screen", False)}
+            result = preview_matrix(data, matrix, output, estimate=False)
+            if result["rejected"]:
+                raise ValueError(f"Invalid campaign matrix: {result['rejected'][0]}")
+            data = result["suite"]
+        if stage.get("sweeps") or stage.get("screen") or "matrix" in stage:
             data["workers"] = DEFAULT_WORKERS
     if "workers" in stage:
         data = {**data, "workers": stage["workers"]}
@@ -119,6 +153,8 @@ def validate(path, output):
             "sweeps",
             "patches",
             "set",
+            "where",
+            "matrix",
         }:
             raise ValueError("Unknown campaign stage field")
         key = stage.get("id")
@@ -149,26 +185,31 @@ def validate(path, output):
             or type(stage.get("screen", False)) is not bool
         ):
             raise ValueError("Expected a sweep list and boolean screen")
-        if not isinstance(stage.get("set", {}), dict):
-            raise TypeError("Expected a settings object")
+        if not isinstance(stage.get("set", {}), dict) or not isinstance(
+            stage.get("where", {}), dict
+        ):
+            raise TypeError("Expected settings and filters to be objects")
+        if "matrix" in stage and (
+            not isinstance(stage["matrix"], dict)
+            or "screen" in stage["matrix"]
+            or "sweeps" in stage
+        ):
+            raise ValueError("Use matrix or sweeps, with screen at stage level")
         try:
             previews[key] = materialize(stage, output, previews, preview=True)
+            if previews[key].get("performance_patches"):
+                read_series(previews[key], output)
         except ValueError as exc:
-            # A winner can have a different optimization level from other trials.
-            if "from" not in stage or "variant" in stage:
-                raise ValueError(f"{key}: {exc}") from exc
-            source = previews[stage["from"]]
-            for p in source["profiles"]:
-                try:
-                    previews[key] = materialize(
-                        stage, output, {stage["from"]: {**source, "profiles": [p]}}, preview=True
-                    )
-                    break
-                except ValueError:
-                    continue
-            else:
-                raise ValueError(f"{key}: {exc}") from exc
-    return spec, previews
+            raise ValueError(f"{key}: {exc}") from exc
+    # Validate all possible inputs first, including variants outside the
+    # preview shortlist. Actual promotion always uses the captured manifests.
+    estimates = {}
+    for stage in spec["stages"]:
+        # Confirmation operates on the projected screen count. A named source
+        # variant, however, may qualify even if it is outside that projection.
+        source = estimates if "confirm" in stage else previews
+        estimates[stage["id"]] = materialize(stage, output, source, preview=True, estimate=True)
+    return spec, estimates
 
 
 def create(path, output, *, allow_dirty=False):

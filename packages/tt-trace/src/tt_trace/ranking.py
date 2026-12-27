@@ -161,7 +161,13 @@ def candidates(folder):
         yield path, meta, reasons
 
 
-def winners(folder, *, variant=None, selections=None, role="fastest"):
+def matches(row, where):
+    return all(
+        k in row and type(row[k]) is type(v) and row[k] == v for k, v in (where or {}).items()
+    )
+
+
+def winners(folder, *, variant=None, selections=None, role="fastest", where=None):
     """Return one profile per comparable group; a named variant is an explicit selection."""
     config = suite_profile(folder)
     rows = {profile_key(p): p for p in config["profiles"]}
@@ -172,6 +178,8 @@ def winners(folder, *, variant=None, selections=None, role="fastest"):
         if reasons:
             continue
         row = rows[profile_key(meta)]
+        if not matches(row, where):
+            continue
         original = saved_profile(meta)
         if original.get("profiles", [original])[0] != row:
             raise ValueError(f"Saved settings differ: {path.name}")

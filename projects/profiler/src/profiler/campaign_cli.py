@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 from tt_trace.artifacts import save, suite_lock
@@ -57,6 +58,10 @@ def request(folder, action):
         with suite_lock(folder):
             state = read_campaign(folder)
             if state["status"] not in ("completed", "cancelled"):
+                if action == "cancel":
+                    for stage in state["stages"]:
+                        if stage["status"] in ("running", "queued"):
+                            stage["status"] = "cancelled"
                 state.update(
                     status="paused" if action == "pause" else "cancelled", reason="User request"
                 )
@@ -118,10 +123,16 @@ def display(state, as_json):
         f"{state['id']} · {state['status']} · {state.get('reason') or ''} · ETA {str(eta) + 's' if eta is not None else 'unknown'}"
     )
     for stage in state["stages"]:
+        counts = stage.get("counts") or dict(
+            Counter(m.get("status", "queued") for m in stage.get("models", {}).values())
+        )
         print(
-            f"  {stage['id']}  {stage['status']}  {stage.get('suite', '')}  {stage.get('counts', '')}",
+            f"  {stage['id']}  {stage['status']}  {stage.get('suite', '')}  {counts}",
             flush=True,
         )
+        for row in stage.get("shortlist", []):
+            if row["screen_rank"] != row["full_rank"]:
+                print(f"    {row['key']}: rank {row['screen_rank']} → {row['full_rank']}")
     for name in state.get("archive_suggestions", []):
         print(f"Review storage: tt-profile archive {name} --dry-run")
 
