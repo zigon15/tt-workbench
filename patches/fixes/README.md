@@ -1,25 +1,12 @@
 # Standard build correctness fixes
 
-With Python 3.9+ and Git 2.43+, run from the Workbench root:
-
-```sh
-python3 scripts/bootstrap.py
-python3 scripts/bootstrap.py --check
-```
-
-Bootstrap starts from [revisions.lock](../../revisions.lock) and applies
+[Bootstrap](../../docs/reference.md#get-the-source) starts from [revisions.lock](../../revisions.lock) and applies
 `patches/fixes/<GitHub repository name>/NN-description.patch` in order,
 starting at `01` with no gaps or repeated numbers. For example,
 `pytorch-xla/` targets `output/upstream/pytorch/xla/`. It checks the complete
-series in a temporary Git index before updating that checkout. The resulting
-local commit keeps the checkout clean for profiling. `--check` verifies the
-same tree offline. No manual `git apply` step is needed.
-
-These fixes apply to both standard and patched builds. `--no-patches` clears
-[candidate fixes](../candidates/README.md), [precision patches](../precision/README.md)
-and [performance experiments](../performance/README.md). Each fix includes
-regression coverage. The links below give the patch and associated upstream
-context; related reports can have different reproducers.
+series in a temporary Git index before updating that checkout. Both standard
+and patched builds include these fixes. Related upstream reports can have
+different reproducers.
 
 | Patch | Purpose | Upstream tracking |
 |---|---|---|
@@ -85,43 +72,19 @@ fusion across the affected operations. [TT-MLIR #3912](https://github.com/tensto
 and [TT-Metal #24510](https://github.com/tenstorrent/tt-metal/issues/24510)
 report related alignment errors with different shard shapes.
 
-## Candidate: large dilated filter gradient
+## Other candidates
 
-The [large-filter-gradient candidate](../candidates/large-filter-gradient/README.md)
-targets the batch-one AlexNet 224×224 backward graph on TT-MLIR `c282803f8`
-with TT-Metal `d04395ed8`. The isolated layout fixes expose a native
-weight-gradient convolution that exceeds the circular buffer page limit.
-The standard TTNN decomposition retains that operation and fails the new
-FileCheck as expected. Its CPU fallback control passes. The window indexing
-and contraction pass a separate [CPU test](../../tests/test_large_filter_gradient.py).
-In [campaign `04a2a544`](../candidates/large-filter-gradient/README.md#validation-results)
-both compiler tests passed and AlexNet completed native backward. Gradient
-mismatches and dropped profiler markers still block promotion.
-No upstream issue is known for this reproducer.
-Retire the candidate once the unmodified lowering passes both the geometry
-and matched native-gradient checks on a supported stack.
+The linked guides contain the reproducers, regression coverage, validation
+and retirement conditions for TT-MLIR `c282803f8` and TT-Metal `d04395ed8`.
 
-## Candidate: preserve BF16 rounding
+| Candidate | Limitation |
+|---|---|
+| [Layout safety](../candidates/layout-safety/README.md) | Native gradient mismatches and incomplete device test coverage |
+| [Large dilated filter](../candidates/large-filter-gradient/README.md) | AlexNet backward compiles; gradient mismatches and dropped markers remain |
+| [BF16 rounding](../candidates/bf16-roundtrip/README.md) | Cast regression passed with a separate precision change; isolated workload effect unknown |
+| [Reduction shards](../candidates/reduction-shards/README.md) | AlexNet bias fix lacks device validation |
 
-On TT-MLIR `c282803f8`, the [bf16-roundtrip candidate](../candidates/bf16-roundtrip/README.md)
-preserves required rounding. The standard compiler erases a
-lossy FP32 → BF16 → FP32 conversion in TTIR and TTNN, failing the isolated
-regression. Its contribution to the original errors is unconfirmed.
-The [original combined build](../precision/training-forward/README.md#results)
-included a separate training-only precision change. Compare `layout` with
-`roundtrip` in the [diagnostic campaign](../../benchmarks/campaigns/training-forward-validation.json)
-before promotion. No upstream issue is known for these cases. Retire the
-guard when upstream preserves narrowing and passes matched validation.
-
-## Candidate: mismatched reduction shards
-
-On TT-Metal `d04395ed8`, the local height reduction can write to the
-wrong cores when the output is width-sharded differently from the input.
-The [reproducer and TT-NN regression](../candidates/reduction-shards/README.md)
-cover AlexNet's final bias gradient and orientation changes. Use the generic
-reader/writer for incompatible shards. Device validation is pending; no
-upstream issue is known for this case. Retire the guard once upstream routes
-the same cases correctly without it.
+No upstream issues are known for the filter, rounding or reduction reproducers.
 
 ## BatchNorm and upgrades
 

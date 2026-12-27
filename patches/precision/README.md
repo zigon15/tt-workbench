@@ -1,30 +1,20 @@
 # Optional precision patches
 
-These sets change arithmetic to improve numerical agreement with a reference.
-They can increase device time and temporary memory. They remain opt-in.
-`--precision` selects the tensor dtype independently.
+These sets change accumulation order or arithmetic to improve agreement with
+the pinned CPU kernels. They can increase device time and temporary memory.
+Native arithmetic remains the default.
 
-| Set | Scope | Requires |
-|---|---|---|
-| [training-forward](training-forward/README.md) | Ordered FP32 convolution accumulation, BatchNorm statistics and residual rounding for BF16 training. | — |
-| [ordered-gradients](ordered-gradients/README.md) | Ordered reductions in native backward. | `training-forward` first |
-| [wide-forward](wide-forward/README.md) | Larger batch-one convolutions and classifier products. | `training-forward` first |
+| Set | Scope |
+|---|---|
+| [training-forward](training-forward/README.md) | Ordered FP32 convolution sums, BatchNorm statistics and residual rounding |
+| [ordered-gradients](ordered-gradients/README.md) | Ordered reductions in native backward |
+| [wide-forward](wide-forward/README.md) | Larger batch-one convolutions and classifier products |
 
-From a clean [TT-Sim checkout](../../docs/reference.md#blackhole-simulator-and-tt-xla):
+Select `--precision-patch training-forward` before either extension.
+The [BF16 cast guard](../candidates/bf16-roundtrip/README.md) is independent.
+See [historical selections](../README.md#saved-selections).
 
-```sh
-uv run tt-profile patches
-uv run tt-profile suite --models resnet18 --backend ttsim --precision bfloat16 \
-  --backward native --workers 1 --candidate bf16-roundtrip \
-  --precision-patch training-forward --precision-patch ordered-gradients
-```
-
-Repeat flags in application order. In Trace Explorer use **New run → Optional
-patches**. The [BF16 cast guard](../candidates/bf16-roundtrip/README.md) is a
-separate candidate. Older pinned `training-forward` snapshots include it;
-new local selections must request it explicitly to reproduce that combination.
-
-Compare against a matched run without precision patches. Check strict tensor
-agreement, gradient quality, fallbacks, device span, timing coverage and
-memory before recommending a set. The [native gradient campaign](../../benchmarks/campaigns/native-gradient-validation.json)
-provides separate controls. Historical diagnostic captures lack device timings.
+The [native gradient campaign](../../benchmarks/campaigns/native-gradient-validation.json)
+uses unprobed BF16 steps with timing and no detailed NoC. Compare strict
+checks, gradient quality, fallbacks, device span, timing coverage and RAM
+against matched controls. Device cost and convergence remain unverified.

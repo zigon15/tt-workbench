@@ -27,24 +27,11 @@ temporary storage and a different accumulation order are possible.
 
 ## Validation and retirement
 
-From a clean checkout with the [simulator stack](../../../docs/reference.md#blackhole-simulator-and-tt-xla):
-
-```sh
-uv run tt-profile campaign validate benchmarks/campaigns/large-filter-validation.json
-uv run tt-profile campaign run benchmarks/campaigns/large-filter-validation.json --background
-```
-
-Compare the standard build, the two earlier candidates, and that pair
-plus this change. Each stage runs ResNet-18 before AlexNet. Check both
-model and fixture hashes, first-layer IR, dispatch timing, strict BF16
-agreement, gradient quality, fallbacks and peak RAM. The CPU test checks
-indexing against `unfold` and the contraction against convolution autograd
-in double precision. The MLIR test checks the rewrite, an alternative
-padding case and CPU fallback isolation.
-
-Keep this candidate opt-in until the affected native training and control
-cases pass. Retire it once the pinned stack supports this geometry within
-the hardware limit and passes matched device checks without the rewrite.
+The [CPU test](../../../tests/test_large_filter_gradient.py) checks `unfold`
+indexing and convolution autograd in double precision. FileCheck covers
+the rewrite, alternate padding and CPU fallback isolation. Retire when
+upstream supports the geometry within the hardware limit and passes
+[matched validation](../../../benchmarks/campaigns/large-filter-validation.json).
 
 ## Validation results
 
@@ -68,9 +55,7 @@ The first layer dispatched one matmul, two concatenations and seven slices.
 All 16 parameter gradients returned, but aggregate cosine was 0.81678 and
 norm ratio 0.81737. First-layer weight and input gradient relative L2 were
 22.04% and 22.07%. The worst tensor `classifier.5.bias.grad` (98.10%)
-comes from summing a 1×1000 tensor across the singleton batch. The input
-was width-sharded on 32 cores and the result on one. Investigate this
-independently of convolution.
+comes from a [singleton batch reduction](../reduction-shards/README.md).
 
 The completed runs recorded no XLA fallbacks. Both completed ResNet-18
 backward passes timed 1,726/1,727 dispatches and AlexNet timed 337/338;

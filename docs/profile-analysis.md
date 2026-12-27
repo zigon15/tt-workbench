@@ -1,48 +1,35 @@
 # Interpret a Trace Explorer profile
 
-For a saved run directory, see [capture and export](profile-capture.md).
-For an exported ZIP, start with `summary.md` for coverage and ranked groups.
-Read individual CSVs for targeted questions. `report.json` includes every
-transfer and can be large.
+Open `summary.md` in the [exported ZIP](profile-capture.md#export-a-saved-run)
+for coverage and ranked groups. Use the CSVs for individual metrics.
+
+[Files](#version-1-archive) · [Compiler evidence](#optimisations) ·
+[Device span](#bottlenecks-layers-and-device-span) · [Gradients](#checks-and-training-quality) ·
+[History](#runs-dashboard-and-history-chart) · [Timeline](#timeline-charts) ·
+[NoC](#chip--noc-arrows-and-heat) · [Comparisons](#compare-an-optimization)
 
 ## Check scope and correctness first
 
-In `report.json`, check `format_version` (currently `1`), `run_id`,
-`manifest.status`, `manifest.numeric_pass` and `checks`. Execution can
-complete with failed numerical checks. Report affected tensors, steps,
-phases, maximum absolute error and relative L2 error where available.
-For training, also inspect `training_quality` and `gradient_steps`. They
-describe agreement on the recorded backward passes. They cannot establish
-whether a model will converge over many optimizer updates.
+In `report.json`, check:
 
-For [optional patches](profile-capture.md#test-optional-patches),
-check `manifest.provenance.performance_patches` for ordered set names, file
-hashes and the combined SHA-256. `history.json` and `history.csv` include
-`performance_patches`, `performance_patch_sha256` and `patch_categories`
-on every metric row. The legacy names cover all optional sets; use the
-saved category map to distinguish `candidate`, `performance` and `precision`.
-Earlier captures of the combined `training-forward` set retain their
-original `candidate` label.
-An empty list and missing hash indicate no optional patches. Compare matched
-fixtures and base revisions across suites. Within a batch, confirm the same
-patch hash and `build_id` for all models.
+1. **Identity:** `format_version`, `run_id`, fixture and build hashes.
+   `manifest.provenance.performance_patches` records ordered sets, file hashes
+   and combined SHA-256. History rows include `performance_patches`,
+   `performance_patch_sha256` and `patch_categories` for [all optional sets](../patches/README.md#saved-selections).
+   An empty list and missing hash indicate the standard build.
+2. **Correctness:** check `manifest.status`, `manifest.numeric_pass` and `checks`
+   separately. Report affected tensors, steps, phases, maximum absolute and
+   relative L2 errors. `training_quality` and `gradient_steps` describe recorded
+   backward passes; convergence requires optimiser updates.
+3. **Scope:** compare `totals.calls` with `run_calls`, then check
+   [coverage per metric](#timeline-performance-pane). JSON `null` and blank
+   CSV cells mean unavailable. Zero is a known value.
 
-Compare `totals.calls` with `run_calls` to identify a subset. Totals sum
-known measurements. Check `timed_calls`, `host_calls`, `compute_calls`,
-`traffic_calls` and `tensor_calls` against `calls` before comparing groups.
-JSON `null` and blank CSV cells mean unavailable. Zero is a measured or
-estimated value. For example, a layout conversion can have zero logical
-operations while consuming cycles and moving data.
-
-On TT-Sim, the compiler may emit Tracy records while evaluating operations
-on mock meshes. The reader matches mesh IDs from `logs/worker.log` to tensor
-storage metadata. Identified mock dispatches and `Device N` memory pools are
-excluded from the viewer and performance exports. `manifest.mock_dispatches`
-counts excluded calls; capture and replay save them in `reports/mock_dispatches.json`.
-Unknown meshes and calls without timings stay in the execution list.
-Event IDs retain their original suffixes, so gaps are expected. Opening an
-older capture applies these corrections in memory; `tt-profile replay RUN_ID`
-also updates the saved reports and manifest.
+The viewer and exports exclude identified TT-Sim compiler mock dispatches
+and their memory pools. `manifest.mock_dispatches` and `reports/mock_dispatches.json`
+record exclusions. Unknown meshes and untimed calls remain visible. Original
+event IDs can have gaps. Opening old captures corrects them in memory;
+`tt-profile replay RUN_ID` updates the saved reports.
 
 ## Version 1 archive
 
@@ -67,20 +54,12 @@ also updates the saved reports and manifest.
 | `tiles.csv` | Per-event tile activity, traffic, available L1 usage, outgoing peaks, per-NoC measurements and differences by physical `xy` and `kind`. |
 | `memory.csv` | Buffer lifetimes by pool and address. Filtered exports include buffers live at selected timestamps. Pool peaks cover the whole run. |
 
-Join within one run using `event_id`. Group rows contain `event_ids`;
-parse these and other array/object CSV cells as JSON. For example, to
-investigate a costly group:
-
-1. Find its `event_ids` in `hotspots.csv`. Look up those calls in
-   `operations.csv` and inspect their shapes in `tensors.csv`.
-2. In `dataflow.json`, match `event_id` to `events[].id` and
-   `associations[].event_id`. Follow `node_id` into `nodes`
-   and its `inputs`. IR parent keys are local to each file. Shared markers
-   can have multiple origins; preserve unresolved attribution.
-3. For device traffic, use `event_id` in `transfers.csv` and `links.csv`.
-   When joining raw captures use `(device, dispatch_id)` together. For live
-   memory, match the call's `tracy_ns` to `alloc_ns <= tracy_ns < free_ns`;
-   a negative `free_ns` means no recorded free.
+Join rows within a run by `event_id`. Parse group `event_ids` and other
+structured CSV cells as JSON. In `dataflow.json`, join `events[].id` to
+`associations[].event_id`, then follow `node_id` to the graph inputs. IR
+keys are file-local; a shared marker can have several origins. Join raw
+dispatches by `(device, dispatch_id)`. Live buffers satisfy
+`alloc_ns <= tracy_ns < free_ns`; negative `free_ns` means no recorded free.
 
 ## Metric meanings
 
@@ -217,33 +196,19 @@ rows in `checks.csv` and JSON.
 
 ### Runs dashboard and history chart
 
-Choose a saved baseline and a candidate. Each model row and its history chart
-use the median of measured steps for **Full step**, **Forward** or **Backward**.
-The x-axis follows the filtered run list, oldest first, with TT-Metal commit
-labels (Workbench for CPU); `*` indicates local changes in that repository.
-The chart shows the selected model across all matching runs. For a suite
-with reruns, the point and revision label use the latest attempt for that
-model. The suite keeps its original position in the run list. Check the input
-configuration before interpreting a trend. Red points flag unsuccessful or
-changed-source captures. **Min – max** spans available samples and **Coverage**
-counts measured steps with a value. A missing step suppresses the median.
+**Runs** plots median measured **Full step**, **Forward** or **Backward**
+values, oldest first. Labels show TT-Metal commits (Workbench on CPU);
+`*` indicates local changes. Red marks unsuccessful or changed-source captures.
+Reruns update the point and revision in the original suite position. A missing
+step suppresses the median; the range uses available samples.
 
-**Export history** saves `history.json` (`metrics`, `samples`, `runs`),
-`history.csv` and `samples.csv`. All model, phase and metric combinations are
-included for the matching runs, even when hidden. `candidate` and `baseline`
-are medians; `min`, `max`, `covered` and `steps` describe the candidate.
-For [suite variants](profile-capture.md#compare-variants-of-a-model), `model`
-is the suite key (`MODEL--VARIANT` or `MODEL`). History metrics, samples and
-checks also carry `experiment` and `variant` (null/blank if unnamed).
-History and cross-suite baselines match the full key. Within a suite, use
-**Compare with variant** for operation totals and review **Checks** before
-interpreting timing differences. Different workloads or failed checks can
-make the measurements unsuitable for regression decisions.
-The `archived` flag in `history.csv` and `history.json` identifies compacted
-captures. Archiving preserves measured values and missing-data coverage.
-Check `device_timing` and `noc` before comparing captures. Benchmark mode
-omits network traffic and NoC-derived core participation. Full mode records
-both. History excludes timing comparisons across instrumentation modes.
+**Export history** writes `history.json` (`metrics`, `samples`, `runs`),
+`history.csv` and `samples.csv` for all matching models, phases and metrics,
+including hidden ones. `candidate` and `baseline` are medians. `min`, `max`,
+`covered` and `steps` describe the candidate. Cross-suite comparisons match
+the full [model key](profile-capture.md#compare-variants-of-a-model). Rows
+include `experiment` and optional `variant`. `archived` marks compacted
+captures. Timing comparisons require matching `device_timing` and `noc`.
 
 **Peak host RSS** (`peak_host_rss_bytes` in the manifest and history exports)
 is the largest Linux resident memory high-water mark among the fixture,
@@ -253,20 +218,16 @@ only have its last sample. Missing values display as a dash. These figures
 exclude other processes, including compiler children and Tracy, and cannot
 be summed to obtain concurrent system usage.
 
-**Adaptive workers** in the capture window and **Runs → Campaigns** shows
-the latest resource sample. Suites save `resources.jsonl`; campaign exports
-include `resources` in JSON and the same rows in `resources.csv`. Each row
-identifies its stage, time, suite and attempt. `elapsed_s` is time in the
-scheduler. `source` identifies the host or tightest cgroup. `used_bytes` is
-`total_bytes` minus `available_bytes`; `peak_used_bytes` is the largest
-sampled value. `growth_bytes` estimates additional memory for active workers
-when deciding whether another can start. `cpu_pct` uses host CPU tick deltas
-excluding idle and I/O wait. `swapping` indicates new swap-ins or swap-outs;
-`pressure` uses Linux memory stall averages. `active`, `peak_workers`,
-`workers` (cap), `queued`, `started` (new capture keys), `running` (elapsed
-seconds per key), `ram_target` (percent), `reason` and `wait_s` describe the
-decision. The wait is a minimum, subject to stability. Unavailable readings
-are omitted or blank. Static suites have no resource samples.
+**Adaptive workers:** suites save `resources.jsonl`; campaigns export
+`resources` and `resources.csv` by stage, suite, attempt and sample time.
+Static suites have no samples. Missing readings are absent or blank.
+
+| Resource fields | Interpretation |
+|---|---|
+| `source`, `used_bytes`, `peak_used_bytes`, `growth_bytes` | Host or tightest cgroup; `total_bytes − available_bytes`, sampled maximum and estimated additional worker memory. |
+| `cpu_pct`, `swapping`, `pressure` | Host tick deltas excluding idle and I/O wait, new swap-ins/outs and Linux memory stall averages. |
+| `active`, `peak_workers`, `workers`, `queued`, `started`, `running` | Current and peak concurrency, cap, queue length, newly started keys and elapsed seconds per key. |
+| `elapsed_s`, `ram_target`, `reason`, `wait_s` | Scheduler seconds, target percent, admission decision and minimum wait subject to stability. |
 
 History metrics and samples include the current `run_id` and `attempt` (one
 for the original capture). Metrics use that attempt's `started_at`, `commits`,
@@ -348,31 +309,27 @@ Counts repeat across stages and views. Widths do not measure duration.
 
 ### Chip / NoC arrows and heat
 
-`links[]`, `endpoint_pairs[]`, `tiles[]`, `flows[]` and `transfers[]` in `report.json`
-match the CSVs above. Both formats include hidden metrics. Each row describes
-one dispatch; use `event_id` to join it to `operations`. The report follows
-the operation filters. Each included dispatch retains both NoCs and all
-commands, regardless of the pane's pin, selected NoC, tile or transfer slider.
-The pinned link history uses those same directed `links[].bytes` totals in B.
-The timeline divides by the dispatch's `noc_ticks` for B/tick. A recorded
-dispatch with no payload on that link contributes zero; missing traffic or
-incomplete timing leaves its rate unavailable. The inspector lists positive
-byte totals even when the rate is unavailable.
+Operation filters select dispatches. Both JSON and CSV retain all commands
+on both NoCs, including hidden metrics, regardless of map selection.
+The pinned link history shows `links[].bytes`; the timeline divides by
+`noc_ticks`. Unused links contribute zero with valid timing. Missing traffic
+or timing leaves the rate unavailable.
+
+The [Blackhole routing model](https://github.com/tenstorrent/tt-isa-documentation/blob/main/BlackholeA0/NoC/RoutingPaths.md)
+goes east then south on NoC 0 and north then west on NoC 1. A wraparound
+counts as one hop. Multicast uses the union of paths; the trace omits the
+broadcast axis. Payload excludes headers, read requests and acknowledgements.
 
 **Arrows** uses Data volume (default), Transport cost or Link pressure.
 **Heat** uses Link pressure (default), Shared flows, DRAM traffic, Transport
 cost or Off. Missing timing temporarily switches pressure heat to Shared
 flows. Pressure values stay unavailable in the inspector and exports.
 
-**Flow summary** (`flows[]` and `flows.csv`): each `event_id` groups commands
-by `noc`, payload `source` and `destinations` in physical XY coordinates.
-`direction` is Read, Write or Read/write. `commands` counts contributing
-commands; `bytes` sums injected payload B once per command. `route_hops`
-counts distinct modeled links across the receivers, once per flow regardless
-of command count. A local copy has zero hops. Unresolved endpoints leave
-the route length unavailable. Hovering a lane previews the largest flow
-by payload. The pin, transfer slider and NoC filter change which commands
-appear on the map. Pulses illustrate direction and branching without measuring time.
+**Flow summary** groups each event by `noc`, payload `source` and `destinations`
+in physical XY coordinates. `direction` is Read, Write or Read/write. `commands`
+counts commands; `bytes` sums injected payload once per command. `route_hops`
+counts distinct links once per flow (zero for local copies, unavailable for
+unresolved endpoints). Animation shows direction and branching only.
 
 | Link and endpoint pair metrics | Fields | Units and calculation |
 |---|---|---|
@@ -492,10 +449,8 @@ and instrumentation. NoC rates use the BRISC/NCRISC `noc_ticks` window, which
 can differ from dispatch cycles. `estimated_gb_s` is `bytes_per_tick × clock_mhz / 1000`
 in decimal GB/s. Hardware bandwidth requires separate measurement.
 
-**Pinned links:** The chart combines reads and writes across all flows on
-the pinned link. In `links.csv`, match `device`, `noc`, `from` and `to`
-and compare `bytes_per_tick` for each dispatch. Hop bytes count each
-traversed link; summing them would overstate injected payload.
+**Pinned links:** Rates include reads and writes across all flows. Summing
+hop bytes overstates injected payload because a command can cross several links.
 
 ## Compare an optimization
 
@@ -522,14 +477,7 @@ Coverage counts calls with a known sample. Both captures use the viewer's
 link capacity. These are peaks across whole dispatches regardless of map
 styling or selected transfers.
 
-Rank groups by cycles and payload, then inspect the largest contributors.
-Use `observations` as leads. For example, repeated zero-op calls with high
-payload warrant checking layouts and adjacent consumers for avoidable copies.
-
-Reprofile the candidate using the same CPU fixture. Check `fixture_sha256`,
-model, size, `batch_size`, steps, precision, training mode, backward path, TT runtime,
-instrumentation and filters. Record intentional differences. Match groups
-by layer, phase and operation across runs; event IDs are local to a capture.
-Report both run IDs, numerical checks, coverage, before/after values and
-units. Flag missing measurements and distinguish simulator results from
-hardware measurements.
+Match `fixture_sha256`, model, size, batch, steps, precision, mode, backward
+path, runtime, instrumentation and filters. Document intentional changes.
+Join groups across runs by layer, phase and operation. Report both IDs,
+checks, coverage, values and units. Keep simulator and hardware results separate.

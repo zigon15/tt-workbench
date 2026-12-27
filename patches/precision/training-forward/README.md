@@ -1,60 +1,28 @@
 # Optional BF16 training forward precision
 
-In [ReLU diagnostics](../../../docs/optimisations.md#native-backward-diagnostics)
-`75d9a73b`, one changed activation mask accounted for almost all of the
-Tiny CNN gradient error at the ReLU. The final ResNet-18 ReLU showed a
-similar jump. All observed gates agreed with their own forward outputs.
-
-## What changes
-
-On the [pinned stack](../../../revisions.lock), TT-XLA passes HiFi4 and
-FP32 destination settings to TT-MLIR. Blackhole's matrix engine still
-aligns products in groups of eight before accumulating (`mvmul` in
-`ttsim/src/tensix.cpp`). TT-NN has an ordered FP32 SFPU scan in `cumsum`,
-with direct unpack to the destination for FP32 data and the accumulator.
-The PJRT precision flags do not select that implementation for convolution.
-
-- [TT-XLA](tt-xla/01-training-forward.patch) changes only the AOT training
-  forward callback. It packs windows of selected ungrouped BF16 convolutions
-  feeding BatchNorm or ReLU. The reduction follows the four interleaved
-  FP32 sums, tail and final additions in the pinned PyTorch CPU
-  `BlasKernel.cpp` `gemm_notrans_`. It also computes training BatchNorm
-  statistics in FP32 with explicit BF16 boundaries and rounds residual
-  adds before ReLU. AOTAutograd still generates native backward.
-- The [BF16 cast guard](../../candidates/bf16-roundtrip/README.md) now has
-  its own candidate set. Select `--candidate bf16-roundtrip` explicitly
-  to preserve the narrowing operations in the original experiment.
+This [TT-XLA patch](tt-xla/01-training-forward.patch) targets
+[ReLU mask differences](../../../docs/optimisations.md#native-backward-diagnostics).
+It changes the AOT training forward callback while preserving native backward.
+For selected BF16 convolutions feeding BatchNorm or ReLU, TT-NN `cumsum`
+reproduces the four interleaved FP32 sums and tail of PyTorch's CPU
+`gemm_notrans_`. It also computes BatchNorm statistics in FP32 with explicit
+BF16 boundaries and rounds residual additions before ReLU.
 
 ## Limits and verification
 
-This precision patch is opt-in. The reduction order is specific
-to the CPU kernel used here; other hosts and oneDNN can differ. It applies
-to static convolutions with stride 1 or 2, unit dilation, kernels up to
+Other CPU kernels and oneDNN can differ. The patch handles ungrouped
+static convolutions with stride 1 or 2, unit dilation, kernels up to
 7×7 and at most 20 million logical products per operation. Products and
 prefix sums can each use 80 MB before padding. The BatchNorm path requires
 BF16 parameters and buffers, power-of-two sample counts above one and at
-most one million activations. Check compiler IR, memory and runtime before
-any broader use.
-
-From a clean checkout with the [simulator stack](../../../docs/reference.md#blackhole-simulator-and-tt-xla):
-
-```sh
-uv run tt-profile campaign validate benchmarks/campaigns/training-forward-validation.json
-uv run tt-profile campaign run benchmarks/campaigns/training-forward-validation.json --background
-uv run tt-profile analyse RUN_ID --probes
-```
-
-The [CPU tests](../../../tests/test_training_forward.py) use a sequential
-FP32 reference for the TT-NN scan because CPU `cumsum` uses double
-accumulation. Separate exact integer tests exercise the actual graph
-expression. Compare `layout` with `roundtrip` for the cast guard alone,
-then `roundtrip` with `precise` for the arithmetic changes. Require
-unprobed device timings and matched checks before recommending this set.
+most one million activations. [CPU tests](../../../tests/test_training_forward.py)
+use a sequential FP32 reference because CPU `cumsum` accumulates in double.
+Compare `roundtrip` and `precise` in the [diagnostic campaign](../../../benchmarks/campaigns/training-forward-validation.json).
 
 ## Results
 
-Historical campaign `1be19d7b` bundled both patches in `training-forward`
-under `candidates/`. Its three stages used one worker with adaptive admission at
+Campaign `1be19d7b` included the [cast guard](../../candidates/bf16-roundtrip/README.md)
+in `training-forward`. Its stages used one worker with adaptive admission at
 80%, one BF16 step, seed 7 and no timing or detailed NoC capture. The model
 and fixture hashes matched, no XLA fallbacks were recorded and the four
 standard backward cases failed before returning gradients. All three builds

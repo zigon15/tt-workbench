@@ -1,19 +1,10 @@
 # Layout safety candidates
 
-These patches target the pinned Blackhole stack. They stay opt-in pending
-matched device validation. The [reproducers](../../../benchmarks/campaigns/layout-safety-validation.json)
-use native backward, BF16, HiFi4 and FP32 accumulation, with one full-trace
-step to exercise the failures. They also include the residual guard and its
-32×32 inference check. Run from a bootstrapped Workbench checkout:
+The [reproducers](../../../benchmarks/campaigns/layout-safety-validation.json)
+use the residual guard, BF16, HiFi4, FP32 accumulation and one full-trace
+step. Training uses native backward.
 
-```bash
-uv run tt-profile campaign validate benchmarks/campaigns/layout-safety-validation.json
-uv run tt-profile campaign run benchmarks/campaigns/layout-safety-validation.json --background
-uv run tt-profile leaderboard --campaign ID --include-excluded
-uv run tt-profile compilation ID
-```
-
-## Evidence and proposed changes
+## Failure cases
 
 The original paired campaign `4a01ddf8` used builds `13eb08a01dd0`
 and `af8a65a7097f` (guard only). Both hit failures at level 2:
@@ -40,11 +31,8 @@ and `af8a65a7097f` (guard only). Both hit failures at level 2:
   could return an error. [Use Metal's existing grid check](tt-mlir/02-reject-overflowing-grid.patch)
   to reject it first. The mock-device test checks both rejection and recovery.
 
-The subsequent `SingletonDeviceContext` assertion during teardown and Tracy
-waiting in its crash handler can mask the original error. See `logs/worker.log`
-and saved `logs/native-*.txt` in the original captures. A successful compile
-still requires independent checks of outputs, native gradients, fallbacks,
-timing coverage and memory. Preserve the original failures for comparison.
+Teardown assertions and Tracy stalls can mask the original error.
+Check `logs/worker.log` and `logs/native-*.txt` in the original captures.
 
 ## Validation
 
@@ -71,8 +59,6 @@ failed elementwise checks for `encoder.0.weight.grad` and `encoder.2.weight.grad
 ResNet-18 input gradient relative L2 was 49.04%. All three small CNN training
 captures exceeded their 3 GiB reservations.
 
-AlexNet training reached a separate first-layer weight gradient convolution
-with a dilated 55×55 kernel. Buffer 1 needed 98,528 pages; TT-Metal limits
-it to 65,535. The compiler found no legal fallback. Its failed capture cannot
-establish the peak RAM of a complete training step. Keep both sets opt-in
-until matched checks pass.
+AlexNet hit a [separate filter limit](../large-filter-gradient/README.md).
+Its failed capture gives a partial RAM peak. Retire each guard when upstream
+passes its regressions and the corresponding matched workloads without it.
