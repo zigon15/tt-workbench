@@ -10,7 +10,7 @@ from profiler.campaign import validate
 from profiler.capture import manifest
 from profiler.cli import parser, request_from_args
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
-from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
+from tt_trace.artifacts import OUTPUT, WORKSPACE, save, saved_profile
 from tt_trace.benchmarks import compare_metric
 from tt_trace.ranking import workload
 
@@ -57,30 +57,21 @@ def test_stack_roots_are_disjoint():
     assert "--aligned" not in build.stack_command(original, "worker")
 
 
-def test_campaign_pairs(tmp_path):
-    def stages(name):
-        return validate(WORKSPACE / f"benchmarks/campaigns/alignment-{name}.json", tmp_path)[1]
-
-    ref = stages("reference")
-    new = stages("xla")
-    assert list(ref) == ["reference"] and list(new) == ["aligned"]
-    reference, aligned = ref["reference"], new["aligned"]
-    resnet = load(WORKSPACE / "benchmarks/presets/alignment-resnet18.json")
-    for suite in (reference, aligned, resnet):
-        assert suite["workers"] == 1 and not suite.get("performance_patches")
-        (p,) = resolve_job(suite).profiles
-        assert (p.steps, p.warmup, p.noc, p.device_timing) == (1, 0, False, False)
-        assert p.backward == "native" and p.precision == "bfloat16"
-        assert p.optimizations == {
-            "optimization_level": 0,
-            "math_fidelity": "hifi4",
-            "fp32_acc": True,
-            "d2m_fusion": False,
-        }
-    assert reference["profiles"][0]["stack"] == "reference"
-    assert {**reference["profiles"][0], "stack": "aligned"} == aligned["profiles"][0]
-    assert aligned["profiles"][0]["experiment"] == "batchnorm_check"
-    assert (p.experiment, p.stack, p.size) == ("resnet18", "aligned", 64)
+def test_alignment_campaign_is_one_unpatched_diagnostic(tmp_path):
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/alignment-xla.json", tmp_path)
+    assert list(stages) == ["aligned"]
+    job = resolve_job(stages["aligned"], tmp_path)
+    assert job.suite["workers"] == 1 and not job.suite.get("performance_patches")
+    (p,) = job.profiles
+    assert (p.frontend, p.stack, p.experiment) == ("xla", "aligned", "batchnorm_check")
+    assert (p.steps, p.warmup, p.noc, p.device_timing) == (1, 0, False, False)
+    assert p.backward == "native" and p.precision == "bfloat16"
+    assert p.optimizations == {
+        "optimization_level": 0,
+        "math_fidelity": "hifi4",
+        "fp32_acc": True,
+        "d2m_fusion": False,
+    }
 
 
 def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch):

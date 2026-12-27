@@ -1,0 +1,92 @@
+diff --git a/python_package/tt_torch/backend/backend.py b/python_package/tt_torch/backend/backend.py
+--- a/python_package/tt_torch/backend/backend.py
++++ b/python_package/tt_torch/backend/backend.py
+@@ -827,6 +827,9 @@
+             "saved primals back to the forward's parameter/buffer classification"
+         )
+         signature = _build_aot_backward_graph_signature(bw_gm, forward_signature)
++        from .backward_reductions import order_reductions
++
++        order_reductions(bw_gm)
+         return make_boxed_func(
+             fw_compiler(bw_gm, bw_example_inputs, options, signature)
+         )
+diff --git a/python_package/tt_torch/backend/backward_reductions.py b/python_package/tt_torch/backend/backward_reductions.py
+new file mode 100644
+--- /dev/null
++++ b/python_package/tt_torch/backend/backward_reductions.py
+@@ -0,0 +1,45 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Reorder reductions in AOT backward while preserving native convolution."""
++
++import torch
++
++from .training_forward import _bf16, _four_lane_dot, precise_add
++
++
++def _classifier_input(a, b):
++    filters = b.T.reshape(b.size(1), b.size(0), 1, 1)
++    return _four_lane_dot(a, filters).bfloat16()
++
++
++def _sum_per_channel(x, dim):
++    # The default multi-axis sum runs an NC reduction with a separate
++    # rounding step. Put all samples on the accurate FP32 SFPU width path.
++    return x.transpose(0, 1).reshape(x.size(1), -1).sum(1)
++
++
++def order_reductions(module):
++    aten = torch.ops.aten
++    for node in module.graph.nodes:
++        if node.op != "call_function" or node.kwargs or len(node.args) != 2:
++            continue
++        a, b = node.args
++        if node.target is aten.mm.default and _bf16(a, 2) and _bf16(b, 2):
++            m, k = a.meta["val"].shape
++            n = b.meta["val"].size(1)
++            if m == 2 and k >= 32 and m * n * k <= 2_000_000:
++                node.target = _classifier_input
++        elif node.target is aten.sum.dim_IntList and isinstance(a, torch.fx.Node):
++            value = a.meta.get("val")
++            if (
++                isinstance(value, torch.Tensor)
++                and value.dtype == torch.float32
++                and value.ndim == 4
++                and tuple(b) == (0, 2, 3)
++                and value.size(0) == 2
++            ):
++                node.target = _sum_per_channel
++        elif node.target is aten.add.Tensor and _bf16(a, 4) and _bf16(b, 4):
++            if a.meta["val"].size(0) == 2 and a.meta["val"].shape == b.meta["val"].shape:
++                node.target = precise_add
++    module.graph.lint()
++    module.recompile()
+diff --git a/tests/torch/training/test_backward_reductions.py b/tests/torch/training/test_backward_reductions.py
+new file mode 100644
+--- /dev/null
++++ b/tests/torch/training/test_backward_reductions.py
+@@ -0,0 +1,24 @@
++# SPDX-License-Identifier: Apache-2.0
++import torch
++from torch.fx.experimental.proxy_tensor import make_fx
++
++from tt_torch.backend.backward_reductions import _sum_per_channel, order_reductions
++
++
++def test_ordered_backward_sum():
++    def reductions(x, w):
++        y = torch.ops.aten.convolution_backward.default(
++            x, x, w, [0], [1, 1], [1, 1], [1, 1], False, [0, 0], 1,
++            [True, True, False],
++        )
++        return y[0], x.float().sum([0, 2, 3])
++
++    x = torch.ones(2, 32, 8, 8, dtype=torch.bfloat16)
++    w = torch.ones(32, 32, 3, 3, dtype=torch.bfloat16)
++    gm = make_fx(reductions)(x, w)
++    original = gm(x, w)
++    order_reductions(gm)
++    targets = [n.target for n in gm.graph.nodes]
++    assert _sum_per_channel in targets
++    assert torch.ops.aten.convolution_backward.default in targets
++    torch.testing.assert_close(gm(x, w), original, rtol=0, atol=0)

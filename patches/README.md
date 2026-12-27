@@ -1,22 +1,39 @@
 # Workbench patches
 
-| Series | Selection | Result |
+[Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes.
+`--no-patches` keeps those fixes and clears optional sets.
+
+| Category | Path under `patches/` | Selection |
 |---|---|---|
-| [Correctness fixes](fixes/README.md) | Bootstrap applies every numbered fix for each pinned repository. | Standard build |
-| [Performance experiments](performance/README.md) | Choose `--patch SET` for a suite or `patches` in a campaign stage. | Isolated patched build on top of the standard build |
+| [Validated correctness fixes](fixes/README.md) | `fixes/<repo>/` | Standard build |
+| [Candidate fixes](candidates/README.md) | `candidates/<set>/<repo>/` | `--candidate SET` |
+| [Performance experiments](performance/README.md) | `performance/<set>/<repo>/` | `--patch SET` |
+| [Optional arithmetic changes](precision/README.md) | `precision/<set>/<repo>/` | `--precision-patch SET` |
 
-From the repository root, with Python 3.9+ and Git 2.43+:
+Name diffs `NN-description.patch`. Use unique set names across categories
+(1–128 letters, digits, `.`, `_` or `-`, starting with a letter or digit).
+Optional diffs use Git paths relative to `tt-metal`, `tt-mlir`, `tt-xla` or
+`ttsim`. The runner applies sets in selection order and files in filename
+order per repository.
 
-```sh
-python3 scripts/bootstrap.py
-python3 scripts/bootstrap.py --check
-```
+## Isolated builds
 
-The second command verifies the installed source trees offline. `--no-patches`
-keeps all standard fixes. Moving the original ten patches under `fixes/`
-preserves the patched trees and requires no rebuild by itself.
+All trials in a patched suite share one isolated build. Use trusted patches: build scripts
+and workers can execute their code. Invalid diffs and dirty upstream trees
+block the build even with `--allow-dirty`. For a [matched comparison](../docs/campaigns.md#comparability),
+reuse the standard suite configuration in a separate patched suite.
 
-Keep candidate fixes opt-in during validation. Once a fix has regression
-coverage and passes matched tests on affected workloads, move it into
-`fixes/<repo>/` and remove the optional copy. Retain old suite snapshots and
-use their original base revisions to reproduce them.
+Explicit patch flags replace the preset selection. Supply sets in dependency
+order or use one `patches` array per campaign stage. `--patch`
+accepts all sets for compatibility; category-specific flags check membership.
+`--precision` selects the tensor dtype independently.
+
+## Saved selections
+
+Version 1 stores `performance_patches` for all optional categories. Use that
+key or `patches` once per suite. Older archives stored every category under
+`patches/performance/`. Keep the source suite and base revisions: `patch_snapshot`
+pins the original bytes and hashes for retries and reruns, including the
+`p2-residual-guard` ID. The original `training-forward` candidate
+split into `--candidate bf16-roundtrip --precision-patch training-forward`;
+selecting both locally produces a new manifest and build identity.

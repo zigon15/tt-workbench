@@ -112,7 +112,53 @@ def test_candidate_discovery_order_and_aliases(library, tmp_path, capsys):
         patches.read_series(request("residual-guard"), tmp_path)
 
 
-def test_relocation_keeps_build_and_archive_identity(stack, library, tmp_path):
+def test_precision_selection_and_mixed_order(library, tmp_path, capsys):
+    put(library.with_name("precision"), "precise", "tt-metal", "one", "two")
+    put(library.with_name("candidates"), "guard", "tt-mlir", "base", "fixed")
+    assert main(["patches"]) == 0
+    assert "Precision patches: precise" in capsys.readouterr().out
+    for command in (["patches", "--json"], ["options"]):
+        assert main(command) == 0
+        listing = json.loads(capsys.readouterr().out)
+        assert listing["precision_patches"] == ["precise"]
+        assert listing["candidate_patches"] == ["guard"]
+        assert listing["performance_patches"] == ["first", "second"]
+
+    base = ("--models", "tiny_mlp", "--backend", "ttsim", "--precision", "bfloat16")
+    selected = args(
+        *base, "--candidate", "guard", "--patch", "first", "--precision-patch", "precise"
+    )
+    job = resolve_job(selected)
+    assert job.profiles[0].precision == "bfloat16"
+    assert job.suite["performance_patches"] == ["guard", "first", "precise"]
+    assert resolve_job(args(*base, "--patch", "precise")) == resolve_job(
+        args(*base, "--precision-patch", "precise")
+    )
+    config = tmp_path / "preset.json"
+    save(config, selected)
+    assert "performance_patches" not in args("--config", str(config), "--no-patches")
+    assert args("--config", str(config), "--precision-patch", "precise")["performance_patches"] == [
+        "precise"
+    ]
+    with pytest.raises(ValueError, match="only once"):
+        resolve_job(args(*base, "--precision-patch", "precise", "--patch", "precise"))
+    with pytest.raises(ValueError, match="no-patches"):
+        args(*base, "--no-patches", "--precision-patch", "precise")
+    for name in ("guard", "first", "missing"):
+        with pytest.raises(SystemExit):
+            args(*base, "--precision-patch", name)
+    with pytest.raises(SystemExit):
+        args(*base, "--candidate", "precise")
+    assert "--precision-patch precise" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="already exists"):
+        patches.import_patch("precise", "tt-metal", config, kind="candidate")
+    put(library, "precise", "tt-metal", "one", "bad")
+    with pytest.raises(ValueError, match="Ambiguous"):
+        patches.read_series(selected, tmp_path)
+
+
+@pytest.mark.parametrize("kind,section", [("candidate", "candidates"), ("precision", "precision")])
+def test_relocation_keeps_build_and_archive_identity(stack, library, tmp_path, kind, section):
     stages, _, _ = stack
     old = run_profile(request("first", "second"), output=tmp_path)
     assert old.code == 0
@@ -121,13 +167,13 @@ def test_relocation_keeps_build_and_archive_identity(stack, library, tmp_path):
     # Pre-migration archives only had the ordered manifest in performance/.
     before.pop("patch_categories")
     save(old.path / "suite.json", state)
-    destination = library.with_name("candidates")
+    destination = library.with_name(section)
     destination.mkdir()
     (library / "second").rename(destination / "second")
     new = run_profile(request("first", "second"), output=tmp_path)
     assert new.code == 0
     after = load(new.path / "suite.json")["provenance"]
-    assert after["patch_categories"] == {"first": "performance", "second": "candidate"}
+    assert after["patch_categories"] == {"first": "performance", "second": kind}
     for key in ("performance_patches", "performance_stack", "build_id"):
         assert before[key] == after[key]
     assert stages == ["refresh", "check", "check"]
@@ -137,11 +183,49 @@ def test_relocation_keeps_build_and_archive_identity(stack, library, tmp_path):
     assert patches.read_series(old_config, tmp_path) == patches.read_series(new_config, tmp_path)
     assert (new.path / "patches/performance/first").is_dir()
     assert not (new.path / "patches/performance/second").exists()
-    candidate = new.path / "patches/candidates/second/tt-metal/01-change.patch"
+    candidate = new.path / "patches" / section / "second/tt-metal/01-change.patch"
     candidate.write_text("tampered")
     with pytest.raises(ValueError, match="changed"):
         patches.read_series(new_config, tmp_path)
     assert patches.read_series(old_config, tmp_path)[0] == before["performance_patches"]
+
+
+def test_split_preserves_pinned_candidate_and_uses_independent_local_sets(stack, library, tmp_path):
+    stages, captures, _ = stack
+    candidates = library.with_name("candidates")
+    precision = library.with_name("precision")
+    put(candidates, "training-forward", "tt-mlir", "base", "guard")
+    put(candidates, "training-forward", "tt-xla", "base", "precise")
+    original = run_profile(request("training-forward"), output=tmp_path)
+    assert original.code == 0
+    before = load(original.path / "suite.json")["provenance"]
+    assert before["patch_categories"] == {"training-forward": "candidate"}
+    pinned = suite_profile(original.path)
+    precision.mkdir()
+    (candidates / "bf16-roundtrip").mkdir()
+    (candidates / "training-forward/tt-mlir").rename(candidates / "bf16-roundtrip/tt-mlir")
+    (candidates / "training-forward").rename(precision / "training-forward")
+    for name, repo in (("training-forward", "tt-xla"), ("bf16-roundtrip", "tt-mlir")):
+        _, files = patches.read_series(request(name), tmp_path)
+        assert list(files) == [f"{name}/{repo}/01-change.patch"]
+    result = run_profile(request("bf16-roundtrip", "training-forward", "first"), output=tmp_path)
+    assert result.code == 0
+    saved = load(result.path / "suite.json")["provenance"]
+    assert saved["patch_categories"] == {
+        "bf16-roundtrip": "candidate",
+        "training-forward": "precision",
+        "first": "performance",
+    }
+    assert (result.path / "patches/precision/training-forward/tt-xla/01-change.patch").is_file()
+    assert saved["build_id"] != before["build_id"]
+    assert "patch_categories" not in load(result.path / "build.json")["inputs"]
+    put(precision, "training-forward", "tt-xla", "base", "edited")
+    assert run_profile(pinned, output=tmp_path).code == 0
+    for key in ("patch_categories", "performance_patches", "performance_stack", "build_id"):
+        assert captures[-1][key] == before[key]
+    assert run_profile(suite_profile(result.path), output=tmp_path).code == 0
+    assert captures[-1]["build_id"] == saved["build_id"]
+    assert stages.count("refresh") == 2
 
 
 def test_legacy_candidate_snapshot_uses_saved_files_only(library, tmp_path):

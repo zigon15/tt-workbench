@@ -18,10 +18,14 @@ from .provenance import ALIGNED_ROOT, STACK, UPSTREAM, digest
 PATCHES = WORKSPACE / "patches/performance"
 CACHE = OUTPUT / "cache/performance"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+SECTIONS = {"performance": "performance", "candidate": "candidates", "precision": "precision"}
 
 
 def libraries():
-    return {"performance": PATCHES, "candidate": PATCHES.with_name("candidates")}
+    return {
+        kind: PATCHES if kind == "performance" else PATCHES.with_name(section)
+        for kind, section in SECTIONS.items()
+    }
 
 
 def available(kind="performance"):
@@ -45,6 +49,7 @@ def patch_catalog():
         ),
         "candidate_patches": available("candidate"),
         "performance_patches": available(),
+        "precision_patches": available("precision"),
     }
 
 
@@ -63,7 +68,7 @@ def local_set(name):
             if folder.is_dir():
                 matches.append((kind, folder))
     if len(matches) > 1:
-        raise ValueError(f"Ambiguous patch set: {name}. Use unique names across both libraries.")
+        raise ValueError(f"Ambiguous patch set: {name}. Use unique names across patch libraries.")
     if not matches:
         raise ValueError(f"Missing optional patch set: {name}")
     return matches[0]
@@ -78,7 +83,7 @@ def import_patch(name, repo, path, *, kind="performance"):
         raise ValueError("The patch is empty")
     roots = libraries()
     if kind not in roots:
-        raise ValueError("Choose candidate or performance")
+        raise ValueError("Choose candidate, performance or precision")
     if any(root.is_symlink() for root in roots.values()):
         raise ValueError("The patch library cannot be a symlink")
     for root in roots.values():
@@ -129,8 +134,7 @@ def fingerprint(data):
 
 
 def snapshot_directory(folder, name, kind):
-    section = {"candidate": "candidates", "performance": "performance"}[kind]
-    return folder / "patches" / section / (patch_name(name) if kind == "candidate" else name)
+    return folder / "patches" / SECTIONS[kind] / (patch_name(name) if kind == "candidate" else name)
 
 
 def referenced_fixes(path):

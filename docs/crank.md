@@ -79,6 +79,9 @@ TEST_CRANK=1 uv run pytest projects/profiler/tests/test_frontends.py -k device_c
 - Eager captures save ATen calls in `graphs/{phase}_{step}.json`. Explicit
   markers identify dispatches inside a call. Missing module or source
   evidence, particularly in backward, can leave a dispatch unresolved.
+  The ATen row groups dispatches within each step and phase. `calls` and
+  `width` count dispatches, including repeats. `op_path.csv` and `op_path[]`
+  retain hidden rows for the selected events.
 - Compiled runs save FX and AOT graphs, the Crank artifact index under
   `graphs/crank/`, available TTIR and TT-NN files under `graphs/irs/` and
   Dynamo break reasons in `traces/graph_breaks.json`. Use `tt-profile

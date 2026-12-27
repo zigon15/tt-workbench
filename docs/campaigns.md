@@ -1,157 +1,149 @@
 # Benchmark campaigns
 
-Run a sequence of suites in a single local background process. Choose an
-[existing campaign](../benchmarks/README.md) or save a version 1 JSON file
-in `benchmarks/campaigns/`, for example `search.json`:
+A [campaign](../benchmarks/README.md#campaigns) freezes an ordered sequence of
+suites. Validation projects trial counts; measured results determine which
+trials advance. Each stage uses one build and worker pool.
 
-```json
-{
-  "version": 1,
-  "name": "ResNet-18 inference",
-  "stages": [
-    {"id":"stock","config":"../presets/resnet18-inference.json","screen":true,"sweeps":["baseline"]},
-    {"id":"full","confirm":"stock"},
-    {"id":"followup","from":"full","sweeps":["executor","precision"],"screen":true},
-    {"id":"verify","confirm":"followup","workers":1}
-  ]
-}
-```
+## Stage dependencies
 
-Validate the file, then commit new configurations before starting captures.
+Each stage has a unique `id` and one input:
 
-```bash
-uv run tt-profile campaign validate benchmarks/campaigns/search.json
-uv run tt-profile campaign run benchmarks/campaigns/search.json --background
-uv run tt-profile campaign list
-uv run tt-profile campaign status ID
-uv run tt-profile campaign watch ID
-uv run tt-profile campaign pause ID
-uv run tt-profile campaign resume ID --background
-uv run tt-profile campaign cancel ID
-uv run tt-profile campaign export ID --destination results.zip
-```
+| Input | Selection |
+|---|---|
+| `config` | Suite object or preset path relative to the campaign file. |
+| `from` | Fastest eligible trial per comparable group in an earlier stage. `variant` requires a specific trial; `selection` can require a pinned `preferred` or `baseline` result. Missing qualifying results pause the campaign. |
+| `confirm` | Shortlist from an earlier screen. Only scheduling overrides are allowed. |
 
-Use `--json` for structured output. `--output STORE` selects a run store.
-Each stage has a unique ID and one input: `config` (suite object or path
-relative to the campaign file), `confirm` (earlier screen ID), or `from`
-(earlier stage ID, lowest eligible median device span per matched workload).
-Use `variant` with `from` to require a specific passing variant, including a
-control. `where` filters the original profile fields before ranking, for
-example `{"size":224,"optimization_level":2}`. A missing qualifying
-reference pauses execution. `set` applies profile overrides; `patches` replaces the ordered patch
-list of [candidate fixes](../patches/candidates/README.md) and
-[performance experiments](../patches/performance/README.md). Use `[]` for
-the [standard build](../patches/fixes/README.md) or e.g.
-`"patches": ["residual-guard", "layout-safety"]` to test both candidates.
-Only use trusted configurations and patches. Confirmations accept scheduling
-overrides only.
+`where` filters original profiles before ranking. `set` overrides selected
+fields. `patches` replaces the [ordered sets](../patches/README.md#isolated-builds);
+`[]` selects the standard build. Independent [sweeps](../projects/profiler/src/profiler/sweeps.py)
+start from the same profiles. An explicit `matrix` replaces `sweeps`; invalid
+or duplicate trials fail validation. See the [ResNet-18 example](../benchmarks/campaigns/resnet18-campaign.json).
 
-Set `"adaptive_workers": true, "workers": 10, "ram_target": 80` at the
-campaign root or on an individual stage to enable [adaptive scheduling](profile-capture.md#adaptive-workers).
-Stage overrides take priority. A stage can set `"adaptive_workers": false`
-to opt out. An adaptive screen passes its settings to confirmation by default.
-Keep worker settings matched when comparing results. Frozen campaigns retain
-the settings they were launched with.
+## Screening and confirmation
 
-Stages run in order. Put independent `sweeps` in one stage to share the build
-and worker pool. [Screening and confirmation](profile-capture.md#screen-and-confirm-inference-variants)
-retain the normal numerical gates and instrumentation. CPU suites can exercise
-the runner but cannot produce device winners. Validation previews dependent
-stages before winners are known; the runner validates resolved settings again.
-Instead of `sweeps`, a stage can supply a `matrix` object using the sweep
-format below. Keep `screen` at stage level. Campaign matrices reject invalid
-or duplicate trials. See the [ResNet-18 campaign](../benchmarks/campaigns/resnet18-campaign.json).
-Duration estimates schedule historical median capture times using the worker
-limit, launch priority, RAM reservations and exclusive training rules. The
-runner refreshes each estimate after setup using the resolved profiles,
-remaining attempts and available RAM. Build time, lock contention and cache
-state can affect elapsed time. Missing duration history leaves the ETA unknown.
-The campaign worker table shows peak host RSS beside reserved RAM in GiB.
-Adaptive stages refresh the ETA using the observed peak concurrency, active
-elapsed times and historical durations of unfinished work. The ETA remains
-unknown while waiting for memory with no active worker or when a capture
-exceeds its historical duration. `campaign status`, `watch` and Trace
-Explorer show the last memory sample and reason for holding or launching.
+| TT-Sim inference | Requested workers | Warm-up | Measured | Instrumentation |
+|---|---:|---:|---:|---|
+| Screen | 6 | 1 | 1 | Device timing without detailed NoC |
+| Confirm | 6 | 1 | 3 | Full trace with NoC |
 
-Pause drains active captures. Resume checks the source fingerprint, saved
-settings, patch identity and builds, reuses completed stages and appends new
-attempts for interrupted work. Use `resume --retry-failed` to include failed
-and mismatched captures in the unfinished stage. Cancellation is terminal.
-After a crash, check for orphan workers before resuming. A changed checkout
-requires restoring the original sources or starting a new campaign. Repeat
-`--allow-dirty` explicitly at launch and resume for uncommitted sources.
+Confirmation keeps the three fastest eligible variants per workload and
+sweep plus a passing `control` outside the shortlist. It inherits pinned
+patches and adaptive scheduling unless scheduling is overridden. Explicit
+worker limits apply. Instrumentation changes kernel code: use matched full
+traces for gains and verify finalists and unpatched controls with one worker.
 
-The campaign pauses below `min_free_gib` (default 24 GiB). Before the first
-use of each patched build in the campaign, it also checks `build_free_gib`
-(default 36 GiB), even if the build is cached. These are free-space thresholds;
-actual storage use depends on the build and filesystem. Review
-`tt-profile archive --superseded --dry-run`; no automatic cleanup is performed.
+## Comparability
 
-`output/runs/campaigns/ID/` contains the frozen configuration, `campaign.json`,
-`events.jsonl`, resolved and winning presets, and automatic per-stage ZIPs.
-Each ZIP includes `report.json` and CSV tables for captures, samples, checks
-and gradient steps. After export failure, resume retries export without
-recapturing. Original suites remain in `suites/`.
-For adaptive captures the [resource history](profile-analysis.md#metric-meanings)
-is included in `report.json` and `resources.csv`, including earlier attempts.
-Use `tt-profile compilation ID [--json]` with a campaign, suite or run ID
-to inspect warm-up and measured host times, XLA compilation, TT-Metal JIT
-source hits and CPU reference reuse. Completed workers show the summary in
-Trace Explorer. Exports include `compilation.csv`. XLA and JIT accumulators
-can overlap; stack preparation is shared by a suite. Build-once deduplication
-is local to a process. Missing counters remain unavailable. Older captures
-use the rounded XLA log when present. `--jit-diagnostics` requests verbose
-native logs for separate diagnostic captures excluded from rankings.
-`shortlists.csv` compares ranks across screen and full traces using only
-variants eligible in both captures. Ties share rank. Hover over a confirmation
-stage in Trace Explorer to see the same ranks.
+The [leaderboard](../packages/tt-trace/src/tt_trace/ranking.py) ranks current
+attempts by median full-step [device span](#measurement-limits).
+Match model and fixture hashes, input size, batch, mode, precision, fidelity,
+accumulation, layout, executor, stack, step counts, workers and instrumentation.
+Rank standard and patched builds separately. Record intentional differences.
 
-## Leaderboard
+Require stable sources, verified build and patch identities, complete timings,
+zero fallbacks and passing [default checks](#numerical-checks)
+including training quality where applicable. Exclude diagnostics. Compare
+host times only with one worker and equivalent cache state. XLA compilation
+and TT-Metal JIT times can overlap.
 
-Open **Runs → Leaderboard** or use:
+Captures keep private copies of verified CPU fixtures shared across matching
+sources, environments, shapes, seeds, precision and backward modes. TT-Metal
+kernel reuse also depends on build identity, overrides, instrumentation and
+profiler buffers. Workers quarantine interrupted or altered caches.
 
-```bash
-uv run tt-profile leaderboard --model resnet18 --size 64 --target 90
-uv run tt-profile leaderboard --campaign ID --include-excluded --export results.zip
-uv run tt-profile leaderboard --preferred RUN_ID
-uv run tt-profile leaderboard --baseline RUN_ID
-uv run tt-profile leaderboard --preset RUN_ID > winner.json
-```
+Use each attempt's `manifest.json` for source and build identities. Suite
+provenance describes the original capture. `SUITE_ID:KEY@RERUN_ID` identifies
+a rerun of `SUITE_ID:KEY`. Version 1 `steps` included warm-ups; version 2
+records warm-up and measured counts separately.
 
-Only the current attempt of each capture is ranked. Group IDs match the
-workload, fixture, precision, execution path, layout, base stack, worker
-count and instrumentation. Each group ranks standard and patched builds
-separately by median full-step span. Excluded rows explain failures.
-Screen results are provisional. Use matched full traces to report gains.
+## Numerical checks
 
-Saved percentages use the first eligible `control` on the standard build
-in ID order or your pinned baseline, and the fastest eligible trial on the
-standard build. Missing references leave gains and remaining cycles blank.
-The default target is a 90% reduction.
-The ZIP contains `report.json` and `results.csv`. Pinning the same capture
-again clears the selection. A `from` stage can specify `"selection":"preferred"`
-or `"selection":"baseline"` to require those pins in its source suite.
+The model, inputs and eager CPU reference share a dtype (BF16 by default
+on TT-Sim, FP32 on CPU). At every step, including warm-ups, each tensor
+must match the reference shape, be finite and pass both `allclose` and
+relative L2 checks. Relative L2 is `‖actual − reference‖₂ / max(‖reference‖₂, 1e-12)`.
 
-## Design a compiler sweep
+| Precision | Absolute tolerance | Relative tolerance | Relative L2 limit |
+|---|---:|---:|---:|
+| FP32 | 1e-5 | 1e-5 | 1e-5 |
+| BF16 | 0.125 | 0.05 | 0.04 |
 
-Choose **New run → Compiler → Design sweep** with TT-Sim inference selected.
-Choose one setting at a time (includes a control), all combinations, an
-existing template, or explicit JSON overrides. Preview exclusions, inspect
-the estimated duration and storage, then use the variants in the normal
-editor, save a suite or append it to a campaign configuration. Unknown
-estimates mean matching history is incomplete.
+The provisional [gradient rating](../projects/profiler/src/profiler/gradients.py)
+combines parameter gradients into one vector per backward step, excluding
+`x.grad`. The norm ratio divides the candidate L2 norm by the reference norm.
+The worst step, including warm-ups, determines the rating. A passing rating
+cannot override a strict mismatch or establish training convergence.
 
-For a headless preview save this as `matrix.json` in the repository root:
+| Rating | Overall cosine | Each parameter cosine | Overall norm ratio |
+|---|---:|---:|---:|
+| Pass | ≥ 0.999 | ≥ 0.99 | 0.95–1.05 |
+| Warning | ≥ 0.99 | ≥ 0.95 | 0.90–1.10 |
 
-```json
-{"config":"benchmarks/presets/resnet18-inference.json",
- "sweep":{"mode":"all","axes":{"aot_autograd":[false,true],"fx_fusion":[null,false]}}}
-```
+The first matching row applies. Missing, incompatible or non-finite gradients
+and results outside both rows fail. If both norms are ≤ 1e−12, maximum
+absolute error must meet the absolute tolerance. One near-zero norm alone fails.
 
-`uv run tt-profile sweep matrix.json --save suite.json` prints JSON and
-writes an ordinary suite of eligible profiles. Modes are `one`, `all`,
-`explicit` (use `variants` with a list of overrides) and `template` (use
-`templates` with a list of compiler sweep names). `null` restores the
-compiler default. The preview excludes duplicates among generated settings
-and bounds the search to 4096 trials. Templates retain labelled controls.
-Set `screen` to `false` to preserve existing timed instrumentation.
+### ReLU probes
+
+TT-Sim probes require native training and the metadata executor.
+For each call, the positive output mask must match the CPU reference.
+`grad_in` must equal `grad_out` exactly where the worker's own output is
+positive and zero elsewhere. `mask_error_pct` measures the share of squared
+`grad_in` error at changed mask positions. It is undefined for zero error
+and cannot establish causation. Probes stay outside the parameter aggregate.
+Probe runs are excluded from timing comparisons, rankings and automatic archiving.
+
+## Measurement limits
+
+[Benchmark medians](../packages/tt-trace/src/tt_trace/benchmarks.py) exclude
+warm-ups and require a value for every measured step. Ranges use available
+samples. Missing values appear as JSON `null` or blank CSV cells. Identified
+compiler mock dispatches and their pools are excluded; untimed calls remain.
+Increasing profiler buffers to recover missing timings costs host RAM.
+
+| Per-step metric | Calculation and coverage |
+|---|---|
+| Device span | Last dispatch end minus first start in cycles, including gaps. Requires complete timing on one device. Gaps alone cannot establish idleness. |
+| Dispatch cycles | Sum of all dispatch durations. Overlap can make this exceed span. Missing timing invalidates the sum. Layer costs attribute whole dispatches. |
+| Synchronised host time | Sum of all requested phase times in ns, including compilation and instrumentation when present. |
+| Calls and kernels | CPU operations or simulator dispatches. Kernel counts require compute and data-movement inventories for every call. |
+| NoC payload | Bytes injected across both networks, counting multicast once per command. Requires traffic records for every dispatch. |
+| Core participation | 100 × summed active Tensix cores / summed available cores for calls with activity records. Busy time is unknown. |
+| Padding overhead | 100 × (padded − logical bytes) / logical bytes over calls with known sizes and a nonzero total. |
+| Peak live memory | Largest sum of live bytes across tracked pools at any dispatch timestamp. Requires pools and timestamps; scratch and circular buffers can be absent. |
+
+NoC rates divide payload by the BRISC/NCRISC tick window, which can differ
+from dispatch cycles. Routes and link pressure are modelled. Shared hops
+alone cannot establish stalls. Clock-scaled bandwidth (B/tick × MHz / 1000
+in GB/s) requires separate hardware validation.
+
+## Worker memory
+
+Static scheduling budgets available RAM at startup minus 1 GiB, using
+[model reservations](../models/src/tt_experiments/__init__.py) and allowing
+at least one worker. TT-Sim ResNet-18 and AlexNet training run alone. Adaptive
+scheduling is opt-in. Match its mode, cap and RAM target across runs.
+
+Adaptive admission samples host and cgroup resources every second. It starts
+up to six workers within reservations, then adds one at a time after memory
+stabilises. The default 80% target is soft. Each launch must leave at least
+4 GiB and 10% free on both host and cgroup. Swap or memory pressure suspends
+launches. Missing telemetry limits concurrency to one worker.
+
+Compare reservations with peak host RSS and check `resources.csv` for actual
+concurrency. Peak RSS is the largest high-water mark across fixture, worker
+and reporting processes. It excludes compiler children and Tracy. Workers can
+exceed reservations; interrupted captures may miss the peak. Workers have
+no default deadline.
+
+## Recovery
+
+`output/runs/campaigns/ID/` holds frozen inputs, state and stage exports.
+Pause drains active captures. Resume verifies sources, settings, patches
+and builds before reusing completed stages. Restore changed sources or start
+a new campaign. Check for orphan workers after crashes. Cancellation is final.
+
+Default free-space thresholds are 24 GiB per stage and 36 GiB before first
+use of each patched build, including cached builds. Actual usage varies.
+Review [run retention](../AGENTS.md#run-retention) before large searches.

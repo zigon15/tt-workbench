@@ -114,6 +114,11 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
         and "compiler-controls" not in patches[: patches.index("phase4-controls")]
     ):
         raise ValueError("Use --patch compiler-controls before --patch phase4-controls")
+    for extension in ("ordered-gradients", "wide-forward"):
+        if extension in patches and "training-forward" not in patches[: patches.index(extension)]:
+            raise ValueError(
+                f"Use --precision-patch training-forward before --precision-patch {extension}"
+            )
     for profile in profiles:
         for key in profile.optimizations:
             patch = OPTIONS[key].requires_patch

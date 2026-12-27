@@ -26,7 +26,7 @@ keep their historical defaults.
 
 ## Reproduce
 
-Use the [Ubuntu/Podman prerequisites](reference.md#ubuntu-2404-source-build)
+Use the [Ubuntu/Podman prerequisites](setup.md#ubuntu-2404-source-build)
 in a separate checkout. No existing TT-XLA installation is required.
 
 ```sh
@@ -117,36 +117,13 @@ is excluded from the unmodified frontend comparison.
 
 ## Matched validation
 
-Budget: **at most five new simulator captures**. The old full-trace campaign
-`73db3593` supplies historical evidence. Its saved configuration still contains
-a folding stage. Do not resume it for this check. Defer Crank, other sizes,
-larger batches, timing and NoC sweeps.
+The [aligned check](../benchmarks/campaigns/alignment-xla.json) compares
+native backward against eager CPU in one step without warm-up. The
+[preset](../benchmarks/presets/alignment-batchnorm.json) uses BF16, HiFi4,
+FP32 accumulation, optimisation level 0, seed 7 and one worker. Device timing,
+NoC and optional patches are off. See the [integration limits](roadmaps/next_steps.md#integration).
 
-1. Run the one-case [reference campaign](../benchmarks/campaigns/alignment-reference.json).
-2. Run the same [aligned check](../benchmarks/campaigns/alignment-xla.json).
-3. Only if the aligned check reproduces a statistics defect, repeat it once
-   with the targeted candidate. Inspect the mismatch before proceeding.
-4. Use the [64×64 ResNet-18 control](../benchmarks/presets/alignment-resnet18.json).
-5. If justified, repeat that control with only the tested corrections.
-
-Each capture uses BF16, HiFi4, FP32 accumulation, optimization level 0,
-seed 7, batch 2, native backward and one measured step without warm-up.
-Run one worker with strict CPU checks, no optional precision changes, no
-device timing and no NoC. Stop if the reference cannot establish the
-expected statistics or if a candidate fails a component check. Do not retry
-an expected numerical mismatch automatically.
-
-```sh
-uv run tt-profile campaign validate benchmarks/campaigns/alignment-reference.json
-uv run tt-profile campaign validate benchmarks/campaigns/alignment-xla.json
-uv run tt-profile campaign run benchmarks/campaigns/alignment-reference.json --background
-uv run tt-profile campaign status ID
-uv run tt-profile campaign export ID --destination results.zip
-uv run tt-profile archive --superseded --dry-run
-```
-
-Repeat the campaign command for `alignment-xla.json` after checking the
-reference. The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel.patch)
+The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel.patch)
 into one graph with two 32-channel BatchNorm layers. Each sees two values per
 channel. The first sees `[1, 3]` with unit momentum. The second sees `[2, 6]`
 with momentum 0.25 and epsilon 12 so its inverse standard deviation is

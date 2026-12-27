@@ -11,13 +11,48 @@ From the repository root on Linux x86-64 with [uv](https://docs.astral.sh/uv/):
 uv sync --locked
 uv run tt-profile options
 uv run tt-profile run tiny_mlp --backend cpu --steps 1
-uv run tt-profile run batchnorm_check --backend cpu --precision bfloat16
 ```
 
-The profiler prints the run directory containing the inputs, tensors and
-comparison report. See [adding a model](../docs/reference.md#adding-a-model)
-and [benchmark presets and campaigns](../benchmarks/README.md).
+## Workloads
 
-`batchnorm_check` checks two layers' saved statistics, running buffers,
-evaluation and gradients in one step. It is excluded from default suites.
-See the [expected values](../docs/stack-alignment.md#matched-validation).
+The first `--size` is the default. Image sizes are in pixels per side.
+All benchmark models support native backward and `--forward-only`. Batch size is one
+except for ResNet-18 training (two).
+
+| Experiment | Sizes | Input and model |
+|---|---|---|
+| `tiny_cnn` | 8, 16, 32 | 32 channels, two 1×1 convolutions; also supports `--backward matmul` |
+| `tiny_mlp` | 128, 32, 64 | Features per vector; hidden width twice the input |
+| `alexnet` | 224 | RGB classifier without dropout |
+| `resnet18` | 64, 32, 224 | RGB classifier with eight residual blocks, seeded random weights and 1,000 classes |
+| `residual_cnn` | 16, 8, 32 | 32 channels, two padded convolutions and a skip connection |
+| `encoder_decoder_cnn` | 32, 16, 64 | RGB downsampling, nearest-neighbour upsampling and reconstruction |
+| `simple_transformer` | 64, 32, 128 | Features per token; 32 tokens, one two-head encoder block |
+| `vit` | 32 | RGB image, 64 patches of 4×4 pixels, two encoder blocks and ten logits |
+
+Both transformers use learned positions, explicit attention, GELU and no dropout.
+The key projection omits the shared bias that cancels in softmax. `single_conv`
+remains available for individual tests and older captures.
+
+Two diagnostics are excluded from default suites. [Dynamic MLP](../docs/crank.md#exercise-a-graph-break)
+exercises Python control flow. [BatchNorm](../docs/stack-alignment.md#matched-validation)
+checks two layers’ saved statistics, running buffers, evaluation and gradients
+in one training step with batch size two.
+
+## Backward paths
+
+Native ResNet-18 training [checks](../docs/campaigns.md#numerical-checks)
+logits, input gradients and all 62 parameter gradients. The final BatchNorm
+sees eight samples per channel at 64×64 and two at 32×32, where rounding
+can amplify [gradient differences](../docs/optimisations.md#native-backward-diagnostics).
+
+For `tiny_cnn` and `single_conv`, the optional matmul path rewrites batch-one,
+ungrouped, bias-free 1×1 convolution gradients as `Wᵀ @ dy` and `dy @ xᵀ`
+with flattened spatial dimensions. This can bypass a reader buffer limit but
+changes the measured work.
+
+## Capture policy
+
+New `ModelSpec` entries define `channels` for images or `tokens` for sequences.
+The first size and backward path are defaults. `CapturePolicy` sets RAM and
+profiler buffer requirements; heavy training requires `serial_training=True`.

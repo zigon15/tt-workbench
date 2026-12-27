@@ -4,7 +4,7 @@
 _DISPLAY = {"p2-residual-guard": "residual-guard"}
 _IDS = {label: key for key, label in _DISPLAY.items()}
 _OLD_CANDIDATES = {"p2-residual-guard", "layout-safety"}
-LABELS = {"candidate": "Candidate fix", "performance": "Performance"}
+LABELS = {"candidate": "Candidate fix", "performance": "Performance", "precision": "Precision"}
 
 
 def patch_id(name):

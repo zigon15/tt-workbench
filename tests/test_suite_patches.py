@@ -6,6 +6,7 @@ from io import StringIO
 from types import SimpleNamespace
 from zipfile import ZipFile
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
@@ -73,18 +74,22 @@ def test_patch_editor_and_import(tmp_path, monkeypatch):
     app.processEvents()
 
 
-def test_snapshot_preview_and_history(tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", ["performance", "precision"])
+def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "library")
     file = tmp_path / "change.patch"
     file.write_text("original")
-    patches.import_patch("speed", "tt-metal", file)
+    patches.import_patch("speed", "tt-metal", file, kind=kind)
     folder = tmp_path / "suites/example"
     row = {"version": 1, "experiment": "tiny_mlp", "backend": "ttsim"}
     suite = {"version": 1, "profiles": [row], "performance_patches": ["speed"]}
-    info = patches.archive(suite, tmp_path, folder)
+    kinds = {}
+    info = patches.archive(suite, tmp_path, folder, kinds=kinds)
     suite["patch_snapshot"] = {"suite": folder.name, "sha256": info["sha256"]}
     provenance = {"performance_patches": info}
+    if kind == "precision":
+        provenance["patch_categories"] = kinds
     save(
         folder / "suite.json",
         {
@@ -97,7 +102,7 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch):
     meta = {**row, "provenance": provenance, "status": "completed"}
     (folder / "models/tiny_mlp").mkdir(parents=True)
     save(folder / "models/tiny_mlp/manifest.json", meta)
-    (patches.PATCHES / "speed/tt-metal/01-imported.patch").write_text("replacement")
+    (patches.libraries()[kind] / "speed/tt-metal/01-imported.patch").write_text("replacement")
     dialog = ProfileDialog(None, catalog(), tmp_path, suite)
     assert "original" in dialog.patches.preview.toPlainText()
     assert dialog.validated()["patch_snapshot"] == suite["patch_snapshot"]
@@ -112,9 +117,10 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch):
     app.processEvents()
 
     entry = read_entry(folder)
-    assert "speed" in entry.patch_label and entry.matches("speed", "suite", False)
+    assert f"{kind.title()} · speed" in entry.patch_label and entry.matches("speed", "suite", False)
     fields = settings(SimpleNamespace(meta=meta))
     assert fields["performance_patches"] == "speed"
+    assert fields["patch_categories"] == {"speed": kind}
     assert fields["patch.speed/tt-metal/01-imported.patch"] == info["files"][0]["sha256"]
     path = tmp_path / "history.zip"
     export_history([entry], path)
@@ -136,11 +142,11 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch):
             assert (
                 row["patch_categories"]
                 == json.loads(csv_row["patch_categories"])
-                == {"speed": "performance"}
+                == {"speed": kind}
             )
 
 
-def test_import_and_order_candidate_with_performance(tmp_path, monkeypatch):
+def test_import_and_order_all_patch_categories(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
     diff = tmp_path / "input.patch"
@@ -163,5 +169,44 @@ def test_import_and_order_candidate_with_performance(tmp_path, monkeypatch):
     picker.up.click()
     assert dialog.validated()["performance_patches"] == ["p2-residual-guard", "speed"]
     assert "Candidate fix" in dialog.patch_button.toolTip()
+    diff.write_text("precision source")
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("precise", True))
+    select(picker.kind, "precision")
+    picker.add.click()
+    assert picker.sets.currentItem().text() == "Precision · precise"
+    assert "precision source" in picker.preview.toPlainText()
+    assert (tmp_path / "precision/precise/tt-mlir/01-imported.patch").is_file()
+    picker.up.click()
+    assert dialog.validated()["performance_patches"] == ["p2-residual-guard", "precise", "speed"]
+    assert "Precision · precise" in dialog.patch_button.toolTip()
+    dialog.close()
+    app.processEvents()
+
+
+def test_saved_precision_category_follows_snapshot(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
+    diff = tmp_path / "input.patch"
+    diff.write_text("old candidate")
+    patches.import_patch("training-forward", "tt-xla", diff, kind="candidate")
+    folder = tmp_path / "suites/previous"
+    row = {"version": 1, "experiment": "tiny_mlp", "backend": "ttsim"}
+    suite = {"version": 1, "profiles": [row], "patches": ["training-forward"]}
+    kinds = {}
+    info = patches.archive(suite, tmp_path, folder, kinds=kinds)
+    provenance = {"patch_categories": kinds, "performance_patches": info}
+    save(folder / "suite.json", {"suite_id": folder.name, "provenance": provenance})
+    suite["patch_snapshot"] = {"suite": folder.name, "sha256": info["sha256"]}
+    (tmp_path / "candidates").rename(tmp_path / "precision")
+    (tmp_path / "precision/training-forward/tt-xla/01-imported.patch").write_text("new precision")
+    dialog = ProfileDialog(None, catalog(), tmp_path, suite)
+    picker = dialog.patches
+    assert picker.sets.currentItem().text() == "Candidate fix · training-forward"
+    assert "old candidate" in picker.preview.toPlainText()
+    picker.local.click()
+    assert picker.sets.currentItem().text() == "Precision · training-forward"
+    assert "new precision" in picker.preview.toPlainText()
+    assert "Precision · training-forward" in dialog.patch_button.toolTip()
+    assert "patch_snapshot" not in dialog.validated()
     dialog.close()
     app.processEvents()

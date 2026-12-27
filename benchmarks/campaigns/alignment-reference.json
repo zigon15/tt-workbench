@@ -1,8 +1,0 @@
-{
-  "version": 1,
-  "name": "BatchNorm statistics · TT-XLA reference",
-  "stages": [
-    {"id": "reference", "config": "../presets/alignment-batchnorm.json",
-     "workers": 1, "patches": [], "set": {"stack": "reference"}}
-  ]
-}

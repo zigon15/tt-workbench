@@ -1,0 +1,306 @@
+diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
+--- a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
++++ b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
+@@ -1800,6 +1800,247 @@
+ 
+ } // namespace
+ 
++namespace {
++// Keep XLA's native convolution backward. Only change the contraction
++// order in TTIR, before channel-last conversion flattens the windows.
++struct OrderedContraction {
++  ConversionPatternRewriter &r;
++  Location loc;
++
++  static RankedTensorType type(Value v) {
++    return cast<RankedTensorType>(v.getType());
++  }
++
++  Value reshape(Value v, ArrayRef<int64_t> dims) const {
++    return reshapeValue(r, loc, v, dims);
++  }
++
++  Value permute(Value v, ArrayRef<int64_t> order) const {
++    auto t = type(v);
++    auto shape = ttmlir::utils::applyPermutation(t.getShape(), order);
++    return r.create<ttir::PermuteOp>(
++        loc, RankedTensorType::get(shape, t.getElementType()), v, order);
++  }
++
++  Value slice(Value v, ArrayRef<int64_t> start, ArrayRef<int64_t> size) const {
++    SmallVector<int32_t> begin(start.begin(), start.end());
++    SmallVector<int32_t> end(begin);
++    SmallVector<int32_t> step(start.size(), 1);
++    for (size_t i = 0; i < start.size(); ++i) {
++      end[i] += size[i];
++    }
++    return r.create<ttir::SliceStaticOp>(
++        loc, RankedTensorType::get(size, type(v).getElementType()), v,
++        r.getI32ArrayAttr(begin), r.getI32ArrayAttr(end), r.getI32ArrayAttr(step));
++  }
++
++  Value pad(Value v, ArrayRef<int32_t> edges) const {
++    auto t = type(v);
++    SmallVector<int64_t> shape(t.getShape());
++    for (size_t i = 0; i < shape.size(); ++i) {
++      shape[i] += edges[i * 2] + edges[i * 2 + 1];
++    }
++    return r.create<ttir::PadOp>(
++        loc, RankedTensorType::get(shape, t.getElementType()), v,
++        r.getDenseI32ArrayAttr(edges), r.getF32FloatAttr(0.0f));
++  }
++
++  Value convert(Value v, Type element) const {
++    auto target = RankedTensorType::get(type(v).getShape(), element);
++    return r.create<ttir::TypecastOp>(loc, target, v, true);
++  }
++
++  Value product(Value a, Value b, ArrayRef<int64_t> dims) const {
++    auto target = RankedTensorType::get(dims, r.getF32Type());
++    auto expand = [&](Value operand) -> Value {
++      auto factors = ttmlir::utils::getBroadcastDimensions<int64_t>(
++          type(operand).getShape(), dims);
++      return r.create<ttir::BroadcastOp>(
++          loc, target, convert(operand, r.getF32Type()), factors);
++    };
++    Value lhs = expand(a);
++    Value rhs = expand(b);
++    return r.create<ttir::MultiplyOp>(loc, target, lhs, rhs);
++  }
++
++  // Accumulate across output channels in FP32. The contiguous CPU
++  // convolution then stores BF16 columns before adding the overlapping
++  // kernel taps in row-major order, rounding after each addition.
++  Value inputGradient(Value dy, Value weight, bool transposed) const {
++    auto shape = type(dy).getShape();
++    int64_t out = shape[1], h = shape[2], w = shape[3];
++    int64_t in = type(weight).getDimSize(transposed ? 1 : 0);
++    int64_t k = type(weight).getDimSize(2);
++    int64_t positions = 2 * h * w, width = in * k * k;
++    Value a = reshape(permute(dy, {1, 0, 2, 3}), {out, 1, positions, 1});
++    Value b = transposed ? weight : permute(weight, {1, 0, 2, 3});
++    b = reshape(b, {out, 1, 1, width});
++    Value terms = product(a, b, {out, 1, positions, width});
++    Value scan = r.create<ttir::CumSumOp>(loc, type(terms), terms,
++                                         r.getI64IntegerAttr(0));
++    Value last = slice(scan, {out - 1, 0, 0, 0}, {1, 1, positions, width});
++    Value rounded = convert(last, r.getBF16Type());
++    Value cols = reshape(rounded, {2, h * w, in, k * k});
++    cols = permute(cols, {3, 0, 1, 2});
++    int64_t planes = 2 * k * k;
++    if (transposed) {
++      // Stride two and output_padding one: insert one zero after each
++      // column, then one zero row after each row.
++      cols = reshape(cols, {planes, h * w, 1, in});
++      cols = pad(cols, {0, 0, 0, 0, 0, 1, 0, 0});
++      cols = reshape(cols, {planes, h, 1, 2 * w * in});
++      cols = pad(cols, {0, 0, 0, 0, 0, 1, 0, 0});
++      h *= 2;
++      w *= 2;
++    }
++    cols = reshape(cols, {planes, h, w, in});
++    if (k == 1) {
++      return permute(cols, {0, 3, 1, 2});
++    }
++    cols = pad(cols, {0, 0, 1, 1, 1, 1, 0, 0});
++    Value result;
++    for (int64_t tap = 0; tap < 9; ++tap) {
++      // The stride-one XLA kernel already has both spatial axes reversed.
++      int64_t src = transposed ? tap : 8 - tap;
++      Value part = slice(cols, {2 * src, 2 - tap / 3, 2 - tap % 3, 0},
++                         {2, h, w, in});
++      if (!result) {
++        result = part;
++        continue;
++      }
++      Value lhs = convert(result, r.getF32Type());
++      Value rhs = convert(part, r.getF32Type());
++      Value sum = r.create<ttir::AddOp>(loc, type(lhs), lhs, rhs);
++      result = convert(sum, r.getBF16Type());
++    }
++    return permute(result, {0, 3, 1, 2});
++  }
++
++  // Pack overlapping windows in groups of s, using unit-stride slices.
++  Value windows(Value v, int32_t axis, int64_t extent, int64_t k,
++                int64_t s, int64_t unit) const {
++    SmallVector<Value> pieces;
++    auto size = type(v).getShape().vec();
++    size[axis] = extent;
++    for (int64_t i = 0; i < k; i += s) {
++      SmallVector<int64_t> start(size.size(), 0);
++      start[axis] = i / s;
++      size[axis + 1] = std::min(s, k - i) * unit;
++      pieces.push_back(slice(v, start, size));
++    }
++    if (pieces.size() == 1) {
++      return pieces.front();
++    }
++    size[axis + 1] = k * unit;
++    return r.create<ttir::ConcatOp>(loc, RankedTensorType::get(size, r.getBF16Type()),
++                                    pieces, axis + 1);
++  }
++
++  // XLA filter gradients have layout HWNC, where C is the original batch.
++  // Compute each image's spatial dot product independently and preserve
++  // the first image's BF16 store before adding the second.
++  Value filterGradient(Value image, Value dy, int64_t k, int64_t s) const {
++    int64_t in = type(image).getDimSize(2), out = type(dy).getDimSize(0);
++    int64_t oh = type(dy).getDimSize(2), ow = type(dy).getDimSize(3);
++    int32_t p = (k - 1) / 2;
++    int64_t h = type(image).getDimSize(0) + 2 * p;
++    int64_t w = type(image).getDimSize(1) + 2 * p;
++    if (p) {
++      image = pad(image, {p, p, p, p, 0, 0, 0, 0});
++    }
++    Value rows = reshape(image, {h / s, s, w * in * 2});
++    Value strips = windows(rows, 0, oh, k, s, 1);
++    Value cols = reshape(strips, {oh * k, w / s, s * in * 2});
++    Value patches = windows(cols, 1, ow, k, s, in * 2);
++    patches = reshape(patches, {oh, k, ow, k * in * 2});
++    patches = permute(patches, {0, 2, 1, 3});
++    int64_t depth = k * k * in, spatial = oh * ow;
++    patches = reshape(patches, {spatial, depth, 2});
++    patches = reshape(permute(patches, {2, 1, 0}), {2, depth, 1, spatial});
++    dy = reshape(permute(dy, {1, 0, 2, 3}), {2, 1, out, spatial});
++    Value terms = product(patches, dy, {2, depth, out, spatial});
++    Value samples = r.create<ttir::SumOp>(
++        loc, RankedTensorType::get({2, depth, out}, r.getF32Type()), terms,
++        r.getBoolAttr(false), r.getI32ArrayAttr({3}));
++    Value first = slice(samples, {0, 0, 0}, {1, depth, out});
++    Value second = slice(samples, {1, 0, 0}, {1, depth, out});
++    first = convert(convert(first, r.getBF16Type()), r.getF32Type());
++    Value sum = r.create<ttir::AddOp>(loc, type(first), first, second);
++    return reshape(convert(sum, r.getBF16Type()), {k, k, in, out});
++  }
++};
++
++template <typename Op>
++struct OrderedGradientPattern : public OpConversionPattern<Op> {
++  using OpConversionPattern<Op>::OpConversionPattern;
++  using Adaptor = typename Op::Adaptor;
++
++  LogicalResult matchAndRewrite(Op op, Adaptor args,
++                                ConversionPatternRewriter &r) const override {
++    constexpr bool transposed = std::is_same_v<Op, ttir::ConvTranspose2dOp>;
++    auto x = OrderedContraction::type(args.getInput());
++    auto w = OrderedContraction::type(args.getWeight());
++    auto y = op.getResult().getType();
++    for (auto t : {x, w, y}) {
++      if (t.getRank() != 4 || !t.hasStaticShape() || t.getEncoding() ||
++          !t.getElementType().isBF16() ||
++          llvm::any_of(t.getShape(), [](int64_t d) { return d < 1 || d > 512; })) {
++        return failure();
++      }
++    }
++    if (op.getGroups() != 1 || args.getBias() || args.getFlattenedCompatInfo()) {
++      return failure();
++    }
++    OrderedContraction builder{r, op.getLoc()};
++    auto pair = [&](int32_t n) { return r.getDenseI32ArrayAttr({n, n}); };
++    if (!transposed && op.getBatchDim() == 2 && op.getChannelDim() == 3 &&
++        op.getHeightDim() == 0 && op.getWidthDim() == 1 &&
++        x.getDimSize(3) == 2 && w.getDimSize(1) == 2 &&
++        args.getStride() == pair(1)) {
++      int64_t k = y.getDimSize(0);
++      // For a 1x1 stride-two projection XLA emits a 2x2 result with no
++      // padding, then slices out the first element on each spatial axis.
++      int32_t p = (k - 1) / 2;
++      int32_t s = args.getDilation() == pair(2) ? 2 : 1;
++      int32_t tail = k - p - s;
++      if ((k != 2 && k != 3 && k != 7) || y.getDimSize(1) != k ||
++          args.getDilation() != pair(s) || (k == 2 && s != 2) ||
++          args.getPadding() != r.getDenseI32ArrayAttr({p, p, tail, tail}) ||
++          x.getDimSize(0) != s * w.getDimSize(2) ||
++          x.getDimSize(1) != s * w.getDimSize(3) ||
++          w.getDimSize(2) < 8 || w.getDimSize(3) < 8 ||
++          y.getNumElements() * w.getDimSize(2) * w.getDimSize(3) > 10000000) {
++        return failure();
++      }
++      r.replaceOp(op, builder.filterGradient(args.getInput(), args.getWeight(), k, s));
++      return success();
++    }
++
++    if (op.getBatchDim() != 0 || op.getChannelDim() != 1 ||
++        op.getHeightDim() != 2 || op.getWidthDim() != 3 ||
++        x.getDimSize(0) != 2 || args.getDilation() != pair(1) ||
++        args.getStride() != pair(transposed ? 2 : 1)) {
++      return failure();
++    }
++    if constexpr (transposed) {
++      if (args.getOutputPadding() != pair(1)) {
++        return failure();
++      }
++    }
++    int64_t k = w.getDimSize(2);
++    int32_t p = k / 2;
++    if ((k != 3 && !(transposed && k == 1)) || w.getDimSize(3) != k ||
++        args.getPadding() != r.getDenseI32ArrayAttr({p, p, p, p}) ||
++        x.getDimSize(1) < 32 || x.getDimSize(2) > 16 || x.getDimSize(3) > 16 ||
++        x.getNumElements() * y.getDimSize(1) * k * k > 20000000) {
++      return failure();
++    }
++    r.replaceOp(op, builder.inputGradient(args.getInput(), args.getWeight(), transposed));
++    return success();
++  }
++};
++} // namespace
++
+ // TTNN api supports product reduction along one or all dimensions. This
+ // decomposition will transform product reduction op to multiple reduction ops.
+ // Each op will perform reduction along one dimension only.
+@@ -2436,6 +2677,11 @@
+                                              RewritePatternSet &patterns,
+                                              TypeConverter &typeConverter,
+                                              DecompMode decompConfig) {
++  if (decompConfig == DecompMode::TTNN) {
++    patterns.add<OrderedGradientPattern<ttir::Conv2dOp>,
++                 OrderedGradientPattern<ttir::ConvTranspose2dOp>>(
++        typeConverter, ctx, PatternBenefit(3));
++  }
+   patterns.add<PoolingToFullOp<ttir::MaxPool2dOp>>(typeConverter, ctx);
+   patterns.add<PoolingToFullOp<ttir::AvgPool2dOp>>(typeConverter, ctx);
+   patterns.add<IndexToSliceConversionPattern>(typeConverter, ctx);
+diff --git a/test/ttmlir/Dialect/TTIR/conv2d/ordered_gradients.mlir b/test/ttmlir/Dialect/TTIR/conv2d/ordered_gradients.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTIR/conv2d/ordered_gradients.mlir
+@@ -0,0 +1,38 @@
++// RUN: ttmlir-opt --ttir-to-ttir-decomposition="config=ttnn" %s | FileCheck %s
++
++// CHECK-LABEL: func.func @activation
++// CHECK: "ttir.cumsum"
++// CHECK-SAME: tensor<64x1x512x576xf32>
++// CHECK-COUNT-8: "ttir.add"
++// CHECK: return
++func.func @activation(%dy: tensor<2x64x16x16xbf16>, %w: tensor<64x64x3x3xbf16>) -> tensor<2x64x16x16xbf16> {
++  %0 = "ttir.conv2d"(%dy, %w) <{batch_dim = 0 : i64, channel_dim = 1 : i64, dilation = array<i32: 1, 1>, groups = 1 : i32, height_dim = 2 : i64, padding = array<i32: 1, 1, 1, 1>, stride = array<i32: 1, 1>, width_dim = 3 : i64}> : (tensor<2x64x16x16xbf16>, tensor<64x64x3x3xbf16>) -> tensor<2x64x16x16xbf16>
++  return %0 : tensor<2x64x16x16xbf16>
++}
++
++// CHECK-LABEL: func.func @projection
++// CHECK: "ttir.cumsum"
++// CHECK-COUNT-2: "ttir.pad"
++// CHECK: return
++func.func @projection(%dy: tensor<2x128x8x8xbf16>, %w: tensor<128x64x1x1xbf16>) -> tensor<2x64x16x16xbf16> {
++  %0 = "ttir.conv_transpose2d"(%dy, %w) <{batch_dim = 0 : i64, channel_dim = 1 : i64, dilation = array<i32: 1, 1>, groups = 1 : i32, height_dim = 2 : i64, output_padding = array<i32: 1, 1>, padding = array<i32: 0, 0, 0, 0>, stride = array<i32: 2, 2>, width_dim = 3 : i64}> : (tensor<2x128x8x8xbf16>, tensor<128x64x1x1xbf16>) -> tensor<2x64x16x16xbf16>
++  return %0 : tensor<2x64x16x16xbf16>
++}
++
++// CHECK-LABEL: func.func @filter
++// CHECK: "ttir.sum"
++// CHECK-SAME: tensor<2x147x64x1024xf32>
++// CHECK: "ttir.add"
++// CHECK: return
++func.func @filter(%x: tensor<64x64x3x2xbf16>, %dy: tensor<64x2x32x32xbf16>) -> tensor<7x7x3x64xbf16> {
++  %0 = "ttir.conv2d"(%x, %dy) <{batch_dim = 2 : i64, channel_dim = 3 : i64, dilation = array<i32: 2, 2>, groups = 1 : i32, height_dim = 0 : i64, padding = array<i32: 3, 3, 2, 2>, stride = array<i32: 1, 1>, width_dim = 1 : i64}> : (tensor<64x64x3x2xbf16>, tensor<64x2x32x32xbf16>) -> tensor<7x7x3x64xbf16>
++  return %0 : tensor<7x7x3x64xbf16>
++}
++
++// CHECK-LABEL: func.func @batch_one
++// CHECK-NOT: "ttir.cumsum"
++// CHECK: "ttir.conv2d"
++func.func @batch_one(%x: tensor<1x64x16x16xbf16>, %w: tensor<64x64x3x3xbf16>) -> tensor<1x64x16x16xbf16> {
++  %0 = "ttir.conv2d"(%x, %w) <{batch_dim = 0 : i64, channel_dim = 1 : i64, dilation = array<i32: 1, 1>, groups = 1 : i32, height_dim = 2 : i64, padding = array<i32: 1, 1, 1, 1>, stride = array<i32: 1, 1>, width_dim = 3 : i64}> : (tensor<1x64x16x16xbf16>, tensor<64x64x3x3xbf16>) -> tensor<1x64x16x16xbf16>
++  return %0 : tensor<1x64x16x16xbf16>
++}
