@@ -18,6 +18,34 @@ Keep README files concise. For each program, explain:
 
 Read only as needed: [Capture and export a model profile](docs/profile-capture.md) · [Interpret a profile and compare optimizations](docs/profile-analysis.md).
 
+### Benchmark investigations
+
+- Use [benchmark campaigns](docs/campaigns.md) for multi-stage investigations.
+  Save reusable campaign configurations and presets in the repository. Validate
+  with `tt-profile campaign validate FILE` before launching. Run long campaigns
+  with `tt-profile campaign run FILE --background`. Use `campaign status`,
+  `watch`, `pause`, `resume`, `cancel` and `export` to manage them.
+- Use `tt-profile sweep` to preview and save trial matrices.
+  Use `tt-profile leaderboard` to rank comparable results and select presets,
+  `tt-profile analyse` to inspect compiler evidence and bottlenecks, and
+  `tt-profile archive` for [retention](#run-retention). Use Trace Explorer
+  for interactive monitoring, comparison and analysis.
+- Use individual runs and suites for isolated experiments, debugging and
+  verification. Do not create or reuse custom scripts or ad hoc commands to
+  orchestrate benchmarks or analyse results that Workbench already handles.
+
+### Missing functionality
+
+- If Workbench cannot perform a required step, explain what's missing, why it
+  matters and how it could fit into the CLI and Trace Explorer.
+- Ask the user to choose between **adding native support** (recommended,
+  with tests and documentation) and **approving a temporary custom script**
+  for this investigation. Wait for explicit approval before implementing
+  either option. This also applies to inline scripts and one-off workarounds.
+- Document the purpose, scope and limitations of any approved exception.
+  Approval applies only to that investigation. Preserve correctness checks,
+  provenance, resource limits and the approval rules for performance patches.
+
 ### Compiler capability discovery
 
 - Before implementing an optimization, check the pinned TT-XLA, TT-MLIR,
