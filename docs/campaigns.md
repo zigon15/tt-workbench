@@ -62,3 +62,28 @@ stack) in the campaign JSON. Low disk space pauses work. Review
 Each ZIP includes `report.json` and CSV tables for captures, samples, checks
 and gradient steps. After export failure, resume retries export without
 recapturing. Original suites remain in `suites/`.
+
+## Leaderboard
+
+Open **Runs → Leaderboard** or use:
+
+```bash
+uv run tt-profile leaderboard --model resnet18 --size 64 --target 90
+uv run tt-profile leaderboard --campaign ID --include-excluded --export results.zip
+uv run tt-profile leaderboard --preferred RUN_ID
+uv run tt-profile leaderboard --baseline RUN_ID
+uv run tt-profile leaderboard --preset RUN_ID > winner.json
+```
+
+Only the current attempt of each capture is ranked. Group IDs match the
+workload, fixture, precision, execution path, layout, base stack, worker
+count and instrumentation. Each group ranks stock and patched trials
+separately by median full-step span. Excluded rows explain failures.
+Screen results are provisional. Use matched full traces to report gains.
+
+Saved percentages use the first eligible stock `control` in ID order or your
+pinned baseline, and the fastest eligible stock trial. Missing references
+leave gains and remaining cycles blank. The default target is a 90% reduction.
+The ZIP contains `report.json` and `results.csv`. Pinning the same capture
+again clears the selection. A `from` stage can specify `"selection":"preferred"`
+or `"selection":"baseline"` to require those pins in its source suite.

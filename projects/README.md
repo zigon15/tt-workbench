@@ -52,6 +52,8 @@ BatchNorm. Use `--size 32` or `--size 224` to select another resolution.
 In **Runs → Campaigns** load a [campaign](../docs/campaigns.md), monitor
 stages and worker activity, open a suite, pause, resume or export. Closing
 the viewer leaves background campaigns running.
+**Leaderboard** ranks comparable stock and patched trials separately. Pin
+a reference, inspect exclusions, export a winner or rerun it.
 
 See the [optimisation overview](../docs/optimisations.md) for native compiler
 settings, Workbench patches and measured ResNet-18 results.

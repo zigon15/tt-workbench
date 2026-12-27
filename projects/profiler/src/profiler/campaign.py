@@ -4,6 +4,7 @@ from pathlib import Path
 
 from tt_trace.artifacts import load, model_path, new_folder, save, validate_variant
 from tt_trace.campaigns import store_path
+from tt_trace.leaderboard import pins
 from tt_trace.ranking import fingerprint, winners
 
 from .api import resolve_job
@@ -21,7 +22,7 @@ def normalize(data, output):
     return {"workers": DEFAULT_WORKERS, **job.suite, "profiles": [p.preset() for p in job.profiles]}
 
 
-def materialize(stage, output, previous, *, preview=False):
+def materialize(stage, output, previous, *, preview=False, record=None):
     if "confirm" in stage:
         screen = previous[stage["confirm"]]
         if preview:
@@ -50,7 +51,14 @@ def materialize(stage, output, previous, *, preview=False):
                         raise ValueError("Unknown source variant")
                     data = {**data, "profiles": profiles}
             else:
-                data, _ = winners(source, variant=stage.get("variant"))
+                data, ids = winners(
+                    source,
+                    variant=stage.get("variant"),
+                    selections=pins(output),
+                    role=stage.get("selection", "fastest"),
+                )
+                if record is not None:
+                    record["selected"] = ids
         else:
             data = stage["config"]
         if "patches" in stage:
@@ -104,6 +112,7 @@ def validate(path, output):
             "config",
             "from",
             "variant",
+            "selection",
             "confirm",
             "screen",
             "workers",
@@ -129,6 +138,12 @@ def validate(path, output):
             validate_variant(stage["variant"])
             if "from" not in stage:
                 raise ValueError("A variant needs a source stage")
+        if "selection" in stage and (
+            "from" not in stage
+            or "variant" in stage
+            or stage["selection"] not in ("fastest", "preferred", "baseline")
+        ):
+            raise ValueError("Use fastest, preferred or baseline with a source stage")
         if (
             not isinstance(stage.get("sweeps", []), list)
             or type(stage.get("screen", False)) is not bool

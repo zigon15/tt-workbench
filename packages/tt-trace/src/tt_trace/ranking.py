@@ -161,7 +161,7 @@ def candidates(folder):
         yield path, meta, reasons
 
 
-def winners(folder, *, variant=None):
+def winners(folder, *, variant=None, selections=None, role="fastest"):
     """Return one profile per comparable group; a named variant is an explicit selection."""
     config = suite_profile(folder)
     rows = {profile_key(p): p for p in config["profiles"]}
@@ -180,7 +180,14 @@ def winners(folder, *, variant=None):
         )
     if not groups:
         raise ValueError("No eligible timed result for this selection")
-    chosen = [min(group, key=lambda item: item[0]) for group in groups.values()]
+    chosen = []
+    for key, group in groups.items():
+        if role != "fastest":
+            pinned = (selections or {}).get(key, {}).get(role)
+            group = [item for item in group if item[2] == pinned]
+            if not group:
+                raise ValueError(f"No eligible {role} pinned in this suite for group {key[:9]}")
+        chosen.append(min(group, key=lambda item: item[0]))
     return {
         "version": 1,
         "workers": 1,

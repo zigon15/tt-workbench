@@ -68,6 +68,18 @@ def parser():
     from .campaign_cli import add_commands
 
     add_commands(subs)
+    board = subs.add_parser("leaderboard", help="rank comparable device spans across saved suites")
+    board.add_argument("--output", type=Path, default=argparse.SUPPRESS)
+    board.add_argument("--model")
+    board.add_argument("--size", type=positive)
+    board.add_argument("--campaign")
+    board.add_argument("--include-excluded", action="store_true")
+    board.add_argument("--target", type=float, default=90)
+    board.add_argument("--export", type=Path)
+    board.add_argument("--json", action="store_true")
+    action = board.add_mutually_exclusive_group()
+    for name in ("preset", "baseline", "preferred"):
+        action.add_argument("--" + name, metavar="RUN_ID")
     options = subs.add_parser("options", help="describe available profile settings as JSON")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     build.add_argument("target", choices=BUILDS)
@@ -467,6 +479,44 @@ def archive_command(args):
     return 0
 
 
+def leaderboard_command(args):
+    from tt_trace.leaderboard import export, leaderboard, pin, preset
+
+    rows = leaderboard(
+        args.output,
+        model=args.model,
+        size=args.size,
+        campaign=args.campaign,
+        include_excluded=args.include_excluded,
+        target=args.target,
+    )
+    if args.export:
+        export(rows, args.export)
+    key = args.preset or args.baseline or args.preferred
+    if key:
+        row = next((r for r in rows if r["run_id"] == key), None)
+        if not row:
+            raise ValueError("Choose a listed capture ID")
+        if args.preset:
+            print(json.dumps(preset(row), indent=2))
+        else:
+            pin(args.output, row, "baseline" if args.baseline else "preferred")
+        return 0
+    if args.json:
+        print(json.dumps(rows))
+    else:
+        print("Group      Trace    Stack     Rank  Span (cycles)  Saved     Capture")
+        for r in rows:
+            saved = r["baseline_saved_pct"]
+            pct = f"{saved:.2f}%" if saved is not None else "—"
+            print(
+                f"{r['group'][:9]}  {r['capture']:7}  {'patched' if r['patches'] else 'stock':8}  "
+                f"{r['rank'] or '—':>4}  {r['span_cycles'] or '—':>13}  {pct:>7}   {r['run_id']}  "
+                + ", ".join(r["excluded"])
+            )
+    return 0
+
+
 def main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
@@ -478,6 +528,8 @@ def main(argv=None):
             from .campaign_cli import dispatch
 
             return dispatch(args)
+        if args.command == "leaderboard":
+            return leaderboard_command(args)
         if args.command == "options":
             print(json.dumps(catalog()))
             return 0

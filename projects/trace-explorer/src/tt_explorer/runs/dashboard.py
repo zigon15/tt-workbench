@@ -164,6 +164,7 @@ class RunsPage(QScrollArea):
         top.addWidget(self.dirty)
         self.refresh_button = button(actions, "Refresh", lambda: self.reload(keep_filters=True))
         self.campaigns = button(actions, "Campaigns…", self.show_campaigns)
+        self.leaderboard = button(actions, "Leaderboard…", self.show_leaderboard)
         self.open_folder = button(actions, "Open folder…", host.open_folder)
         self.open_folder.setToolTip("Open a saved run or suite · Ctrl+O")
         self.new_run = button(actions, "New run…", host.profile.primary)
@@ -303,8 +304,16 @@ class RunsPage(QScrollArea):
         self.baseline.currentIndexChanged.connect(self.display)
         self.threshold.valueChanged.connect(self.display)
 
+    def show_leaderboard(self):
+        from .leaderboard import Leaderboard
+
+        dialog = Leaderboard(self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def show_campaigns(self):
         from .campaigns import CampaignDialog
+
         dialog = CampaignDialog(self)
         dialog.exec()
         dialog.deleteLater()

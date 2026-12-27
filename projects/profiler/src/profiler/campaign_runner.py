@@ -309,11 +309,7 @@ class Runner(Cancellation):
             self.checkpoint(current=key)
             self.check()
             if stage["status"] != "captured":
-                data = materialize(spec, self.output, previous)
-                if "from" in spec:
-                    stage["selected"] = winners(
-                        previous[spec["from"]], variant=spec.get("variant")
-                    )[1]
+                data = materialize(spec, self.output, previous, record=stage)
                 if stage.setdefault("preset_sha256", fingerprint(data)) != fingerprint(data):
                     raise Paused("Resolved campaign preset changed")
                 if stage["patch"] and read_series(data, self.output)[0]["sha256"] != stage["patch"]:
