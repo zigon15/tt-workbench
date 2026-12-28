@@ -73,6 +73,10 @@ and 0.103%. Only the bias gradient changed. Reuse `configuration.json`
 from suite `2026-12-28_07-31-03Z_classifier-layout-control_78210906`
 with `--candidate reduction-shards` for the patched comparison.
 
+The [combined build](../../../docs/optimisations.md#combined-shard-promotion-evidence)
+matched the current reduction-only classifier on the output, input gradient
+and both parameter gradients. Whole-network backward remains unverified.
+
 **Performance:** Both original captures recorded 33 calls without device
 timing. With the full set, the [timed classifier](../../../docs/optimisations.md#shard-fix-device-costs)
 kept all 32 output shards and used the local writer. Both parameter

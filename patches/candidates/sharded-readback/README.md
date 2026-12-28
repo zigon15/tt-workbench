@@ -19,6 +19,9 @@ cases passed with the guard; both matrix controls avoided the copy.
 recovered Residual CNN backward. [Isolated ReLU probes](../../../docs/optimisations.md#layout-guards-and-gradient-mismatches)
 showed that Tiny CNN and encoder-decoder now complete level 2 backward.
 All 24 tensors matched standard level 1 exactly, including its CPU mismatches.
+The [combined build](../../../docs/optimisations.md#combined-shard-promotion-evidence)
+preserved all 24 and passed Residual CNN. Both strict CNN failures are
+classified as pre-existing.
 Use the [native backward preset](../../../benchmarks/presets/sharded-readback.json)
 with `--no-patches` and then `--candidate sharded-readback`.
 

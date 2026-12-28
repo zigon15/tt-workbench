@@ -859,3 +859,40 @@ readback `1cfa444c`, grid `cad072c9` and reduction `beda22cd` had identical
 step ranges (173,052–173,083), parameter cosine 0.99999946 and norm ratio
 1.000008. All exceeded the 3 GiB host reservation (3.30, 3.29, 3.29 and
 3.29 GiB respectively). This control checks for collateral changes only.
+
+### Combined shard promotion evidence
+
+Reference TT-XLA Diagnostics level 2, `sharded-readback` → `shard-grid` →
+`reduction-shards`, series `59f6e80b9356`, build `898de1c40430`. Both
+suites used one worker, seed 7 and one cold native BF16 step at HiFi4/FP32
+without timing or NoC. Model, fixture and CPU reference hashes matched the
+corresponding controls. Both suites had stable sources and zero fallbacks.
+The [device costs](#shard-fix-device-costs) are for individual candidates.
+
+**Strict checks:** `716be1e3` (Workbench `3795f0a`) passed all four cases.
+Tiny MLP matched standard level 2 exactly. Residual CNN, the AlexNet
+classifier and the ResNet-18 stride-2 convolution matched their respective
+[isolated fixes](#shard-fix-timing-controls) exactly, including gradients.
+Peak host RSS / reserved GiB in that order: 0.77/3, 0.80/5, 0.89/29.94 and
+1.09/8. The classifier check covers the affected layer; whole AlexNet
+backward also requires the [large-filter workaround](../patches/candidates/large-filter-gradient/README.md).
+
+**ReLU probes:** `771b49dc` (Workbench `c1f7f8b`) supersedes `a7ff43a7`,
+excluded because the source fingerprint changed. All three strict CPU
+checks failed. `tt-profile compare` found zero difference across all 43
+outputs, gradients and probes versus the [individual guards](#layout-guards-and-gradient-mismatches).
+
+| Workload | Exact vs isolated | Strict CPU result and attribution | Peak / reserved GiB |
+|---|---|---|---|
+| Tiny CNN 8×8 | 8/8 vs `4b7fba5f` | Pre-existing mismatch: all eight also match standard level 1 `9ba2e663` | 0.79/5 |
+| Encoder-decoder 32×32 | 16/16 vs `4b7fba5f` | Pre-existing mismatch: all 16 also match `9ba2e663` | 0.94/5 |
+| ResNet-18 `layer3.0` 8×8 | 19/19 vs `810078db` | Inconclusive for the full backward pass: all five forward tensors match `d1302edd`, which stopped before returning gradients | 2.05/8 |
+
+The grid guard uses the same shape predicate as TT-Metal's `TensorSpec`
+constructor. The final ReLU's ten changed mask positions predate the guard
+and account for all of the 4.36% error immediately after that gate.
+In [historical forward precision checks](../patches/precision/training-forward/README.md#results),
+the same guard and 9×8 grid remained active while `layer3.0` went from
+0/9 to 9/9 passing parameter gradients (`2ba53e83` → `50da01e5`).
+That experiment changed arithmetic and still failed nine gradients elsewhere.
+It cannot establish equivalence for the missing unpatched block gradients.

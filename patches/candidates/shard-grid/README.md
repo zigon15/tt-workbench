@@ -30,6 +30,9 @@ reproduced the overflow. With this guard alone, the compiler selected
 Isolating [the stride-2 convolution](../../../docs/optimisations.md#shard-fix-timing-controls)
 preserved the overflow on the control. Both gradients then passed with
 only the grid guard and matched standard level 1 exactly.
+The [combined build](../../../docs/optimisations.md#combined-shard-promotion-evidence)
+matched the isolated guard on all 19 block tensors. The unpatched block
+returned no gradients, leaving attribution of the full mismatch inconclusive.
 
 **Performance:** [Native backward](../../../docs/optimisations.md#shard-fix-device-costs)
 on the isolated convolution took 736,448 median step cycles at level 2
