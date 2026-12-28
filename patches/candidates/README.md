@@ -9,11 +9,12 @@ aligned. Each guide links the reproducer and removal criteria.
 | [aligned-batchnorm](aligned-batchnorm/README.md) | Shared statistics and double variance correction | 20/20 checks passed; untimed |
 | [aligned-cnn](aligned-cnn/README.md) | Reference CNN fixes on newer pins | Three convolution fixes isolated; untimed |
 | [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
-| [reduction-shards](reduction-shards/README.md) | Bias gradients lose remote tiles and rank-one padding | 27 reductions, six reshapes and the isolated classifier passed |
-| [shard-grid](shard-grid/README.md) | Resharding exceeds available rows | 22/22 mock tests passed; ResNet-18 block runs but fails gradients; untimed |
-| [sharded-readback](sharded-readback/README.md) | Unaligned shards fail host transfer | Residual CNN passed; two CNNs reproduce standard level 1 gradient failures; copy cost unmeasured |
+| [reduction-shards](reduction-shards/README.md) | Bias gradients lose remote tiles and rank-one padding | 33/33 operator checks; exact classifier gradients |
+| [shard-grid](shard-grid/README.md) | Resharding exceeds available rows or columns | 23/23 mock checks; isolated convolution passed, block gradients failed |
+| [sharded-readback](sharded-readback/README.md) | Unaligned shards fail host transfer | Residual CNN passed; two CNNs reproduce standard level 1 gradient failures |
 
-See [combined layout checks](layout-safety.md) for the former `layout-safety` set.
+See [device costs](../../docs/optimisations.md#shard-fix-device-costs) for the
+three sharding candidates and [combined checks](layout-safety.md) for the former `layout-safety` set.
 No upstream issues are known for the large filter or
 reduction reproducers. Use [matched validation](../../benchmarks/README.md#campaigns)
 on affected workloads and follow the [patch decision rules](../../AGENTS.md#patch-decisions).

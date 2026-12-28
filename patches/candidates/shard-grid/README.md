@@ -13,6 +13,9 @@ succeeds on the same device. The control threw. All 22 mock tests passed
 [with only this guard](../../../docs/optimisations.md#isolated-layout-guards).
 The [additional mock test](tt-mlir/03-test-grid-axes.patch) checks row
 and column overflow independently on a 3×4 grid, followed by a legal query.
+With the expanded tests, the control passed 21/23 and the guarded mock
+passed 23/23. The mock build also included the readback pass; the TT-Sim
+convolution used only the grid guard.
 The [combined run](../layout-safety.md#validation)
 completed backward but missed strict gradient limits. The failed control
 provides no gradient comparison.
@@ -28,6 +31,9 @@ Isolating [the stride-2 convolution](../../../docs/optimisations.md#shard-fix-ti
 preserved the overflow on the control. Both gradients then passed with
 only the grid guard and matched standard level 1 exactly.
 
-**Performance:** No isolated timing or memory measurement. Retire when
+**Performance:** [Native backward](../../../docs/optimisations.md#shard-fix-device-costs)
+on the isolated convolution took 736,448 median step cycles at level 2
+versus 709,391 at standard level 1 (+3.81%). The unpatched level 2 crash
+prevents an isolated cost comparison. Retire when
 upstream rejects the illegal layout, recovers on the mock and passes
 the affected workload without the guard.

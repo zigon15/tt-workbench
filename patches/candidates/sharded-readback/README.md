@@ -12,7 +12,9 @@ widths 8 and 16 on the control. With only this guard, all five
 `DecomposeLayouts` files passed FileCheck using the default descriptor.
 The width 32 IR was byte-identical, with no extra copy.
 [Matrix checks](tt-mlir/02-test-matrix-reads.patch) cover 96×47 on three
-cores, an aligned 96×64 matrix and an interleaved 96×47 control.
+cores, an aligned 96×64 matrix and an interleaved 96×47 control. The
+standard compiler missed the copy for 96×47 height sharding. All six
+cases passed with the guard; both matrix controls avoided the copy.
 [This guard alone](../../../docs/optimisations.md#isolated-layout-guards)
 recovered Residual CNN backward. [Isolated ReLU probes](../../../docs/optimisations.md#layout-guards-and-gradient-mismatches)
 showed that Tiny CNN and encoder-decoder now complete level 2 backward.
@@ -20,6 +22,9 @@ All 24 tensors matched standard level 1 exactly, including its CPU mismatches.
 Use the [native backward preset](../../../benchmarks/presets/sharded-readback.json)
 with `--no-patches` and then `--candidate sharded-readback`.
 
-**Performance:** The extra device copy uses DRAM. Isolated cost unmeasured.
+**Performance:** The [extra DRAM copy](../../../docs/optimisations.md#shard-fix-device-costs)
+took a median 274 cycles. Residual CNN 16×16 native training took 202,601
+median step cycles at level 2 versus 198,049 at standard level 1 (+2.30%).
+The unpatched level 2 crash prevents an isolated step comparison.
 Retire when the upstream readback handles both widths and the affected
 models pass without this change.

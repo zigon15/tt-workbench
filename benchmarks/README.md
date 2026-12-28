@@ -118,6 +118,7 @@ Campaigns reference these paths relative to the campaign file.
   verifies standard TT-Metal 06 with `--no-patches`. For
   [Residual CNN backward](presets/sharded-readback.json), compare
   `--no-patches` with `--candidate sharded-readback`. The
-  [grid check](../patches/candidates/shard-grid/README.md) uses a mock device.
+  [grid check](../patches/candidates/shard-grid/README.md) covers mock grids
+  and the isolated stride-2 convolution.
 
 The [archive](archive/README.md) preserves the original scripts and estimates.

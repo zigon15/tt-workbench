@@ -814,3 +814,48 @@ and input gradient relative L2 were 0.228% and 0.286%. This leaves the
 Tiny MLP 128 passed level 2 on all four builds (0.77–0.79/3 GiB).
 Failed control peaks are partial. The [timing campaign](../benchmarks/campaigns/shard-costs.json)
 uses the same implementations with additional regression tests.
+
+### Shard fix device costs
+
+[Campaign `d8bc51ea`](../benchmarks/campaigns/shard-costs.json), Workbench
+`7c6dac3`, same stack and settings as the [correctness checks](#shard-fix-timing-controls).
+One worker, one warm-up, three measured native training steps with device
+timing and no NoC. All ten captures passed strict CPU BF16 and gradient checks
+with no fallbacks, complete timing and verified HiFi4/FP32 dispatches. Model
+and fixture hashes matched within each pair. No source changes.
+
+**Affected paths:** standard level 1 `159b1f09` → level 2 with one candidate.
+Standard level 2 crashed or returned incorrect values on these workloads.
+The deltas include the compiler level change and cannot isolate patch overhead.
+Peak live memory covers [tracked pools](campaigns.md#measurement-limits).
+
+| Workload · candidate suite / build | Median device-step cycles | Change | Calls/step | Peak live MiB | Peak host RSS / reserved GiB |
+|---|---:|---:|---:|---:|---|
+| Residual CNN 16×16 · readback `62fd53d4` / `9fad6ad4` | 198,049 → 202,601 | +2.30% | 64 → 68 | 8.80 → 10.43 | 3.29 → 3.32 / 5 |
+| ResNet-18 `layer3.0.conv1` 8×8 · grid `ce03ccf0` / `46467149` | 709,391 → 736,448 | +3.81% | 36 → 36 | 137.36 → 195.15 | 3.52 → 3.62 / 8 |
+| AlexNet classifier 4096 · reduction `59ddeebf` / `e76622d8` | 176,306 → 191,223 | +8.46% | 18 → 32 | 40.85 → 48.53 | 3.37/26.45 → 3.41/28.90 |
+
+All parameter and input gradients matched level 1 exactly on every step.
+Parameter cosine / norm ratio against CPU were 0.999993 / 0.999614,
+0.999997 / 0.999750 and 1 / 1 respectively. The 3×3 convolution output
+differed by 0.115% relative L2 across levels; the other outputs matched.
+These are independent diagnostics; no combined configuration was measured.
+
+- **Readback:** the tiled 32×1×16×16 L1-to-DRAM copy before untilizing
+  took 274, 274 and 272 cycles. On the first measured step, dispatch gaps
+  increased from 77,013 to 81,714 cycles.
+- **Grid:** the 1152×256 result used a 9×8 grid. On the first measured
+  step, movement rose from 458 to 17,359 cycles and convolution from
+  15,838 to 24,768. Layout operations still accounted for 547,815 cycles.
+- **Reduction:** the rank-one result stayed on the input's 32 cores and
+  used the local writer. The first measured step added 14 memory conversions
+  in TTNN IR. Two reduction calls took 700 → 657 cycles in total, while
+  dispatch gaps rose from 19,024 to 34,537 cycles. This does not measure
+  the separate cross-grid writer.
+
+**Same-level control:** Tiny MLP 128 at level 2 used **173,076 cycles**,
+61 calls and 0.80 MiB tracked peak on all four builds. Standard `13bdfdbe`,
+readback `1cfa444c`, grid `cad072c9` and reduction `beda22cd` had identical
+step ranges (173,052–173,083), parameter cosine 0.99999946 and norm ratio
+1.000008. All exceeded the 3 GiB host reservation (3.30, 3.29, 3.29 and
+3.29 GiB respectively). This control checks for collateral changes only.

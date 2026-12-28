@@ -52,7 +52,7 @@ materialises the memory configuration. Only tests changed in 03.
 
 ## AlexNet output layer
 
-The [isolated classifier](../../../models/README.md#layer-diagnostics)
+With patch 01 alone, the [isolated classifier](../../../models/README.md#layer-diagnostics)
 reproduced the original 32-core → one-core sum in `g1` without the layout
 or large-filter patches. The matched `g2` reduction retained its local
 writer. `g1` changed from `writer_unary_sharded` to
@@ -73,7 +73,12 @@ and 0.103%. Only the bias gradient changed. Reuse `configuration.json`
 from suite `2026-12-28_07-31-03Z_classifier-layout-control_78210906`
 with `--candidate reduction-shards` for the patched comparison.
 
-**Performance:** Both captures recorded 33 calls without device timing.
-Operator tests have no Workbench memory reservations. No speedup or
-whole-model gradient result is established. Retire when upstream passes
-the same cases without the fixes. Use the saved snapshot for 01 alone.
+**Performance:** Both original captures recorded 33 calls without device
+timing. With the full set, the [timed classifier](../../../docs/optimisations.md#shard-fix-device-costs)
+kept all 32 output shards and used the local writer. Both parameter
+gradients matched CPU exactly. Native training took 191,223 median step
+cycles at level 2 versus 176,306 at standard level 1 (+8.46%). Standard
+level 2 failed accuracy. Neither the cross-grid writer cost nor whole-model
+accuracy is established. Operator tests have no Workbench RAM reservations.
+Retire when upstream passes the same cases without the fixes. Use the saved
+snapshot for 01 alone.
