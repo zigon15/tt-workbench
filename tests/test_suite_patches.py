@@ -221,14 +221,14 @@ def test_import_and_order_all_patch_categories(tmp_path, monkeypatch):
     diff.write_text("candidate source")
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(diff), ""))
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_: ("tt-mlir", True))
-    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("residual-guard", True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("guard", True))
     select(picker.kind, "candidate")
     picker.add.click()
-    assert "Candidate fix · residual-guard" in picker.sets.currentItem().text()
+    assert "Candidate fix · guard" in picker.sets.currentItem().text()
     assert "candidate source" in picker.preview.toPlainText()
-    assert (tmp_path / "candidates/residual-guard/tt-mlir/01-imported.patch").is_file()
+    assert (tmp_path / "candidates/guard/tt-mlir/01-imported.patch").is_file()
     picker.up.click()
-    assert dialog.validated()["performance_patches"] == ["p2-residual-guard", "speed"]
+    assert dialog.validated()["performance_patches"] == ["guard", "speed"]
     assert "Candidate fix" in dialog.patch_button.toolTip()
     diff.write_text("precision source")
     monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("precise", True))
@@ -238,7 +238,7 @@ def test_import_and_order_all_patch_categories(tmp_path, monkeypatch):
     assert "precision source" in picker.preview.toPlainText()
     assert (tmp_path / "precision/precise/tt-mlir/01-imported.patch").is_file()
     picker.up.click()
-    assert dialog.validated()["performance_patches"] == ["p2-residual-guard", "precise", "speed"]
+    assert dialog.validated()["performance_patches"] == ["guard", "precise", "speed"]
     assert "Precision · precise" in dialog.patch_button.toolTip()
     dialog.close()
     app.processEvents()

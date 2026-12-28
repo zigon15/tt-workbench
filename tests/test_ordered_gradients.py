@@ -25,11 +25,9 @@ def test_combined_controls(tmp_path):
     _, stages = validate(
         WORKSPACE / "benchmarks/campaigns/native-gradient-validation.json", tmp_path
     )
-    assert list(stages) == [*control, "roundtrip", "forward", "ordered"]
+    assert list(stages) == [*control, "forward", "ordered"]
     assert all(stages[k] == v for k, v in control.items())
-    base = [*stages["shards"]["performance_patches"], "bf16-roundtrip"]
-    assert stages["roundtrip"]["performance_patches"] == base
-    assert stages["roundtrip"]["profiles"] == stages["shards"]["profiles"]
+    base = stages["shards"]["performance_patches"]
     assert stages["forward"]["performance_patches"] == [*base, "training-forward"]
     assert stages["ordered"]["performance_patches"] == [
         *base,
@@ -39,7 +37,7 @@ def test_combined_controls(tmp_path):
     ]
     assert stages["ordered"]["profiles"] == stages["standard"]["profiles"]
     assert stages["forward"]["profiles"] == stages["standard"]["profiles"][:2]
-    for key in ("roundtrip", "forward", "ordered"):
+    for key in ("forward", "ordered"):
         assert stages[key]["workers"] == 1 and stages[key]["adaptive_workers"]
         assert stages[key]["ram_target"] == 80
     for extension in ("wide-forward", "ordered-gradients"):

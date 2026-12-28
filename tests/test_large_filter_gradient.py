@@ -13,12 +13,10 @@ from tt_trace.ranking import TOLERANCES
 
 def test_cnn_correctness_isolates_each_candidate(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/cnn-correctness.json", tmp_path)
-    layout = ["p2-residual-guard", "layout-safety"]
+    layout = ["layout-safety"]
     expected = {
         "standard": [],
-        "guard": layout[:1],
         "layout": layout,
-        "roundtrip": [*layout, "bf16-roundtrip"],
         "filter": [*layout, "large-filter-gradient"],
         "shards": [*layout, "large-filter-gradient", "reduction-shards"],
     }
@@ -49,9 +47,8 @@ def test_large_filter_campaign_preserves_controls(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/large-filter-validation.json", tmp_path)
     assert list(stages) == ["standard", "layout", "filter"]
     assert not stages["standard"].get("performance_patches")
-    pair = ["p2-residual-guard", "layout-safety"]
-    assert stages["layout"]["performance_patches"] == pair
-    assert stages["filter"]["performance_patches"] == [*pair, "large-filter-gradient"]
+    assert stages["layout"]["performance_patches"] == ["layout-safety"]
+    assert stages["filter"]["performance_patches"] == ["layout-safety", "large-filter-gradient"]
     for suite in stages.values():
         assert suite["workers"] == 1 and not suite["fail_fast"]
         assert suite["profiles"] == stages["standard"]["profiles"]
@@ -109,7 +106,7 @@ def test_reduction_shard_controls(tmp_path):
     )
     assert list(stages) == ["standard", "filter", "shards"]
     assert not stages["standard"].get("performance_patches")
-    base = ["p2-residual-guard", "layout-safety", "large-filter-gradient"]
+    base = ["layout-safety", "large-filter-gradient"]
     assert stages["filter"]["performance_patches"] == base
     assert stages["shards"]["performance_patches"] == [*base, "reduction-shards"]
     for suite in stages.values():

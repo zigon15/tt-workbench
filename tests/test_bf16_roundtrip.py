@@ -27,8 +27,9 @@ def test_roundtrip_is_a_standalone_diagnostic(tmp_path):
     profile = {"version": 1, "experiment": "bf16_roundtrip", "backend": "ttsim", "steps": 1}
     suite = {"version": 1, "profiles": [profile]}
     control = resolve_job(suite, tmp_path)
-    guarded = resolve_job({**suite, "patches": ["bf16-roundtrip"]}, tmp_path)
-    assert control.profiles == guarded.profiles
+    assert not control.suite.get("performance_patches")
+    with pytest.raises(ValueError, match="standard reference fix"):
+        resolve_job({**suite, "patches": ["bf16-roundtrip"]}, tmp_path)
     with pytest.raises(ValueError, match="benchmark models"):
         resolve_job(
             {**suite, "profiles": [profile, {**profile, "experiment": "tiny_mlp"}]}, tmp_path

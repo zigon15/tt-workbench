@@ -1,7 +1,8 @@
 # Layout safety candidates
 
 The [reproducers](../../../benchmarks/campaigns/layout-safety-validation.json)
-use the residual guard, BF16, HiFi4, FP32 accumulation and one full-trace
+include [TT-MLIR 05](../../fixes/tt-mlir/README.md#tt-mlir-05) through the
+reference build, BF16, HiFi4, FP32 accumulation and one full-trace
 step. Training uses native backward.
 
 **Performance:** No valid isolated gain. [With the residual guard](#validation),

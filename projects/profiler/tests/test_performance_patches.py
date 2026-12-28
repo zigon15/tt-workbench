@@ -80,7 +80,11 @@ def test_patch_options_are_suite_only(library, tmp_path):
 
 
 @pytest.mark.parametrize("section", patches.SECTIONS.values())
-def test_retired_ids_block_local_selection_and_import(library, tmp_path, section, capsys):
+def test_retired_ids_block_local_selection_and_import(
+    library, tmp_path, section, capsys, monkeypatch
+):
+    # Exercise alias retirement independently of the current promotion list.
+    monkeypatch.setattr(patches, "PROMOTED", frozenset())
     retired = library.with_name("archive") / section
     put(retired, "residual-guard", "tt-metal", "base", "retired")
     # Even if a directory is copied back by hand, its archived name stays reserved.
@@ -117,7 +121,8 @@ def test_retiring_set_keeps_pinned_rerun(stack, library, tmp_path):
     assert captures[-1]["performance_patches"] == before["performance_patches"]
 
 
-def test_candidate_discovery_order_and_aliases(library, tmp_path, capsys):
+def test_candidate_discovery_order_and_aliases(library, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(patches, "PROMOTED", frozenset())
     candidates = library.with_name("candidates")
     put(candidates, "residual-guard", "tt-metal", "one", "two")
     assert main(["patches", "--json"]) == 0
@@ -228,7 +233,11 @@ def test_relocation_keeps_build_and_archive_identity(stack, library, tmp_path, k
     assert patches.read_series(old_config, tmp_path)[0] == before["performance_patches"]
 
 
-def test_split_preserves_pinned_candidate_and_uses_independent_local_sets(stack, library, tmp_path):
+def test_split_preserves_pinned_candidate_and_uses_independent_local_sets(
+    stack, library, tmp_path, monkeypatch
+):
+    # Recreate the split before the cast guard became standard.
+    monkeypatch.setattr(patches, "PROMOTED", frozenset())
     stages, captures, _ = stack
     candidates = library.with_name("candidates")
     precision = library.with_name("precision")
@@ -266,11 +275,13 @@ def test_split_preserves_pinned_candidate_and_uses_independent_local_sets(stack,
     assert stages.count("refresh") == 2
 
 
-def test_legacy_candidate_snapshot_uses_saved_files_only(library, tmp_path):
+def test_legacy_candidate_snapshot_uses_saved_files_only(library, tmp_path, monkeypatch):
     name = "p2-residual-guard"
     put(library, name, "tt-metal", "base", "fixed")
     folder = tmp_path / "suites/old"
-    info = patches.archive(request(name), tmp_path, folder)
+    with monkeypatch.context() as old:
+        old.setattr(patches, "PROMOTED", frozenset())
+        info = patches.archive(request(name), tmp_path, folder)
     save(folder / "suite.json", {"suite_id": "old", "provenance": {"performance_patches": info}})
     config = {**request(name), "patch_snapshot": {"suite": "old", "sha256": info["sha256"]}}
     (library / name).rename(tmp_path / "removed")

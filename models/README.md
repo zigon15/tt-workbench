@@ -54,7 +54,8 @@ and rounding. A layer passing cannot establish whole-model correctness.
 The standalone [BF16 rounding check](src/tt_experiments/roundtrip.py)
 centres 32 inputs near one, rounds to BF16, then scales the residual back
 to expose lost rounding in the output and the gain gradient. Use
-`tt-profile suite --models bf16_roundtrip` for [matched comparisons](../patches/candidates/bf16-roundtrip/README.md).
+the [standard TT-MLIR 06 regression](../patches/fixes/tt-mlir/README.md#tt-mlir-06)
+to verify the installed reference build.
 
 [Dynamic MLP](../docs/crank.md#exercise-a-graph-break)
 exercises Python control flow. [BatchNorm](../docs/stack-alignment.md#matched-validation)

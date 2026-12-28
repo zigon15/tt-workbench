@@ -21,26 +21,6 @@
           {"variant": "native-o1", "optimization_level": 1, "conv_multiply_fusion": true}
         ]
       }
-    },
-    {
-      "id": "guard",
-      "config": "../presets/resnet18-inference.json",
-      "patches": ["residual-guard"],
-      "workers": 6,
-      "set": {
-        "noc": true, "warmup": 1, "steps": 3,
-        "fx_fusion": true, "composite_ops": true, "const_eval": true,
-        "const_eval_cpu": true, "permute_matmul_fusion": true,
-        "d2m_fusion": false, "dram_saving": false
-      },
-      "matrix": {
-        "mode": "explicit",
-        "variants": [
-          {"variant": "control", "optimization_level": 2, "conv_multiply_fusion": false},
-          {"variant": "native", "optimization_level": 2, "conv_multiply_fusion": true},
-          {"variant": "native-o1", "optimization_level": 1, "conv_multiply_fusion": true}
-        ]
-      }
     }
   ]
 }

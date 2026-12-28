@@ -10,12 +10,12 @@
     },
     {
       "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["residual-guard", "layout-safety", "large-filter-gradient"],
+      "patches": ["layout-safety", "large-filter-gradient"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "shards", "config": "../presets/large-filter-workloads.json",
-      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards"],
+      "patches": ["layout-safety", "large-filter-gradient", "reduction-shards"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     }
   ]

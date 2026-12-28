@@ -8,11 +8,11 @@
     },
     {
       "id": "layout", "config": "../presets/large-filter-workloads.json",
-      "patches": ["residual-guard", "layout-safety"]
+      "patches": ["layout-safety"]
     },
     {
       "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["residual-guard", "layout-safety", "large-filter-gradient"]
+      "patches": ["layout-safety", "large-filter-gradient"]
     }
   ]
 }

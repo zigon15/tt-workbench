@@ -13,26 +13,7 @@
       }
     },
     {
-      "id": "guard", "config": "../presets/cnn-correctness.json", "patches": ["residual-guard"],
-      "set": {
-        "tt_mode": "metadata", "precision": "bfloat16", "seed": 7, "steps": 1, "warmup": 0,
-        "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,
-        "const_eval": true, "const_eval_cpu": true, "permute_matmul_fusion": true, "d2m_fusion": false,
-        "dram_saving": false, "noc": false, "device_timing": true, "profiler_program_support_count": 8000
-      }
-    },
-    {
-      "id": "layout", "config": "../presets/cnn-correctness.json", "patches": ["residual-guard", "layout-safety"],
-      "set": {
-        "tt_mode": "metadata", "precision": "bfloat16", "seed": 7, "steps": 1, "warmup": 0,
-        "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,
-        "const_eval": true, "const_eval_cpu": true, "permute_matmul_fusion": true, "d2m_fusion": false,
-        "dram_saving": false, "noc": false, "device_timing": true, "profiler_program_support_count": 8000
-      }
-    },
-    {
-      "id": "roundtrip", "config": "../presets/cnn-correctness.json",
-      "patches": ["residual-guard", "layout-safety", "bf16-roundtrip"],
+      "id": "layout", "config": "../presets/cnn-correctness.json", "patches": ["layout-safety"],
       "set": {
         "tt_mode": "metadata", "precision": "bfloat16", "seed": 7, "steps": 1, "warmup": 0,
         "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,
@@ -42,12 +23,12 @@
     },
     {
       "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["residual-guard", "layout-safety", "large-filter-gradient"],
+      "patches": ["layout-safety", "large-filter-gradient"],
       "set": {"tt_mode": "metadata", "noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "shards", "config": "../presets/large-filter-workloads.json",
-      "patches": ["residual-guard", "layout-safety", "large-filter-gradient", "reduction-shards"],
+      "patches": ["layout-safety", "large-filter-gradient", "reduction-shards"],
       "set": {"tt_mode": "metadata", "noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     }
   ]

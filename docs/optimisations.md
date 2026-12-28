@@ -9,7 +9,7 @@ a matched standard build. Simulator cycles exclude host preparation.
 
 Best measured combination: native Conv + BatchNorm folding, both convolution
 buffers and binary activation fusion (`compiler-controls`), plus the
-`residual-guard` candidate at 32 and 224. The traces show nine ReLUs fused
+[residual guard](#isolated-residual-guard) at 32 and 224. The traces show nine ReLUs fused
 into convolutions and eight into residual adds per step.
 
 Median [device span](campaigns.md#measurement-limits)
@@ -549,9 +549,11 @@ the combined correction on this fixture only.
 
 ### Isolated residual guard
 
-[Residual guard](../patches/candidates/residual-guard/README.md)
+[Residual guard](../patches/fixes/tt-mlir/README.md#tt-mlir-05)
 [campaign `6919d40e`](../benchmarks/campaigns/residual-guard-validation.json)
 compared `331c3ca1` and `4b207fa0` under the standard confirmation conditions.
+Both residual campaigns now run only the standard stage. Use the
+[original snapshots](../patches/README.md#saved-selections) for the paired builds.
 All 17 successful captures passed with complete timing and zero fallbacks.
 Peak RSS was 8.26/9 GiB. Median inference device span in cycles:
 
@@ -570,7 +572,13 @@ matched inference tensors and cycles on tiny (47,348), residual (64,604) and
 encoder-decoder (58,098) CNNs, below 0.25% relative L2 with zero fallbacks.
 AlexNet inference and all five native training cases failed or stalled on
 both builds. Small CNNs exceeded 3 GiB reservations, reaching 4.08 GiB in
-training and 3.31 GiB in inference. The guard remains opt-in.
+training and 3.31 GiB in inference.
+
+After TT-MLIR 04, `af62136e` compared standard `197fe174` with guard-only
+`dcc79f30`. Both passed 32×32 inference at level 1 (308,509 → 308,457
+cycles) and reproduced the same five training failures: a grid overflow,
+three unaligned readbacks and an AlexNet SIGFPE. These cold one-step
+captures omitted NoC and are separate from the full-trace medians above.
 
 ### ResNet-18 correctness iteration cost
 
@@ -660,15 +668,35 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
 
 ### Focused correctness checks
 
-Workbench `eb640f3`, one untimed BF16 step, HiFi4 with FP32 accumulation,
-strict CPU checks and no fallbacks. These isolate individual fixes:
+Workbench `eb640f3`, one worker, one untimed BF16 step, seed 7, HiFi4
+with FP32 accumulation, strict CPU checks and no fallbacks.
 
-- [BF16 rounding](../patches/candidates/bf16-roundtrip/README.md#focused-check)
-  restored exact outputs in inference and training and an exact gain gradient.
-  The same guard left the failing ResNet-18 gradients unchanged.
-- [Reduction ownership](../patches/candidates/reduction-shards/README.md#alexnet-output-layer)
-  restored the isolated AlexNet classifier bias gradient. Four separate
-  multi-core reshape cases still fail on both builds.
+**[BF16 rounding](../patches/fixes/tt-mlir/README.md#tt-mlir-06).** Reference
+TT-XLA Performance level 1, build `6c3c4335` → `8f39d6bb` (only the
+cast guard, series `4bfd7d09`). Model and fixture hashes matched within
+each pair. Both builds emitted the casts in TTIR. Only the guarded build
+retained them between add and subtract in TTNN. The diagnostic deliberately
+amplifies rounding differences.
+
+| Mode · suites | Output relative L2 | Gain gradient relative L2 | Calls | Peak / reserved GiB |
+|---|---|---|---|---|
+| Inference `ea5b751f` → `55045d00` | 46.59% → 0 | — | 9 → 11 | 0.73 → 0.72 / 3 |
+| Native training `3c0e87e8` → `32a818e4` | 46.59% → 0 | 53.38% → 0 | 18 → 22 | 0.74 → 0.73 / 3 |
+
+Input gradients matched exactly on both builds. Gain gradient cosine rose
+from 0.89318 to 1 and norm ratio changed from 1.18086 to 1.
+
+[Campaign `af62136e`](#resnet-18-correctness-iteration-cost) added only the
+cast guard to the residual and layout guards (`909a1640` → `a9141318`).
+ResNet-18 32×32 inference stayed at 308,457 cycles. At 64×64, one native
+training step returned identical values for all 64 tensors at 55,366,579
+cycles. Both builds failed strict checks (parameter cosine 0.89458, norm
+ratio 0.98901, input gradient relative L2 49.04%). No fallbacks. Peak RSS
+was 12.96/31.58 and 12.64/31.37 GiB. Four captures were skipped on pause.
+
+**[Reduction ownership](../patches/candidates/reduction-shards/README.md#alexnet-output-layer).**
+The candidate restored the isolated AlexNet classifier bias gradient.
+Four multi-core reshape cases still fail on both builds.
 
 Neither diagnostic establishes whole-model correctness or a speedup.
 Device cost and convergence remain unknown for the

@@ -17,7 +17,7 @@ prefix sums can each use 80 MB before padding. The BatchNorm path requires
 BF16 parameters and buffers, power-of-two sample counts above one and at
 most one million activations. [CPU tests](../../../tests/test_training_forward.py)
 use a sequential FP32 reference because CPU `cumsum` accumulates in double.
-Compare `roundtrip` and `precise` in the [diagnostic campaign](../../../benchmarks/campaigns/training-forward-validation.json).
+Compare `layout` and `precise` in the [diagnostic campaign](../../../benchmarks/campaigns/training-forward-validation.json).
 
 ## Results
 
@@ -25,7 +25,7 @@ Compare `roundtrip` and `precise` in the [diagnostic campaign](../../../benchmar
 parameter cosine rose from 0.89458 to 0.999892. Nine tensors still failed
 strict checks. See [historical selections](../../README.md#saved-selections).
 
-Campaign `1be19d7b` included the [cast guard](../../candidates/bf16-roundtrip/README.md)
+Campaign `1be19d7b` included the [cast guard](../../fixes/tt-mlir/README.md#tt-mlir-06)
 in `training-forward`. Its stages used one worker with adaptive admission at
 80%, one BF16 step, seed 7 and no timing or detailed NoC capture. The model
 and fixture hashes matched, no XLA fallbacks were recorded and the four

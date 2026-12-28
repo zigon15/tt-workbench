@@ -93,15 +93,15 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
 | [ResNet-18 inference](campaigns/resnet18-campaign.json) | Standard build, executor, fidelity, input layout, compiler and convolution settings. The 64×64 searches require `infer-64--native`; the 224×224 spatial search requires an eligible level 2 result. Verify finalists with one worker. |
 | [JIT cache](campaigns/jit-cache-validation.json) | Temporary vs stable paths, cold vs warm caches and concurrency. Compare JIT hits, RSS, capture time and device cycles separately. |
-| [Residual guard](campaigns/residual-guard-validation.json) | Nine fixed ResNet-18 inference cases per build. Check the 32×32 level 2 shard failure and both final residual adds. |
-| [Residual guard coverage](campaigns/residual-guard-coverage.json) | Other affected CNN inference and native backward cases. Count the shared 64×64 inference pair once. |
-| [Layout safety](campaigns/layout-safety-validation.json) | Residual guard plus layout candidates; [reproducers and results](../patches/candidates/layout-safety/README.md). |
-| [CNN correctness](campaigns/cnn-correctness.json) | Historical 32-capture comparison with six full ResNet-18 training runs. Use [quick checks](#quick-correctness-checks) for iteration. `layout` is the control for both `roundtrip` and `filter`; `filter` controls `shards`. |
+| [Residual guard](campaigns/residual-guard-validation.json) | Nine standard-build ResNet-18 inference cases. Check the 32×32 level 2 shard regression and both final residual adds. |
+| [Residual guard coverage](campaigns/residual-guard-coverage.json) | Additional standard-build CNN inference and native backward cases. Count the shared 64×64 inference case once. |
+| [Layout safety](campaigns/layout-safety-validation.json) | Layout candidates on top of the [standard fixes](../patches/fixes/README.md); [reproducers and results](../patches/candidates/layout-safety/README.md). |
+| [CNN correctness](campaigns/cnn-correctness.json) | `standard` → `layout` → `filter` → `shards` on shared workloads. Use [quick checks](#quick-correctness-checks) for iteration. The original `af62136e` also isolated the two guards now in the reference build. |
 | [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
 | [Large filter](campaigns/large-filter-validation.json) | Standard, layout and AlexNet filter-gradient builds; check lost timing markers. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | Isolate the AlexNet bias reduction with timing and no detailed NoC. |
-| [Training forward](campaigns/training-forward-validation.json) | `layout` → `roundtrip` isolates the BF16 cast guard; `roundtrip` → `precise` adds optional arithmetic. Probes only. |
-| [Native gradients](campaigns/native-gradient-validation.json) | Includes all three reduction-shard stages. Adds `roundtrip`, ResNet-18 `forward` and combined `ordered` with timing and no probes. |
+| [Training forward](campaigns/training-forward-validation.json) | `layout` → `precise` adds optional arithmetic with BF16 rounding preserved in both builds. Probes only. |
+| [Native gradients](campaigns/native-gradient-validation.json) | Includes all three reduction-shard stages. Adds ResNet-18 `forward` and combined `ordered` with timing and no probes. |
 
 ## Suite presets
 

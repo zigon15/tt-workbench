@@ -69,17 +69,17 @@ def test_batchnorm_isolated_preset(tmp_path, app):
     dialog.close()
 
 
-def test_rounding_diagnostic_with_candidate(tmp_path, app):
+def test_rounding_diagnostic_uses_standard_build(tmp_path, app):
     data = {
         "version": 1,
         "profiles": [
             {"version": 1, "experiment": "bf16_roundtrip", "backend": "ttsim", "steps": 1}
         ],
-        "patches": ["bf16-roundtrip"],
     }
     dialog = ProfileDialog(None, catalog(), tmp_path, data)
     assert resolve_job(dialog.validated()).profiles == resolve_job(data).profiles
-    assert dialog.validated()["performance_patches"] == data["patches"]
+    assert not dialog.validated().get("performance_patches")
+    assert "bf16-roundtrip" not in dialog.patches.available
     dialog.close()
 
 

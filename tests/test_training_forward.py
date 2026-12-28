@@ -23,16 +23,10 @@ def test_precision_campaign(tmp_path):
     _, stages = validate(
         WORKSPACE / "benchmarks/campaigns/training-forward-validation.json", tmp_path
     )
-    assert list(stages) == ["standard", "layout", "roundtrip", "precise"]
-    layout = ["p2-residual-guard", "layout-safety"]
+    assert list(stages) == ["standard", "layout", "precise"]
     assert not stages["standard"].get("performance_patches")
-    assert stages["layout"]["performance_patches"] == layout
-    assert stages["roundtrip"]["performance_patches"] == [*layout, "bf16-roundtrip"]
-    assert stages["precise"]["performance_patches"] == [
-        *layout,
-        "bf16-roundtrip",
-        "training-forward",
-    ]
+    assert stages["layout"]["performance_patches"] == ["layout-safety"]
+    assert stages["precise"]["performance_patches"] == ["layout-safety", "training-forward"]
     for data in stages.values():
         assert data["adaptive_workers"] and data["ram_target"] == 80 and data["workers"] == 1
         assert data["profiles"] == stages["standard"]["profiles"]
@@ -45,27 +39,9 @@ def test_precision_campaign(tmp_path):
             assert all(p[key] == value for key, value in TOLERANCES["bfloat16"].items())
     kinds = {}
     _, files = read_series(stages["precise"], tmp_path, kinds=kinds)
-    assert kinds == {
-        **dict.fromkeys([*layout, "bf16-roundtrip"], "candidate"),
-        "training-forward": "precision",
-    }
-    patches = {
-        key: content
-        for key, content in files.items()
-        if key.startswith(("bf16-roundtrip/", "training-forward/"))
-    }
-    assert set(patches) == {
-        "bf16-roundtrip/tt-mlir/01-preserve-bf16-roundtrip.patch",
-        "training-forward/tt-xla/01-training-forward.patch",
-    }
-    for key, content in patches.items():
-        assert b"+++ b/test" in content
-        section = "precision" if key.startswith("training-forward/") else "candidates"
-        subprocess.run(
-            ["git", "apply", "--numstat", WORKSPACE / "patches" / section / key],
-            cwd=tmp_path,
-            check=True,
-        )
+    assert kinds == {"layout-safety": "candidate", "training-forward": "precision"}
+    assert b"+++ b/test" in files["training-forward/tt-xla/01-training-forward.patch"]
+    subprocess.run(["git", "apply", "--numstat", PATCH], cwd=tmp_path, check=True)
 
 
 @pytest.fixture

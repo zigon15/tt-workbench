@@ -7,7 +7,7 @@ the available regression and performance evidence.
 
 | Repository | Fixes in application order |
 |---|---|
-| [TT-MLIR](tt-mlir/README.md) | [01 Scatter order](tt-mlir/README.md#tt-mlir-01), [02 Convolution accumulation](tt-mlir/README.md#tt-mlir-02), [03 BatchNorm buffers](tt-mlir/README.md#tt-mlir-03), [04 SDPA precision](tt-mlir/README.md#tt-mlir-04) |
+| [TT-MLIR](tt-mlir/README.md) | [01 Scatter order](tt-mlir/README.md#tt-mlir-01), [02 Convolution accumulation](tt-mlir/README.md#tt-mlir-02), [03 BatchNorm buffers](tt-mlir/README.md#tt-mlir-03), [04 SDPA precision](tt-mlir/README.md#tt-mlir-04), [05 Dynamic residuals](tt-mlir/README.md#tt-mlir-05), [06 BF16 rounding](tt-mlir/README.md#tt-mlir-06) |
 | [TT-Metal](tt-metal/README.md) | [01 Reader sizing](tt-metal/README.md#tt-metal-01), [02 Block count](tt-metal/README.md#tt-metal-02), [03 FP32 partials](tt-metal/README.md#tt-metal-03), [04 Pooling ties](tt-metal/README.md#tt-metal-04), [05 Mean rounding](tt-metal/README.md#tt-metal-05) |
 | [PyTorch/XLA](pytorch-xla/README.md) | 01 Running variance in source builds |
 | [TT-XLA](tt-xla/README.md) | 01 Running variance with the pinned wheel |

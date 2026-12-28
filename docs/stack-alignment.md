@@ -102,12 +102,13 @@ path, environment and simulator descriptor local to each stack.
 | TT-MLIR 02 | The unpatched compiler omitted L1 accumulation with FP32 destinations. Explicit disable passed. |
 | TT-MLIR 03 | Reused by [aligned-batchnorm](../patches/candidates/aligned-batchnorm/README.md). Separate buffers verified in runtime IR. |
 | TT-MLIR 04 | Reference only. The aligned SDPA schema also lacks a compute configuration. No aligned port or device verification. |
+| TT-MLIR 05–06 | Reference only. Dynamic residual fusion and BF16 narrowing still require separate verification on aligned pins. |
 | TT-Metal 01 | Unpatched reader pages needed 132 and 68 bytes with 64 reserved. Both tests passed with 01 alone. |
 | TT-Metal 02 | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
 | TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. |
 | TT-Metal 04 | Unpatched first-maximum tests failed for all three pooling widths (3, 5, 7). |
 | TT-Metal 05 | Unpatched singleton midpoint test failed the running mean check. |
-| Residual guard, layout safety | Still optional. The combined series applies to the aligned source trees. |
+| Layout safety | Optional. Application is checked alongside `aligned-cnn`. |
 | Large filter gradient | Applies to the target TT-MLIR pin; keep optional pending the separate AlexNet investigation. |
 
 The [aligned candidate](../patches/candidates/aligned-cnn/README.md) uses

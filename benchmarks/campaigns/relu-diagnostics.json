@@ -4,7 +4,7 @@
   "stages": [
     {
       "id": "resnet18",
-      "patches": ["residual-guard", "layout-safety"],
+      "patches": ["layout-safety"],
       "config": {
         "version": 1,
         "workers": 1,
@@ -23,7 +23,7 @@
     },
     {
       "id": "affected",
-      "patches": ["residual-guard", "layout-safety"],
+      "patches": ["layout-safety"],
       "config": {
         "version": 1,
         "workers": 3,

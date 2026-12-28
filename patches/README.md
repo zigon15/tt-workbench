@@ -45,11 +45,10 @@ Version 1 stores `performance_patches` for all optional categories. Use that
 key or `patches` once per suite. Older archives stored every category under
 `patches/performance/`. Keep the source suite and base revisions: `patch_snapshot`
 pins the original bytes and hashes for retries and reruns, including the
-`p2-residual-guard` ID. The original `training-forward` candidate
-split into `--candidate bf16-roundtrip --precision-patch training-forward`;
-selecting both locally produces a new manifest and build identity.
+`p2-residual-guard` ID. Reproduce saved comparisons on their recorded base.
+The current reference build rejects double application of promoted fixes.
 
-Snapshots containing `sdpa-config` require their original reference base
-(TT-MLIR `30c73554`). The current reference build already includes
-[TT-MLIR 04](fixes/tt-mlir/README.md#tt-mlir-04) and rejects double application.
-For a new comparison, omit `sdpa-config` and any retired precision override.
+For new runs omit `sdpa-config`, `residual-guard` (also `p2-residual-guard`)
+and `bf16-roundtrip`. They are [TT-MLIR fixes 04–06](fixes/tt-mlir/README.md#tt-mlir-04).
+Older `training-forward` snapshots can include the cast guard. The current
+`--precision-patch training-forward` selects only the optional arithmetic.
