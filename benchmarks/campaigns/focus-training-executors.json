@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "Focus training · TT-XLA executor verification",
+  "workers": 1,
+  "stages": [
+    {
+      "id": "metadata", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "tt_mode": "metadata", "optimization_level": 0, "math_fidelity": "hifi4",
+        "fp32_acc": true, "noc": true, "warmup": 1, "steps": 3
+      }
+    },
+    {
+      "id": "default", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "tt_mode": "default", "optimization_level": 0, "math_fidelity": "hifi4",
+        "fp32_acc": true, "noc": true, "warmup": 1, "steps": 3
+      }
+    }
+  ]
+}

@@ -161,6 +161,49 @@ with zero fallbacks. Tiny MLP exceeded its reservation by 0.28 GiB. These
 single-step results support [matched comparisons](campaigns.md#tier-comparisons);
 they do not measure convergence or run-to-run variability.
 
+### Focus backward costs
+
+On the [Focus baseline](#focus-training-baseline), `tt-profile analyse` with
+`--step 1 --phase backward` reports dispatch costs for backward. Its span
+table still covers the whole step. With no overlap, subtracting the sum of
+backward dispatch durations from the backward span isolates gaps **within**
+that phase. These gaps cannot establish device idleness.
+
+| Model | Backward dispatch cycles | Gap cycles | Layout cycles (within dispatches) | Matmul or convolution cycles |
+|---|---:|---:|---:|---:|
+| Tiny MLP | 94,337 | 32,396 | 58,350 | 2,139 |
+| Residual CNN | 350,612 | 62,176 | 320,777 | 17,115 |
+| Simple Transformer | 458,677 | 375,119 | 252,452 | 18,352 |
+
+- **Tiny MLP:** six tilize-with-padding calls cost 50,811 cycles. Four
+  additional `FillPad` calls cost 15,471 cycles.
+- **Residual CNN:** four interleaved-to-sharded conversions cost 237,529
+  cycles. TTIR lowers both filter gradients to convolutions with the original
+  batch as channels. Events 114 and 124 feed those convolutions: 8,192 rows
+  of one BF16 value each are converted from interleaved DRAM to nine L1
+  shards of 928×8. The TT-NN row-major reader issues reads per row. The
+  other two conversions have 256 rows of 32 values. Six permutations add
+  43,742 cycles.
+- **Simple Transformer:** the three LayerNorm modules account for 153 of
+  348 backward calls and 151,172 dispatch cycles. Forward uses `ttnn.layer_norm`;
+  backward emits separate reductions, casts and elementwise operations.
+
+The [worker](../projects/profiler/src/profiler/worker.py) calls `backward`
+once. TT-XLA's metadata executor synchronises output tensors before the
+worker's phase sync. Tiny MLP and Simple Transformer export a second backward
+graph (`g2`) repeating gradient work from `g1`. The default executor uses
+`extract_compiled_graph` and emits only `g1` for backward. The precise
+cause of rematerialisation within XLA is unverified.
+
+Isolated executor change: standard suite `a2d11e0b` used the Focus preset
+with `--tt-mode default --optimization-level 0 --math-fidelity hifi4 --fp32-acc
+--workers 3 --no-patches`. Same build, fixtures and cycle-only capture settings.
+Backward calls fell from 31 to 17 for Tiny MLP and 348 to 195 for Simple
+Transformer. Residual CNN retained 50. Step spans were 83,219, 627,134 and
+475,502 cycles respectively. All passed with complete timing, zero fallbacks
+and identical saved tensors across executors. Peak RSS was 3.28/3, 3.84/4
+and 3.32/5 GiB respectively. Default execution lost dispatch source attribution.
+
 ### Aligned BatchNorm
 
 Aligned TT-XLA `batchnorm_check`, BF16 2×32×1×1, one native training step

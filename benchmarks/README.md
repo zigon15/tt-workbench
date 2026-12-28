@@ -48,6 +48,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|
+| [Focus training executors](campaigns/focus-training-executors.json) | Reference TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
 | [ResNet-18 inference](campaigns/resnet18-campaign.json) | Standard build, executor, fidelity, input layout, compiler and convolution settings. The 64×64 searches require `infer-64--native`; the 224×224 spatial search requires an eligible level 2 result. Verify finalists with one worker. |
 | [JIT cache](campaigns/jit-cache-validation.json) | Temporary vs stable paths, cold vs warm caches and concurrency. Compare JIT hits, RSS, capture time and device cycles separately. |
