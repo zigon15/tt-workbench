@@ -7,8 +7,8 @@ aligned. Each guide links the reproducer and removal criteria.
 | Set | Problem | Validation and performance |
 |---|---|---|
 | [aligned-conv-blocks](aligned-conv-blocks/README.md) | Asymmetric reduction count | Four packed and unpacked projection cases passed |
-| [aligned-batch-mean](aligned-batch-mean/README.md) | BF16 midpoint rounding | Layer output and parameter gradients pass; input gradient fails |
-| [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
+| [aligned-batch-mean](aligned-batch-mean/README.md) | BF16 midpoint rounding | Pre-existing input-gradient mismatch; two-layer diagnostic −4.86% cycles |
+| [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Shape-specific; inference unchanged and training failed checks |
 
 See the [aligned CNN application order and historical manifest](aligned-cnn/README.md)
 and [individual decisions](../../docs/stack-alignment.md#aligned-candidate-decisions).

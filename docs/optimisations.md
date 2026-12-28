@@ -707,13 +707,37 @@ BF16, HiFi4, FP32 accumulation, D2M off, seed 7, one worker. Fixture
 | Bias gradient | Exact | Exact |
 | Input gradient | 49.594% fail | 0.374% fail |
 
-**Inconclusive** for input gradients. Maximum absolute error fell from
-105 to 0.5625, but elementwise checks still failed. The improved parameter
-cosine (0.999565 → 0.999999) cannot establish the cause. The backward
-IR still uses BF16 inverse standard deviation and subtracts reduced terms;
-the first remaining discrepancy has not been isolated. Untimed, 85 → 84
-dispatches. Tracked peak stayed at 25,389,056 bytes; peak host RSS
-0.83 → 0.80 GiB of 5 reserved.
+**Pre-existing input-gradient mismatch.** The [independent check](../benchmarks/campaigns/alignment-mean.json)
+`9b7a682b` repeated the comparison on seed 19 with reader sizing standard.
+Both [elementwise comparisons](campaigns.md#elementwise-failure-changes)
+used identical eager tensors within each pair. Each resolved 22 of 28
+input-gradient failures. All six remaining failures per fixture were present
+on the control, four with identical values. No new or worsened failures in
+any tensor. The strict failures remain excluded from ranking. The residual
+arithmetic discrepancy is unresolved.
+
+| Seed · standard → mean | Output failures resolved | Weight failures resolved | Input gradient relative L2 | Max input gradient error | Parameter cosine | Host RSS GiB / reserved |
+|---|---:|---:|---:|---:|---:|---:|
+| 7 · `34d2f55e` → `b210b3bf` | 10 | 5 | 49.594% → 0.374% | 105 → 0.5625 | 0.999565 → 0.999999 | 0.83 → 0.80 / 5 |
+| 19 · `f2a817e1` → `fde7f3a1` | 4 | 0 | 49.146% → 0.604% | 61.5 → 0.6875 | 0.999970 → 0.999999 | 0.81 → 0.82 / 5 |
+
+Both singleton trials were untimed (85 → 84 dispatches, tracked peak
+25,389,056 bytes). With seed 19 the spatial 2×2 control passed; all four
+tensors matched exactly, 85 calls and 25,407,488 peak bytes on both builds.
+Host RSS was 0.81 → 0.82 GiB of 5 reserved. No fallbacks.
+The same candidate build passed direct TT-NN midpoint, running-variance,
+aliased-buffer and BF16 inference regressions.
+
+**Passing two-layer diagnostic:** `d1a86550` matched all 20 saved tensors
+from `c736becd` (0.79/3 GiB each). The [two-layer preset](../benchmarks/presets/alignment-batchnorm.json)
+with device timing compared standard `29aa6f30` (`1d183383af3d`) with
+`232c1366` (`22768f818890`, `aligned-batch-mean`). All 20 tensors matched
+exactly between builds. Both passed strict checks with zero fallbacks,
+parameter cosine and norm ratio 1. One cold
+2×32×1×1 native training step, same precision and level as above:
+472,925 → 449,935 device cycles (−4.86%), 157/157 → 155/155 calls
+timed, tracked peak 2,025,088 bytes unchanged, host RSS 0.97 → 0.93 GiB
+of 3 reserved. This measures the diagnostic only.
 
 ### Aligned convolution isolation
 

@@ -30,8 +30,9 @@ temporary storage and a different accumulation order are possible.
 **Recommendation: archive this implementation.** The current patch
 matches the bytes from `8a493567` (`f3386818592f`). It requires exact
 224×224×3×1, 64×1×55×55 and 11×11×3×64 types and literal contraction
-sizes, without checking device capacity. The CPU indexing test passed
-but cannot qualify a shape-specific compiler rule. The failed control
+sizes, without checking device capacity. The CPU indexing test and both
+FileCheck modes passed again on the current reference pins in isolation.
+These checks cannot qualify a shape-specific compiler rule. The failed control
 has no backward tensors to attribute the model errors. The page limit
 still requires a generic solution.
 
