@@ -24,6 +24,10 @@ configurations and distinguish results by frontend and stack revision.
 
 ## Phase 3: native training correctness
 
+Use [Focus](../../benchmarks/README.md#benchmark-tiers) for routine training
+experiments and Tune to check promising combinations. Review gradient failures
+before comparing timings. Reserve Full for milestones across both frontends.
+
 ### TT-Crank: custom PyTorch training
 
 1. **Eager execution.** Load custom PyTorch models through Workbench. Train
@@ -46,6 +50,9 @@ native backward. Keep optional precision experiments deferred. Promote fixes
 only after their regressions and affected workloads pass.
 
 ## Phase 4: ResNet-18 inference tuning
+
+Check new patches on ResNet-18 first. Use the multi-resolution campaign for
+the targets below and request inference explicitly for tiered comparisons.
 
 Target **90% lower median device span** than the original ResNet-18 inference
 control at each size. Prepare a new [campaign](../campaigns.md) because

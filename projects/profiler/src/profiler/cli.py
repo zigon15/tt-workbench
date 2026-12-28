@@ -78,6 +78,101 @@ def patch_set(expected):
     return parse
 
 
+def compiler_arguments(run):
+    for name, option in OPTIONS.items():
+        flag = "--" + name.replace("_", "-")
+        prefix = "Experimental. " if option.experimental else ""
+        details = (option.help, option.tradeoff, option.recommendation)
+        hint = prefix + " ".join(filter(None, details))
+        if option.requires_patch:
+            hint += f" Requires --patch {option.requires_patch}."
+        if type(option.choices[0]) is bool:
+            run.add_argument(flag, action=argparse.BooleanOptionalAction, help=hint)
+        else:
+            run.add_argument(flag, type=type(option.choices[0]), choices=option.choices, help=hint)
+
+
+def benchmark_commands(subs):
+    from .tiers import DEFAULT_TIER, TIERS
+
+    command = subs.add_parser("benchmark", help="benchmark Focus (default), Tune or Full")
+    actions = command.add_subparsers(dest="action", required=True)
+    for action in ("validate", "run", "report"):
+        p = actions.add_parser(action)
+        p.add_argument("--output", type=Path, default=argparse.SUPPRESS)
+        p.add_argument("--json", action="store_true")
+        if action == "report":
+            p.add_argument("id")
+            p.add_argument("--baseline", help="compare with a completed benchmark ID")
+            continue
+        p.add_argument(
+            "tier",
+            nargs="?",
+            choices=TIERS,
+            default=DEFAULT_TIER,
+            help="Focus (default): 3 training captures; Tune: 6; Full: training and inference on both frontends",
+        )
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument(
+            "--inference-only",
+            dest="mode",
+            action="store_const",
+            const="inference",
+            help="run evaluation instead of training",
+        )
+        mode.add_argument(
+            "--backward-only",
+            dest="mode",
+            action="store_const",
+            const="backward",
+            help="run native forward and backward in one training capture",
+        )
+        mode.add_argument(
+            "--include-inference",
+            "--include-backward",
+            dest="mode",
+            action="store_const",
+            const="both",
+            help="run training and separate evaluation",
+        )
+        p.add_argument(
+            "--stack", choices=CHOICES["stack"], default="reference", help="TT-XLA stack"
+        )
+        p.add_argument(
+            "--crank-execution", choices=("eager", "regional", "compiled"), default="eager"
+        )
+        p.add_argument("--compiler-sweep", choices=SWEEPS, help="screen and confirm XLA inference")
+        trace = p.add_mutually_exclusive_group()
+        trace.add_argument(
+            "--screen",
+            dest="confirm",
+            action="store_false",
+            default=None,
+            help="omit confirmation after screening",
+        )
+        trace.add_argument(
+            "--confirm",
+            action="store_true",
+            default=None,
+            help="confirm shortlisted inference trials with full traces",
+        )
+        p.add_argument(
+            "--patch",
+            action="append",
+            metavar="SET",
+            help="optional XLA patch set; repeat in application order",
+        )
+        if action == "run":
+            p.add_argument("--background", action="store_true")
+            p.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
+            p.add_argument(
+                "--approve-full",
+                action="store_true",
+                help="explicitly approve Full with optional patches after ResNet-18 review",
+            )
+        compiler_arguments(p.add_argument_group("fixed XLA candidate"))
+
+
 def parser():
     cli = argparse.ArgumentParser(prog="tt-profile", description=__doc__)
     cli.add_argument(
@@ -88,6 +183,7 @@ def parser():
     from .campaign_cli import add_commands
 
     add_commands(subs)
+    benchmark_commands(subs)
     compilation = subs.add_parser(
         "compilation", help="inspect capture, suite or campaign cache statistics"
     )
@@ -227,17 +323,7 @@ def parser():
         help="try level 2, HiFi4, FP32, constant evaluation and native fusion passes; "
         "explicit flags take precedence; check numerical results",
     )
-    for name, option in OPTIONS.items():
-        flag = "--" + name.replace("_", "-")
-        prefix = "Experimental. " if option.experimental else ""
-        details = (option.help, option.tradeoff, option.recommendation)
-        hint = prefix + " ".join(filter(None, details))
-        if option.requires_patch:
-            hint += f" Requires suite --patch {option.requires_patch}."
-        if type(option.choices[0]) is bool:
-            run.add_argument(flag, action=argparse.BooleanOptionalAction, help=hint)
-        else:
-            run.add_argument(flag, type=type(option.choices[0]), choices=option.choices, help=hint)
+    compiler_arguments(run)
     for flag in ("atol", "rtol", "relative-l2"):
         run.add_argument(f"--{flag}", type=tolerance, help="override the limit before running")
     deadline = run.add_mutually_exclusive_group()
@@ -665,6 +751,10 @@ def main(argv=None):
         if args.command is None:
             cli.print_help()
             return 0
+        if args.command == "benchmark":
+            from .tiers import dispatch
+
+            return dispatch(args)
         if args.command == "campaign":
             from .campaign_cli import dispatch
 

@@ -1,0 +1,265 @@
+import csv
+import json
+from io import StringIO
+from zipfile import ZipFile
+
+import pytest
+
+from profiler import campaign, campaign_runner, jobs, scheduler, tiers
+from profiler.campaign_cli import launch
+from profiler.capture import manifest
+from profiler.cli import main
+from profiler.tier_report import report, summary
+from tt_experiments import MODELS, benchmark_names
+from tt_trace.artifacts import save
+from tt_trace.campaigns import status
+
+
+def test_training_tiers_and_modes(tmp_path, capsys):
+    def validate(*args):
+        assert main(["benchmark", "validate", *args, "--output", str(tmp_path), "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    result = validate()
+    assert result["tier"] == "focus"
+    assert result["captures"] == 3
+    assert result["seconds"] is None
+    (focus,) = result["stages"]
+    assert focus["workers"] == 3
+    assert not any(p["exclusive"] for p in focus["profiles"])
+    tune = validate("tune")
+    assert tune["captures"] == 6
+    (training,) = tune["stages"]
+    assert training["workers"] == 5
+    profiles = training["profiles"]
+    assert profiles[:3] == focus["profiles"]
+    assert [(p["experiment"], p["size"]) for p in profiles] == [
+        ("tiny_mlp", 128),
+        ("residual_cnn", 16),
+        ("simple_transformer", 64),
+        ("encoder_decoder_cnn", 32),
+        ("vit", 32),
+        ("resnet18", 64),
+    ]
+    assert [p["experiment"] for p in profiles if p["exclusive"]] == ["resnet18"]
+    assert profiles[-1]["reservation_gib"] == tune["memory_budget_gib"]
+    for p in profiles:
+        assert p["frontend"] == "xla" and p["reservation_gib"] > 0
+        assert p["backward"] == "native" and p["precision"] == "bfloat16"
+        assert p["warmup"] == p["steps"] == 1 and p["device_timing"] and not p["noc"]
+    for tier, count in (("focus", 3), ("tune", 6)):
+        inference = validate(tier, "--inference-only")
+        assert inference["captures"] == count
+        assert all(p["backward"] == "none" for p in inference["stages"][0]["profiles"])
+        assert validate(tier, "--include-inference")["captures"] == 2 * count
+    assert validate("--backward-only")["captures"] == 3
+    assert validate("full", "--backward-only")["captures"] == 16
+    assert validate("full")["captures"] == 32
+    assert not list(tmp_path.iterdir())
+
+
+def test_search_preserves_native_backward(tmp_path):
+    spec, suites = tiers.plan(tmp_path, mode="both", sweep="baseline")
+    assert [len(s["profiles"]) for s in suites.values()] == [24, 3, 12]
+    assert [s.get("screen") for s in spec["stages"]] == [True, False, None]
+    assert all(p["backward"] == "native" for p in suites["xla-backward"]["profiles"])
+    assert len(tiers.plan(tmp_path, mode="both", sweep="baseline", confirm=False)[1]) == 2
+    assert (
+        len(tiers.plan(tmp_path, mode="inference", sweep="input")[1]["xla-inference"]["profiles"])
+        == 2
+    )
+    with pytest.raises(ValueError, match="--inference-only"):
+        tiers.plan(tmp_path, sweep="baseline")
+    with pytest.raises(ValueError, match="require inference"):
+        tiers.plan(tmp_path, mode="backward", sweep="stock")
+    with pytest.raises(ValueError, match="fixed configurations"):
+        tiers.plan(tmp_path, "full", sweep="baseline")
+
+
+def test_full_isolation_and_approval(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 37)
+    spec, suites = tiers.plan(tmp_path, "full", patches=["compiler-controls"])
+    preview = tiers.preview(tmp_path, spec, suites)
+    assert preview["xla_only"] and preview["captures"] == 48
+    for stage in preview["stages"]:
+        crank = stage["id"].startswith("crank")
+        assert stage["workers"] == 1
+        if crank:
+            assert not stage["patches"]
+        profiles = stage["profiles"]
+        assert [p["experiment"] for p in profiles] == benchmark_names()
+        for p in profiles:
+            assert p["size"] == MODELS[p["experiment"]].sizes[0]
+            assert p["noc"] and p["steps"] == 3 and p["warmup"] == 1
+            if p["backward"] == "native" and p["experiment"] in ("resnet18", "alexnet"):
+                assert p["reservation_gib"] == 37
+            if crank:
+                assert p["frontend"] == "crank" and p["stack"] == "aligned"
+                assert "optimization_level" not in p and "tt_mode" not in p
+            else:
+                assert p["frontend"] == "xla" and p["stack"] == "reference"
+    assert (
+        main(
+            ["--output", str(tmp_path), "benchmark", "run", "full", "--patch", "compiler-controls"]
+        )
+        == 1
+    )
+    assert "--approve-full" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
+    spec, suites = tiers.plan(
+        tmp_path,
+        "focus",
+        mode="inference",
+        patches=["compiler-controls"],
+        settings={"conv_tuning": "both-buffers", "fx_fusion": False},
+    )
+    control, patched = suites.values()
+    assert not control["performance_patches"] and patched["performance_patches"]
+    assert all(p["fx_fusion"] is False for p in (control["profiles"][0], patched["profiles"][0]))
+    assert "conv_tuning" not in control["profiles"][0]
+
+
+@pytest.fixture
+def simulator(tmp_path, monkeypatch):
+    # Exercise the real campaign checkpoints, scheduler and reports without a TT stack.
+    sources = {
+        stack: {"workbench": {}, "tt-mlir": {"commit": stack}} for stack in ("reference", "crank")
+    }
+    for module in (campaign, campaign_runner, jobs):
+        monkeypatch.setattr(module, "inspect_sources", lambda stack, *a, **k: (sources[stack], {}))
+    monkeypatch.setattr(
+        jobs,
+        "prepare_stack",
+        lambda folder, profiles, *_: ({"build_id": profiles[0].frontend, "runtime": "mock"}, None),
+    )
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 30)
+
+    def run(*, cycles=100, failed=False, changed=False, tier="full", **kwargs):
+        def capture(p, notify, cancelled, *, run, provenance, tracy):
+            meta = manifest(run, p, provenance)
+            passing = not (failed and p.frontend == "xla" and p.backward == "native")
+            meta.update(
+                status="completed",
+                model_sha256="model",
+                fixture_sha256="different" if changed and p.frontend == "crank" else "same",
+                numeric_pass=passing,
+                fallbacks=[],
+                training_quality="pass" if passing else "fail",
+                peak_host_rss_bytes=10 * 2**30,
+                benchmark={
+                    "summary": {
+                        "step": {
+                            "span_cycles": {
+                                "steps": p.steps,
+                                "covered": p.steps,
+                                "median": cycles if p.optimizations.get("fx_fusion", True) else 75,
+                            }
+                        }
+                    }
+                },
+            )
+            save(run / "manifest.json", meta)
+            return 0 if passing else 2
+
+        monkeypatch.setattr(scheduler, "capture", capture)
+        spec, suites = tiers.plan(tmp_path, tier, **kwargs)
+        folder = campaign.freeze({**spec, "min_free_gib": 0}, suites, tmp_path)
+        assert launch(folder, background=False) == 0, status(folder)
+        return folder
+
+    return run
+
+
+def test_full_transfer_and_unavailable_results(simulator, capsys, tmp_path):
+    first = simulator()
+    second = simulator(cycles=80, failed=True)
+    state = status(second)
+    assert state["builds"] == {"reference": "xla", "crank": "crank"}
+    assert state["status"] == "completed"
+    assert state["stages"][1]["counts"] == {"mismatch": 8}
+    assert (
+        main(
+            [
+                "--output",
+                str(tmp_path),
+                "benchmark",
+                "report",
+                second.name,
+                "--baseline",
+                first.name,
+                "--json",
+            ]
+        )
+        == 0
+    )
+    rows = json.loads(capsys.readouterr().out)["comparisons"]
+    assert len(rows) == 32
+    for row in rows:
+        if row["backward"] == "none":
+            assert row["transfer"] == "faster on both" and row["saved_pct"] == 20
+            assert row["overrun"]
+        else:
+            assert row["transfer"] == "insufficient evidence"
+            if row["frontend"] == "xla":
+                assert "gradient quality" in row["excluded"] and row["saved_pct"] is None
+    changed = simulator(cycles=120, changed=True, mode="inference")
+    for row in report(changed, first.name)["comparisons"]:
+        assert row["transfer"] == "insufficient evidence"
+        if row["frontend"] == "crank":
+            assert row["comparison"] == "unmatched workloads" and row["saved_pct"] is None
+        else:
+            assert row["saved_pct"] == -20
+
+
+def test_control_and_export(simulator, tmp_path):
+    folder = simulator(settings={"fx_fusion": False}, mode="inference")
+    result = report(folder)
+    assert "100 → 75 cycles" in summary(result)
+    assert len(result["comparisons"]) == 24
+    for row in result["comparisons"]:
+        if row["stage"] == "xla-inference":
+            assert row["saved_pct"] == 25
+        elif row["frontend"] == "crank":
+            assert "unsupported" in row["transfer"] and row["saved_pct"] is None
+    campaign_runner.export(folder, tmp_path / "report.zip")
+    with ZipFile(tmp_path / "report.zip") as archive:
+        assert json.loads(archive.read("report.json"))["comparisons"] == result["comparisons"]
+        rows = list(csv.DictReader(StringIO(archive.read("comparisons.csv").decode())))
+        assert len(rows) == 24
+        assert rows[8]["saved_pct"] == "25.0"
+    standard = simulator(mode="inference", cycles=60)
+    assert all(
+        "unsupported" in row["transfer"] for row in report(standard, folder.name)["comparisons"]
+    )
+
+
+def test_tune_screen_and_confirm(simulator):
+    folder = simulator(tier="tune", mode="both", sweep="baseline")
+    rows = report(folder)["comparisons"]
+    assert any(r["noc"] and r["comparison"] == "unchanged" for r in rows)
+    assert sum(r["backward"] == "native" for r in rows) == 6
+
+
+def test_focus_training_comparison(simulator):
+    folder = simulator(tier="focus", settings={"fx_fusion": False})
+    rows = report(folder)["comparisons"]
+    assert len(rows) == 6
+    assert all(row["backward"] == "native" and row["training_quality"] == "pass" for row in rows)
+    assert [row["saved_pct"] for row in rows] == [None, None, None, 25, 25, 25]
+
+
+def test_full_resume_rechecks_both_sources(monkeypatch, tmp_path):
+    def inspect(stack, *_):
+        return {"workbench": {}, "tt-mlir": {"commit": stack}}, {}
+
+    monkeypatch.setattr(campaign, "inspect_sources", inspect)
+    folder = campaign.freeze(*tiers.plan(tmp_path, "full"), tmp_path)
+    monkeypatch.setattr(
+        campaign_runner,
+        "inspect_sources",
+        lambda stack, *_: inspect("different" if stack == "crank" else stack),
+    )
+    monkeypatch.setattr(campaign_runner.Runner, "execute", lambda _: pytest.fail("started workers"))
+    assert launch(folder, background=False) == 1
+    state = status(folder)
+    assert state["status"] == "paused" and "sources changed" in state["reason"]

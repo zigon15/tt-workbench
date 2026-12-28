@@ -4,6 +4,40 @@ A [campaign](../benchmarks/README.md#campaigns) freezes an ordered sequence of
 suites. Validation projects trial counts; measured results determine which
 trials advance. Each stage uses one build and worker pool.
 
+## Tier comparisons
+
+[Benchmark tiers](../benchmarks/README.md#benchmark-tiers) use the same
+campaign IDs, status, recovery and export commands as custom campaigns.
+The coordinator validates each frontend independently and runs the groups
+sequentially. Full freezes both source inventories and tracks separate build
+IDs. A workload failure remains visible and does not block the next Full
+group. Setup errors and changes to sources, patches or builds still pause it.
+
+- **Focus and Tune:** BF16, one warm-up and one measured training step with
+  device timing. Independent captures run in parallel within the [RAM
+  budget](#worker-memory). Tune schedules ResNet-18 training alone. Cycle-only
+  results are provisional. [Inference sweeps](#screening-and-confirmation)
+  require explicit inference coverage and add confirmation by default.
+  Training stays outside the sweep when both modes are selected.
+- **Full:** one worker, one warm-up and three measured steps with NoC.
+  Reference TT-XLA uses HiFi4 and FP32 accumulation at level 2 for inference
+  and level 0 for backward in all tiers. Crank defaults to aligned eager
+  execution.
+- **Controls:** fixed XLA settings add a run of the tier defaults. Optional
+  patches add an unpatched control with the same native settings. Sweep trials
+  use their own `control` when available. Keep patch-dependent settings on
+  the isolated build. Review ResNet-18 results before approving a patched Full.
+
+For a change shared by both frontends, capture Full before and after it.
+Use `tt-profile benchmark report AFTER --baseline BEFORE` to compare median
+step span within each frontend. Savings are `100 × (before − after) / before`.
+Both comparisons must be [eligible and matched](#comparability), with the
+same fixtures and models across frontends, to report a gain on both.
+XLA-only options and patches leave Crank on its standard build for coverage;
+their transfer is unsupported. Missing timings and failed checks never earn
+a speedup. Campaign ZIP exports include within-benchmark comparisons in
+`report.json` and `comparisons.csv`.
+
 ## Stage dependencies
 
 Each stage has a unique `id` and one input:

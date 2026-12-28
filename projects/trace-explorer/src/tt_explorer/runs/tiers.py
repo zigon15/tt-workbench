@@ -1,0 +1,196 @@
+"""Preview benchmark workloads with the same validation used by tt-profile."""
+
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QMessageBox,
+    QPlainTextEdit,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tt_explorer.profiling.patches import PatchPicker
+from tt_trace.campaigns import campaigns
+
+from .dashboard import button
+
+
+class BenchmarkDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        from profiler import tiers
+        from profiler.optimizations import OPTIONS
+        from profiler.patches import patch_catalog
+        from profiler.sweeps import SWEEPS
+
+        self.output = parent.output
+        self.history = tiers.estimate_history(self.output)
+        self.setWindowTitle("New benchmark")
+        self.resize(830, 650)
+        layout = QVBoxLayout(self)
+        tabs = QTabWidget()
+        layout.addWidget(tabs)
+        page = QWidget()
+        tabs.addTab(page, "Workloads")
+        main = QVBoxLayout(page)
+        form = QFormLayout()
+        main.addLayout(form)
+        self.tier = QComboBox()
+        self.tier.addItem("Focus · 3 models · TT-XLA", "focus")
+        self.tier.addItem("Tune · 6 models · TT-XLA", "tune")
+        self.tier.addItem("Full · 8 models · TT-XLA and TT-Crank", "full")
+        self.tier.setCurrentIndex(self.tier.findData(tiers.DEFAULT_TIER))
+        form.addRow("Benchmark tier", self.tier)
+        self.mode = QComboBox()
+        for text, mode in (
+            ("Tier default", "default"),
+            ("Inference only", "inference"),
+            ("Training only · forward + backward", "backward"),
+            ("Training and separate inference", "both"),
+        ):
+            self.mode.addItem(text, mode)
+        form.addRow("Coverage", self.mode)
+        self.stack = QComboBox()
+        self.stack.addItems(["reference", "aligned"])
+        form.addRow("TT-XLA stack", self.stack)
+        self.execution = QComboBox()
+        self.execution.addItems(["eager", "regional", "compiled"])
+        form.addRow("TT-Crank execution", self.execution)
+        self.sweep = QComboBox()
+        self.sweep.addItem("Fixed settings")
+        self.sweep.addItems(SWEEPS)
+        form.addRow("Inference sweep", self.sweep)
+        self.confirm = QComboBox()
+        self.confirm.addItem("Automatic · confirm sweeps")
+        self.confirm.addItem("Screen only", False)
+        self.confirm.addItem("Screen and confirm", True)
+        form.addRow("Inference timing", self.confirm)
+        self.preview = QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        main.addWidget(self.preview, 1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        settings = QWidget()
+        scroll.setWidget(settings)
+        tabs.addTab(scroll, "Fixed XLA candidate")
+        fields = QFormLayout(settings)
+        self.options = {}
+        for key, option in OPTIONS.items():
+            box = QComboBox()
+            box.addItem("Tier default")
+            for value in option.choices:
+                box.addItem(str(value), value)
+            box.setToolTip(option.help)
+            fields.addRow(option.label, box)
+            self.options[key] = box
+        catalog = patch_catalog()
+        self.patches = PatchPicker(
+            self.output,
+            catalog["performance_patches"],
+            catalog["candidate_patches"],
+            catalog["standard_fixes"],
+            precision=catalog["precision_patches"],
+        )
+        self.patches.populate({})
+        tabs.addTab(self.patches, "XLA patches")
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        actions.addStretch()
+        button(actions, "Cancel", self.reject)
+        self.run = button(actions, "Run benchmark…", self.approve)
+        for box in (
+            self.tier,
+            self.mode,
+            self.stack,
+            self.execution,
+            self.sweep,
+            self.confirm,
+            *self.options.values(),
+        ):
+            box.currentIndexChanged.connect(self.refresh)
+        self.patches.changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        from profiler import tiers
+
+        tier = self.tier.currentData()
+        default_mode = (
+            "training and inference" if tier == "full" else "training · forward + backward"
+        )
+        self.mode.setItemText(0, f"Tier default · {default_mode}")
+        search = tier != "full" and self.mode.currentData() in ("inference", "both")
+        self.execution.setEnabled(tier == "full")
+        self.sweep.setEnabled(search)
+        self.confirm.setEnabled(search)
+        self.patches.set_stack(self.stack.currentText() == "aligned")
+        try:
+            self.plan = tiers.plan(
+                self.output,
+                tier,
+                mode=self.mode.currentData(),
+                stack=self.stack.currentText(),
+                sweep=self.sweep.currentText() if search and self.sweep.currentIndex() else None,
+                confirm=self.confirm.currentData() if search else None,
+                crank_execution=self.execution.currentText() if tier == "full" else "eager",
+                patches=self.patches.configuration().get("performance_patches", []),
+                settings={
+                    k: box.currentData() for k, box in self.options.items() if box.currentIndex()
+                },
+            )
+            self.projected = tiers.preview(self.output, *self.plan, history=self.history)
+            self.preview.setPlainText(tiers.describe(self.projected))
+            self.run.setEnabled(True)
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            self.preview.setPlainText(str(exc))
+            self.run.setEnabled(False)
+
+    def approve(self):
+        text = self.preview.toPlainText().splitlines()[0]
+        if self.projected["tier"] == "full" and self.patches.configuration():
+            text += "\nApprove Full with XLA patches after reviewing the ResNet-18 results?"
+        else:
+            text += "\nRun in the background?"
+        if (
+            QMessageBox.question(
+                self, "Launch benchmark", text, defaultButton=QMessageBox.StandardButton.No
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.accept()
+
+
+class BenchmarkReport(QDialog):
+    def __init__(self, parent, folder):
+        super().__init__(parent)
+        self.folder = folder
+        self.setWindowTitle("Benchmark comparisons")
+        self.resize(980, 620)
+        layout = QVBoxLayout(self)
+        self.baseline = QComboBox()
+        self.baseline.addItem("Controls within this benchmark")
+        for state in campaigns(parent.output):
+            if (
+                state.get("tier") == parent.state["tier"]
+                and state["status"] == "completed"
+                and state["id"] != folder.name
+            ):
+                self.baseline.addItem(f"Baseline · {state['id']}", state["id"])
+        layout.addWidget(self.baseline)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        layout.addWidget(self.text)
+        self.baseline.currentIndexChanged.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        from profiler.tier_report import report, summary
+
+        try:
+            self.text.setPlainText(summary(report(self.folder, self.baseline.currentData())))
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            self.text.setPlainText(str(exc))

@@ -1,0 +1,181 @@
+"""Compare eligible captures within each frontend before checking for shared gains."""
+
+from tt_trace.benchmarks import metric
+from tt_trace.campaigns import configuration, read_campaign, store_path
+from tt_trace.ranking import candidates, workload
+
+from .campaign import checked_suite
+
+
+def captures(folder, state):
+    for stage in state["stages"]:
+        if not stage.get("suite"):
+            continue
+        path = checked_suite(folder.parents[1], stage)
+        for run, meta, reasons in candidates(path):
+            yield {**meta, "key": run.name, "stage": stage["id"], "excluded": reasons}
+
+
+def measurement(meta):
+    peak = meta.get("peak_host_rss_bytes")
+    reserved = meta.get("provenance", {}).get("reservation_gib")
+    span = metric(meta, "step", "span_cycles")
+    return {
+        "stage": meta["stage"],
+        "key": meta["key"],
+        "run_id": meta.get("run_id"),
+        "frontend": meta.get("frontend"),
+        "stack": meta.get("stack"),
+        "execution": meta.get("execution"),
+        "experiment": meta["experiment"],
+        "size": meta.get("size"),
+        "backward": meta.get("backward"),
+        "noc": meta.get("noc"),
+        "cycles": span.get("median"),
+        "timed_steps": span.get("covered"),
+        "measured_steps": meta.get("measured_steps"),
+        "numeric_pass": meta.get("numeric_pass"),
+        "training_quality": meta.get("training_quality"),
+        "fallbacks": len(meta["fallbacks"]) if isinstance(meta.get("fallbacks"), list) else None,
+        "peak_rss_gib": peak / 2**30 if peak is not None else None,
+        "reservation_gib": reserved,
+        "overrun": peak > reserved * 2**30 if peak is not None and reserved else None,
+        "excluded": meta["excluded"],
+        "error": meta.get("error"),
+        "baseline": None,
+        "baseline_cycles": None,
+        "baseline_excluded": [],
+        "saved_pct": None,
+        "comparison": "unpaired",
+    }
+
+
+def compare(row, meta, base):
+    row["baseline"] = base.get("run_id")
+    row["baseline_cycles"] = metric(base, "step", "span_cycles").get("median")
+    row["baseline_excluded"] = base["excluded"]
+    if meta["excluded"] or base["excluded"]:
+        row["comparison"] = "ineligible candidate" if meta["excluded"] else "ineligible control"
+    elif workload(meta) != workload(base):
+        row["comparison"] = "unmatched workloads"
+    else:
+        saved = row["baseline_cycles"] - row["cycles"]
+        row["saved_pct"] = 100 * saved / row["baseline_cycles"]
+        row["comparison"] = "faster" if saved > 0 else "slower" if saved < 0 else "unchanged"
+
+
+def comparisons(spec, records, baseline=None, *, baseline_xla_only=False):
+    current = {(m["stage"], m["key"]): m for m in records}
+    prior = {(m["stage"], m["key"]): m for m in baseline or []}
+    controls = spec["controls"]
+    rows = []
+    pairs = {}
+    for (stage, key), meta in current.items():
+        row = measurement(meta)
+        rows.append(row)
+        if baseline is not None:
+            base = prior.get((stage, key))
+            if base is None:
+                row["comparison"] = "missing baseline"
+        else:
+            prefix = key.rpartition("--")[0]
+            base = current.get((stage, prefix + "--control")) if prefix else None
+            if base is meta or stage in controls.values():
+                row["comparison"] = "control"
+                continue
+            if not base and stage in controls:
+                base = current.get((controls[stage], key))
+                if not base:
+                    row["comparison"] = "missing control"
+        if base:
+            compare(row, meta, base)
+        if spec["tier"] == "full" and stage not in controls.values():
+            pairs.setdefault((row["experiment"], row["size"], row["backward"]), {})[
+                row["frontend"]
+            ] = (row, meta)
+    for pair in pairs.values():
+        outcome = "insufficient evidence"
+        if controls or baseline_xla_only:
+            outcome = "XLA only; unsupported on Crank"
+        elif "xla" in pair and "crank" in pair:
+            xla, crank = pair["xla"], pair["crank"]
+            if all(v[0]["saved_pct"] is not None for v in (xla, crank)):
+                if any(
+                    xla[1].get(k) != crank[1].get(k) for k in ("model_sha256", "fixture_sha256")
+                ):
+                    outcome = "different fixtures or models"
+                elif xla[0]["saved_pct"] <= 0:
+                    outcome = "no XLA gain"
+                else:
+                    outcome = "faster on both" if crank[0]["saved_pct"] > 0 else "XLA gain only"
+        for row, _ in pair.values():
+            row["transfer"] = outcome
+    return rows
+
+
+def report(folder, baseline_id=None):
+    state = read_campaign(folder)
+    spec = configuration(folder, state)
+    if "tier" not in spec:
+        raise ValueError("Choose a benchmark ID")
+    baseline = None
+    baseline_xla_only = False
+    if baseline_id:
+        other = store_path(folder.parents[1], "campaigns", baseline_id)
+        prior = read_campaign(other)
+        prior_spec = configuration(other, prior)
+        if (
+            other == folder
+            or prior["status"] != "completed"
+            or prior_spec.get("tier") != spec["tier"]
+        ):
+            raise ValueError("Choose another completed benchmark of the same tier")
+        baseline = captures(other, prior)
+        baseline_xla_only = bool(prior_spec["controls"])
+    return {
+        "id": folder.name,
+        "tier": spec["tier"],
+        "status": state["status"],
+        "baseline": baseline_id,
+        "comparisons": comparisons(
+            spec, captures(folder, state), baseline, baseline_xla_only=baseline_xla_only
+        ),
+    }
+
+
+def summary(result):
+    def number(value):
+        return "?" if value is None else f"{value:.2f}"
+
+    lines = [f"{result['tier'].title()} · {result['id']} · {result['status']}"]
+    if result["baseline"]:
+        lines.append(f"Baseline: {result['baseline']}")
+    if any(not row["noc"] for row in result["comparisons"]):
+        lines.append("Cycle-only results are provisional. Verify gains with matched full traces.")
+    for row in result["comparisons"]:
+        saving = f" · savings {row['saved_pct']:+.2f}%" if row["saved_pct"] is not None else ""
+        memory = f"{number(row['peak_rss_gib'])}/{number(row['reservation_gib'])} GiB"
+        if row["overrun"]:
+            memory += " OVER"
+        if row["overrun"] is None:
+            memory += " incomplete"
+        cycles = str(row["cycles"] or "—")
+        if row["baseline_cycles"]:
+            cycles = f"{row['baseline_cycles']} → {cycles}"
+        checks = {True: "pass", False: "fail", None: "unknown"}[row["numeric_pass"]]
+        lines.append(
+            f"{row['stage']} {row['key']} · {cycles} cycles · "
+            f"timed {row['timed_steps'] or 0}/{row['measured_steps'] or '?'} · "
+            f"{row['comparison']}{saving} · checks {checks} · "
+            f"gradients {row['training_quality'] or '—'} · fallbacks {row['fallbacks'] if row['fallbacks'] is not None else '?'} · "
+            f"RSS {memory}"
+            + (f" · {row['transfer']}" if row.get("transfer") else "")
+            + (" · " + ", ".join(row["excluded"]) if row["excluded"] else "")
+            + (
+                " · control: " + ", ".join(row["baseline_excluded"])
+                if row["baseline_excluded"]
+                else ""
+            )
+            + (f" · {row['error']}" if row["error"] else "")
+        )
+    return "\n".join(lines)

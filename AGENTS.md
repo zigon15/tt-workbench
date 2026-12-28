@@ -37,6 +37,18 @@
 
 ## Benchmark investigations
 
+- Use the [benchmark tiers](benchmarks/README.md#benchmark-tiers) to limit
+  TT-Sim time. Run **Focus** (default) for most performance iterations. Each
+  training capture includes forward and native backward. Request separate
+  inference only when relevant. Test new patches on ResNet-18 first as below.
+- After evaluating a group of related changes, run **Tune** on the strongest
+  passing candidates. Reserve **Full** for a milestone after several iterations
+  to verify accumulated changes on both frontends. Follow the approval rules
+  below. Compare each frontend against its own matched control.
+- Preview with `tt-profile benchmark validate` and the intended flags. Use
+  `benchmark run` with the same selection and `--background` for long runs.
+  Batch independent trials within the worker and RAM limits. Avoid adding
+  captures just to fill worker slots. Review `benchmark report ID`.
 - Use [benchmark campaigns](docs/campaigns.md) for multi-stage investigations.
   Keep model definitions in `models/`, campaigns in `benchmarks/campaigns/`
   and reusable suite presets in `benchmarks/presets/`. Reference presets

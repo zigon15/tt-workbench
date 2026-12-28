@@ -2,9 +2,39 @@ from PySide6.QtWidgets import QApplication
 
 from profiler.campaign import create
 from tt_explorer.runs.campaigns import CampaignDialog
+from tt_explorer.runs.tiers import BenchmarkDialog
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import save
 from tt_trace.campaigns import status
+
+
+def test_benchmark_tier_preview(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    host = Viewer(tmp_path)
+    monitor = CampaignDialog(host.runs_page)
+    dialog = BenchmarkDialog(monitor)
+    assert dialog.projected["tier"] == "focus" and dialog.projected["captures"] == 3
+    assert not dialog.sweep.isEnabled() and "training" in dialog.mode.currentText()
+    dialog.tier.setCurrentIndex(dialog.tier.findData("tune"))
+    assert dialog.projected["captures"] == 6
+    assert "runs alone" in dialog.preview.toPlainText()
+    dialog.mode.setCurrentIndex(dialog.mode.findData("inference"))
+    assert dialog.sweep.isEnabled() and dialog.projected["captures"] == 6
+    dialog.sweep.setCurrentText("baseline")
+    assert dialog.projected["captures"] == 72
+    dialog.mode.setCurrentIndex(dialog.mode.findData("default"))
+    dialog.tier.setCurrentIndex(dialog.tier.findData("full"))
+    assert not dialog.sweep.isEnabled() and dialog.projected["captures"] == 32
+    dialog.mode.setCurrentIndex(dialog.mode.findData("backward"))
+    assert dialog.projected["captures"] == 16
+    assert "crank-backward" in dialog.preview.toPlainText()
+    dialog.options["fx_fusion"].setCurrentIndex(2)
+    assert dialog.projected["captures"] == 24 and dialog.projected["xla_only"]
+    assert dialog.run.isEnabled()
+    dialog.close()
+    monitor.close()
+    host.close()
+    app.processEvents()
 
 
 def test_monitor_reads_cli_campaign(tmp_path):

@@ -4,20 +4,47 @@ Campaigns run ordered suites of [models](../models/README.md) on Blackhole
 TT-Sim. Each stage selects a preset or earlier results and saves captures
 and reports in `output/runs/`.
 
-## Capture and compare
+## Benchmark tiers
 
-After [workspace setup](../README.md#quick-start), preview a campaign without
-starting workers:
+Use **Focus** for most training experiments. Each training capture runs
+forward and native backward on fixed weights and checks the outputs and
+gradients against eager CPU. It does not update parameters. Separate
+inference uses evaluation mode.
+
+| Tier | TT frontend | Models and sizes | Default mode | Captures per configuration |
+|---|---|---|---|---:|
+| [Focus](presets/focus.json) (default) | XLA | Tiny MLP 128, Residual CNN 16×16, Simple Transformer 64 | Training | 3 |
+| [Tune](presets/tune.json) | XLA | Focus plus Encoder-decoder CNN 32×32, ViT 32×32 and ResNet-18 64×64 | Training | 6 |
+| Full | XLA and Crank | All eight [benchmark models](../models/README.md#workloads) at default sizes | Training and inference | 32 |
+
+Use **Tune** to verify the best changes from a group of Focus experiments.
+Reserve **Full** for milestones after several iterations. Check new patches
+on ResNet-18 separately first and follow the [approval rules](../AGENTS.md#correctness-performance-and-precision-patches).
+
+After [workspace setup](../README.md#quick-start), preview the default tier
+or a search without starting workers:
 
 ```bash
-uv run tt-profile campaign validate benchmarks/campaigns/resnet18-campaign.json
+uv run tt-profile benchmark validate
+uv run tt-profile benchmark validate tune
+uv run tt-profile benchmark validate focus --inference-only --compiler-sweep baseline
 ```
 
-See [simulator setup](../docs/setup.md)
-and [campaign rules](../docs/campaigns.md). Check the
-[measured results](../docs/optimisations.md) before repeating a search.
+After [simulator setup](../docs/setup.md), use `benchmark run` with the same
+selection. Full also requires [TT-Crank](../docs/crank.md#build-and-run).
+In Trace Explorer, choose **Runs → Benchmarks → New benchmark**. Preview
+includes candidate settings, projected trials, RAM reservations and timing
+estimates where history covers the workloads.
+
+Use `tt-profile benchmark report ID` or **Compare** to review results. See
+[tier comparisons](../docs/campaigns.md#tier-comparisons) for controls,
+transfer checks and limitations. Check the [measured results](../docs/optimisations.md)
+before repeating a search.
 
 ## Campaigns
+
+Use custom campaigns for investigations requiring other sizes, diagnostics
+or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|

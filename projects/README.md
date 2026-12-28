@@ -22,6 +22,9 @@ profiler in the same environment.
 
 TT-Sim supports [reference and aligned TT-XLA](../docs/stack-alignment.md)
 and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
+**Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)
+and custom campaigns. **Compare** shows per-frontend results and accepts a
+completed benchmark of the same tier as a baseline.
 The eager Crank operation path groups dispatches by ATen call when source
 markers are available. JSON and CSV exports include these calls.
 

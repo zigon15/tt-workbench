@@ -22,7 +22,7 @@ one invocation. Review saved diffs before sharing.
 ## Guides
 
 - [Simulator setup](docs/setup.md) · [Projects](projects/README.md) · [Models and input sizes](models/README.md)
-- [Campaigns](docs/campaigns.md) · [Measurement limits](docs/campaigns.md#measurement-limits) · [Benchmark presets](benchmarks/README.md)
+- [Benchmark tiers](benchmarks/README.md#benchmark-tiers) · [Campaigns](docs/campaigns.md) · [Measurement limits](docs/campaigns.md#measurement-limits)
 - [Optimisations and results](docs/optimisations.md) · [Compiler patches](patches/README.md)
 - [Next steps](docs/roadmaps/next_steps.md)
 

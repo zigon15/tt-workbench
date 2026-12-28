@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "Focus · TT-XLA training",
+  "profiles": [
+    {"version": 1, "experiment": "tiny_mlp", "size": 128, "backend": "ttsim", "backward": "native", "device_timing": true, "warmup": 1, "steps": 1},
+    {"version": 1, "experiment": "residual_cnn", "size": 16, "backend": "ttsim", "backward": "native", "device_timing": true, "warmup": 1, "steps": 1},
+    {"version": 1, "experiment": "simple_transformer", "size": 64, "backend": "ttsim", "backward": "native", "device_timing": true, "warmup": 1, "steps": 1}
+  ]
+}

@@ -146,7 +146,10 @@ def materialize(stage, output, previous, *, preview=False, record=None, estimate
 def validate(path, output):
     """Read external presets once. Only static JSON, no command strings or expressions."""
     path = Path(path)
-    spec = load(path)
+    return validate_spec(load(path), output, path.parent)
+
+
+def validate_spec(spec, output, directory):
     if (
         not isinstance(spec, dict)
         or spec.get("version") != 1
@@ -193,7 +196,7 @@ def validate(path, output):
         if "config" in stage:
             data = stage["config"]
             if isinstance(data, str):
-                data = load(path.parent / data)
+                data = load(directory / data)
             if isinstance(data, dict) and "workers" not in data and "adaptive_workers" in stage:
                 data = {**data, "workers": default_workers(stage)}
             stage["config"] = normalize(data, output)
@@ -252,23 +255,27 @@ def validate(path, output):
 
 
 def create(path, output, *, allow_dirty=False):
-    from .campaign_runner import estimates
+    return freeze(*validate(path, output), output, allow_dirty=allow_dirty)
+
+
+def freeze(spec, previews, output, *, allow_dirty=False):
+    """Checkpoint validated stages. Tiered benchmarks can group independent campaigns."""
+    from .campaign_runner import estimate_history, estimates
     from .scheduler import worker_count
 
-    spec, previews = validate(path, output)
-    stack = next(
-        (
-            resolve_job(data, output).profiles[0].source_stack
-            for data in previews.values()
-            if data["profiles"][0]["backend"] == "ttsim"
-        ),
-        None,
+    jobs = {key: resolve_job(data, output) for key, data in previews.items()}
+    stacks = dict.fromkeys(
+        job.profiles[0].source_stack for job in jobs.values() if job.profiles[0].backend == "ttsim"
     )
-    repos = inspect_sources(stack, output)[0]
-    require_clean(repos, allow_dirty)
+    sources = {}
+    for stack in stacks or [None]:
+        sources[stack] = inspect_sources(stack, output)[0]
+        require_clean(sources[stack], allow_dirty)
+    stack = next(iter(sources))
     stages = []
     if (output / "campaigns").is_symlink():
         raise ValueError("Invalid campaign store")
+    history = estimate_history(output)
     for key, data in previews.items():
         kinds = {}
         patch = (
@@ -276,18 +283,19 @@ def create(path, output, *, allow_dirty=False):
             if data.get("performance_patches")
             else None
         )
-        job = resolve_job(data, output)
+        job = jobs[key]
         workers = worker_count(
             job.profiles, data["workers"], adaptive=data.get("adaptive_workers", False)
         )
         stages.append(
             {
                 "id": key,
+                **({"source_stack": job.profiles[0].source_stack} if len(sources) > 1 else {}),
                 "status": "queued",
                 "profiles": len(data["profiles"]),
                 "patch": patch,
                 "patch_categories": kinds,
-                "estimate": estimates(output, job.profiles, workers),
+                "estimate": estimates(output, job.profiles, workers, history=history),
             }
         )
     folder = new_folder(output, "campaigns", spec["name"])
@@ -302,7 +310,9 @@ def create(path, output, *, allow_dirty=False):
             "name": spec["name"],
             "created_at": now(),
             "configuration_sha256": fingerprint(spec),
-            "sources": repos,
+            **({"tier": spec["tier"]} if "tier" in spec else {}),
+            **({"stack_sources": sources} if len(sources) > 1 else {}),
+            "sources": sources[stack],
             "source_stack": stack,
             "status": "queued",
             "stages": stages,

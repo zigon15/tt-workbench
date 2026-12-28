@@ -39,7 +39,8 @@ class CampaignDialog(QDialog):
         header.addWidget(self.choice, 1)
         self.dirty = QCheckBox("Allow dirty sources once")
         header.addWidget(self.dirty)
-        button(header, "Run campaign…", lambda: self.action("run"))
+        button(header, "New benchmark…", lambda: self.action("benchmark"))
+        button(header, "Custom campaign…", lambda: self.action("run"))
         self.summary = label("")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -76,6 +77,7 @@ class CampaignDialog(QDialog):
             ("retry", "Retry failed"),
             ("cancel", "Cancel"),
             ("open", "Open suite"),
+            ("report", "Compare…"),
             ("export", "Export…"),
         ):
             self.actions[key] = button(actions, title, lambda _, k=key: self.action(k))
@@ -108,7 +110,7 @@ class CampaignDialog(QDialog):
         for a in self.actions.values():
             a.setEnabled(False)
         if not self.state:
-            self.summary.setText("Choose a campaign JSON file to start a background run.")
+            self.summary.setText("Choose a benchmark tier or load a custom campaign JSON file.")
             self.bar.setValue(0)
             return
         state = self.state
@@ -156,6 +158,7 @@ class CampaignDialog(QDialog):
         self.actions["pause"].setEnabled(live)
         self.actions["cancel"].setEnabled(live or paused)
         self.actions["export"].setEnabled(not live)
+        self.actions["report"].setEnabled(not live and bool(state.get("tier")))
         file = self.output / "campaigns" / state["id"] / "events.jsonl"
         if file.is_file() and not file.is_symlink():
             with file.open("rb") as stream:
@@ -202,12 +205,19 @@ class CampaignDialog(QDialog):
                 self.accept()
                 self.page.host.show_runs(path)
                 return
-            from profiler.campaign import create, validate
+            from profiler.campaign import create, freeze, validate
             from profiler.campaign_cli import launch, request
             from profiler.campaign_runner import export
 
             dirty = self.dirty.isChecked()
-            if name == "run":
+            if name == "benchmark":
+                from .tiers import BenchmarkDialog
+
+                dialog = BenchmarkDialog(self)
+                if not dialog.exec():
+                    return
+                folder = freeze(*dialog.plan, self.output, allow_dirty=dirty)
+            elif name == "run":
                 file, _ = QFileDialog.getOpenFileName(
                     self, "Choose campaign", "", "Campaign (*.json)"
                 )
@@ -238,7 +248,11 @@ class CampaignDialog(QDialog):
                 folder = create(file, self.output, allow_dirty=dirty)
             else:
                 folder = store_path(self.output, "campaigns", self.choice.currentData())
-            if name == "export":
+            if name == "report":
+                from .tiers import BenchmarkReport
+
+                BenchmarkReport(self, folder).exec()
+            elif name == "export":
                 path, _ = QFileDialog.getSaveFileName(
                     self, "Export campaign", f"{folder.name}.zip", "ZIP (*.zip)"
                 )

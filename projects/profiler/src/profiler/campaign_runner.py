@@ -114,6 +114,10 @@ def export(folder, destination, stages=None):
             checks = read_checks(run)
             for source, target in (("tensors", "checks"), ("gradient_steps", "gradient_steps")):
                 report[target].extend({**labels, **row} for row in checks.get(source, []))
+    if "tier" in report["configuration"] and stages is None:
+        from .tier_report import comparisons
+
+        report["comparisons"] = comparisons(report["configuration"], report["captures"])
     bundle(
         destination,
         report,
@@ -125,44 +129,51 @@ def export(folder, destination, stages=None):
             "gradient_steps",
             "shortlists",
             "resources",
+            *(("comparisons",) if "comparisons" in report else ()),
         ),
     )
 
 
-def estimates(output, profiles, workers, *, budget=None, durations=None):
-    """Median prior elapsed and allocated bytes for matching captures, with coverage."""
-
-    def key(meta):
-        return tuple(
-            meta.get(k)
-            for k in (
-                "experiment",
-                "backend",
-                "size",
-                "backward",
-                "probe_relu",
-                "precision",
-                "device_timing",
-                "noc",
-                "warmup_steps",
-                "measured_steps",
-            )
-        ) + (
-            meta.get("optimizations", {}).get("const_eval_cpu") is False,
-            meta.get("stack") or ("reference" if meta.get("backend") == "ttsim" else None),
-            meta.get("frontend", "xla" if meta.get("backend") == "ttsim" else "pytorch"),
-            meta.get("execution", "compiled"),
+def estimate_key(meta):
+    return tuple(
+        meta.get(k)
+        for k in (
+            "experiment",
+            "backend",
+            "size",
+            "backward",
+            "probe_relu",
+            "precision",
+            "device_timing",
+            "noc",
+            "warmup_steps",
+            "measured_steps",
         )
+    ) + (
+        meta.get("optimizations", {}).get("const_eval_cpu") is False,
+        meta.get("stack") or ("reference" if meta.get("backend") == "ttsim" else None),
+        meta.get("frontend", "xla" if meta.get("backend") == "ttsim" else "pytorch"),
+        meta.get("execution", "compiled"),
+    )
 
+
+def estimate_history(output):
     history = {}
     for meta, job in resources.history(output):
         if job.get("elapsed_s"):
             size = job.get("bytes") or meta.get("archive", {}).get("before_bytes")
-            history.setdefault(key(meta), []).append((job["elapsed_s"], size))
+            history.setdefault(estimate_key(meta), []).append((job["elapsed_s"], size))
+    return history
+
+
+def estimates(output, profiles, workers, *, budget=None, durations=None, history=None):
+    """Median prior elapsed and allocated bytes for matching captures, with coverage."""
+    if history is None:
+        history = estimate_history(output)
     times, sizes = {}, []
     for p in profiles:
         samples = history.get(
-            key({**vars(p), "measured_steps": p.steps, "warmup_steps": p.warmup}), []
+            estimate_key({**vars(p), "measured_steps": p.steps, "warmup_steps": p.warmup}), []
         )
         if samples:
             times[p.key] = median(t for t, _ in samples)
@@ -292,10 +303,14 @@ class Runner(Cancellation):
 
     def before_start(self, repos):
         self.check()
-        stack = self.state.get("source_stack", "crank" if "tt-xla" not in repos else True)
+        stack = self.stage.get(
+            "source_stack",
+            self.state.get("source_stack", "crank" if "tt-xla" not in repos else True),
+        )
+        sources = self.state.get("stack_sources", {}).get(stack, self.state["sources"])
         if self.state["status"] == "waiting" and inspect_sources(stack, self.output)[0] != repos:
             raise Paused("Sources changed while waiting for the TT stack")
-        if any(self.state["sources"].get(k) != v for k, v in repos.items()):
+        if any(sources.get(k) != v for k, v in repos.items()):
             raise Paused("Campaign sources changed")
         if (
             self.stage["patch"]
@@ -312,7 +327,7 @@ class Runner(Cancellation):
         patch = info.get("performance_patches", {}).get("sha256")
         if patch != self.stage["patch"] or self.stage.get("build_id", build) != build:
             raise ValueError("Patch or build changed")
-        key = patch or "stock"
+        key = patch or self.stage.get("source_stack", "stock")
         if build and self.state.setdefault("builds", {}).setdefault(key, build) != build:
             raise ValueError("Campaign build changed")
         self.stage["build_id"] = build
@@ -435,7 +450,7 @@ class Runner(Cancellation):
                 ):
                     raise Paused(suite.get("error") or "Unstable capture sources")
                 stage["counts"] = dict(Counter(j["status"] for j in suite["models"].values()))
-                if not stage["counts"].get("passed"):
+                if not stage["counts"].get("passed") and self.spec.get("tier") != "full":
                     raise Paused(
                         "No passing variants. Inspect errors and resume with --retry-failed"
                     )
@@ -475,10 +490,14 @@ class Runner(Cancellation):
                     if "tt-mlir" in sources and "tt-xla" not in sources
                     else "tt-xla" in sources
                 )
-                repos = inspect_sources(self.state.get("source_stack", stack), self.output)[0]
-                require_clean(repos, self.allow_dirty)
-                if sources != repos:
-                    raise Paused("Campaign sources changed; restore the original checkout")
+                stacks = self.state.get(
+                    "stack_sources", {self.state.get("source_stack", stack): sources}
+                )
+                for name, expected in stacks.items():
+                    repos = inspect_sources(name, self.output)[0]
+                    require_clean(repos, self.allow_dirty)
+                    if expected != repos:
+                        raise Paused("Campaign sources changed; restore the original checkout")
                 self.execute()
             except KeyboardInterrupt:
                 for stage in self.state["stages"]:
