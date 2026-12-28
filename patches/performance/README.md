@@ -39,9 +39,11 @@ and compare the generated programs and dispatches with the
 
 The patches passed five TT-MLIR FileCheck suites on the isolated build.
 Host tests cover arithmetic and permutation identities, patch application
-and campaign settings. See [device results](../../docs/optimisations.md#fusion-experiments)
-before use: the attention path loses the requested precision, and binary
-activation fusion failed a strict gradient check. Keep these sets opt-in.
+and campaign settings. Pair attention fusion with the
+[SDPA candidate](../candidates/sdpa-config/README.md) to preserve
+[requested precision](../../docs/optimisations.md#fused-attention-precision).
+Binary activation fusion [failed a strict gradient check](../../docs/optimisations.md#fusion-experiments).
+Keep these sets opt-in.
 
 ## ResNet-18 experiments
 

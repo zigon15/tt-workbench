@@ -306,12 +306,71 @@ MLP inference was also exact. The low patched MLP inference RSS sample
 does not justify reducing its reservation.
 
 Transformer inference dispatched fused GELU and one `SDPAOperation`. The
-TT-MLIR runtime and op model pass no compute configuration to SDPA. TT-NN
+original TT-MLIR runtime and op model passed no compute configuration to SDPA. TT-NN
 selected HiFi2 with FP32 destination accumulation off. CPU relative L2 was
-0.432%, but precision differs and no speedup qualifies. Workbench's
-effective-setting summary covers matmuls and convolutions and missed this
-discrepancy. Do not use this capture as a matched baseline. Training kept
-softmax probabilities and pre-activation values for backward.
+0.432%, but precision differs and no speedup qualifies. Workbench originally
+checked precision only on matmuls and convolutions. The
+[updated checks](campaigns.md#comparability) exclude this capture from matched
+rankings. Training kept softmax probabilities and pre-activation values for backward.
+
+### Fused attention precision
+
+Workbench `0c29892`, standard build `106d12b8` vs `d3e01222` (patch hash
+`d6e5242a`). The same fusion sets with binary activation off, plus
+[sdpa-config](../patches/candidates/sdpa-config/README.md) and the optional
+[SDPA precision control](../patches/precision/README.md). Five compiler
+FileCheck runs passed. No defaults changed.
+
+[Focus `ed7a275c`](../benchmarks/campaigns/focus-xla-sdpa.json) used reference
+TT-XLA Performance level 1, BF16, batch 1, seed 7, one warm-up. All models
+shared HiFi4/FP32. Only fused SDPA varied. All 18 cycle-only captures and
+12 single-worker NoC confirmations passed strict CPU checks with complete
+timing, matched fixtures and zero fallbacks.
+
+**Simple Transformer inference, 32×64.** Device step span in cycles.
+Screens used three workers and one measured step; confirmations used
+three measured steps. CPU max absolute error was 0.03125 throughout.
+
+| Attention | Screen | Confirmed median (range) | CPU relative L2 | Confirmation |
+|---|---:|---:|---:|---|
+| Unfused HiFi4/FP32 | 45,434 | 63,111 (63,096–63,174) | 0.4236% | `86b519e7` |
+| Fused HiFi4/FP32 | 34,200 | **42,215** (42,211–42,222) | 0.4284% | `20401296` |
+| Fused HiFi4/BF16 | 34,161 | 42,256 (42,246–42,281) | 0.4347% | `143ce1a7` |
+| Fused HiFi2/BF16 | 34,198 | 42,299 (42,286–42,301) | 0.4319% | `07f78f9d` |
+
+At matched precision the combined fusions saved **33.1%** vs level 1
+and **48.6%** vs [level 0](#shared-tt-xla-verification). Calls fell from
+25 to 21. IR replaced two matmuls, scaling and softmax with SDPA. The
+build also fuses GELU, so this comparison cannot isolate attention alone.
+Relative L2 vs standard was 0.2542%, max absolute difference 0.015625.
+Each trial's three SDPA dispatches matched its IR; all 18 other matmul
+dispatches retained HiFi4/FP32. TT-Metal's `sdpa_program_factory.cpp`
+selects legacy compute for FP32 accumulation and streaming v2 otherwise.
+Both use `sdpa.cpp`. The fused medians differed by ≤0.2% and the screen
+ordering changed. Keep HiFi4/FP32.
+
+All three patched confirmations reproduced Tiny MLP 128 at 17,309 cycles
+(standard 18,687) and Residual CNN 16×16 at 65,703 (unchanged). At matched
+precision their outputs were identical to standard. The sum of Focus
+inference medians fell to 125,227 cycles, **15.1%** below level 1 and
+**39.9%** below level 0.
+
+**Native training**, three workers and three measured steps without NoC:
+MLP 83,147 → 81,897 cycles (1.50%), CNN 198,070 and Transformer 594,909
+unchanged. Every saved output and gradient matched the control; parameter
+cosines and norm ratios vs CPU matched [prior verification](#shared-tt-xla-verification).
+No training graph dispatched SDPA, so the streaming overrides were tested
+only in inference. No convergence measurement.
+
+Peak host RSS: MLP exceeded 3 GiB in standard inference (3.26 GiB)
+and both training captures (up to 3.27 GiB). CNN screens exceeded 3 GiB
+(up to 3.25 GiB); CNN confirmations and training stayed within 4 and 5 GiB.
+Transformer stayed within 4 GiB. [ResNet-18 `75fdfb4a`](../benchmarks/campaigns/resnet18-sdpa.json)
+repeated the 32×32 regression check: both builds passed inference with
+identical outputs, 221 timed calls, no fallbacks and 856,890 cycles.
+Both training runs hit the same missing transpose-convolution `weights_dtype`
+before backward, with no gradient or timing result. RSS peaked at 3.98/6
+GiB in inference and 7.40/26.97 GiB in training.
 
 ### Level 1 fusion and layout
 

@@ -76,6 +76,10 @@ attempts by median full-step [device span](#measurement-limits).
 Match model and fixture hashes, input size, batch, mode, precision, fidelity,
 accumulation, layout, executor, stack, step counts, workers and instrumentation.
 Rank standard and patched builds separately. Record intentional differences.
+Fused SDPA has separate fidelity and accumulation evidence. A mismatch or
+missing value on a measured dispatch excludes an explicit request. Streaming
+overrides form separate workload groups. The leaderboard rechecks historical
+`attention-permute` trials against saved events without rewriting manifests.
 
 Require stable sources, verified build and patch identities, complete timings,
 zero fallbacks and passing [default checks](#numerical-checks)

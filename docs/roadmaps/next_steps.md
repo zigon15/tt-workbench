@@ -56,12 +56,11 @@ leave substantial gaps to the target.
 1. **Layout conversions.** Trace the [remaining costs](../optimisations.md#level-1-fusion-and-layout)
    to producers and consumers. Prioritise redundant permutations, padded
    tilization and reshapes. Preserve rounding and saved backward values.
-2. **Fusion.** The [first experiments](../optimisations.md#fusion-experiments)
-   exposed an SDPA precision mismatch. Check fused attention configurations
-   in Workbench and propagate the requested precision through TT-MLIR's op
-   model and runtime before ranking it. Isolate binary activation rounding
-   failures and retain saved training intermediates. Investigate the shared
-   ResNet-18 transpose-convolution validation failure independently.
+2. **Fusion.** Keep [fused attention at HiFi4/FP32](../optimisations.md#fused-attention-precision)
+   in further trials. Training still saves softmax probabilities; investigate
+   which kernels can return the intermediates needed by native backward.
+   Isolate the [binary activation gradient failure](../optimisations.md#fusion-experiments).
+   Investigate ResNet-18 transpose-convolution validation independently.
 3. **Layout search reliability.** Isolate the level 2 shard error and
    Transformer gradient mismatch, then recover timing coverage. Keep D2M
    disabled until its fusion assertion has regression coverage.
