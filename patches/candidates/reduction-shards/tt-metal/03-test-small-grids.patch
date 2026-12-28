@@ -1,0 +1,35 @@
+diff --git a/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py b/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
+index 4c6af96b..627f53c6 100644
+--- a/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
++++ b/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
+@@ -41,3 +41,30 @@ def test_sum_height_width_shard_ownership(device, height, nx, ny, orientation, w
+     assert reduced.memory_config().shard_spec.grid == dst.shard_spec.grid
+     actual = ttnn.to_torch(ttnn.to_memory_config(reduced, ttnn.DRAM_MEMORY_CONFIG))
+     torch.testing.assert_close(actual, x.sum(dim=0, keepdim=keepdim), rtol=0, atol=0)
++
++
++@pytest.mark.parametrize("height,width", [(2, 97), (35, 119), (64, 128)])
++@pytest.mark.parametrize("nx,ny", [(2, 2), (2, 1), (1, 1)])
++def test_sum_height_small_grids(device, height, width, nx, ny):
++    # Exercise partial and full rows, reorientation and consolidation on a different grid.
++    src = ttnn.create_sharded_memory_config(
++        shape=((height + 31) // 32 * 32, 128),
++        core_grid=ttnn.CoreGrid(x=2, y=2),
++        strategy=ttnn.ShardStrategy.WIDTH,
++        orientation=ttnn.ShardOrientation.COL_MAJOR,
++    )
++    dst = ttnn.create_sharded_memory_config(
++        shape=(32, 128), core_grid=ttnn.CoreGrid(x=nx, y=ny), strategy=ttnn.ShardStrategy.WIDTH
++    )
++    x = torch.zeros(height, width, dtype=torch.bfloat16)
++    x[0] = torch.arange(width) % 31
++    x[-1] = torch.arange(width) // 32 + 1
++    data = ttnn.from_torch(x, layout=ttnn.TILE_LAYOUT, memory_config=src, device=device)
++    reduced = ttnn.sum(data, dim=0, keepdim=False, memory_config=dst)
++    # Tensor construction materializes an ND shard spec in addition to the requested 2D spec.
++    expected = x.sum(dim=0)
++    reference = ttnn.from_torch(expected, layout=ttnn.TILE_LAYOUT, memory_config=dst, device=device)
++    assert reduced.memory_config() == reference.memory_config()
++    assert reduced.memory_config().shard_spec == dst.shard_spec
++    actual = ttnn.to_torch(ttnn.to_memory_config(reduced, ttnn.DRAM_MEMORY_CONFIG))
++    torch.testing.assert_close(actual, expected, rtol=0, atol=0)

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "name": "Isolated shard fixes · native device cycles",
+  "workers": 1,
+  "stages": [
+    {
+      "id": "level1", "config": "../presets/shard-costs.json", "patches": [],
+      "where": {"variant": "affected"}, "set": {"optimization_level": 1}
+    },
+    {
+      "id": "control", "config": "../presets/shard-costs.json", "patches": [],
+      "where": {"variant": "control"}
+    },
+    {
+      "id": "readback", "config": "../presets/shard-costs.json", "patches": ["sharded-readback"],
+      "where": {"experiment": "residual_cnn"}
+    },
+    {
+      "id": "readback-control", "config": "../presets/shard-costs.json", "patches": ["sharded-readback"],
+      "where": {"variant": "control"}
+    },
+    {
+      "id": "grid", "config": "../presets/shard-costs.json", "patches": ["shard-grid"],
+      "where": {"experiment": "resnet18_transition_conv"}
+    },
+    {
+      "id": "grid-control", "config": "../presets/shard-costs.json", "patches": ["shard-grid"],
+      "where": {"variant": "control"}
+    },
+    {
+      "id": "reduction", "config": "../presets/shard-costs.json", "patches": ["reduction-shards"],
+      "where": {"experiment": "alexnet_classifier"}
+    },
+    {
+      "id": "reduction-control", "config": "../presets/shard-costs.json", "patches": ["reduction-shards"],
+      "where": {"variant": "control"}
+    }
+  ]
+}

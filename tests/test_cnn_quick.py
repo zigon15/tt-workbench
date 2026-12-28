@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from profiler.api import resolve_job
+from profiler.campaign import validate
 from profiler.cli import parser, request_from_args
 from profiler.fixtures import fixture_and_reference
 from tt_experiments import MODELS, benchmark_names, make_model
@@ -76,3 +77,32 @@ def test_quick_preset_and_patch_controls(tmp_path):
             "optimization_level": 1,
         }
         assert p.tolerances == TOLERANCES["bfloat16"]
+
+
+def test_shard_timing_keeps_controls_and_candidates_separate(tmp_path):
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/shard-costs.json", tmp_path)
+    assert len(stages) == 8
+    assert (
+        not stages["level1"]["performance_patches"] and not stages["control"]["performance_patches"]
+    )
+    (control,) = stages["control"]["profiles"]
+    assert control["experiment"] == "tiny_mlp" and control["optimization_level"] == 2
+    targets = {p["experiment"]: p for p in stages["level1"]["profiles"]}
+    assert len(targets) == 3 and all(p["optimization_level"] == 1 for p in targets.values())
+    for key, name, model in (
+        ("readback", "sharded-readback", "residual_cnn"),
+        ("grid", "shard-grid", "resnet18_transition_conv"),
+        ("reduction", "reduction-shards", "alexnet_classifier"),
+    ):
+        peer = stages[key + "-control"]
+        assert stages[key]["performance_patches"] == peer["performance_patches"] == [name]
+        assert peer["profiles"] == [control]
+        assert stages[key]["profiles"] == [{**targets[model], "optimization_level": 2}]
+    for suite in stages.values():
+        assert suite["workers"] == 1
+        for p in resolve_job(suite, tmp_path).profiles:
+            assert p.backend == "ttsim" and p.tt_mode == "metadata" and p.backward == "native"
+            assert p.device_timing and not p.noc and (p.warmup, p.steps) == (1, 3)
+            assert p.precision == "bfloat16" and p.tolerances == TOLERANCES["bfloat16"]
+            assert p.optimizations["math_fidelity"] == "hifi4" and p.optimizations["fp32_acc"]
+            assert not p.probe_relu

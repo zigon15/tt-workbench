@@ -123,6 +123,7 @@ def test_reduction_shard_controls(tmp_path):
     assert paths == [
         prefix + "01-reduce-height-shards.patch",
         prefix + "02-preserve-vector-padding.patch",
+        prefix + "03-test-small-grids.patch",
     ]
     for path in paths:
         assert b"+++ b/tests/ttnn/" in files[path]

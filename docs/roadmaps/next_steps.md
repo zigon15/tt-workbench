@@ -61,8 +61,9 @@ target against Performance level 0.
 - Resolve weight type propagation and shard compatibility on the
   [isolated projection](../optimisations.md#resnet-18-projection) before
   full ResNet-18 confirmation.
-- Confirm [shard routing and vector padding](../../patches/candidates/reduction-shards/README.md#operator-validation)
-  on the AlexNet classifier before full native backward. Reassess filter gradients
+- Reassess AlexNet filter gradients before confirming the
+  [classifier correction](../optimisations.md#shard-fix-timing-controls)
+  on full native backward. Investigate convolution rounding
   and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
 - Validate [aligned CNN and BatchNorm fixes](../stack-alignment.md#fix-audit)
   on affected workloads. Resolve the [binary activation mismatch](../optimisations.md#fusion-experiments)

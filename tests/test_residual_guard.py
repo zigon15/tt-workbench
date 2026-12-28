@@ -157,7 +157,7 @@ def test_layout_safety_reproducers_match_affected_cases(tmp_path):
                 {**r, "variant": p["variant"], "warmup": 0, "steps": 1} == p for r in reference
             )
     _, files = read_series(stages["resnet18"], tmp_path)
-    assert len(files) == 2
+    assert len(files) == 4
     for name, data in files.items():
         assert b"+++ b/test" in data
         subprocess.run(
@@ -172,17 +172,43 @@ def test_layout_candidates_are_independent(tmp_path, name):
     kinds = {}
     info, files = read_series({"patches": [name]}, tmp_path, kinds=kinds)
     assert info["sets"] == [name] and kinds == {name: "candidate"}
-    (path,) = files
-    assert path.startswith(name + "/")
+    implementation, regression = files
+    assert all(path.startswith(name + "/tt-mlir/") for path in files)
+    assert b"+++ b/lib/" in files[implementation]
+    assert b"+++ b/test/" in files[regression] and b"+++ b/lib/" not in files[regression]
     assert name in patches.patch_catalog()["candidate_patches"]
     if name == "shard-grid":
-        assert b"RejectReshardWithTooFewRows" in files[path]
+        assert b"RejectReshardWithTooFewRows" in files[implementation]
+        assert b"RejectReshardBeyondEitherAxis" in files[regression]
     else:
+        assert b"@partial_matrix" in files[regression]
         preset = load(WORKSPACE / f"benchmarks/presets/{name}.json")
         assert (
             resolve_job({**preset, "patches": [name]}, tmp_path).profiles
             == resolve_job(preset, tmp_path).profiles
         )
+
+
+@pytest.mark.parametrize(
+    "name,repo,implementation_count",
+    [
+        ("sharded-readback", "tt-mlir", 1),
+        ("shard-grid", "tt-mlir", 1),
+        ("reduction-shards", "tt-metal", 2),
+    ],
+)
+def test_shard_cost_builds_only_extend_tests(tmp_path, name, repo, implementation_count):
+    root = patches.UPSTREAM / repo
+    if not (root / ".git").is_dir():
+        pytest.skip("requires reference TT sources")
+    _, files = read_series({"patches": [name]}, tmp_path)
+    series = [WORKSPACE / "patches/candidates" / path for path in files]
+    assert len(series) == implementation_count + 1
+    commit = patches.git(root, "rev-parse", "HEAD")
+    patches.check_series(root, commit, series)
+    # Additional cases must only touch the component's regression suite.
+    changed = patches.git(root, "apply", "--numstat", series[-1]).splitlines()
+    assert changed and all(line.split("\t")[-1].startswith(("test/", "tests/")) for line in changed)
 
 
 @pytest.mark.parametrize(
@@ -220,7 +246,11 @@ def test_layout_split_preserves_original_snapshot(tmp_path, name, legacy):
     current, optional = read_series({"patches": LAYOUT}, tmp_path)
     files = {"tt-metal/01-reject-empty-matmul-tiles.patch": MATMUL.read_bytes()}
     if name == "layout-safety":
-        files.update({path.split("/", 1)[1]: data for path, data in optional.items()})
+        for original in (
+            "sharded-readback/tt-mlir/01-untilize-readback.patch",
+            "shard-grid/tt-mlir/02-reject-overflowing-grid.patch",
+        ):
+            files[original.split("/", 1)[1]] = optional[original]
     hashes = [
         "0904e50447fdf355f23b159f90a06613b22cfc19eb4ab619978ad73d9e930f2b",
         "66860f85f1fd026e8920774f728cc2a24a07b305816ab7a0f63ec5d4027d847f",

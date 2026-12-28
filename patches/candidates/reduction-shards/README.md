@@ -44,6 +44,12 @@ afterwards; width 128 passed on both. The test verifies exact values, shape,
 buffer address and shard placement. Four existing tiled and row-major
 height/width reshape controls also passed with both changes.
 
+The [small-grid regression](tt-metal/03-test-small-grids.patch) adds nine
+exact sums. A column-major 2×2 source feeds row-major 2×2, 2×1 and 1×1
+destinations at 2×97, 35×119 and 64×128. Standard `b651e026` passed 9/33;
+the candidate passed **27 reductions and six reshape checks**. The tests check shard placement after TT-NN
+materialises the memory configuration. Only tests changed in 03.
+
 ## AlexNet output layer
 
 The [isolated classifier](../../../models/README.md#layer-diagnostics)

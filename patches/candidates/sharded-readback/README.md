@@ -11,6 +11,8 @@ candidate is required. The existing tilize workaround is unchanged.
 widths 8 and 16 on the control. With only this guard, all five
 `DecomposeLayouts` files passed FileCheck using the default descriptor.
 The width 32 IR was byte-identical, with no extra copy.
+[Matrix checks](tt-mlir/02-test-matrix-reads.patch) cover 96×47 on three
+cores, an aligned 96×64 matrix and an interleaved 96×47 control.
 [This guard alone](../../../docs/optimisations.md#isolated-layout-guards)
 recovered Residual CNN backward. [Isolated ReLU probes](../../../docs/optimisations.md#layout-guards-and-gradient-mismatches)
 showed that Tiny CNN and encoder-decoder now complete level 2 backward.

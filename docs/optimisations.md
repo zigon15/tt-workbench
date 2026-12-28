@@ -698,7 +698,8 @@ was 12.96/31.58 and 12.64/31.37 GiB. Four captures were skipped on pause.
 The routing fix restored the isolated AlexNet classifier bias gradient.
 Four multi-core reshape cases failed on both original builds. The additional
 [rank-one padding fix](../patches/candidates/reduction-shards/README.md#operator-validation)
-passed all 18 reductions and six reshape checks on TT-Metal `b651e026`.
+and expanded grid tests passed 27 reductions and six reshape checks on
+TT-Metal `b651e026`.
 
 Neither diagnostic establishes whole-model correctness or a speedup.
 Device cost and convergence remain unknown for the
@@ -789,3 +790,27 @@ no independent backward comparison is available.
 Level 1 peak RSS was 0.77/5, 0.84/5 and 1.08/8 GiB respectively. Failed
 executions give partial memory peaks. These cross-level diagnostics establish
 neither a speedup nor a memory saving.
+
+### Shard fix timing controls
+
+Workbench `6dd7e20`, standard `80562a02`, Blackhole TT-Sim, TT-XLA
+Diagnostics, native BF16 training, HiFi4, FP32 accumulation, seed 7,
+one worker, one cold untimed step without probes. Standard level 2
+`3081cef7` reproduced all three failures. Each isolated candidate passed
+strict CPU checks and matched **all gradients** from standard level 1
+`100b6717` exactly. The convolution output differed by 0.115% relative L2
+between levels; the other two outputs were identical. No fallbacks.
+
+| Workload | Level 2 failure → candidate suite | Gradient cosine / norm ratio | Peak host GiB: L2 control / candidate / L1 |
+|---|---|---|---|
+| Residual CNN 16×16 | 32×16 readback → `d2ed8fdf` | 0.999993 / 0.999614 | 0.78 / 0.81 / 0.78 (5 reserved) |
+| ResNet-18 `layer3.0.conv1` 8×8 | Nine rows over eight → `773d4f34` | 0.999997 / 0.999750 | 0.82 / 1.10 / 1.02 (8 reserved) |
+| AlexNet classifier 4096 | Bias error 123.83% → zero `6ba0f44e` | 1 / 1 | 0.89 / 0.90 / 0.89 (29.90 / 29.61 / 29.92 reserved) |
+
+The grid case isolates the 3×3 stride-2 convolution before BatchNorm
+and ReLU. Its 1152×256 weight-gradient result used a 9×8 grid. Weight
+and input gradient relative L2 were 0.228% and 0.286%. This leaves the
+[full block mismatch](#layout-guards-and-gradient-mismatches) open.
+Tiny MLP 128 passed level 2 on all four builds (0.77–0.79/3 GiB).
+Failed control peaks are partial. The [timing campaign](../benchmarks/campaigns/shard-costs.json)
+uses the same implementations with additional regression tests.
