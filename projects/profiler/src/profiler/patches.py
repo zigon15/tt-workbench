@@ -94,6 +94,10 @@ def import_patch(name, repo, path, *, kind="performance"):
     directory.mkdir(parents=True)
     (directory / repo).mkdir()
     (directory / repo / "01-imported.patch").write_bytes(data)
+    (directory / "README.md").write_text(
+        f"# {name}\n\nImported [{repo} patch]({repo}/01-imported.patch).\n\n"
+        "**Validation:** No results recorded.\n\n**Performance:** Unmeasured.\n"
+    )
 
 
 def normalize_selection(suite):

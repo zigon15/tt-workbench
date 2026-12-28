@@ -58,12 +58,13 @@ aligns products in groups of eight.
   and D2M fusion. Explicit options override the preset.
 - `--nhwc-input` packs images on CPU for inference and restores logical NCHW
   inside the graph. Host packing time is separate from device span.
-- [Compiler controls](../patches/performance/README.md) expose binary activation
+- [Compiler controls](../patches/performance/compiler-controls/README.md) expose binary activation
   fusion at all levels and layout diagnostics at levels 1 and 2. At level 2,
   layout search defaults to 64 legal layouts and a 95% tensor L1 cap.
   Full inner dimension requires block shards. Activation reuse requires
   height shards and a split reader, and disables double buffering.
-- `phase4-controls` extends level 2 with combined full-inner and double
+- [phase4-controls](../patches/performance/phase4-controls/README.md) extends
+  level 2 with combined full-inner and double
   buffering, block heights, width divisors, height-shard reader splitting,
   halo reallocation and layout beam width (default 8). `auto-grid` ranks
   layouts by estimated tile work and reshard cost. It requires BF16 and
@@ -513,7 +514,8 @@ the combined correction on this fixture only.
 
 ### Isolated residual guard
 
-[Campaign `6919d40e`](../benchmarks/campaigns/residual-guard-validation.json)
+[Residual guard](../patches/candidates/residual-guard/README.md)
+[campaign `6919d40e`](../benchmarks/campaigns/residual-guard-validation.json)
 compared `331c3ca1` and `4b207fa0` under the standard confirmation conditions.
 All 17 successful captures passed with complete timing and zero fallbacks.
 Peak RSS was 8.26/9 GiB. Median inference device span in cycles:
@@ -570,5 +572,5 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
 
 [Reduction shards](../patches/candidates/reduction-shards/README.md) and
 [BF16 rounding](../patches/candidates/bf16-roundtrip/README.md) lack independent
-workload validation. [Precision patch](../patches/precision/README.md) device
-cost and training convergence remain unknown.
+workload validation. Device cost and convergence remain unknown for the
+[training precision patches](../patches/precision/README.md).

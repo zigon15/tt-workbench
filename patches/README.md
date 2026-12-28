@@ -1,26 +1,36 @@
 # Workbench patches
 
-[Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes.
-`--no-patches` keeps those fixes and clears optional sets.
+Each category links to the README beside each patch set or standard fix
+series. These describe the change, validation and measured performance.
+See [native compiler settings and comparisons](../docs/optimisations.md)
+for the standard stack.
 
 | Category | Path under `patches/` | Selection |
 |---|---|---|
-| [Validated correctness fixes](fixes/README.md) | `fixes/<repo>/` | Standard build |
+| [Custom performance patches](performance/README.md) | `performance/<set>/<repo>/` | `--patch SET` |
+| [Standard bug fixes](fixes/README.md) | `fixes/<repo>/` | Standard build |
 | [Candidate fixes](candidates/README.md) | `candidates/<set>/<repo>/` | `--candidate SET` |
-| [Performance experiments](performance/README.md) | `performance/<set>/<repo>/` | `--patch SET` |
-| [Optional arithmetic changes](precision/README.md) | `precision/<set>/<repo>/` | `--precision-patch SET` |
+| [Precision patches](precision/README.md) | `precision/<set>/<repo>/` | `--precision-patch SET` |
+
+[Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes.
+`--no-patches` keeps those fixes and clears optional sets.
 
 Name diffs `NN-description.patch`. Use unique set names across categories
 (1–128 letters, digits, `.`, `_` or `-`, starting with a letter or digit).
 Optional diffs use Git paths relative to `tt-metal`, `tt-mlir`, `tt-xla` or
 `ttsim`. The runner applies sets in selection order and files in filename
-order per repository.
+order per repository. Keep `README.md` at the set root, outside the target
+repository directories. It is excluded from patch hashes and suite snapshots.
+Trace Explorer creates a starter README on import.
 
 ## Isolated builds
 
-All trials in a patched suite share one isolated build. Use trusted patches: build scripts
-and workers can execute their code. Invalid diffs and dirty upstream trees
-block the build even with `--allow-dirty`. For a [matched comparison](../docs/campaigns.md#comparability),
+All trials in a patched suite share one isolated build. The first build
+copies sources and objects into `output/cache/performance/` using copy-on-write
+where supported. Allow space for a full stack per build.
+Use trusted patches: build scripts and workers can execute their code.
+Invalid diffs and dirty upstream trees block the build even with
+`--allow-dirty`. For a [matched comparison](../docs/campaigns.md#comparability),
 reuse the standard suite configuration in a separate patched suite.
 
 Explicit patch flags replace the preset selection. Supply sets in dependency

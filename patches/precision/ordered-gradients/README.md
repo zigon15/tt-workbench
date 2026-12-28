@@ -13,6 +13,7 @@ Select `training-forward` first; compare `forward` and `ordered` in the
   for filter gradients. Shape guards bound logical products only; padding and
   compiler scratch may increase memory.
 
+**Performance:** Unmeasured on device.
 [CPU tests](../../../tests/test_ordered_gradients.py) check packing and the
 FP32 scan. Standard TT-MLIR failed all three rewrite cases as expected and
 passed the batch-one control. Device validation is pending.

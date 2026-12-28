@@ -4,6 +4,10 @@ The [reproducers](../../../benchmarks/campaigns/layout-safety-validation.json)
 use the residual guard, BF16, HiFi4, FP32 accumulation and one full-trace
 step. Training uses native backward.
 
+**Performance:** No valid isolated gain. [With the residual guard](#validation),
+three workloads passed, three failed gradient checks and AlexNet backward
+failed to compile.
+
 ## Failure cases
 
 The original paired campaign `4a01ddf8` used builds `13eb08a01dd0`

@@ -33,6 +33,25 @@
   Keep reproducible evidence, limitations, safety rules and compatibility
   notes. Check links and examples when moving or removing sections.
 
+## Patch documentation
+
+- Keep [the patch index](patches/README.md) for selection and build rules.
+  Maintain separate READMEs for [custom performance patches](patches/performance/README.md),
+  [standard bug fixes](patches/fixes/README.md), [candidate fixes](patches/candidates/README.md)
+  and [precision patches](patches/precision/README.md). Update the relevant
+  guides when adding, measuring, superseding, promoting or removing a patch.
+- Keep category READMEs as short linked indexes. Put the details in
+  `<set>/README.md` for each optional set and `fixes/<repo>/README.md`
+  for each standard series, with one section per numbered fix. Identify
+  the component, problem, change, status, dependencies and limitations.
+  Link the source, regression checks and detailed evidence. Keep native
+  options and overall comparisons in the [optimisation overview](docs/optimisations.md).
+- State the performance impact of each patch. Give the workload, mode,
+  metric and matched baseline for measured gains, unchanged results and
+  regressions. Label combined results and name the other changes. Mark
+  unmeasured or invalid comparisons explicitly. A correctness improvement
+  alone does not establish a speedup.
+
 # Model profiling
 
 ## Performance changes require approval
@@ -47,15 +66,33 @@
 - Wait for explicit user approval of the proposed change. If the approach
   changes materially, explain the revision and get approval before proceeding.
   Existing approval requirements for broader benchmark runs still apply.
-- Report measured improvements and regressions as results arrive, then
-  summarise the cumulative effect against the original baseline.
+- Report findings, including improvements and regressions, as results arrive.
+  Summarise the cumulative effect against the original baseline.
+
+## Patch decisions
+
+- Get explicit user approval before promoting, archiving, reclassifying or
+  removing a patch, or changing compiler defaults. Approval to evaluate a
+  patch covers testing and recommendations only.
+- End each patch investigation with a decision table covering every patch
+  evaluated. Include correctness, performance, memory, limitations and a
+  reasoned recommendation: promote, archive or investigate further.
+- Recommend archiving superseded, ineffective, regressing, incorrect or
+  incompatible optional sets when the evidence supports it. Judge precision
+  changes by accuracy and cost. Mark abandoned trials with invalid comparisons
+  **inconclusive**. Follow the separate [standard fix removal rules](patches/fixes/README.md#reproducing-and-retiring-fixes).
 
 ## Benchmark investigations
 
-- Use the [benchmark tiers](benchmarks/README.md#benchmark-tiers) to limit
-  TT-Sim time. Run **Focus** (default) for most performance iterations. Each
-  training capture includes forward and native backward. Request separate
-  inference only when relevant. Test new patches on ResNet-18 first as below.
+- Reuse valid, matched evidence before launching TT-Sim. Identify the
+  unanswered question for each new capture. Repeat completed checks only
+  when changes invalidate the evidence or further confirmation is required.
+- Prioritise training performance and correctness, including forward, native
+  backward and parameter gradients. Keep BF16, HiFi4 and FP32 accumulation
+  for standard optimisation comparisons. Evaluate inference separately
+  when relevant.
+- Use **Focus** by default to limit TT-Sim time. Follow the [benchmark tiers](benchmarks/README.md#benchmark-tiers)
+  and test new patches on ResNet-18 first as below.
 - After evaluating a group of related changes, run **Tune** on the strongest
   passing candidates. Reserve **Full** for a milestone after several iterations
   to verify accumulated changes on both frontends. Follow the approval rules
@@ -169,9 +206,9 @@
   keep the original manifest and bytes for pinned reruns.
 - Document the failure, affected revisions, reproducer, regression coverage,
   validation results, limitations, removal criteria and any existing upstream
-  references in the [fix guide](patches/fixes/README.md). Review fixes on
-  each upstream update. Do not open GitHub issues, PRs or submit upstream
-  changes without explicit user approval.
+  references in the appropriate [patch guide](#patch-documentation) or its
+  linked reproducer. Review fixes on each upstream update. Do not open GitHub
+  issues, PRs or submit upstream changes without explicit user approval.
 - Test each patch or patch combination on ResNet-18 first, using the input
   sizes and inference or training modes relevant to the change.
 - If the ResNet-18 results show a speedup, summarize the measured gains,
@@ -181,16 +218,23 @@
 - Run a baseline suite with `--no-patches`, then reuse its configuration for
   a [separate patched suite](patches/README.md#isolated-builds)
   with the selected sets in dependency order.
+- Isolate each patch's effect where possible. For dependent patches, compare
+  against an otherwise identical build with just the required dependencies.
+  Attribute combined results to the set until individual effects are measured.
 - Keep base revisions, model code, inputs, seeds, precision, compiler settings,
   instrumentation, workers, step counts and numerical limits matched. Check
   fixture hashes, applied patch hashes, build IDs and any source-change flags.
 - Report performance alongside CPU BF16 checks, fallbacks and, for training,
   parameter-gradient quality. Preserve native backward and strict tolerances.
   Report failures and missing measurements. Use one worker for host timings.
-- Keep candidate fixes opt-in until they have regression tests and have
-  passed matched validation on affected workloads. Promote the tested fix
-  and its tests together into `patches/fixes/`. Remove the candidate copy,
-  preserve snapshots and baselines, and verify the new standard build.
+- Keep candidate fixes opt-in. Recommend promotion only after reproducing
+  the defect, passing regression tests and passing strict matched checks on
+  affected workloads. Separate pre-existing failures from regressions caused
+  by the patch. Measure and report performance and memory costs; a correctness
+  fix need not improve speed.
+- After [approval](#patch-decisions), promote the tested fix and its tests
+  together into `patches/fixes/`. Remove the candidate copy, preserve
+  snapshots and baselines, and verify the new standard build.
 
 ## Run retention
 

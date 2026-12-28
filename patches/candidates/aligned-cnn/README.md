@@ -10,7 +10,9 @@ resolves them against `patches/fixes/`, orders the files by repository and
 filename and archives the complete bytes. A changed or missing file blocks
 new runs; old snapshots remain self-contained.
 
-Metal 03 depends on 02. The newer sharded factory already configures
+**Performance:** Unmeasured. Only patch application has been checked.
+
+[Metal 03](tt-metal/03-conv-partials.patch) depends on 02. The newer sharded factory already configures
 depthwise unpacking. Preserve it unless non-depthwise FP32 partial reload is
 required, and keep the upstream `pack_relu_config` calls in both tilize paths.
 The patch includes cancellation regressions. Check the width-sharded path,

@@ -1,18 +1,21 @@
 # Candidate correctness fixes
 
-Use `--candidate SET` to test a proposed fix in an [isolated build](../README.md#isolated-builds).
+Use `--candidate SET` in an [isolated build](../README.md#isolated-builds).
+These fixes target the [reference pins](../../revisions.lock) unless marked
+aligned. Each guide links the reproducer and removal criteria.
 
-| Set | Scope |
-|---|---|
-| [sdpa-config](sdpa-config/README.md) | Propagate compute settings through fused attention validation and execution. |
-| [aligned-batchnorm](aligned-batchnorm/README.md) | Separate saved population statistics from running variance and isolate writable buffers on aligned TT-XLA. |
-| [aligned-cnn](aligned-cnn/README.md) | Test reference CNN corrections on aligned TT-XLA, including ported FP32 convolution partials. |
-| [residual-guard](../fixes/README.md#candidate-dynamic-residual-additions) | Keep input-dependent 1×1 residual additions out of bias preparation. |
-| [layout-safety](layout-safety/README.md) | Reject empty matmul tiles and overflowing grids; deshard unaligned gradient readback. |
-| [large-filter-gradient](large-filter-gradient/README.md) | Lower oversized AlexNet filter gradients to a packed matrix multiplication. |
-| [bf16-roundtrip](bf16-roundtrip/README.md) | Preserve explicit FP32 → BF16 → FP32 rounding in TTIR and TTNN. |
-| [reduction-shards](reduction-shards/README.md) | Route height reductions across mismatched width shards. |
+| Set | Problem | Validation and performance |
+|---|---|---|
+| [sdpa-config](sdpa-config/README.md) | Fused attention loses requested precision | Precision verified; combined gain only |
+| [aligned-batchnorm](aligned-batchnorm/README.md) | Shared statistics and double variance correction | 20/20 checks passed; untimed |
+| [aligned-cnn](aligned-cnn/README.md) | Reference CNN fixes on newer pins | Application only; unmeasured |
+| [residual-guard](residual-guard/README.md) | Dynamic shortcut mistaken for bias | 0.34% fewer cycles at 32×32 level 1 |
+| [layout-safety](layout-safety/README.md) | Invalid tile counts, grids and readback | Mixed results; no valid speedup |
+| [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
+| [bf16-roundtrip](bf16-roundtrip/README.md) | Cast folding drops BF16 rounding | Compiler test passed; untimed |
+| [reduction-shards](reduction-shards/README.md) | Bias gradients lose remote tiles | Device validation pending |
 
-After [matched validation](../../benchmarks/README.md#campaigns) passes on
-affected workloads, move the fix and regressions together to [fixes](../fixes/README.md),
-remove the candidate copy and verify the new standard build.
+No upstream issues are known for the large filter, BF16 rounding or
+reduction reproducers. Use [matched validation](../../benchmarks/README.md#campaigns)
+on affected workloads and follow the [patch decision rules](../../AGENTS.md#patch-decisions).
+Keep candidates opt-in until the user approves a change.

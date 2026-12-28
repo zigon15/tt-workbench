@@ -15,6 +15,7 @@ Otherwise `TensorAccessor` routes input and output separately, potentially
 increasing NoC traffic. Tests cover matching, consolidated and reoriented
 grids at heights 1 and 33 with a partial tile.
 
+**Performance:** Unmeasured. Device validation is pending.
 Compare `filter` and `shards` in the [validation campaign](../../../benchmarks/campaigns/reduction-shards-validation.json).
 Check bias values, grids, reader/writer selection, native gradients and timing.
 Retire when upstream passes the same cases without the guard.

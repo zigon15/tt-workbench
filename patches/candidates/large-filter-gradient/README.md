@@ -47,8 +47,9 @@ Model and fixture hashes matched across stable captures.
 | Layout pair `c80bfd14286d` | Pass / mismatch | Pass / 98,528-page failure |
 | Pair + filter `49b7420683b7` | Pass / mismatch | Pass / mismatch |
 
-In the last two stages, ResNet-18 inference took 431,513 cycles (128/128
-timed), AlexNet inference 823,322 (46/46). ResNet-18 training had the same
+**Performance:** Inference was unchanged between the layout pair and the
+pair plus filter: ResNet-18 took 431,513 cycles (128/128 timed) and
+AlexNet 823,322 (46/46). ResNet-18 training had the same
 parameter cosine 0.89458 and norm ratio 0.98901 on both builds. The new
 AlexNet backward IR includes the expected 64×3025 by 3025×363 matmul.
 The first layer dispatched one matmul, two concatenations and seven slices.

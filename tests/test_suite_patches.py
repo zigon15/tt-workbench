@@ -51,6 +51,7 @@ def test_patch_editor_and_import(tmp_path, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("new", True))
     panel.add.click()
     assert (library / "new/tt-metal/01-imported.patch").read_bytes() == file.read_bytes()
+    assert "tt-metal/01-imported.patch" in (library / "new/README.md").read_text()
     assert dialog.validated()["performance_patches"] == ["base", "new"]
     panel.up.click()
     dialog.picker.rows["resnet18"][0].setChecked(True)

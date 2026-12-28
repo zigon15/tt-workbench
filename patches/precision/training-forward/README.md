@@ -21,6 +21,10 @@ Compare `roundtrip` and `precise` in the [diagnostic campaign](../../../benchmar
 
 ## Results
 
+**Performance:** Untimed. With cast preservation, ResNet-18 64×64 training
+parameter cosine rose from 0.89458 to 0.999892. Nine tensors still failed
+strict checks. See [historical selections](../../README.md#saved-selections).
+
 Campaign `1be19d7b` included the [cast guard](../../candidates/bf16-roundtrip/README.md)
 in `training-forward`. Its stages used one worker with adaptive admission at
 80%, one BF16 step, seed 7 and no timing or detailed NoC capture. The model
