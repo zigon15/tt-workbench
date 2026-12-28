@@ -11,4 +11,6 @@ preserved every compared tensor. Both used disabled L1 packing; only the
 [operator audit](../../../docs/stack-alignment.md#fix-audit) exercised the
 affected packing decision.
 
-**Performance:** Tracked peak memory and dispatch counts were unchanged.
+**Performance:** [Native 4×4 projection](../../../docs/optimisations.md#recovered-projection-timing)
+matched reader sizing alone at 2,101,372.5 median device cycles with
+unchanged tracked peak memory and dispatch counts. Packing was off.

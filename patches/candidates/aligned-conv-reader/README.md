@@ -10,4 +10,5 @@ native training at 2×2 matched the aligned control exactly: 2,022,332.5
 median device cycles and identical tensors. This unaffected layer does
 not measure recovery cost. The [4×4 projection](../../../docs/optimisations.md#aligned-convolution-isolation)
 reproduced the full model's 264-byte page overflow and passed with this
-fix alone. The control has no backward tensors or valid timing.
+fix alone at [2,101,372.5 median device cycles](../../../docs/optimisations.md#recovered-projection-timing).
+The control has no backward tensors or valid timing.

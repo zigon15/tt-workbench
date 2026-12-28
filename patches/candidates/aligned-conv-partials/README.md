@@ -18,5 +18,8 @@ The [4×4 projection](../../../docs/optimisations.md#aligned-convolution-isolati
 passed, but the 8×8 block acquired five new ReLU mask errors relative to
 reader sizing and block counting. All seven block gradients still failed.
 
-**Performance:** The additional FP32 buffer can exhaust L1;
+**Performance:** The [4×4 projection](../../../docs/optimisations.md#recovered-projection-timing)
+took 2,102,923 median training cycles against 2,101,372.5 with reader
+sizing and counting (+0.074%). Tracked peak was unchanged. The additional
+FP32 buffer can exhaust L1;
 when it cannot fit, BF16 spills can still lose cancellation residuals.

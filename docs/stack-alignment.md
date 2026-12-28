@@ -164,7 +164,8 @@ matched instrumentation. Keep the reference default pending broader validation.
 Scope: aligned TT-XLA only. See the
 [operator audit](#fix-audit), [BatchNorm statistics](optimisations.md#aligned-batchnorm),
 [layer measurements](optimisations.md#aligned-cnn-layers) and
-[block attribution](optimisations.md#aligned-resnet-18-block). All recorded
+[block attribution](optimisations.md#aligned-resnet-18-block), [convolution
+isolation](optimisations.md#aligned-convolution-isolation) and [timing](optimisations.md#recovered-projection-timing). All recorded
 host peaks stayed within reservations. Operator-only costs are unmeasured.
 
 | Candidate | Correctness and limitation | Performance and memory | Recommendation |
@@ -173,9 +174,9 @@ host peaks stayed within reservations. Operator-only costs are unmeasured.
 | `aligned-bn-buffers` | **Pass** on shared-buffer lowering; included in `aligned-batchnorm`. | Four private buffers on the block; separate cost unknown. | Standard within BatchNorm. |
 | `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Standard for Blackhole indexed pooling. |
 | `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Standard for scatter ordering. |
-| `aligned-conv-reader` | **Pass** on reader widths 1 and 2 and the recovered 4×4 projection. | 2×2 projection unchanged; larger L1 bound can affect sharding. | Promote for reader sizing. |
-| `aligned-conv-blocks` | **Pass** on asymmetric operator after reader sizing. Identical block and projection with packing off. | Unchanged tracked peak. | Check an affected layer with packing enabled. |
-| `aligned-conv-partials` | **Pass** on projection, cancellation, depthwise and L1 tests. **Regression** on block: five new mask errors. | FP32 spill storage can increase L1. | Hold for investigation. |
+| `aligned-conv-reader` | **Pass** on reader widths 1 and 2 and the recovered 4×4 projection. | 2,101,372.5 cycles; failed control. Larger L1 bound can affect sharding. | Promote for reader sizing. |
+| `aligned-conv-blocks` | **Pass** on asymmetric operator after reader sizing. Identical block and projection with packing off. | Unchanged projection span and tracked peak. | Check an affected layer with packing enabled. |
+| `aligned-conv-partials` | **Pass** on projection, cancellation, depthwise and L1 tests. **Regression** on block: five new mask errors. | +0.074% projection cycles; FP32 spill storage can increase L1. | Hold for investigation. |
 | `aligned-conv-fp32` | **Regression**: alone reproduces the two new mask errors. | Unchanged dispatch count and tracked peak; untimed. | Hold for investigation. |
 | `aligned-batch-mean` | **Inconclusive** on [singleton backward](optimisations.md#aligned-singleton-batchnorm). Input gradient fails elementwise. | Untimed; tracked peak unchanged. | Investigate the remaining gradient error. |
 | Combined preset | **Regression**: two new final ReLU mask errors despite lower overall errors. | Six more dispatches, tracked peak unchanged, untimed. | Hold the combination. |

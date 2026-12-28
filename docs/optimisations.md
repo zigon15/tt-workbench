@@ -751,6 +751,27 @@ model, fixture and CPU reference hashes per layer. No timing or fallbacks.
   for all immediate gradient error. Tracked peak and dispatch counts were
   unchanged on both workloads.
 
+#### Recovered projection timing
+
+[Campaign `c04be612`](../benchmarks/campaigns/alignment-projection-costs.json)
+used the same 4×4 projection, builds and settings as the cold checks with
+one warm-up and two measured native training steps. All strict CPU checks
+passed, all 36 dispatches per measured step were timed and no fallbacks
+occurred. Tracked peak was 548,551,076 bytes on every measured step;
+this can omit L1 scratch and circular buffers.
+
+| Aligned candidate selection | Suite | Median device cycles | Peak / reserved host GiB |
+|---|---|---:|---:|
+| Reader sizing | `8d94030a` | 2,101,372.5 | 1.91 / 6 |
+| Reader + block counting | `93016583` | 2,101,372.5 | 1.91 / 6 |
+| Reader + block counting + partial reloads | `a93c691a` | 2,102,923 | 1.90 / 6 |
+
+No speedup can be claimed against the failed standard control. Counting
+preserved both measured spans and all nine tensors across the three steps
+with packing off. Reloads added 1,550.5 cycles (+0.074%) relative to
+counting. The projection passed with the same errors as in the cold checks.
+The failing block remains excluded from timing and rankings.
+
 ### Isolated residual guard
 
 [Residual guard](../patches/fixes/tt-mlir/05-residual-guard/README.md)

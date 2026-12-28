@@ -15,7 +15,8 @@ pins seven reference fixes. Together with the unchanged [Metal 03](../aligned-co
 these reproduce the original eight-file hash `1c85fc51ea64`. Saved snapshots
 use their own bytes and order. The later L1 regression is separate.
 
-**Performance:** See [isolated training costs](../../../docs/optimisations.md#aligned-cnn-layers).
+**Performance:** See [isolated training costs](../../../docs/optimisations.md#aligned-cnn-layers)
+and [recovered projection timing](../../../docs/optimisations.md#recovered-projection-timing).
 The [combined block](../../../docs/optimisations.md#aligned-resnet-18-block)
 is untimed. It reduced all gradient errors but introduced two new ReLU
 mask errors. See [individual decisions](../../../docs/stack-alignment.md#aligned-candidate-decisions).
