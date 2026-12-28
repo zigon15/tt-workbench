@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "name": "Focus · fused attention precision",
+  "workers": 3,
+  "stages": [
+    {
+      "id": "train-standard", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "steps": 3, "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "train-fp32", "config": "../presets/focus.json",
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute", "sdpa-config", "sdpa-precision"],
+      "set": {"tt_mode": "default", "steps": 3, "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "infer-standard", "config": "../presets/focus.json", "patches": [], "screen": true,
+      "set": {"tt_mode": "default", "backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "infer-fp32", "config": "../presets/focus.json", "screen": true,
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute", "sdpa-config", "sdpa-precision"],
+      "set": {"tt_mode": "default", "backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "infer-hifi4", "config": "../presets/focus.json", "screen": true,
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute", "sdpa-config", "sdpa-precision"],
+      "set": {"tt_mode": "default", "backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "sdpa_precision": "hifi4-bf16"}
+    },
+    {
+      "id": "infer-hifi2", "config": "../presets/focus.json", "screen": true,
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute", "sdpa-config", "sdpa-precision"],
+      "set": {"tt_mode": "default", "backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "sdpa_precision": "hifi2-bf16"}
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir
+new file mode 100644
+index 0000000..4087b4d
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir
+@@ -0,0 +1,27 @@
++// RUN: ttmlir-opt --ttnn-set-compute-kernel-config="sdpa-only=true math-fidelity=hifi4 fp32-dest-acc-en=true" %s | FileCheck %s
++// RUN: ttmlir-opt --ttnn-set-compute-kernel-config="math-fidelity=undefined fp32-dest-acc-en=false" %s | FileCheck %s --check-prefix=PARTIAL
++// RUN: ttmlir-opt --ttnn-set-compute-kernel-config="math-fidelity=undefined fp32-dest-acc-en=unset" %s | FileCheck %s --check-prefix=NATIVE
++
++func.func @attention(%q: tensor<1x2x32x32xbf16>) -> tensor<1x2x32x32xbf16> {
++  // CHECK: ttnn.scaled_dot_product_attention
++  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi4, fp32_dest_acc_en = true>
++  // PARTIAL: ttnn.scaled_dot_product_attention
++  // PARTIAL-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi2, fp32_dest_acc_en = false>
++  // NATIVE: ttnn.scaled_dot_product_attention
++  // NATIVE-NOT: compute_config
++  // NATIVE: return
++  %0 = "ttnn.scaled_dot_product_attention"(%q, %q, %q) <{
++    operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>, is_causal = false
++  }> : (tensor<1x2x32x32xbf16>, tensor<1x2x32x32xbf16>, tensor<1x2x32x32xbf16>) -> tensor<1x2x32x32xbf16>
++  return %0 : tensor<1x2x32x32xbf16>
++}
++
++func.func @explicit(%q: tensor<1x2x32x32xbf16>) -> tensor<1x2x32x32xbf16> {
++  // CHECK: ttnn.scaled_dot_product_attention
++  // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi3, fp32_dest_acc_en = false>
++  %0 = "ttnn.scaled_dot_product_attention"(%q, %q, %q) <{
++    operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>, is_causal = false,
++    compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi3, fp32_dest_acc_en = false>
++  }> : (tensor<1x2x32x32xbf16>, tensor<1x2x32x32xbf16>, tensor<1x2x32x32xbf16>) -> tensor<1x2x32x32xbf16>
++  return %0 : tensor<1x2x32x32xbf16>
++}

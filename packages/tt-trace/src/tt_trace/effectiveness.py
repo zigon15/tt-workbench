@@ -11,6 +11,23 @@ def boolean(value):
     return {"true": True, "false": False, "1": True, "0": False}.get(str(value).lower())
 
 
+def sdpa_issue(meta):
+    """An explicit SDPA request needs evidence for every measured dispatch."""
+    settings = meta.get("effective_settings") or []
+    patches = meta.get("provenance", {}).get("performance_patches") or {}
+    if (
+        "attention-permute" in patches.get("sets", [])
+        or "sdpa_precision" in meta.get("optimizations", {})
+    ) and not {"sdpa_math_fidelity", "sdpa_fp32_acc"}.issubset(row["setting"] for row in settings):
+        return "missing SDPA precision evidence"
+    for row in settings:
+        if row["setting"] not in ("sdpa_math_fidelity", "sdpa_fp32_acc"):
+            continue
+        if row["requested"] is not None and row["total"] and row["status"] != "applied":
+            return "SDPA precision mismatch or incomplete evidence"
+    return None
+
+
 def field(text, key):
     match = re.search(r"\b" + key + r"=([\w:.-]+)", str(text))
     return match[1] if match else None
@@ -71,11 +88,17 @@ def evidence(path, meta, events, ir, indices=None):
         for i in selected
         if events[i]["step"] >= start
         and events[i]["operation"]
-        in ("Conv2dDeviceOperation", "BinaryNgDeviceOperation", "MatmulDeviceOperation")
+        in (
+            "Conv2dDeviceOperation",
+            "BinaryNgDeviceOperation",
+            "MatmulDeviceOperation",
+            "SDPAOperation",
+        )
     ]
     conv = [c for c in calls if c["operation"] == "Conv2dDeviceOperation"]
     adds = [c for c in calls if str(c["binary_op"]).endswith("::ADD")]
     matrices = [c for c in calls if c["operation"] == "MatmulDeviceOperation"]
+    attention = [c for c in calls if c["operation"] == "SDPAOperation"]
     records = defaultdict(list)
     for row in ir:
         file = Path(row.get("file", "")).name
@@ -158,13 +181,17 @@ def evidence(path, meta, events, ir, indices=None):
         "post_activations",
         lambda v: "::RELU" in str(v),
     )
+    fidelity = opts.get("math_fidelity") if opts.get("math_fidelity") != "ttnn_default" else None
+    check("math_fidelity", fidelity, conv + matrices, "math_fidelity")
+    check("fp32_acc", opts.get("fp32_acc"), conv + matrices, "fp32_acc")
+    override = opts.get("sdpa_precision")
     check(
-        "math_fidelity",
-        opts.get("math_fidelity") if opts.get("math_fidelity") != "ttnn_default" else None,
-        conv + matrices,
+        "sdpa_math_fidelity",
+        override.split("-")[0] if override else fidelity,
+        attention,
         "math_fidelity",
     )
-    check("fp32_acc", opts.get("fp32_acc"), conv + matrices, "fp32_acc")
+    check("sdpa_fp32_acc", False if override else opts.get("fp32_acc"), attention, "fp32_acc")
     check(
         "weight_dtype",
         opts.get("weight_dtype"),
@@ -201,7 +228,9 @@ def evidence(path, meta, events, ir, indices=None):
             "host packing",
             [],
         )
-    for key in sorted(opts.keys() - {s["setting"] for s in settings} - {"conv_tuning"}):
+    for key in sorted(
+        opts.keys() - {s["setting"] for s in settings} - {"conv_tuning", "sdpa_precision"}
+    ):
         record(key, opts[key], [], "request only", [])
     settings.sort(key=lambda s: s["requested"] is None)
     file = path / "traces/compiler_options.json"

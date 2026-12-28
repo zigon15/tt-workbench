@@ -239,6 +239,8 @@ def resolve(output, options):
         raise ValueError("Lazy execution requires metadata mode and inference")
     if "weight_dtype" in overrides and (precision != "bfloat16" or backward != "none"):
         raise ValueError("Weight conversion requires BF16 inference")
+    if "sdpa_precision" in overrides and precision != "bfloat16":
+        raise ValueError("SDPA precision trials require BF16")
     if overrides.get("const_eval") is False and "const_eval_inputs_to_system_memory" in overrides:
         raise ValueError("Constant input placement requires constant evaluation")
     if overrides.get("nhwc_input") and (backward != "none" or model.channels is None):

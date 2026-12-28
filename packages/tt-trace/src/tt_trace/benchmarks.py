@@ -5,6 +5,7 @@ from statistics import median
 
 from .artifacts import step_counts
 from .cycles import read_kernel_cycles
+from .effectiveness import sdpa_issue
 
 XLA_MODES = {"default": "Performance (default)", "metadata": "Diagnostics (metadata)"}
 
@@ -140,6 +141,12 @@ def compare_metric(before, after, phase, key, threshold):
     a = metric(before, phase, key).get("median")
     b = metric(after, phase, key).get("median")
     reasons = []
+    if sdpa_issue(before) or sdpa_issue(after):
+        reasons.append("unverified SDPA precision")
+    if before.get("optimizations", {}).get("sdpa_precision") != after.get("optimizations", {}).get(
+        "sdpa_precision"
+    ):
+        reasons.append("sdpa_precision")
     first, second = (m.get("provenance", {}) for m in (before, after))
     if before.get("probe_relu") or after.get("probe_relu"):
         reasons.append("ReLU diagnostics")

@@ -15,6 +15,7 @@ from .artifacts import (
     suite_profile,
 )
 from .benchmarks import metric
+from .effectiveness import evidence, sdpa_issue
 
 TOLERANCES = {
     "float32": {"atol": 1e-5, "rtol": 1e-5, "relative_l2": 1e-5},
@@ -79,15 +80,35 @@ def workload(meta):
             if k != "workbench"
         },
         **{k: opts.get(k) for k in ("math_fidelity", "fp32_acc", "weight_dtype")},
+        **({"sdpa_precision": opts["sdpa_precision"]} if "sdpa_precision" in opts else {}),
         "nhwc_input": opts.get("nhwc_input", False),
         "aot_autograd": opts.get("aot_autograd", True),
         "lazy_execution": opts.get("lazy_execution", False),
     }
 
 
+def capture_meta(path):
+    """Recheck historical attention trials without rewriting pinned manifests."""
+    meta = load(path / "manifest.json")
+    sets = (meta.get("provenance", {}).get("performance_patches") or {}).get("sets", [])
+    settings = meta.get("effective_settings") or []
+    if "attention-permute" in sets and not any(s["setting"] == "sdpa_fp32_acc" for s in settings):
+        file = path / "reports/events.json"
+        if file.is_file() and file.resolve() == file.absolute():
+            rows = evidence(path, meta, load(file), [])["settings"]
+            meta["effective_settings"] = settings + [
+                {k: v for k, v in row.items() if k != "event_ids"}
+                for row in rows
+                if row["setting"].startswith("sdpa_")
+            ]
+    return meta
+
+
 def failures(meta):
     """Safety gates shared with retention, including for old measurement formats."""
     reasons = []
+    if issue := sdpa_issue(meta):
+        reasons.append(issue)
     if meta.get("backend") != "ttsim":
         reasons.append("requires TT-Sim")
     if meta.get("status") != "completed" or meta.get("cancelled"):
@@ -171,7 +192,7 @@ def candidates(folder):
         if path.resolve() != path.absolute() or (path / "manifest.json").is_symlink():
             continue
         if (path / "manifest.json").is_file():
-            meta = load(path / "manifest.json")
+            meta = capture_meta(path)
         else:
             meta = {"experiment": job.get("experiment", key), **job}
         reasons = exclusions(meta, suite, job)

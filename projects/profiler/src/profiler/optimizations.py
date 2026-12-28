@@ -185,6 +185,16 @@ OPTIONS = {
         "Matrix inputs can still use reduced precision.",
         tradeoff="Fewer output tiles fit in the destination registers at once.",
     ),
+    "sdpa_precision": Option(
+        "TT-MLIR",
+        "TT_WORKBENCH_SDPA_PRECISION",
+        "Fused attention precision",
+        "Override only fused SDPA. Omit to inherit math fidelity and FP32 accumulation.",
+        tradeoff="Streaming attention disables FP32 destination accumulation. Rank separately.",
+        choices=("hifi2-bf16", "hifi4-bf16"),
+        experimental=True,
+        requires_patch="sdpa-precision",
+    ),
     "conv_tuning": Option(
         "TT-NN",
         "TT_WORKBENCH_CONV_TUNING",

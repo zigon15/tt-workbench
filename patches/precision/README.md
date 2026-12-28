@@ -6,6 +6,7 @@ Native arithmetic remains the default.
 
 | Set | Scope |
 |---|---|
+| `sdpa-precision` | After [sdpa-config](../candidates/sdpa-config/README.md), allow `--sdpa-precision hifi2-bf16` or `hifi4-bf16` for streaming SDPA only. Omit to inherit the shared precision. |
 | [training-forward](training-forward/README.md) | Ordered FP32 convolution sums, BatchNorm statistics and residual rounding |
 | [ordered-gradients](ordered-gradients/README.md) | Ordered reductions in native backward |
 | [wide-forward](wide-forward/README.md) | Larger batch-one convolutions and classifier products |

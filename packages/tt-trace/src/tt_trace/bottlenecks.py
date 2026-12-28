@@ -111,7 +111,10 @@ def analyse(meta, events, spans, modules, traffic, indices=None):
         kernels = event.get("kernel_info")
         payload = traffic.get((key[1], event.get("dispatch_id")))
         config = ""
-        if kind in ("convolution", "matrix", "elementwise"):
+        if (
+            kind in ("convolution", "matrix", "elementwise")
+            or event["operation"] == "SDPAOperation"
+        ):
             cfg = dispatch(event)
             config = ", ".join(
                 f"{k}={cfg[k]}"

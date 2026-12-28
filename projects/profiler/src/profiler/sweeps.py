@@ -2,7 +2,7 @@
 
 from tt_trace.artifacts import load, model_path, profile_key, saved_profile, suite_profile
 from tt_trace.benchmarks import compare_metric
-from tt_trace.ranking import exclusions
+from tt_trace.ranking import capture_meta, exclusions
 
 from .config import DEFAULT_WORKERS, SCHEDULING, TOLERANCES
 from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
@@ -170,6 +170,7 @@ def trial_group(row, *, separate_sweeps=True):
             "precision",
             "math_fidelity",
             "fp32_acc",
+            "sdpa_precision",
             "tt_mode",
             "nhwc_input",
             "weight_dtype",
@@ -205,7 +206,7 @@ def confirmation(folder):
         job = state["models"][key]
         if job["status"] != "passed":
             continue
-        meta = load(model_path(folder, key, job) / "manifest.json")
+        meta = capture_meta(model_path(folder, key, job))
         if exclusions(meta, state, job):
             continue
         original = saved_profile(meta)

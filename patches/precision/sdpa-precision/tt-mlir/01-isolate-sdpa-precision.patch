@@ -1,0 +1,67 @@
+diff --git a/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp b/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
+index 250381a..22804ae 100644
+--- a/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
++++ b/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
+@@ -9,6 +9,8 @@
+ #include "ttmlir/Dialect/TTNN/Transforms/Passes.h"
+ #include "ttmlir/Support/Logger.h"
+ 
++#include <cstdlib>
++
+ namespace mlir::tt::ttnn {
+ namespace {
+ 
+@@ -61,6 +63,19 @@ public:
+     ModuleOp moduleOp = getOperation();
+     MLIRContext *context = &getContext();
+ 
++    // Isolate streaming SDPA experiments from the rest of the graph.
++    std::optional<MathFidelity> streamingFidelity;
++    if (const char *value = std::getenv("TT_WORKBENCH_SDPA_PRECISION")) {
++      if (llvm::StringRef(value) == "hifi2-bf16") {
++        streamingFidelity = MathFidelity::HiFi2;
++      } else if (llvm::StringRef(value) == "hifi4-bf16") {
++        streamingFidelity = MathFidelity::HiFi4;
++      } else {
++        moduleOp.emitOpError("invalid TT_WORKBENCH_SDPA_PRECISION");
++        return signalPassFailure();
++      }
++    }
++
+     // Convert OptionalMathFidelity to std::optional<MathFidelity>
+     // If Undefined, leave as nullopt (don't override math fidelity)
+     // Otherwise convert to corresponding MathFidelity value
+@@ -100,6 +115,15 @@ public:
+         config = DeviceComputeKernelConfigAttr::get(context);
+       }
+ 
++      if (streamingFidelity && isa<ScaledDotProductAttentionOp>(op)) {
++        if (!config.getMathFidelity()) {
++          config = config.withMathFidelity(*streamingFidelity);
++        }
++        if (!config.getFp32DestAccEn()) {
++          config = config.withFp32DestAccEn(false);
++        }
++      }
++
+       // Apply overrides only for parameters that are not already set on the op.
+       // Each withX() method returns a new attribute, so we chain them.
+       // A pipeline option that is unset (std::nullopt for the bool options,
+diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir
+index 4087b4d..0864a41 100644
+--- a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir
++++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir
+@@ -1,9 +1,13 @@
++// RUN: env TT_WORKBENCH_SDPA_PRECISION=hifi2-bf16 ttmlir-opt --ttnn-set-compute-kernel-config %s | FileCheck %s --check-prefix=PARTIAL
++// RUN: env TT_WORKBENCH_SDPA_PRECISION=hifi4-bf16 ttmlir-opt --ttnn-set-compute-kernel-config %s | FileCheck %s --check-prefix=STREAM
+ // RUN: ttmlir-opt --ttnn-set-compute-kernel-config="sdpa-only=true math-fidelity=hifi4 fp32-dest-acc-en=true" %s | FileCheck %s
+ // RUN: ttmlir-opt --ttnn-set-compute-kernel-config="math-fidelity=undefined fp32-dest-acc-en=false" %s | FileCheck %s --check-prefix=PARTIAL
+ // RUN: ttmlir-opt --ttnn-set-compute-kernel-config="math-fidelity=undefined fp32-dest-acc-en=unset" %s | FileCheck %s --check-prefix=NATIVE
+ 
+ func.func @attention(%q: tensor<1x2x32x32xbf16>) -> tensor<1x2x32x32xbf16> {
+   // CHECK: ttnn.scaled_dot_product_attention
++  // STREAM: ttnn.scaled_dot_product_attention
++  // STREAM-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi4, fp32_dest_acc_en = false>
+   // CHECK-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi4, fp32_dest_acc_en = true>
+   // PARTIAL: ttnn.scaled_dot_product_attention
+   // PARTIAL-SAME: compute_config = #ttnn.device_compute_kernel_config<math_fidelity = hifi2, fp32_dest_acc_en = false>

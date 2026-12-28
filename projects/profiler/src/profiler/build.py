@@ -275,7 +275,11 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
         for lib in ("libTTMLIRCompiler.so", "libTTMLIRRuntime.so"):
             binary = (libs / lib).read_bytes()
             for k in knobs:
-                if lib == "libTTMLIRRuntime.so" and k in ("conv_shards", "optimizer_beam"):
+                if lib == "libTTMLIRRuntime.so" and k in (
+                    "conv_shards",
+                    "optimizer_beam",
+                    "sdpa_precision",
+                ):
                     continue
                 if OPTIONS[k].key.encode() not in binary:
                     raise ValueError(f"Missing {k} in {lib}; check the selected patch sets")

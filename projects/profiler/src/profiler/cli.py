@@ -807,10 +807,10 @@ def main(argv=None):
                 result = inspect_capture(path, **filters)
             if args.baseline:
                 from tt_trace.bottlenecks import differences
-                from tt_trace.ranking import exclusions, workload
+                from tt_trace.ranking import capture_meta, exclusions, workload
 
                 baseline = resolve_run(args.output, args.baseline)
-                left, right = [load(p / "manifest.json") for p in (baseline, path)]
+                left, right = [capture_meta(p) for p in (baseline, path)]
                 if workload(left) != workload(right) or exclusions(left) or exclusions(right):
                     raise ValueError("Choose matched eligible captures for a timing comparison")
                 result.update(differences(inspect_capture(baseline, **filters), result))

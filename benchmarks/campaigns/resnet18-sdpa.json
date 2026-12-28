@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "ResNet-18 · SDPA precision regression",
+  "workers": 1,
+  "stages": [
+    {"id": "standard", "config": "../presets/resnet18-fusion.json", "patches": []},
+    {
+      "id": "sdpa", "config": "../presets/resnet18-fusion.json",
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute", "sdpa-config", "sdpa-precision"]
+    }
+  ]
+}

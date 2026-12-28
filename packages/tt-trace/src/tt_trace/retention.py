@@ -9,7 +9,7 @@ from .artifacts import load, model_path
 from .benchmarks import compare_metric, metric
 from .campaigns import protected_suites
 from .leaderboard import pins
-from .ranking import failures
+from .ranking import capture_meta, failures
 
 
 def superseded(output, days=7, keep=()):
@@ -60,7 +60,7 @@ def superseded(output, days=7, keep=()):
         for key, file in captures:
             if not file.is_file() or file.resolve() != file:
                 continue
-            meta = load(file)
+            meta = capture_meta(file.parent)
             if (
                 meta.get("archive")
                 or (meta.get("variant") or "").rsplit("--", 1)[-1]
@@ -92,6 +92,7 @@ def superseded(output, days=7, keep=()):
                     for k in (
                         "math_fidelity",
                         "fp32_acc",
+                        "sdpa_precision",
                         "nhwc_input",
                         "weight_dtype",
                         "aot_autograd",

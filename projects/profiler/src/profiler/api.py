@@ -110,6 +110,11 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
         suite = None
     patches = (suite or {}).get("performance_patches", [])
     if (
+        "sdpa-precision" in patches
+        and "sdpa-config" not in patches[: patches.index("sdpa-precision")]
+    ):
+        raise ValueError("Use --candidate sdpa-config before --precision-patch sdpa-precision")
+    if (
         "phase4-controls" in patches
         and "compiler-controls" not in patches[: patches.index("phase4-controls")]
     ):
