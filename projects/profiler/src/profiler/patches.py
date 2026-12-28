@@ -81,13 +81,22 @@ def available(kind="performance"):
     )
 
 
+def standard_fix(repo, name):
+    """Keep repo/filename.patch IDs stable across the per-fix directory migration."""
+    return PATCHES.with_name("fixes") / repo / Path(name).stem / name
+
+
 def patch_catalog():
     fixes = PATCHES.with_name("fixes")
     return {
         "standard_fixes": sorted(
-            p.relative_to(fixes).as_posix()
-            for p in fixes.glob("*/*.patch")
-            if p.is_file() and not (p.is_symlink() or p.parent.is_symlink() or fixes.is_symlink())
+            f"{p.parent.parent.name}/{p.name}"
+            for p in fixes.glob("*/*/*.patch")
+            if p.parent.name == p.stem
+            and p.is_file()
+            and p.resolve() == p
+            and p.with_name("README.md").is_file()
+            and not p.with_name("README.md").is_symlink()
         ),
         "candidate_patches": available("candidate"),
         "performance_patches": available(),
@@ -198,7 +207,7 @@ def referenced_fixes(path):
         repo, _, name = relative.partition("/")
         if repo not in STACK or not NAME.fullmatch(name) or not name.endswith(".patch"):
             raise ValueError(f"Invalid reference fix: {relative}")
-        file = PATCHES.with_name("fixes") / relative
+        file = standard_fix(repo, name)
         if file.resolve() != file or not file.is_file():
             raise ValueError(f"Missing or linked reference fix: {file}")
         data = file.read_bytes()

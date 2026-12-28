@@ -85,14 +85,26 @@ def test_batchnorm_candidate_requires_aligned_stack():
         resolve_job({**suite, "patches": ["aligned-batchnorm", "aligned-cnn"]})
 
 
-@pytest.mark.parametrize("name,count", [("aligned-cnn", 8), ("aligned-batchnorm", 3)])
-def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count):
+@pytest.mark.parametrize(
+    "name,count,original_hash",
+    [
+        ("aligned-cnn", 8, "1c85fc51ea64d1e52fed2265a0ef773c5d0952f18588c31087a7bf88076ca001"),
+        (
+            "aligned-batchnorm",
+            3,
+            "c7965f7db9892a6377a79057e583826d4ba085547371d3fb95b7732f7af38685",
+        ),
+    ],
+)
+def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count, original_hash):
     suite = {"patches": [name]}
     folder = tmp_path / "suites/original"
     folder.mkdir(parents=True)
     kinds = {}
     info = patches.archive(suite, tmp_path, folder, kinds=kinds)
     assert len(info["files"]) == count
+    # Includes the original flat paths and application order.
+    assert info["sha256"] == original_hash
     assert kinds == {name: "candidate"}
     save(
         folder / "suite.json",
@@ -108,7 +120,7 @@ def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count
 
 def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
-    file = tmp_path / "fixes/tt-metal/01-example.patch"
+    file = tmp_path / "fixes/tt-metal/01-example/01-example.patch"
     file.parent.mkdir(parents=True)
     file.write_text("original")
     path = tmp_path / "fixes.json"
@@ -118,6 +130,23 @@ def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
         list(patches.referenced_fixes(path))
     save(path, {"tt-metal/../01-example.patch": digest(file)})
     with pytest.raises(ValueError, match="Invalid"):
+        list(patches.referenced_fixes(path))
+
+
+def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypatch):
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
+    repo = tmp_path / "fixes/tt-metal"
+    repo.mkdir(parents=True)
+    other = tmp_path / "other"
+    other.mkdir()
+    file = other / "01-guard.patch"
+    file.write_text("guard")
+    (other / "README.md").write_text("test guard")
+    (repo / "01-guard").symlink_to(other)
+    assert patches.patch_catalog()["standard_fixes"] == []
+    path = tmp_path / "fixes.json"
+    save(path, {"tt-metal/01-guard.patch": digest(file)})
+    with pytest.raises(ValueError, match="linked reference fix"):
         list(patches.referenced_fixes(path))
 
 

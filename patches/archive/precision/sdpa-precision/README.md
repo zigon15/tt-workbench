@@ -1,7 +1,7 @@
 # sdpa-precision · No consistent gain
 
 The [TT-MLIR override](tt-mlir/01-isolate-sdpa-precision.patch) followed
-[sdpa-config](../../../fixes/tt-mlir/README.md#tt-mlir-04) and changed only fused
+[sdpa-config](../../../fixes/tt-mlir/04-sdpa-config/README.md) and changed only fused
 attention. The saved `hifi4-bf16` and `hifi2-bf16` trials disabled FP32
 destination accumulation to select streaming v2.
 

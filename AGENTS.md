@@ -40,9 +40,10 @@
   [standard bug fixes](patches/fixes/README.md), [candidate fixes](patches/candidates/README.md)
   and [precision patches](patches/precision/README.md). Update the relevant
   guides when adding, measuring, superseding, promoting or removing a patch.
-- Keep category READMEs as short linked indexes. Put the details in
-  `<set>/README.md` for each optional set and `fixes/<repo>/README.md`
-  for each standard series, with one section per numbered fix. Identify
+- Keep category and standard repository READMEs as short linked indexes.
+  Put the details in `<set>/README.md` for each optional set and
+  `fixes/<repo>/NN-description/README.md` beside `NN-description.patch`
+  for each standard fix. Preserve `repo/filename.patch` manifest IDs. Identify
   the component, problem, change, status, dependencies and limitations.
   Link the source, regression checks and detailed evidence. Keep native
   options and overall comparisons in the [optimisation overview](docs/optimisations.md).

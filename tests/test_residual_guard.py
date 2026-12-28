@@ -13,7 +13,7 @@ from profiler.scheduler import serial_training, worker_count
 from tt_trace.artifacts import WORKSPACE, load, save
 
 LAYOUT = ["sharded-readback", "shard-grid"]
-MATMUL = WORKSPACE / "patches/fixes/tt-metal/06-matmul-tiles.patch"
+MATMUL = patches.standard_fix("tt-metal", "06-matmul-tiles.patch")
 
 
 def standard_suite(tmp_path, name):
@@ -69,7 +69,7 @@ def test_standard_guards_include_regressions(tmp_path):
         ("tt-metal/06-matmul-tiles.patch", "test_matmul_rejects_incomplete_output_tiles"),
     ):
         assert file in fixes
-        patch = WORKSPACE / "patches/fixes" / file
+        patch = patches.standard_fix(*file.split("/"))
         assert regression in patch.read_text()
         subprocess.run(["git", "apply", "--numstat", patch], check=True, cwd=tmp_path)
 

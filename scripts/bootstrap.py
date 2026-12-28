@@ -49,16 +49,32 @@ def fix_series(repository):
     if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         raise ValueError(f"Invalid correctness fix directory: {directory}")
     legacy = root.parent / repository
-    if any(legacy.glob("*.patch")):
+    if any(legacy.glob("*.patch")) or any(legacy.glob("*/*.patch")):
         raise ValueError(f"Move the legacy fixes from {legacy} to {directory}")
-    patches = sorted(directory.glob("*.patch"))
-    for number, patch in enumerate(patches, 1):
+    if not directory.exists():
+        return []
+    patches = []
+    for folder in sorted(directory.iterdir()):
+        if folder.name == "README.md" and folder.is_file() and not folder.is_symlink():
+            continue
+        number = len(patches) + 1
+        if folder.suffix == ".patch":
+            raise ValueError(f"Move the legacy fix {folder} into its numbered folder")
         if (
-            not patch.is_file()
-            or patch.is_symlink()
-            or not re.fullmatch(rf"{number:02d}-[A-Za-z0-9][A-Za-z0-9._-]*\.patch", patch.name)
+            folder.is_symlink()
+            or not folder.is_dir()
+            or not re.fullmatch(rf"{number:02d}-[A-Za-z0-9][A-Za-z0-9._-]*", folder.name)
         ):
-            raise ValueError(f"Expected a regular {number:02d}-description.patch, found {patch}")
+            raise ValueError(
+                f"Expected a regular {number:02d}-description directory, found {folder}"
+            )
+        patch = folder / f"{folder.name}.patch"
+        readme = folder / "README.md"
+        if set(folder.iterdir()) != {patch, readme} or any(
+            p.is_symlink() or not p.is_file() for p in (patch, readme)
+        ):
+            raise ValueError(f"Expected only regular files {patch.name} and README.md in {folder}")
+        patches.append(patch)
     return patches
 
 

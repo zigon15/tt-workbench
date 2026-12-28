@@ -3,7 +3,7 @@
 [TT-MLIR](tt-mlir/01-sdpa-key.patch) recognises a key permutation combining
 head separation and transposition, enabling native scaled dot-product attention
 (SDPA). Shape, mask and single-use checks still apply. The reference build
-includes [TT-MLIR 04](../../fixes/tt-mlir/README.md#tt-mlir-04) for precision.
+includes [TT-MLIR 04](../../fixes/tt-mlir/04-sdpa-config/README.md) for precision.
 
 **Performance:** [Simple Transformer 32×64 inference](../../../docs/optimisations.md#fused-attention-precision)
 fell from 63,111 to 42,215 median cycles (33.1%) vs standard level 1 at

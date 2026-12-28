@@ -2,7 +2,7 @@
 
 The [combined reproducers](../../benchmarks/campaigns/layout-safety-validation.json)
 select [sharded-readback](sharded-readback/README.md) and [shard-grid](shard-grid/README.md)
-on top of [TT-Metal 06](../fixes/tt-metal/README.md#tt-metal-06).
+on top of [TT-Metal 06](../fixes/tt-metal/06-matmul-tiles/README.md).
 Historical runs used `layout-safety` and the residual guard.
 Use [saved snapshots](../README.md#saved-selections) to reproduce those builds.
 

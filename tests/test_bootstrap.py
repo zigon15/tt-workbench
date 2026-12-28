@@ -29,6 +29,13 @@ def edit(before, after):
     return f"--- a/input\n+++ b/input\n@@ -1 +1 @@\n-{before}\n+{after}\n"
 
 
+def add_fix(patches, name, data):
+    folder = patches / name
+    folder.mkdir()
+    (folder / "README.md").write_text(f"# {name}\n")
+    (folder / f"{name}.patch").write_text(data)
+
+
 @pytest.fixture
 def workspace(tmp_path):
     scripts = tmp_path / "scripts"
@@ -48,8 +55,9 @@ def workspace(tmp_path):
     (tmp_path / "revisions.lock").write_text(f"pytorch/xla example/pytorch-xla {pin}\n")
     patches = tmp_path / "patches/fixes/pytorch-xla"
     patches.mkdir(parents=True)
-    (patches / "02-second.patch").write_text(edit("middle", "final"))
-    (patches / "01-first.patch").write_text(edit("base", "middle"))
+    (patches / "README.md").write_text("# Fixes\n")
+    add_fix(patches, "02-second", edit("middle", "final"))
+    add_fix(patches, "01-first", edit("base", "middle"))
     return tmp_path, repo, patches, pin
 
 
@@ -85,20 +93,23 @@ def test_patches_are_ordered_clean_and_repeatable(workspace):
     bootstrap(root)
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "rev-parse", "HEAD") == patched
-    (patches / "02-second.patch").write_text(edit("middle", "new"))
+    (patches / "02-second/README.md").write_text("# Updated evidence\n")
+    bootstrap(root, check=True)
+    assert git(repo, "rev-parse", "HEAD") == patched
+    (patches / "02-second/02-second.patch").write_text(edit("middle", "new"))
     bootstrap(root, check=True, error="out of date")
     assert (repo / "input").read_text() == "final\n"
     bootstrap(root)
     assert (repo / "input").read_text() == "new\n"
     assert git(repo, "rev-parse", "HEAD^") == pin
-    (patches / "02-second.patch").write_text(edit("middle", "final"))
+    (patches / "02-second/02-second.patch").write_text(edit("middle", "final"))
     bootstrap(root)
     assert git(repo, "rev-parse", "HEAD") == patched
 
 
 def test_failure_leaves_no_partial_series(workspace):
     root, repo, patches, pin = workspace
-    (patches / "02-second.patch").write_text(edit("wrong", "bad"))
+    (patches / "02-second/02-second.patch").write_text(edit("wrong", "bad"))
     bootstrap(root, error="02-second.patch")
     assert git(repo, "rev-parse", "HEAD") == pin
     assert (repo / "input").read_text() == "base\n"
@@ -120,7 +131,7 @@ def test_only_fixes_are_applied_even_when_optional_patch_matches(workspace, cate
 
 def test_migration_preserves_existing_patched_tree_and_commit(workspace):
     root, repo, patches, _ = workspace
-    for patch in sorted(patches.glob("*.patch")):
+    for patch in sorted(patches.glob("*/*.patch")):
         git(repo, "apply", str(patch))
     git(repo, "commit", "-qam", "previously installed fixes")
     before = git(repo, "rev-parse", "HEAD", "HEAD^{tree}")
@@ -130,11 +141,33 @@ def test_migration_preserves_existing_patched_tree_and_commit(workspace):
     assert git(repo, "branch", "--show-current") == "main"
 
 
-@pytest.mark.parametrize("name", ["01-duplicate.patch", "04-gap.patch", "oops.patch"])
+@pytest.mark.parametrize("name", ["01-duplicate", "04-gap", "oops"])
 def test_reject_misnumbered_fixes(workspace, name):
     root, repo, patches, pin = workspace
-    (patches / name).write_text(edit("final", "third"))
+    add_fix(patches, name, edit("final", "third"))
     bootstrap(root, error="Expected a regular")
+    assert git(repo, "rev-parse", "HEAD") == pin
+
+
+@pytest.mark.parametrize("invalid", ["flat", "extra", "mismatch", "missing", "link", "linked_dir"])
+def test_reject_malformed_fix_before_application(workspace, invalid):
+    root, repo, patches, pin = workspace
+    folder = patches / "02-second"
+    patch = folder / "02-second.patch"
+    if invalid == "flat":
+        patch.rename(patches / patch.name)
+        shutil.rmtree(folder)
+    elif invalid == "extra":
+        (folder / "other.patch").write_text(edit("final", "extra"))
+    elif invalid == "mismatch":
+        patch.rename(folder / "02-other.patch")
+    elif invalid == "missing":
+        (folder / "README.md").unlink()
+    else:
+        target = folder if invalid == "linked_dir" else patch
+        target.rename(root / "external")
+        target.symlink_to(root / "external")
+    bootstrap(root, error="legacy fix" if invalid == "flat" else "Expected")
     assert git(repo, "rev-parse", "HEAD") == pin
 
 
@@ -161,7 +194,7 @@ def test_preserve_local_edits_and_branches(workspace):
     bootstrap(root, check=True)
     assert git(repo, "branch", "--show-current") == "main"
     assert git(repo, "rev-parse", "HEAD") == head
-    (patches / "02-second.patch").write_text(edit("middle", "new"))
+    (patches / "02-second/02-second.patch").write_text(edit("middle", "new"))
     bootstrap(root, error="local commits differ")
     assert git(repo, "rev-parse", "HEAD") == head
 
@@ -170,7 +203,7 @@ def test_patches_do_not_overwrite_untracked_files(workspace):
     root, repo, patches, pin = workspace
     (repo / ".git/info/exclude").write_text("local\n")
     (repo / "local").write_text("keep\n")
-    (patches / "03-add.patch").write_text("--- /dev/null\n+++ b/local\n@@ -0,0 +1 @@\n+new\n")
+    add_fix(patches, "03-add", "--- /dev/null\n+++ b/local\n@@ -0,0 +1 @@\n+new\n")
     bootstrap(root, error="local")
     assert git(repo, "rev-parse", "HEAD") == pin
     assert (repo / "local").read_text() == "keep\n"

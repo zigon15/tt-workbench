@@ -5,20 +5,25 @@ Both standard and patched reference builds include these fixes. The
 [Candidate fixes](../candidates/README.md) are opt-in. Each series records
 the available regression and performance evidence.
 
-| Repository | Fixes in application order |
+| Repository | Coverage |
 |---|---|
-| [TT-MLIR](tt-mlir/README.md) | [01 Scatter order](tt-mlir/README.md#tt-mlir-01), [02 Convolution accumulation](tt-mlir/README.md#tt-mlir-02), [03 BatchNorm buffers](tt-mlir/README.md#tt-mlir-03), [04 SDPA precision](tt-mlir/README.md#tt-mlir-04), [05 Dynamic residuals](tt-mlir/README.md#tt-mlir-05), [06 BF16 rounding](tt-mlir/README.md#tt-mlir-06) |
-| [TT-Metal](tt-metal/README.md) | [01 Reader sizing](tt-metal/README.md#tt-metal-01), [02 Block count](tt-metal/README.md#tt-metal-02), [03 FP32 partials](tt-metal/README.md#tt-metal-03), [04 Pooling ties](tt-metal/README.md#tt-metal-04), [05 Mean rounding](tt-metal/README.md#tt-metal-05), [06 Matmul tile counts](tt-metal/README.md#tt-metal-06) |
+| [TT-MLIR](tt-mlir/README.md) | Lowering, fusion, precision and saved statistics |
+| [TT-Metal](tt-metal/README.md) | Convolution, pooling, BatchNorm and matmul validation |
 | [PyTorch/XLA](pytorch-xla/README.md) | 01 Running variance in source builds |
 | [TT-XLA](tt-xla/README.md) | 01 Running variance with the pinned wheel |
 
 ## Reproducing and retiring fixes
 
 [Bootstrap](../../docs/setup.md#bootstrap) starts from [revisions.lock](../../revisions.lock)
-and applies `patches/fixes/<GitHub repository name>/NN-description.patch` in
-order from `01`, without gaps or repeated numbers. For example, `pytorch-xla/`
+and applies fixes in order from `01`, without gaps or repeated numbers.
+Each `patches/fixes/<repo>/NN-description/` contains only `NN-description.patch`
+and `README.md`. Use the GitHub repository name: for example, `pytorch-xla/`
 targets `output/upstream/pytorch/xla/`. It checks the complete series in a
 temporary Git index before updating that checkout.
+
+The catalogue and `fixes.json` use `<repo>/NN-description.patch` as the
+stable identifier. Candidate snapshots retain these paths and the original
+patch bytes. README edits do not change patch hashes or compiler builds.
 
 Each patch includes its regression. Run it on the locked and corrected
 trees. For MLIR, run the file's `RUN` lines with `ttmlir-opt` and `FileCheck`.
@@ -39,6 +44,6 @@ standard deviation for backward must use population variance.
 
 Check the StableHLO contract after [TT-Metal #55440](https://github.com/tenstorrent/tt-metal/pull/55440)
 and [TT-MLIR #9395](https://github.com/tenstorrent/tt-mlir/issues/9395).
-Recommend removing the [wheel workaround](tt-xla/README.md) once the installed wheel
+Recommend removing the [wheel workaround](tt-xla/01-batch-norm-wheel/README.md) once the installed wheel
 returns the correct running variance. See the [aligned BatchNorm reproducer](../candidates/aligned-batchnorm/README.md)
 for double correction and shared buffers on newer revisions.

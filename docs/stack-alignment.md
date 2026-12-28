@@ -128,7 +128,7 @@ FP32 accumulation, optimisation level 0, seed 7 and one worker. Device timing,
 NoC and optional patches are off for the control. The [matched candidate](optimisations.md#aligned-batchnorm)
 uses the same preset with `--candidate aligned-batchnorm`.
 
-The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel.patch)
+The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel/README.md)
 into one graph with two 32-channel BatchNorm layers. Each sees two values per
 channel. The first sees `[1, 3]` with unit momentum. The second sees `[2, 6]`
 with momentum 0.25 and epsilon 12 so its inverse standard deviation is

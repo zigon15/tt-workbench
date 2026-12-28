@@ -28,6 +28,7 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     fields = dialog.fields
     assert dialog.value("stack") == "reference"
+    assert "tt-metal/06-matmul-tiles.patch" in dialog.patches.standard.toolTip().splitlines()
     select(fields["stack"], "aligned")
     for multi in (True, False):
         dialog.multi.setChecked(multi)
@@ -37,6 +38,7 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         dialog.populate(data)
         assert dialog.value("stack") == "aligned"
         assert "tt-mlir/" not in dialog.patches.standard.toolTip()
+        assert dialog.patches.standard.toolTip() == "tt-xla/01-batch-norm-wheel.patch"
     select(fields["frontend"], "crank")
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()

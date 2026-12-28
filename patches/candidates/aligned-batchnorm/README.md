@@ -4,7 +4,7 @@
 `cffd1752`. Use the [one-step preset](../../../benchmarks/presets/alignment-batchnorm.json)
 with the standard wheel workaround and no precision patches.
 
-- The pinned [TT-MLIR 03](../../fixes/tt-mlir/03-batch-norm.patch) keeps
+- The pinned [TT-MLIR 03](../../fixes/tt-mlir/03-batch-norm/README.md) keeps
   each layer's writable buffers distinct. `aligned-cnn` already contains
   this fix; the two sets cannot be combined.
 - TT-Metal exposes the population variance before the running-statistics

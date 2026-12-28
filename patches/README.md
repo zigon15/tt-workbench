@@ -8,7 +8,7 @@ for the standard stack.
 | Category | Path under `patches/` | Selection |
 |---|---|---|
 | [Custom performance patches](performance/README.md) | `performance/<set>/<repo>/` | `--patch SET` |
-| [Standard bug fixes](fixes/README.md) | `fixes/<repo>/` | Standard build |
+| [Standard bug fixes](fixes/README.md) | `fixes/<repo>/NN-description/` | Standard build |
 | [Candidate fixes](candidates/README.md) | `candidates/<set>/<repo>/` | `--candidate SET` |
 | [Precision patches](precision/README.md) | `precision/<set>/<repo>/` | `--precision-patch SET` |
 | [Retired experiments](archive/README.md) | `archive/<category>/<set>/` | Saved suite snapshots only |
@@ -49,11 +49,11 @@ pins the original bytes and hashes for retries and reruns, including the
 The current reference build rejects double application of promoted fixes.
 
 For new runs omit `sdpa-config`, `residual-guard` (also `p2-residual-guard`)
-and `bf16-roundtrip`. They are [TT-MLIR fixes 04–06](fixes/tt-mlir/README.md#tt-mlir-04).
+and `bf16-roundtrip`. They are [TT-MLIR fixes 04–06](fixes/tt-mlir/README.md).
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.
 
 `layout-safety` and `matmul-tiles` are reserved for saved snapshots. The
-matmul guard is [TT-Metal 06](fixes/tt-metal/README.md#tt-metal-06). For new
+matmul guard is [TT-Metal 06](fixes/tt-metal/06-matmul-tiles/README.md). For new
 [combined layout runs](candidates/layout-safety.md), select
 `--candidate sharded-readback --candidate shard-grid` in that order.

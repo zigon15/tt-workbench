@@ -84,7 +84,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|
-| [ResNet-18 SDPA checks](campaigns/resnet18-sdpa.json) and [Focus SDPA](campaigns/focus-xla-sdpa.json) | Standard build vs fusion at shared HiFi4/FP32. Both include [attention precision propagation](../patches/fixes/tt-mlir/README.md#tt-mlir-04). |
+| [ResNet-18 SDPA checks](campaigns/resnet18-sdpa.json) and [Focus SDPA](campaigns/focus-xla-sdpa.json) | Standard build vs fusion at shared HiFi4/FP32. Both include [attention precision propagation](../patches/fixes/tt-mlir/04-sdpa-config/README.md). |
 | [ResNet-18 fusion checks](campaigns/resnet18-fusion.json) and [Focus fusion](campaigns/focus-xla-fusion.json) | Standard build, [matmul and attention patches](../patches/performance/README.md#activation-and-attention-fusion), then binary activation fusion on the same isolated build. Check ResNet-18 first. |
 | [Focus shared settings](campaigns/focus-xla-verification.json) | One worker, full traces. Compare level 0, level 1 and level 1 with device-resident constant inputs across the same three models in inference and training. |
 | [Focus training levels](campaigns/focus-training-levels.json) | Three measured steps per model at TT-XLA levels 0, 1 and 2. Fixed Performance executor, BF16, HiFi4 and FP32 accumulation, with device timing only. |

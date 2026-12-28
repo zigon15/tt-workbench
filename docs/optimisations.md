@@ -322,7 +322,7 @@ rankings. Training kept softmax probabilities and pre-activation values for back
 
 Workbench `0c29892`, standard build `106d12b8` vs `d3e01222` (patch hash
 `d6e5242a`). The same fusion sets with binary activation off, plus
-[sdpa-config](../patches/fixes/tt-mlir/README.md#tt-mlir-04) and the now
+[sdpa-config](../patches/fixes/tt-mlir/04-sdpa-config/README.md) and the now
 [retired SDPA precision control](../patches/archive/precision/sdpa-precision/README.md).
 Five compiler FileCheck runs passed. Current campaigns use the standard
 precision fix and omit both streaming stages. Reproduce the original builds
@@ -549,7 +549,7 @@ the combined correction on this fixture only.
 
 ### Isolated residual guard
 
-[Residual guard](../patches/fixes/tt-mlir/README.md#tt-mlir-05)
+[Residual guard](../patches/fixes/tt-mlir/05-residual-guard/README.md)
 [campaign `6919d40e`](../benchmarks/campaigns/residual-guard-validation.json)
 compared `331c3ca1` and `4b207fa0` under the standard confirmation conditions.
 Both residual campaigns now run only the standard stage. Use the
@@ -671,7 +671,7 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
 Workbench `eb640f3`, one worker, one untimed BF16 step, seed 7, HiFi4
 with FP32 accumulation, strict CPU checks and no fallbacks.
 
-**[BF16 rounding](../patches/fixes/tt-mlir/README.md#tt-mlir-06).** Reference
+**[BF16 rounding](../patches/fixes/tt-mlir/06-bf16-roundtrip/README.md).** Reference
 TT-XLA Performance level 1, build `6c3c4335` → `8f39d6bb` (only the
 cast guard, series `4bfd7d09`). Model and fixture hashes matched within
 each pair. Both builds emitted the casts in TTIR. Only the guarded build
@@ -727,7 +727,7 @@ memory savings can be inferred. Both candidates passed without fallbacks.
 
 | Candidate · build | Workload · control → candidate | Strict CPU checks | Peak RSS / reserved GiB |
 |---|---|---|---|
-| [matmul-tiles](../patches/fixes/tt-metal/README.md#tt-metal-06) · `35e7da76` | AlexNet 224×224 inference `7171440e` → `0dd96781` | SIGFPE before dispatch → output relative L2 0.312%, max absolute error 0.0001221 | 1.16 → 1.51 / 9 |
+| [matmul-tiles](../patches/fixes/tt-metal/06-matmul-tiles/README.md) · `35e7da76` | AlexNet 224×224 inference `7171440e` → `0dd96781` | SIGFPE before dispatch → output relative L2 0.312%, max absolute error 0.0001221 | 1.16 → 1.51 / 9 |
 | [sharded-readback](../patches/candidates/sharded-readback/README.md) · `9661560a` | Residual CNN 16×16 native training `998a34bc` → `bb60dd6c` | 32×16 shard error → 4/4 tensors passed, parameter cosine 0.999993, norm ratio 0.999614 | 0.80 → 0.78 / 5 |
 
 AlexNet retained five convolutions and three linear operations. All eight
@@ -743,3 +743,8 @@ rows over eight. The patched compiler rejected that request and accepted the
 next legal layout. This mock has no workload memory or timing measurements.
 The [combined training failures](../patches/candidates/layout-safety.md#validation)
 remain unresolved.
+
+**Standard TT-Metal 06:** Workbench `8184904`, TT-Metal `b651e026`, reference
+build `80562a02`. Both TT-NN regressions passed. AlexNet `446ed5ea` repeated
+the same untimed inference preset without optional patches or fallbacks.
+All 1,000 outputs matched `0dd96781` exactly. Peak host RSS was 1.49/9 GiB.
