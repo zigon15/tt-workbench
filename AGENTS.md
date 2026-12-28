@@ -45,6 +45,10 @@
   passing candidates. Reserve **Full** for a milestone after several iterations
   to verify accumulated changes on both frontends. Follow the approval rules
   below. Compare each frontend against its own matched control.
+- Use one compiler configuration across all models in each trial. Never
+  select benchmark defaults by model identity, input size or per-model winner.
+  Test shared settings in both modes where supported. Keep shape-specific
+  diagnostics separate and report regressions alongside aggregate gains.
 - Preview with `tt-profile benchmark validate` and the intended flags. Use
   `benchmark run` with the same selection and `--background` for long runs.
   Batch independent trials within the worker and RAM limits. Avoid adding

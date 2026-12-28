@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "name": "Focus · uniform TT-XLA settings verification",
+  "workers": 1,
+  "stages": [
+    {
+      "id": "infer-0", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "backward": "none", "tt_mode": "default", "optimization_level": 0,
+        "math_fidelity": "hifi4", "fp32_acc": true, "noc": true, "steps": 3
+      }
+    },
+    {
+      "id": "infer-1", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "backward": "none", "tt_mode": "default", "optimization_level": 1,
+        "math_fidelity": "hifi4", "fp32_acc": true, "noc": true, "steps": 3
+      }
+    },
+    {
+      "id": "infer-device", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "backward": "none", "tt_mode": "default", "optimization_level": 1,
+        "math_fidelity": "hifi4", "fp32_acc": true, "noc": true, "steps": 3,
+        "const_eval_inputs_to_system_memory": false
+      }
+    },
+    {
+      "id": "train-0", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "backward": "native", "tt_mode": "default", "optimization_level": 0,
+        "math_fidelity": "hifi4", "fp32_acc": true, "noc": true, "steps": 3
+      }
+    },
+    {
+      "id": "train-1", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "backward": "native", "tt_mode": "default", "optimization_level": 1,
+        "math_fidelity": "hifi4", "fp32_acc": true, "noc": true, "steps": 3
+      }
+    },
+    {
+      "id": "train-device", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "backward": "native", "tt_mode": "default", "optimization_level": 1,
+        "math_fidelity": "hifi4", "fp32_acc": true, "noc": true, "steps": 3,
+        "const_eval_inputs_to_system_memory": false
+      }
+    }
+  ]
+}

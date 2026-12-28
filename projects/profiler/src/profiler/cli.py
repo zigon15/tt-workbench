@@ -93,7 +93,7 @@ def compiler_arguments(run):
 
 
 def benchmark_commands(subs):
-    from .tiers import DEFAULT_TIER, DEFAULT_TT_MODE, TIERS
+    from .tiers import DEFAULT_TIER, DEFAULT_TT_MODE, TIER_SWEEPS, TIERS
 
     command = subs.add_parser("benchmark", help="benchmark Focus (default), Tune or Full")
     actions = command.add_subparsers(dest="action", required=True)
@@ -148,7 +148,9 @@ def benchmark_commands(subs):
         p.add_argument(
             "--crank-execution", choices=("eager", "regional", "compiled"), default="eager"
         )
-        p.add_argument("--compiler-sweep", choices=SWEEPS, help="screen and confirm XLA inference")
+        p.add_argument(
+            "--compiler-sweep", choices=TIER_SWEEPS, help="screen and confirm XLA inference"
+        )
         trace = p.add_mutually_exclusive_group()
         trace.add_argument(
             "--screen",

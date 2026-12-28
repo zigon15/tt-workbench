@@ -21,9 +21,10 @@ group. Setup errors and changes to sources, patches or builds still pause it.
   Training stays outside the sweep when both modes are selected.
 - **Full:** one worker, one warm-up and three measured steps with NoC.
   Crank defaults to aligned eager execution.
-- **TT-XLA:** all tiers request HiFi4 and FP32 accumulation. Training uses
-  the [measured levels](optimisations.md#focus-training-levels) on validated
-  reference workloads, otherwise level 0. Inference defaults to level 2.
+- **TT-XLA:** all tiers use level 1, HiFi4 and FP32 accumulation for every
+  model in both modes. Overrides apply to the entire candidate. Explicit
+  level-2 tuning sweeps keep level 2 on both inference builds. Use a custom
+  image suite for NHWC experiments. Saved profiles retain their settings.
 - **Controls:** fixed XLA settings add a run of the tier defaults. Optional
   patches add an unpatched control with the same native settings. Sweep trials
   use their own `control` when available. Keep patch-dependent settings on

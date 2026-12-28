@@ -28,7 +28,6 @@ class BenchmarkDialog(QDialog):
         from profiler import tiers
         from profiler.optimizations import OPTIONS
         from profiler.patches import patch_catalog
-        from profiler.sweeps import SWEEPS
 
         self.output = parent.output
         self.history = tiers.estimate_history(self.output)
@@ -75,7 +74,7 @@ class BenchmarkDialog(QDialog):
         form.addRow("TT-Crank execution", self.execution)
         self.sweep = QComboBox()
         self.sweep.addItem("Fixed settings")
-        self.sweep.addItems(SWEEPS)
+        self.sweep.addItems(tiers.TIER_SWEEPS)
         form.addRow("Inference sweep", self.sweep)
         self.confirm = QComboBox()
         self.confirm.addItem("Automatic · confirm sweeps")
@@ -94,7 +93,8 @@ class BenchmarkDialog(QDialog):
         self.options = {}
         for key, option in OPTIONS.items():
             box = QComboBox()
-            box.addItem("Tier default")
+            default = tiers.XLA_DEFAULTS.get(key)
+            box.addItem(f"Tier default · {default}" if default is not None else "Tier default")
             for value in option.choices:
                 box.addItem(str(value), value)
             box.setToolTip(option.help)

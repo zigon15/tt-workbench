@@ -177,8 +177,8 @@ level 0 skips the optimiser, so Workbench ranks it separately.
 | Residual CNN · 16×16 | 475,502 | 198,070 | Shard error | 58.3% | 3.31 / 3.32 / 3.32 (5) |
 | Simple Transformer · 32×64 | 627,198 | 594,909 | Mismatch | 5.1% | 3.69 / 3.85 / 3.82 (4) |
 
-The [tiers](../projects/profiler/src/profiler/tiers.py) select level 1 for
-these CNN and Transformer training shapes and keep level 0 for the MLP tie.
+Level 1 matched or improved every model. The [tiers](../projects/profiler/src/profiler/tiers.py)
+use it across models, including the MLP tie.
 All seven timed results passed strict CPU BF16 and gradient checks with
 complete timing and zero fallbacks. Selected gradient cosines were 0.99999946,
 0.99999264 and 0.99996477 respectively in table order. Tiny MLP exceeded its
@@ -191,6 +191,39 @@ five fewer reshape calls. Level 2 added memory conversions to Tiny MLP
 (25 → 38 dispatches), rejected the CNN's 32×16 physical shard and failed
 Transformer gradients (cosine 0.90690, norm ratio 0.90931, 344/346 calls
 timed per step). Neither failure had a fallback or a usable step span.
+
+### Focus native option searches
+
+Workbench `c79be0c`, standard reference build `106d12b8`, same Focus shapes,
+BF16, HiFi4, FP32 accumulation, batch 1, seed 7. Three workers, one warm-up
+and one measured step without NoC. Compare within each mode.
+
+- [Training `b09f9b8f`](../benchmarks/campaigns/focus-xla-training.json):
+  placing constant inputs on device while retaining CPU constant evaluation
+  changed level 1 step cycles from 83,219 to 83,163 (MLP), 198,063 to
+  186,459 (CNN) and 594,703 to 592,916 (Transformer). CNN backward dropped
+  from 46 to 44 calls. Disabling constant evaluation or moving evaluation
+  itself to device nearly doubled CNN cycles. Disabling composites slowed
+  Transformer training by 6.5%. D2M hit an allocation assertion in Transformer
+  `GenericFusion` (fallback count unknown). The other 29 passed CPU and
+  gradient checks with complete timing and zero fallbacks.
+- [Inference `75a4dd29`](../benchmarks/campaigns/focus-xla-inference.json):
+  52 screens passed CPU checks with zero fallbacks; the two level 2
+  Transformer screens timed only 31/32 calls. Disabling composites removed
+  three native LayerNorms and raised Transformer cycles from 45,434 to
+  182,310. Disabling AOTAutograd, using metadata or lazy execution, or
+  enabling D2M gave no material gain. Host NHWC packing on the CNN removed
+  the first permutation (36,436 → 31,103 cycles at level 1, excluding CPU
+  packing). It requires image inference.
+- All 12 inference confirmations passed. Three measured steps with NoC:
+  level 0 → level 1 median cycles were 18,687 → 18,687 (MLP), 107,414 →
+  65,703 (CNN), 82,195 → 63,111 (Transformer). Level 2 reached 64,604 on
+  the CNN. Small screening gains from disabling transpose fusion or constant
+  evaluation on the Transformer disappeared. Neither search showed a benefit
+  from disabling FX fusion alone or enabling DRAM saving.
+- Peak RSS exceeded 3 GiB on MLP training (3.28 GiB), MLP inference and
+  CNN inference screens (3.27 GiB each). CNN training stayed within 5 GiB;
+  CNN inference confirmations and Transformer captures stayed within 4 GiB.
 
 ### Focus backward costs
 

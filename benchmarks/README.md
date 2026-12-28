@@ -36,9 +36,10 @@ In Trace Explorer, choose **Runs → Benchmarks → New benchmark**. Preview
 includes candidate settings, projected trials, RAM reservations and timing
 estimates where history covers the workloads.
 
-New tiers use **Performance (default)** for TT-XLA. Choose **Diagnostics
-(metadata)** or `--tt-mode metadata` for source attribution or to reproduce
-the [original Focus baseline](../docs/optimisations.md#focus-training-baseline).
+New tiers use **Performance (default)** and [shared TT-XLA settings](../docs/campaigns.md#tier-comparisons)
+for every model. Choose **Diagnostics (metadata)** for source attribution.
+The [original Focus baseline](../docs/optimisations.md#focus-training-baseline)
+used `--tt-mode metadata --optimization-level 0`.
 The [executor comparison](../docs/optimisations.md#focus-executor-confirmation)
 shows how this can change backward work. Compare results within the same mode.
 
@@ -54,6 +55,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|
+| [Focus shared settings](campaigns/focus-xla-verification.json) | One worker, full traces. Compare level 0, level 1 and level 1 with device-resident constant inputs across the same three models in inference and training. |
 | [Focus training levels](campaigns/focus-training-levels.json) | Three measured steps per model at TT-XLA levels 0, 1 and 2. Fixed Performance executor, BF16, HiFi4 and FP32 accumulation, with device timing only. |
 | Focus native options · [training](campaigns/focus-xla-training.json) and [inference](campaigns/focus-xla-inference.json) | Reference TT-XLA at fixed precision. Training uses independent suites with a level 1 control. Inference screens compiler options, execution paths and image layouts, then confirms the level 0 reference and native shortlist with NoC. |
 | [Focus training executors](campaigns/focus-training-executors.json) | Reference TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |

@@ -32,30 +32,44 @@ def test_focus_training_level_campaign(tmp_path):
         assert suite["profiles"] == [{**p, "optimization_level": level} for p in reference]
 
 
-def test_measured_levels_are_scoped_to_validated_workloads(tmp_path):
-    for tier in tiers.TIERS:
-        _, suites = tiers.plan(tmp_path, tier, mode="both")
-        for p in suites["xla-backward"]["profiles"]:
-            assert p["optimization_level"] == (
-                1 if p["experiment"] in ("residual_cnn", "simple_transformer") else 0
-            )
-        assert all(p["optimization_level"] == 2 for p in suites["xla-inference"]["profiles"])
-    for options in ({"stack": "aligned"}, {"tt_mode": "metadata"}):
-        _, suites = tiers.plan(tmp_path, **options)
-        assert all(p["optimization_level"] == 0 for p in suites["xla-backward"]["profiles"])
-    _, suites = tiers.plan(tmp_path, settings={"optimization_level": 0})
-    assert [p["optimization_level"] for p in suites["xla-backward-control"]["profiles"]] == [
-        0,
-        1,
-        1,
-    ]
-    assert all(p["optimization_level"] == 0 for p in suites["xla-backward"]["profiles"])
-    assert (
-        tiers.optimization_level(
-            {"experiment": "residual_cnn", "size": 32, "backward": "native"}, "reference", "default"
-        )
-        == 0
+def test_shared_xla_verification(tmp_path):
+    _, suites = campaign.validate(
+        WORKSPACE / "benchmarks/campaigns/focus-xla-verification.json", tmp_path
     )
+    assert len(suites) == 6
+    base = suites["train-0"]["profiles"]
+    assert len(base) == 3
+    assert all(p["tt_mode"] == "default" and p["noc"] and p["steps"] == 3 for p in base)
+    for prefix, backward in (("train", "native"), ("infer", "none")):
+        for name, level in (("0", 0), ("1", 1), ("device", 1)):
+            suite = suites[f"{prefix}-{name}"]
+            assert suite["workers"] == 1 and not suite["performance_patches"]
+            change = {"const_eval_inputs_to_system_memory": False} if name == "device" else {}
+            assert suite["profiles"] == [
+                {**p, "backward": backward, "optimization_level": level, **change} for p in base
+            ]
+
+
+@pytest.mark.parametrize("tier", tiers.TIERS)
+@pytest.mark.parametrize("stack", ["reference", "aligned"])
+@pytest.mark.parametrize("tt_mode", ["default", "metadata"])
+def test_uniform_xla_settings(tmp_path, tier, stack, tt_mode):
+    _, suites = tiers.plan(
+        tmp_path,
+        tier,
+        mode="both",
+        stack=stack,
+        tt_mode=tt_mode,
+        settings={"optimization_level": 0},
+    )
+    for phase in ("inference", "backward"):
+        control = suites[f"xla-{phase}-control"]["profiles"]
+        candidate = suites[f"xla-{phase}"]["profiles"]
+        assert all(p["optimization_level"] == 1 for p in control)
+        assert all(p["math_fidelity"] == "hifi4" and p["fp32_acc"] for p in control)
+        assert candidate == [{**p, "optimization_level": 0} for p in control]
+        if tier == "full":
+            assert all("optimization_level" not in p for p in suites[f"crank-{phase}"]["profiles"])
 
 
 def test_training_tiers_and_modes(tmp_path, capsys):
@@ -113,10 +127,12 @@ def test_search_preserves_native_backward(tmp_path):
     assert [s.get("screen") for s in spec["stages"]] == [True, False, None]
     assert all(p["backward"] == "native" for p in suites["xla-backward"]["profiles"])
     assert len(tiers.plan(tmp_path, mode="both", sweep="baseline", confirm=False)[1]) == 2
-    assert (
-        len(tiers.plan(tmp_path, mode="inference", sweep="input")[1]["xla-inference"]["profiles"])
-        == 2
-    )
+    with pytest.raises(ValueError, match="image-only"):
+        tiers.plan(tmp_path, mode="inference", sweep="input")
+    _, tuned = tiers.plan(tmp_path, mode="both", sweep="tuning", patches=["compiler-controls"])
+    for name, data in tuned.items():
+        expected = 2 if "inference" in name else 1
+        assert all(p["optimization_level"] == expected for p in data["profiles"])
     with pytest.raises(ValueError, match="--inference-only"):
         tiers.plan(tmp_path, sweep="baseline")
     with pytest.raises(ValueError, match="require inference"):
@@ -161,7 +177,7 @@ def test_full_isolation_and_approval(tmp_path, monkeypatch, capsys):
         "focus",
         mode="inference",
         patches=["compiler-controls"],
-        settings={"conv_tuning": "both-buffers", "fx_fusion": False},
+        settings={"optimization_level": 2, "conv_tuning": "both-buffers", "fx_fusion": False},
     )
     control, patched = suites.values()
     assert not control["performance_patches"] and patched["performance_patches"]

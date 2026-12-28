@@ -11,22 +11,16 @@ from .api import resolve_job
 from .campaign_runner import estimate_history, estimates
 from .config import DEFAULT_WORKERS
 from .optimizations import OPTIONS
+from .sweeps import SWEEPS
 
 TIERS = ("focus", "tune", "full")
 DEFAULT_TIER = "focus"
 DEFAULT_TT_MODE = "default"
 PRESETS = WORKSPACE / "benchmarks/presets"
 
-# Reference TT-XLA, native backward, Performance executor. See docs/optimisations.md.
-TRAINING_LEVELS = {("residual_cnn", 16): 1, ("simple_transformer", 64): 1}
-
-
-def optimization_level(profile, stack, tt_mode):
-    if profile["backward"] == "none":
-        return 2
-    if stack == "reference" and tt_mode == "default" and profile["backward"] == "native":
-        return TRAINING_LEVELS.get((profile["experiment"], profile["size"]), 0)
-    return 0
+# Models supply the workloads; one compiler configuration applies to the entire tier.
+XLA_DEFAULTS = {"optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": True}
+TIER_SWEEPS = tuple(s for s in SWEEPS if s != "input")
 
 
 def workloads(tier, mode):
@@ -58,15 +52,12 @@ def workloads(tier, mode):
 
 
 def batches(rows, sweep):
-    """Only expand supported inference inputs. Preserve coverage of the other models."""
+    """A named inference search keeps its required level on both builds."""
     inference = [p for p in rows if p["backward"] == "none"]
     backward = [p for p in rows if p["backward"] == "native"]
-    if sweep == "input":
-        vectors = [p for p in inference if MODELS[p["experiment"]].channels is None]
-        if vectors:
-            yield "inference-vectors", vectors, None
-            inference = [p for p in inference if p not in vectors]
     if inference:
+        if sweep in ("tuning", "combined", "convolution"):
+            inference = [{**p, "optimization_level": 2} for p in inference]
         yield "inference", inference, sweep
     if backward:
         yield "backward", backward, None
@@ -124,17 +115,9 @@ def plan(
         confirm = bool(sweep)
     if sweep and settings:
         raise ValueError("Choose a compiler sweep or a fixed candidate")
-    xla = [
-        dict(
-            p,
-            stack=stack,
-            tt_mode=tt_mode,
-            optimization_level=optimization_level(p, stack, tt_mode),
-            math_fidelity="hifi4",
-            fp32_acc=True,
-        )
-        for p in rows
-    ]
+    if sweep == "input":
+        raise ValueError("Use an image-only custom suite for the NHWC input sweep")
+    xla = [dict(p, stack=stack, tt_mode=tt_mode, **XLA_DEFAULTS) for p in rows]
     full = tier == "full"
     candidate = stages_for_build(
         "xla",
