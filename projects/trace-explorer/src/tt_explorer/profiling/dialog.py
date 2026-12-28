@@ -137,7 +137,9 @@ class ProfileDialog(QDialog):
         for name, spec in catalog["models"].items():
             row = model_box.findData(name)
             model_box.setItemText(row, spec["title"])
-            model_box.view().setRowHidden(row, name not in catalog["benchmarks"])
+            model_box.view().setRowHidden(
+                row, name not in catalog["benchmarks"] and not spec.get("submodule")
+            )
         self.choice("reference", "CPU reference", [])
         self.choice("size", "Image size", [])
         self.text("seed", "Seed")

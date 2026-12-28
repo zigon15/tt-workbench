@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "CNN training correctness · quick",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {
+      "version": 1, "experiment": "residual_cnn", "size": 16,
+      "backend": "ttsim", "tt_mode": "default", "backward": "native",
+      "precision": "bfloat16", "math_fidelity": "hifi4", "fp32_acc": true,
+      "optimization_level": 1, "seed": 7, "warmup": 0, "steps": 1,
+      "device_timing": false, "noc": false
+    },
+    {
+      "version": 1, "experiment": "resnet18_block", "size": 8,
+      "backend": "ttsim", "tt_mode": "default", "backward": "native",
+      "precision": "bfloat16", "math_fidelity": "hifi4", "fp32_acc": true,
+      "optimization_level": 1, "seed": 7, "warmup": 0, "steps": 1,
+      "device_timing": false, "noc": false
+    }
+  ]
+}

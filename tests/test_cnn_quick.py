@@ -1,0 +1,76 @@
+"""Keep isolated layer checks faithful to the original networks and out of benchmark tiers."""
+
+import pytest
+import torch
+
+from profiler.api import resolve_job
+from profiler.cli import parser, request_from_args
+from profiler.fixtures import fixture_and_reference
+from tt_experiments import MODELS, benchmark_names, make_model
+from tt_trace.artifacts import WORKSPACE, load
+from tt_trace.ranking import TOLERANCES
+
+
+@pytest.mark.parametrize(
+    "name, parent, path, x_shape, y_shape",
+    [
+        ("resnet18_block", "resnet18", "layer1.0", (2, 64, 8, 8), (2, 64, 8, 8)),
+        (
+            "resnet18_projection",
+            "resnet18",
+            "layer4.0.downsample.0",
+            (2, 256, 2, 2),
+            (2, 512, 1, 1),
+        ),
+        ("alexnet_filter", "alexnet", "features.0", (1, 3, 224, 224), (1, 64, 55, 55)),
+        ("alexnet_classifier", "alexnet", "classifier.5", (1, 4096), (1, 1000)),
+    ],
+)
+def test_layer_native_gradients(name, parent, path, x_shape, y_shape):
+    assert name not in benchmark_names()
+    size = MODELS[name].sizes[0]
+    fixture, expected = fixture_and_reference(
+        name, 7, size, backward="native", precision="bfloat16"
+    )
+    torch.manual_seed(7)
+    layer = make_model(parent, MODELS[parent].sizes[0]).get_submodule(path)
+    assert fixture["x"].shape == x_shape
+    assert expected["y"].shape == y_shape
+    assert expected["x.grad"].shape == x_shape
+    assert expected.keys() == {"y", "x.grad"} | {
+        f"{key}.grad" for key, _ in layer.named_parameters()
+    }
+    for key, param in layer.named_parameters():
+        assert torch.equal(fixture[key], param)
+        assert expected[f"{key}.grad"].shape == param.shape
+    assert all(t.dtype == torch.bfloat16 and t.isfinite().all() for t in expected.values())
+    x = fixture["x"].bfloat16().requires_grad_()
+    output = layer.bfloat16()(x)
+    assert torch.equal(output, expected["y"])
+    grads = torch.autograd.grad(output, (x, *layer.parameters()), fixture["dy"].bfloat16())
+    assert torch.equal(grads[0], expected["x.grad"])
+    for (key, _), grad in zip(layer.named_parameters(), grads[1:], strict=True):
+        assert torch.equal(grad, expected[f"{key}.grad"])
+    if name == "alexnet_classifier":
+        assert torch.equal(expected["bias.grad"], fixture["dy"][0].bfloat16())
+
+
+def test_quick_preset_and_patch_controls(tmp_path):
+    path = WORKSPACE / "benchmarks/presets/cnn-quick.json"
+    control = resolve_job(load(path), tmp_path)
+    args = parser().parse_args(["suite", "--config", str(path), "--candidate", "bf16-roundtrip"])
+    candidate = resolve_job(request_from_args(args), tmp_path)
+    assert candidate.suite["performance_patches"] == ["bf16-roundtrip"]
+    assert candidate.profiles == control.profiles
+    assert control.suite["workers"] == 1
+    assert [p.experiment for p in control.profiles] == ["residual_cnn", "resnet18_block"]
+    for p in control.profiles:
+        assert p.steps == 1 and p.warmup == 0 and p.backward == "native"
+        assert p.tt_mode == "default" and not p.device_timing and not p.noc
+        assert p.precision == "bfloat16"
+        assert p.optimizations == {
+            "math_fidelity": "hifi4",
+            "fp32_acc": True,
+            "optimization_level": 1,
+        }
+        assert p.tolerances == TOLERANCES["bfloat16"]

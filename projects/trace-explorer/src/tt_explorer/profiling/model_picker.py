@@ -415,7 +415,7 @@ class ModelPicker(QWidget):
         profiles = suite["profiles"]
         for spec in resolved:
             if spec.experiment not in self.rows:
-                # The diagnostic can appear only on its own, with one validated step.
+                # Diagnostics appear in the picker only when explicitly loaded.
                 continue
             steps = self.rows[spec.experiment][3]
             if not steps.minimum() <= spec.steps <= steps.maximum():

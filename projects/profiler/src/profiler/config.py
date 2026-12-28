@@ -52,6 +52,7 @@ def catalog():
                     "backward_paths": m.backward_paths,
                     "training_help": m.training_help,
                     "training_warning": m.policy.training_warning,
+                    "submodule": m.submodule,
                     "noc_program_count": m.policy.noc_program_count,
                 }
                 for k, m in MODELS.items()
@@ -352,10 +353,10 @@ def resolve_suite_config(output, data):
         raise ValueError("Invalid fail_fast")
     validate_scheduling(data)
     profiles = [resolve(output, preset(item)) for item in data["profiles"]]
-    if not {p.experiment for p in profiles}.issubset(benchmark_names()) and not (
-        len(profiles) == 1 and profiles[0].experiment == "batchnorm_check"
-    ):
-        raise ValueError("Choose benchmark models for suites")
+    standalone = len(profiles) == 1 and profiles[0].experiment == "batchnorm_check"
+    models = (MODELS[p.experiment] for p in profiles)
+    if not standalone and any(not m.benchmark and not m.submodule for m in models):
+        raise ValueError("Choose benchmark models or layer diagnostics for suites")
     if len({p.key for p in profiles}) != len(profiles):
         raise ValueError("Give repeated benchmark models distinct variant names")
     if len({p.backend for p in profiles}) != 1:

@@ -34,7 +34,24 @@ Both transformers use learned positions, explicit attention, GELU and no dropout
 The key projection omits the shared bias that cancels in softmax. `single_conv`
 remains available for individual tests and older captures.
 
-Two diagnostics are excluded from default suites. [Dynamic MLP](../docs/crank.md#exercise-a-graph-break)
+## Layer diagnostics
+
+[Quick checks](../benchmarks/README.md#quick-correctness-checks) use the
+parent network's seeded parameters and independent inputs and upstream
+gradients. Only the named submodule runs. Select these explicitly in a
+profile or suite; they are excluded from Focus, Tune and Full.
+
+| Experiment | Parent layer | Training input |
+|---|---|---|
+| `resnet18_block` | ResNet-18 `layer1.0` | 2×64×8×8 or 2×64×16×16 |
+| `resnet18_projection` | ResNet-18 `layer4.0.downsample.0` | 2×256×2×2 or 2×256×4×4 |
+| `alexnet_filter` | AlexNet `features.0` | 1×3×224×224 |
+| `alexnet_classifier` | AlexNet `classifier.5` | 1×4096 |
+
+Isolating a layer can change layout selection, fusion, saved activations
+and rounding. A layer passing cannot establish whole-model correctness.
+
+[Dynamic MLP](../docs/crank.md#exercise-a-graph-break)
 exercises Python control flow. [BatchNorm](../docs/stack-alignment.md#matched-validation)
 checks two layers’ saved statistics, running buffers, evaluation and gradients
 in one training step with batch size two.

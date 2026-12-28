@@ -28,6 +28,9 @@ completed benchmark of the same tier as a baseline.
 The [TT-XLA execution mode](../benchmarks/README.md#benchmark-tiers) is on
 the Workloads tab for benchmarks and the Compiler tab for custom profiles.
 Custom profiles start in Diagnostics for source links and ReLU probes.
+For [quick CNN checks](../benchmarks/README.md#quick-correctness-checks),
+load `benchmarks/presets/cnn-quick.json` or select an individual
+[layer](../models/README.md#layer-diagnostics) in the model list.
 The eager Crank operation path groups dispatches by ATen call when source
 markers are available. JSON and CSV exports include these calls.
 

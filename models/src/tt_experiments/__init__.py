@@ -54,6 +54,7 @@ class ModelSpec:
     benchmark: bool = True
     training_help: str = "Record input and parameter gradients through the original model."
     policy: CapturePolicy = CapturePolicy()
+    submodule: str | None = None
 
     @property
     def source(self):
@@ -67,6 +68,9 @@ class ModelSpec:
 
     def create(self, size):
         cls = getattr(import_module(f".{self.module}", __name__), self.class_name)
+        if self.submodule:
+            # Use the original initialisation and weights, but trace only this layer.
+            return cls().get_submodule(self.submodule)
         if self.tokens is not None:
             return cls(size, self.tokens)
         return cls(size) if self.channels is None else cls()
@@ -158,6 +162,51 @@ MODELS = {
         policy=CapturePolicy(4, 8000),
     ),
     "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
+    "resnet18_block": ModelSpec(
+        "ResNet-18 · first residual block",
+        "resnet18",
+        "ResNet18",
+        (8, 16),
+        channels=64,
+        training_batch_size=2,
+        benchmark=False,
+        submodule="layer1.0",
+        training_help="Isolate two convolutions, BatchNorm, ReLU and the shortcut in layer1.0.",
+        policy=CapturePolicy(6),
+    ),
+    "resnet18_projection": ModelSpec(
+        "ResNet-18 · stride-2 projection",
+        "resnet18",
+        "ResNet18",
+        (2, 4),
+        channels=256,
+        training_batch_size=2,
+        benchmark=False,
+        submodule="layer4.0.downsample.0",
+        training_help="Isolate the 256 → 512 channel projection and its transpose convolution.",
+        policy=CapturePolicy(6),
+    ),
+    "alexnet_filter": ModelSpec(
+        "AlexNet · input convolution",
+        "alexnet",
+        "AlexNet",
+        (224,),
+        channels=3,
+        benchmark=False,
+        submodule="features.0",
+        training_help="Check the 11×11 filter gradient without the downstream classifier.",
+        policy=CapturePolicy(9, serial_training=True),
+    ),
+    "alexnet_classifier": ModelSpec(
+        "AlexNet · output classifier",
+        "alexnet",
+        "AlexNet",
+        (4096,),
+        benchmark=False,
+        submodule="classifier.5",
+        training_help="Check the batch-one reduction for the 1,000 output bias gradients.",
+        policy=CapturePolicy(9, serial_training=True),
+    ),
     "batchnorm_check": ModelSpec(
         "BatchNorm statistics check",
         "batchnorm_check",

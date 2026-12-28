@@ -365,7 +365,9 @@ def parser():
         nargs="+",
         metavar="MODEL",
         help="benchmark names or, with --rerun, saved MODEL--VARIANT keys: "
-        + ", ".join(benchmark_names()),
+        + ", ".join(benchmark_names())
+        + ". Layer diagnostics: "
+        + ", ".join(name for name, spec in MODELS.items() if spec.submodule),
     )
     suite.add_argument(
         "--workers",

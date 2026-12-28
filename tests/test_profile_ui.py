@@ -45,6 +45,19 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     dialog.close()
 
 
+def test_quick_cnn_preset(tmp_path, app):
+    from tt_trace.artifacts import WORKSPACE, load
+
+    data = load(WORKSPACE / "benchmarks/presets/cnn-quick.json")
+    dialog = ProfileDialog(None, catalog(), tmp_path, data)
+    assert resolve_job(dialog.validated()).profiles == resolve_job(data).profiles
+    dialog.populate({"version": 1, "experiment": "resnet18_projection"})
+    assert "resnet18_block" not in dialog.picker.rows
+    assert dialog.value("experiment") == "resnet18_projection"
+    assert dialog.value("size") == 2
+    dialog.close()
+
+
 def test_batchnorm_isolated_preset(tmp_path, app):
     from tt_trace.artifacts import WORKSPACE, load
 

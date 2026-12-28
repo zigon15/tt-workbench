@@ -572,6 +572,31 @@ AlexNet inference and all five native training cases failed or stalled on
 both builds. Small CNNs exceeded 3 GiB reservations, reaching 4.08 GiB in
 training and 3.31 GiB in inference. The guard remains opt-in.
 
+### ResNet-18 correctness iteration cost
+
+Reference TT-XLA Diagnostics, BF16, HiFi4/FP32, level 2, ResNet-18 64×64,
+batch two. Campaign `af62136e`, suite `909a1640`, build `dde6ad26`,
+residual and layout guards. One cold native step with cycle timing, no NoC,
+one worker. The capture took 1,321 s, including 487 s reported for compilation
+and 794 s for execution. Peak host RSS was 12.96/31.58 GiB. Gradient checks
+failed, so this is diagnostic evidence only.
+
+`tt-profile analyse` attributed 42,723,527 of 55,366,579 cycles (77.2%)
+to layout operations. The 42 unattributed forward tilize-with-padding
+calls alone took 19,089,162 cycles. Events 1116 and 1127 expand BF16
+512×512×3×3 weights from 4.5 MiB to a 512 MiB tiled shape. Forward IR
+also prepares compact 1×1×4608×512 convolution weights. The backward IR
+permutes the largest gradients back to 512×512×3×3. These costs are
+measured separately from the [inconclusive gradient experiment](../patches/archive/performance/p5-compact-gradients/README.md).
+
+All 2,952 device calls had timing. Swap and memory pressure were recorded, so wall
+times describe this capture only. The 35,000 excluded mock calls are
+compiler work, not additional training steps. Level 2 searches sharded
+layouts. TT-MLIR caches stateless constraints but deliberately rechecks
+L1 capacity against live allocations. Mock counts alone cannot quantify
+the time saved by changing a pass. Use [quick checks](../benchmarks/README.md#quick-correctness-checks)
+to isolate a layer; whole-network confirmation remains necessary.
+
 ### Native backward diagnostics
 
 Reference TT-XLA campaign `73db3593` passed ResNet-18 BF16 inference at

@@ -4,6 +4,34 @@ Campaigns run ordered suites of [models](../models/README.md) on Blackhole
 TT-Sim. Each stage selects a preset or earlier results and saves captures
 and reports in `output/runs/`.
 
+## Quick correctness checks
+
+Run the operator regression first. For CNN training, start with the
+[layer checks](../tests/test_cnn_quick.py), then run the
+[quick preset](presets/cnn-quick.json) on TT-Sim:
+
+```bash
+uv run pytest -q tests/test_cnn_quick.py
+uv run tt-profile suite --config benchmarks/presets/cnn-quick.json --no-patches
+```
+
+Reuse the preset with the selected candidate and its dependencies. This runs
+Residual CNN and one ResNet-18 block with native backward, one worker, one cold
+step, BF16, HiFi4 and FP32 accumulation at Performance level 1. It omits device
+timing and NoC. Use the original level and executor for configuration-specific
+defects and check the failing path in the IR. For example, isolate the last
+stride-2 projection:
+
+```bash
+uv run tt-profile suite --models resnet18_projection --backend ttsim --workers 1 \
+  --steps 1 --capture-mode minimal --tt-mode default --optimization-level 1 \
+  --math-fidelity hifi4 --fp32-acc --backward native --no-patches
+```
+
+Choose the smallest [layer diagnostic](../models/README.md#layer-diagnostics)
+that reproduces the issue. Confirm passing fixes on the affected full model
+before promotion. Add timing only once the numerical comparison is valid.
+
 ## Benchmark tiers
 
 Use **Focus** for most training experiments. Each training capture runs
@@ -18,8 +46,9 @@ inference uses evaluation mode.
 | Full | XLA and Crank | All eight [benchmark models](../models/README.md#workloads) at default sizes | Training and inference | 32 |
 
 Use **Tune** to verify the best changes from a group of Focus experiments.
-Reserve **Full** for milestones after several iterations. Check new patches
-on ResNet-18 separately first and follow the [approval rules](../AGENTS.md#correctness-performance-and-precision-patches).
+Reserve **Full** for milestones after several iterations. Check performance
+patches on ResNet-18 before expanding coverage and follow the
+[approval rules](../AGENTS.md#correctness-performance-and-precision-patches).
 
 After [workspace setup](../README.md#quick-start), preview the default tier
 or a search without starting workers:
@@ -67,7 +96,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine fixed ResNet-18 inference cases per build. Check the 32×32 level 2 shard failure and both final residual adds. |
 | [Residual guard coverage](campaigns/residual-guard-coverage.json) | Other affected CNN inference and native backward cases. Count the shared 64×64 inference pair once. |
 | [Layout safety](campaigns/layout-safety-validation.json) | Residual guard plus layout candidates; [reproducers and results](../patches/candidates/layout-safety/README.md). |
-| [CNN correctness](campaigns/cnn-correctness.json) | One cold, timed Diagnostics step per [CNN workload](presets/cnn-correctness.json), no probes or optional arithmetic. Compare `standard` → `guard` → `layout`, then separately `layout` → `roundtrip` and `layout` → `filter` → `shards` on shared workloads. |
+| [CNN correctness](campaigns/cnn-correctness.json) | Historical 32-capture comparison with six full ResNet-18 training runs. Use [quick checks](#quick-correctness-checks) for iteration. `layout` is the control for both `roundtrip` and `filter`; `filter` controls `shards`. |
 | [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
 | [Large filter](campaigns/large-filter-validation.json) | Standard, layout and AlexNet filter-gradient builds; check lost timing markers. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | Isolate the AlexNet bias reduction with timing and no detailed NoC. |

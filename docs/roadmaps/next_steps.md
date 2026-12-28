@@ -20,9 +20,10 @@ and TT-Crank as separate compatibility checks.
 
 ## Phase 3: native training correctness
 
-Use [Focus](../../benchmarks/README.md#benchmark-tiers) for routine training
-experiments and Tune to check promising combinations. Review gradient failures
-before comparing timings. Reserve Full for milestones across both frontends.
+Use [operator and layer checks](../../benchmarks/README.md#quick-correctness-checks)
+for routine correctness work. Confirm on affected networks before promotion.
+Review gradient failures before comparing timings. Reserve Full for milestones
+across both frontends.
 
 ### TT-Crank: custom PyTorch training
 
@@ -72,7 +73,7 @@ leave substantial gaps to the target.
 
 ### Separate ResNet-18 inference study
 
-Check new patches on ResNet-18 first. Use the multi-resolution campaign for
+Check performance candidates on ResNet-18 after focused tests. Use the multi-resolution campaign for
 the targets below and request inference explicitly for tiered comparisons.
 
 Target **90% lower median device span** than the original ResNet-18 inference

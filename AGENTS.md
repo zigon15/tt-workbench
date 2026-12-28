@@ -97,8 +97,9 @@
   backward and parameter gradients. Keep BF16, HiFi4 and FP32 accumulation
   for standard optimisation comparisons. Evaluate inference separately
   when relevant.
-- Use **Focus** by default to limit TT-Sim time. Follow the [benchmark tiers](benchmarks/README.md#benchmark-tiers)
-  and test new patches on ResNet-18 first as below.
+- Use [quick correctness checks](benchmarks/README.md#quick-correctness-checks)
+  for patch iteration and **Focus** for performance measurements. Follow the
+  [benchmark tiers](benchmarks/README.md#benchmark-tiers) for wider comparisons.
 - After evaluating a group of related changes, run **Tune** on the strongest
   passing candidates. Reserve **Full** for a milestone after several iterations
   to verify accumulated changes on both frontends. Follow the approval rules
@@ -215,8 +216,16 @@
   references in the appropriate [patch guide](#patch-documentation) or its
   linked reproducer. Review fixes on each upstream update. Do not open GitHub
   issues, PRs or submit upstream changes without explicit user approval.
-- Test each patch or patch combination on ResNet-18 first, using the input
-  sizes and inference or training modes relevant to the change.
+- Start with the failing operator and its regression tests, then the smallest
+  affected layer or model. For correctness iterations use one cold step
+  without device timing or NoC. Verify that the reproducer exercises the
+  target path. Keep diagnostic results separate from whole-model results.
+- Reserve full ResNet-18 and AlexNet training for defects that need the
+  complete graph or confirmation of a passing candidate or combination.
+  Reuse controls. Collect timing only after numerical checks pass, except
+  when investigating instrumentation or a timing-specific defect.
+- For performance changes, check relevant ResNet-18 cases before expanding
+  to the wider benchmark tiers.
 - If the ResNet-18 results show a speedup, summarize the measured gains,
   correctness checks and trade-offs. Ask the user whether to test the
   promising patches on all benchmark models. Wait for explicit approval
