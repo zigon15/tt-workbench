@@ -98,23 +98,24 @@ path, environment and simulator descriptor local to each stack.
 |---|---|
 | TT-XLA 01 | Retain for the unchanged wheel. Check training `running_var` and gradients. |
 | PyTorch/XLA 01 | Source builds only. Avoid double correction with the wheel. |
-| TT-MLIR 01 | Candidate unchanged. Test scatter update ordering. |
-| TT-MLIR 02 | Candidate unchanged. Test explicit and default convolution accumulation. |
+| TT-MLIR 01 | The unpatched compiler missed the leading and interleaved scatter permutations. |
+| TT-MLIR 02 | The unpatched compiler omitted L1 accumulation with FP32 destinations. Explicit disable passed. |
 | TT-MLIR 03 | Reused by [aligned-batchnorm](../patches/candidates/aligned-batchnorm/README.md). Separate buffers verified in runtime IR. |
 | TT-MLIR 04 | Reference only. The aligned SDPA schema also lacks a compute configuration. No aligned port or device verification. |
-| TT-Metal 01 | Candidate unchanged. Test discontinuous reader indices. |
-| TT-Metal 02 | Candidate unchanged. Test asymmetric block sharding. |
-| TT-Metal 03 | Ported after 02. Test two-block cancellation, width sharding and depthwise mode. |
-| TT-Metal 04 | Candidate unchanged. Test first maximum on tied pooling windows. |
-| TT-Metal 05 | Candidate unchanged. Test singleton means and rounding. |
+| TT-Metal 01 | Unpatched reader pages needed 132 and 68 bytes with 64 reserved. Both tests passed with 01 alone. |
+| TT-Metal 02 | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
+| TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. |
+| TT-Metal 04 | Unpatched first-maximum tests failed for all three pooling widths (3, 5, 7). |
+| TT-Metal 05 | Unpatched singleton midpoint test failed the running mean check. |
 | Residual guard, layout safety | Still optional. The combined series applies to the aligned source trees. |
 | Large filter gradient | Applies to the target TT-MLIR pin; keep optional pending the separate AlexNet investigation. |
 
-No correction has been shown obsolete yet. A clean patch application does
-not establish that a fix is needed. Run each [regression](../patches/fixes/README.md#reproducing-and-retiring-fixes)
-against the pristine target and the corrected target. Preserve the reference
-series independently. The [aligned candidate](../patches/candidates/aligned-cnn/README.md)
-is excluded from the unmodified frontend comparison.
+The [aligned candidate](../patches/candidates/aligned-cnn/README.md) uses
+the [reference regressions](../patches/fixes/README.md#reproducing-and-retiring-fixes)
+and the adapted Metal 03 test. The unpatched build failed all ten TT-NN
+cases. Reader sizing masked the block and two-block cancellation defects;
+the incremental builds above isolated them on Blackhole TT-Sim.
+These are operator checks, without device timing or host memory reservations.
 
 ## Matched validation
 

@@ -13,8 +13,9 @@ and the [three isolated configurations](../stack-alignment.md#configurations).
 Keep reference TT-XLA as the default and precision patches opt-in.
 
 Both [BatchNorm captures](../optimisations.md#aligned-batchnorm) are complete.
-Keep `aligned-batchnorm` opt-in pending the StableHLO device regression and
-matched validation on an affected training workload. Keep aligned TT-XLA
+The [StableHLO device regression](../../patches/candidates/aligned-batchnorm/README.md)
+also passed. Keep `aligned-batchnorm` opt-in pending matched validation
+on an affected training workload. Keep aligned TT-XLA
 and TT-Crank as separate compatibility checks.
 
 ## Phase 3: native training correctness

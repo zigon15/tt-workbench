@@ -32,10 +32,10 @@ index 418e97dc2..72f794fc5 100644
    tensorPool.insertTTNNTensorAndValidate(op->out(), output);
  }
 diff --git a/test/python/golden/test_stablehlo_ops.py b/test/python/golden/test_stablehlo_ops.py
-index aa44f8194..4a556ad93 100644
+index aa44f8194..39d6c14e8 100644
 --- a/test/python/golden/test_stablehlo_ops.py
 +++ b/test/python/golden/test_stablehlo_ops.py
-@@ -1773,6 +1773,42 @@ def module_batch_norm_training(builder: StableHLOBuilder):
+@@ -1773,6 +1773,43 @@ def module_batch_norm_training(builder: StableHLOBuilder):
          )
  
  
@@ -62,14 +62,15 @@ index aa44f8194..4a556ad93 100644
 +        )
 +
 +
-+def test_batch_norm_population_variance(request, device):
++@pytest.mark.parametrize("target", ["ttnn"])
++def test_batch_norm_population_variance(target, request, device):
 +    # PCC alone cannot detect a uniform rescaling of the saved variance.
 +    kwargs = get_request_kwargs(request)
 +    kwargs["check_atol"] = True
 +    compile_and_execute_shlo(
 +        module_batch_norm_population_variance,
 +        **kwargs,
-+        target="ttnn",
++        target=target,
 +        device=device,
 +        atol=0.01,
 +    )

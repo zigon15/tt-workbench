@@ -39,7 +39,9 @@ Campaign `04a2a544` used one worker, seed 7, BF16, HiFi4, FP32 accumulation,
 one cold step with NoC and 16,000 profiler programs for training. Both
 FileCheck modes passed on the isolated compiler. The CPU fallback control
 also passed on the standard compiler, which failed the TTNN rewrite check.
-Model and fixture hashes matched across stable captures.
+The same TTNN check failed with just the residual and layout guards and
+passed after adding this rewrite. Model and fixture hashes matched across
+stable captures.
 
 | Build | ResNet-18 inference / training | AlexNet inference / training |
 |---|---|---|

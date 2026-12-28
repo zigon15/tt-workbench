@@ -43,8 +43,19 @@ Check `logs/worker.log` and `logs/native-*.txt` in the original captures.
 Campaign `134a4dda` used build `c662770ce4bc` with both candidates. The saved
 AlexNet inference and training forward graphs and ResNet-18 backward graph
 compiled. The readback regression failed on the standard compiler and passed
-on the patched compiler alongside existing layout tests. The separate TT-NN
-device and C++ mock test targets remain unverified. TT-Sim results for one
+on the patched compiler alongside existing layout tests. Rechecked with
+the default compiler descriptor: widths 8 and 16 failed on the control
+and passed with the guard; the aligned control passed on both.
+
+On Blackhole TT-Sim both cases in `test_matmul_rejects_incomplete_output_tiles`
+raised SIGFPE on the standard build. The patched build rejected the invalid
+layouts and computed both tiled variants correctly. With only the grid guard
+reverted, `OpModelLibMockDeviceBase.RejectReshardWithTooFewRows` threw on
+nine shards over eight rows. The guarded mock rejected the candidate and
+accepted the next legal layout. These checks isolate the three failures;
+they do not establish a training speedup.
+
+TT-Sim results for one
 step with no warm-up, seed 7 and no recorded XLA fallbacks:
 
 | Workload | Result | Parameter cosine / norm ratio | Timed dispatches | Peak RSS / reserved GiB |

@@ -24,8 +24,12 @@ See the [fix guide](../../fixes/README.md#batchnorm-and-upgrades).
 improved from 7/20 to 20/20 checks. All four parameter gradients matched
 exactly. The standard build
 reproduced double correction and shared buffers. The shared-buffer lowering
-test passed with `ttmlir-opt` and `FileCheck`. The standalone StableHLO
-population variance device test remains unrun. See [matched results](../../../docs/optimisations.md#aligned-batchnorm).
+test passed with `ttmlir-opt` and `FileCheck`. The [StableHLO device regression](tt-mlir/04-save-population-variance.patch)
+now parametrises `target` as required by the pinned pytest collector.
+With the same test graph and compiler, the unmodified aligned runtime and
+Metal failed the variance check (maximum error 4.0, limit 0.01); the patched
+pair passed. Only test registration changed. Saved suites retain the
+original patch hash. See [matched results](../../../docs/optimisations.md#aligned-batchnorm).
 Retire the fixes when upstream preserves distinct saved tensors and population
 variance through backward, with one correction in running updates. Verify
 both the diagnostic and affected training workloads.

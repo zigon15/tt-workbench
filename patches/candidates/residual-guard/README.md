@@ -16,6 +16,9 @@ projected and reversed shortcuts, a mixed dependency with an existing bias,
 ConvTranspose2D, Conv3D, constants, parameter expressions and inference
 BatchNorm. Five dynamic cases failed on the standard compiler and all eight
 passed on the guard-only build, along with five existing fusion files.
+Rechecking the same eight cases reproduced those five failures and the
+guard-only pass. The [layout regressions](../layout-safety/README.md#validation)
+also reproduce without this guard, independently of dynamic bias folding.
 
 **Performance:** [ResNet-18 32×32 inference](../../../docs/optimisations.md#isolated-residual-guard)
 at level 1 fell from 358,083 to 356,864 cycles (0.34%). CPU relative L2
