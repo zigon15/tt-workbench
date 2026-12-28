@@ -1,0 +1,68 @@
+diff --git a/tests/ttnn/unit_tests/operations/conv/test_projection_gradient.py b/tests/ttnn/unit_tests/operations/conv/test_projection_gradient.py
+new file mode 100644
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/conv/test_projection_gradient.py
+@@ -0,0 +1,63 @@
++# SPDX-License-Identifier: Apache-2.0
++
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize("packer", [False, True])
++@pytest.mark.parametrize("channels", [128, 256])
++def test_strided_projection_gradients(device, channels, packer):
++    """Check a bias-free projection and both native gradient lowerings."""
++    if device.arch() != ttnn.device.Arch.BLACKHOLE:
++        pytest.skip("Blackhole block sharding")
++    rng = torch.Generator().manual_seed(7)
++    # Small integers make the two-block reduction exact even with BF16 spills.
++    x = torch.randint(-1, 2, (2, channels, 4, 4), generator=rng).bfloat16().requires_grad_()
++    out_channels = 2 * channels
++    w = torch.eye(channels).repeat(2, 1).view(out_channels, channels, 1, 1).bfloat16().requires_grad_()
++    y = torch.nn.functional.conv2d(x, w, stride=2)
++    dy = torch.randint(-1, 2, y.shape, generator=rng).bfloat16()
++    dx, dw = torch.autograd.grad(y, (x, w), dy)
++
++    def conv(a, b, *, transpose=False, gradient=False):
++        n, c, h, width = a.shape
++        nhwc = a.detach().permute(0, 2, 3, 1).reshape(1, 1, -1, c).contiguous()
++        operation = ttnn.conv_transpose2d if transpose else ttnn.conv2d
++        options = {"output_padding": (1, 1)} if transpose else {}
++        cout = b.size(1 if transpose else 0)
++        config = ttnn.Conv2dConfig(
++            weights_dtype=ttnn.bfloat16,
++            config_tensors_in_dram=True,
++            full_inner_dim=False,
++            shard_layout=ttnn.TensorMemoryLayout.BLOCK_SHARDED if gradient else ttnn.TensorMemoryLayout.WIDTH_SHARDED,
++        )
++        result = operation(
++            input_tensor=ttnn.from_torch(nhwc, device=device),
++            weight_tensor=ttnn.from_torch(b.detach().contiguous()),
++            in_channels=c,
++            out_channels=cout,
++            device=device,
++            kernel_size=tuple(b.shape[-2:]),
++            stride=(1, 1) if gradient else (2, 2),
++            padding=(0, 0),
++            dilation=(2, 2) if gradient else (1, 1),
++            batch_size=n,
++            input_height=h,
++            input_width=width,
++            conv_config=config,
++            compute_config=ttnn.init_device_compute_kernel_config(
++                device.arch(), math_fidelity=ttnn.MathFidelity.HiFi4, fp32_dest_acc_en=True, packer_l1_acc=packer
++            ),
++            dtype=ttnn.bfloat16,
++            **options,
++        )
++        side = 4 if transpose else 2
++        return ttnn.to_torch(result).reshape(n, side, side, cout).permute(0, 3, 1, 2)
++
++    torch.testing.assert_close(conv(x, w), y, rtol=0, atol=0)
++    torch.testing.assert_close(conv(dy, w, transpose=True), dx, rtol=0, atol=0)
++    # XLA swaps batch and channels, dilates dy and takes the top-left output.
++    all_offsets = conv(x.transpose(0, 1), dy.transpose(0, 1), gradient=True)
++    actual = all_offsets[:, :, :1, :1].transpose(0, 1)
++    torch.testing.assert_close(actual, dw, rtol=0, atol=0)

@@ -87,6 +87,19 @@ def test_aligned_selection():
     assert resolve_job(suite).suite["performance_patches"] == ["aligned-batch-mean"]
 
 
+def test_aligned_batch_mean_isolation(tmp_path):
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/alignment-mean.json", tmp_path)
+    control, candidate = (resolve_job(stages[key], tmp_path) for key in ("standard", "mean"))
+    assert not control.suite.get("performance_patches")
+    assert candidate.suite["performance_patches"] == ["aligned-batch-mean"]
+    assert candidate.profiles == control.profiles
+    assert [p.size for p in control.profiles] == [1, 2]
+    for p in control.profiles:
+        assert p.seed == 19 and p.experiment == "resnet18_final_batchnorm"
+        assert p.stack == "aligned" and p.backward == "native"
+        assert p.steps == 1 and not p.warmup and not p.device_timing and not p.noc
+
+
 def test_aligned_costs_match_standard_layers(tmp_path):
     root = WORKSPACE / "benchmarks/campaigns"
     _, cold = validate(root / "alignment-layers.json", tmp_path)

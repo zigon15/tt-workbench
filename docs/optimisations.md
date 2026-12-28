@@ -686,6 +686,13 @@ The 8×8 block in `f6b82e9c` matched all 16 tensors and probes from
 `935f01b5`, including its strict gradient failures and 4 / 18 mask
 disagreements (**pre-existing mismatch**).
 
+`8492937` added [reader sizing](../patches/fixes/tt-metal/01-conv-reader/README.md).
+The new TT-Metal `d4c7cb5e40e2` tree `8dd30603b11a` matches the
+reader-only candidate. Both narrow-width operator tests passed. Standard
+build `1d183383af3d`, no optional sets, passed the native 4×4 projection
+in `d9376b57`. Output and both gradients matched `a28c41ac` exactly.
+No fallbacks or timing; peak RSS 1.78/6 GiB.
+
 ### Aligned singleton BatchNorm
 
 `resnet18_final_batchnorm`, ResNet-18 `layer4.1.bn2`, 2×512×1×1.
@@ -772,6 +779,29 @@ preserved both measured spans and all nine tensors across the three steps
 with packing off. Reloads added 1,550.5 cycles (+0.074%) relative to
 counting. The projection passed with the same errors as in the cold checks.
 The failing block remains excluded from timing and rankings.
+
+#### Packed projection gradients
+
+The [TT-NN regression](../patches/candidates/aligned-conv-blocks/tt-metal/03-test-projection-gradient.patch)
+checks both sides of the packing decision without the archived compiler
+override. It reproduces the stride-2, 1×1 projection and its input and
+weight gradient lowerings. It uses CPU autograd, two 4×4 images, BF16
+small integers, HiFi4, FP32 accumulation and exact checks on Blackhole
+TT-Sim. The weight gradient swaps batch and channels and slices the
+top-left result of a dilated block-sharded convolution.
+
+| Channels | Incorrect weight-gradient values, packing enabled: standard → counting | Packing disabled |
+|---|---:|---|
+| 128 → 256 | 25,488/32,768 → 0 | Exact on both |
+| 256 → 512 | 102,406/131,072 → 0 | Exact on both |
+
+Forward and input gradients were exact throughout. The candidate passed
+4/4 cases and standard passed 2/4. The standard Metal source tree was
+`8dd30603b11a`; the isolated `a5493785` Metal tree `b7c7fd1a7ec6`
+adds only block counting and its operator test. Both ran the same new
+test in disposable overlays. No device timing or host reservations for
+these direct checks. Aligned TT-XLA leaves packing unset here; its
+[measured costs](#recovered-projection-timing) cover packing off only.
 
 ### Isolated residual guard
 
@@ -887,6 +917,8 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
 - [Large filter `04a2a544`](../patches/candidates/large-filter-gradient/README.md#validation-results):
   AlexNet native backward completed with no fallbacks, but gradient cosine was
   0.81678 and norm ratio 0.81737. Both models missed a backward timing.
+  The tested rewrite requires exact AlexNet dimensions. Recommend archiving
+  this implementation; the original buffer limit remains unresolved.
 - [Forward precision `1be19d7b`](../patches/precision/training-forward/README.md#results):
   combined cast preservation and ordered sums matched all 17 ResNet-18 ReLU
   outputs. Parameter cosine rose from 0.89458 to 0.999892, but nine tensors

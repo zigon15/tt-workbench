@@ -6,7 +6,7 @@ aligned. Each guide links the reproducer and removal criteria.
 
 | Set | Problem | Validation and performance |
 |---|---|---|
-| [aligned-conv-blocks](aligned-conv-blocks/README.md) | Asymmetric reduction count | Operator passed; layer packing off |
+| [aligned-conv-blocks](aligned-conv-blocks/README.md) | Asymmetric reduction count | Four packed and unpacked projection cases passed |
 | [aligned-batch-mean](aligned-batch-mean/README.md) | BF16 midpoint rounding | Layer output and parameter gradients pass; input gradient fails |
 | [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
 

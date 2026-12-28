@@ -61,14 +61,14 @@ target against Performance level 0.
 - Resolve weight type propagation and shard compatibility on the
   [isolated projection](../optimisations.md#resnet-18-projection) before
   full ResNet-18 confirmation.
-- Reassess AlexNet filter gradients before confirming the
+- Replace the exact-shape AlexNet filter workaround with a generic
+  geometry and capacity check before confirming the
   [classifier correction](../optimisations.md#shard-fix-timing-controls)
   on full native backward. Investigate convolution rounding
   and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
 - Follow the [aligned decisions](../stack-alignment.md#aligned-candidate-decisions).
-  Check block counting with packing enabled. Investigate new mask errors
-  from FP32 packing and partial reloads separately, and isolate the remaining
-  singleton BatchNorm input-gradient discrepancy.
+  Keep the two FP32 experiments archived. Isolate the remaining singleton
+  BatchNorm input-gradient discrepancy before resuming full training.
 - Resolve the [binary activation mismatch](../optimisations.md#fusion-experiments)
   and level 2 Transformer gradient failure before using those settings for training.
 
