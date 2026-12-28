@@ -1,5 +1,74 @@
+diff --git a/include/ttmlir/Target/TTNN/operations/normalization.fbs b/include/ttmlir/Target/TTNN/operations/normalization.fbs
+--- a/include/ttmlir/Target/TTNN/operations/normalization.fbs
++++ b/include/ttmlir/Target/TTNN/operations/normalization.fbs
+@@ -35,6 +35,8 @@ table BatchNormTrainingOp {
+   memory_config: tt.target.ttnn.MemoryConfig;
+   out: tt.target.ttnn.TensorRef;
+   compute_config: tt.target.ttnn.DeviceComputeKernelConfig;
++  // StableHLO returns population statistics in the two writable buffers.
++  save_batch_stats: bool = false;
+ }
+
+ table RMSNormOp {
+diff --git a/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp b/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp
+--- a/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp
++++ b/lib/Conversion/StableHLOToTTIR/StableHLOToTTIRPatterns.cpp
+@@ -929,11 +929,14 @@ public:
+         loc, varianceType,
+         llvm::to_vector_of<int32_t>(varianceType.getShape()));
+
+-    rewriter.replaceOpWithNewOp<mlir::tt::ttir::BatchNormTrainingOp>(
++    auto training = rewriter.replaceOpWithNewOp<ttir::BatchNormTrainingOp>(
+         srcOp, TypeRange{outputType, meanType, varianceType},
+         adaptor.getOperand(), adaptor.getScale(), adaptor.getOffset(),
+         runningMean, runningVariance, adaptor.getEpsilonAttr(), dimensionAttr,
+         momentumAttr);
++    // StableHLO returns the variance used for normalization. Unit momentum
++    // alone is ambiguous: ordinary running updates can also use it.
++    training->setAttr("ttir.save_batch_stats", rewriter.getUnitAttr());
+
+     return success();
+   }
+diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
+--- a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
++++ b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecomposition.cpp
+@@ -1577,6 +1577,9 @@ public:
+         loc, TypeRange{normalizedOutputType, mean4DType, variance4DType},
+         normalizedInput, scale4D, offset4D, mean4D, variance4D,
+         adaptor.getEpsilonAttr(), dimensionAttr, adaptor.getMomentumAttr());
++    if (auto saved = op->getAttrOfType<UnitAttr>("ttir.save_batch_stats")) {
++      batchNormTrainingOp->setAttr("ttir.save_batch_stats", saved);
++    }
+
+     // Denormalize the output (first result) back to original layout
+     mlir::Value denormalizedOutput =
+diff --git a/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp b/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
+--- a/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
++++ b/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
+@@ -1194,6 +1194,9 @@ public:
+         op.getLoc(), resultType, adaptor.getOperand(), mean, variance,
+         adaptor.getEpsilon(), adaptor.getMomentum(), adaptor.getScale(),
+         adaptor.getOffset());
++    if (auto saved = op->getAttrOfType<UnitAttr>("ttir.save_batch_stats")) {
++      batchNormTrainingOp->setAttr("ttnn.save_batch_stats", saved);
++    }
+
+     // TTIR expects the running mean and variance to be returned as separate
+     // results.
+diff --git a/lib/Target/TTNN/TTNNToFlatbuffer.cpp b/lib/Target/TTNN/TTNNToFlatbuffer.cpp
+--- a/lib/Target/TTNN/TTNNToFlatbuffer.cpp
++++ b/lib/Target/TTNN/TTNNToFlatbuffer.cpp
+@@ -1627,7 +1627,8 @@ createOp(FlatbufferObjectCache &cache, BatchNormTrainingOp op) {
+   return ::tt::target::ttnn::CreateBatchNormTrainingOp(
+       *cache.fbb, input, runningMean, runningVar,
+       op.getEpsilon().convertToFloat(), op.getMomentum().convertToFloat(),
+-      weight, bias, memoryConfig, output, computeConfig.value_or(0));
++      weight, bias, memoryConfig, output, computeConfig.value_or(0),
++      op->hasAttrOfType<UnitAttr>("ttnn.save_batch_stats"));
+ }
+
+ ::flatbuffers::Offset<::tt::target::ttnn::AdamWOp>
 diff --git a/runtime/lib/ttnn/operations/normalization/batch_norm.cpp b/runtime/lib/ttnn/operations/normalization/batch_norm.cpp
-index 418e97dc2..72f794fc5 100644
 --- a/runtime/lib/ttnn/operations/normalization/batch_norm.cpp
 +++ b/runtime/lib/ttnn/operations/normalization/batch_norm.cpp
 @@ -4,6 +4,7 @@
@@ -10,18 +79,17 @@ index 418e97dc2..72f794fc5 100644
  
  namespace tt::runtime::ttnn::operations::batch_norm {
  void run(const ::tt::target::ttnn::BatchNormInferenceOp *op,
-@@ -60,9 +61,17 @@ void run(const ::tt::target::ttnn::BatchNormTrainingOp *op,
+@@ -60,9 +61,16 @@ void run(const ::tt::target::ttnn::BatchNormTrainingOp *op,
          utils::createDeviceComputeKernelConfig(op->compute_config());
    }
  
 -  ::ttnn::Tensor output = ::ttnn::batch_norm(
 -      input, runningMean, runningVar, true, epsilon, momentum, weight, bias,
 -      /*output=*/std::nullopt, /*memory_config=*/std::nullopt, computeConfig);
-+  // StableHLO lowering uses unit momentum and returns these buffers as
-+  // batch_mean and batch_variance. Backward needs the same population
-+  // variance as the forward kernel. Keep ordinary running updates intact.
++  // Only StableHLO uses these buffers as outputs for backward. Direct
++  // training graphs retain the running update even at unit momentum.
 +  ::ttnn::Tensor output =
-+      momentum == 1.0f
++      op->save_batch_stats()
 +          ? ::ttnn::batch_norm_with_saved_stats(input, runningMean, runningVar,
 +                                                epsilon, weight, bias,
 +                                                computeConfig)
@@ -79,3 +147,39 @@ index aa44f8194..39d6c14e8 100644
  def module_batch_norm_inference(builder: StableHLOBuilder):
      @builder.func(
          [(1, 32, 64, 64), (64,), (64,), (64,), (64,)],
+diff --git a/test/ttmlir/Conversion/StableHLOToTTIR/batch_norm_training_op.mlir b/test/ttmlir/Conversion/StableHLOToTTIR/batch_norm_training_op.mlir
+--- a/test/ttmlir/Conversion/StableHLOToTTIR/batch_norm_training_op.mlir
++++ b/test/ttmlir/Conversion/StableHLOToTTIR/batch_norm_training_op.mlir
+@@ -1,6 +1,9 @@
+ // REQUIRES: stablehlo
+ // RUN: ttmlir-opt --stablehlo-to-ttir-pipeline -o %t %s
+ // RUN: FileCheck %s --input-file=%t
++// RUN: ttmlir-opt --ttir-to-ttnn-backend-pipeline %t | FileCheck %s --check-prefix=TTNN
++// TTNN: "ttnn.batch_norm_training"
++// TTNN-SAME: ttnn.save_batch_stats
+ module @jit_batch_norm attributes {} {
+   func.func public @test_batch_norm(%arg0: tensor<2x2x2x2xf32>, %arg1: tensor<2xf32>, %arg2: tensor<2xf32>) -> (tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>) {
+     %result, %batch_mean, %batch_variance = "stablehlo.batch_norm_training"(%arg0, %arg1, %arg2) {
+@@ -9,7 +12,7 @@ module @jit_batch_norm attributes {} {
+     } : (tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>) -> (tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>)
+     // CHECK: [[VAL0:%[0-9]+]] = "ttir.zeros"() <{shape = array<i32: 2>}> : () -> tensor<2xf32>
+     // CHECK: [[VAL1:%[0-9]+]] = "ttir.ones"() <{shape = array<i32: 2>}> : () -> tensor<2xf32>
+-    // CHECK: [[RESULT:%[a-z_]+]], [[MEAN:%[a-z_]+]], [[VAR:%[a-z_]+]] = "ttir.batch_norm_training"(%arg0, %arg1, %arg2, [[VAL0]], [[VAL1]]) <{dimension = 1 : i32, epsilon = 0.000000e+00 : f32, momentum = 1.000000e+00 : f32}> : (tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>, tensor<2xf32>, tensor<2xf32>) -> (tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>)
++    // CHECK: [[RESULT:%[a-z_]+]], [[MEAN:%[a-z_]+]], [[VAR:%[a-z_]+]] = "ttir.batch_norm_training"(%arg0, %arg1, %arg2, [[VAL0]], [[VAL1]]) <{dimension = 1 : i32, epsilon = 0.000000e+00 : f32, momentum = 1.000000e+00 : f32}> {ttir.save_batch_stats} : (tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>, tensor<2xf32>, tensor<2xf32>) -> (tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>)
+     return %result, %batch_mean, %batch_variance : tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>
+     // CHECK: return [[RESULT]], [[MEAN]], [[VAR]] : tensor<2x2x2x2xf32>, tensor<2xf32>, tensor<2xf32>
+   }
+diff --git a/test/ttmlir/Dialect/TTIR/batch_norm/unit_momentum.mlir b/test/ttmlir/Dialect/TTIR/batch_norm/unit_momentum.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTIR/batch_norm/unit_momentum.mlir
+@@ -0,0 +1,9 @@
++// RUN: ttmlir-opt --ttir-to-ttnn-backend-pipeline %s | FileCheck %s
++// CHECK: "ttnn.batch_norm_training"
++// CHECK-SAME: momentum = 1.000000e+00 : f32
++// CHECK-NOT: save_batch_stats
++// CHECK: return
++func.func @running_update(%x: tensor<2x4x2x2xbf16>, %w: tensor<4xbf16>, %b: tensor<4xbf16>, %mean: tensor<4xbf16>, %var: tensor<4xbf16>) -> (tensor<2x4x2x2xbf16>, tensor<4xbf16>, tensor<4xbf16>) {
++  %out:3 = "ttir.batch_norm_training"(%x, %w, %b, %mean, %var) <{dimension = 1 : i32, epsilon = 1.000000e-05 : f32, momentum = 1.000000e+00 : f32}> : (tensor<2x4x2x2xbf16>, tensor<4xbf16>, tensor<4xbf16>, tensor<4xbf16>, tensor<4xbf16>) -> (tensor<2x4x2x2xbf16>, tensor<4xbf16>, tensor<4xbf16>)
++  return %out#0, %out#1, %out#2 : tensor<2x4x2x2xbf16>, tensor<4xbf16>, tensor<4xbf16>
++}

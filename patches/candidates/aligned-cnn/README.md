@@ -11,14 +11,17 @@ filename and archives the complete bytes. A changed or missing file blocks
 new runs; old snapshots remain self-contained.
 
 **Performance:** Unmeasured. The [aligned operator audit](../../../docs/stack-alignment.md#fix-audit)
-isolates the reader, block-count and partial-sum corrections. The unpatched
+isolates the reader, block-count, partial-sum, pool tie and mean corrections.
+The scatter and FP32 configuration compiler regressions pass independently.
+The unpatched
 64×64 ResNet-18 control `dd0cb7ba` failed when a 264-byte reader page
 exceeded the 256-byte allocation. Peak RSS was 4.86/30.31 GiB (partial).
 
 [Metal 03](tt-metal/03-conv-partials.patch) depends on 02. The newer sharded factory already configures
 depthwise unpacking. Preserve it unless non-depthwise FP32 partial reload is
 required, and keep the upstream `pack_relu_config` calls in both tilize paths.
-The patch includes cancellation regressions. Check the width-sharded path,
-depthwise convolution and L1 capacity before promoting. Retire only when
+The width-sharded cancellation and unaffected depthwise controls passed.
+L1 capacity near the allocation limit and integrated gradients remain
+unverified. Retire only when
 the unmodified compiler passes the [same tests](../../fixes/README.md)
 and matched ResNet-18 checks. See the [audit](../../../docs/stack-alignment.md#fix-audit).

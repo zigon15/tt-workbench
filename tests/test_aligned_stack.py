@@ -86,17 +86,17 @@ def test_batchnorm_candidate_requires_aligned_stack():
 
 
 @pytest.mark.parametrize(
-    "name,count,original_hash",
+    "name,count,expected_hash",
     [
         ("aligned-cnn", 8, "1c85fc51ea64d1e52fed2265a0ef773c5d0952f18588c31087a7bf88076ca001"),
         (
             "aligned-batchnorm",
             3,
-            "c7965f7db9892a6377a79057e583826d4ba085547371d3fb95b7732f7af38685",
+            "d9ed2cf8b34e4edf6850033655cd3ab8131749d3ed44b0d415697e757bc5ab8d",
         ),
     ],
 )
-def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count, original_hash):
+def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count, expected_hash):
     suite = {"patches": [name]}
     folder = tmp_path / "suites/original"
     folder.mkdir(parents=True)
@@ -104,7 +104,7 @@ def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count
     info = patches.archive(suite, tmp_path, folder, kinds=kinds)
     assert len(info["files"]) == count
     # Includes the original flat paths and application order.
-    assert info["sha256"] == original_hash
+    assert info["sha256"] == expected_hash
     assert kinds == {name: "candidate"}
     save(
         folder / "suite.json",

@@ -545,7 +545,16 @@ the second saved mean was 2 instead of 4. With the candidate, four distinct
 `ttnn.assign` buffers remained in runtime IR. All saved statistics, running
 buffers and gradients matched exactly. Only the second evaluation differed
 (maximum absolute error 0.0078125, within tolerance). These results cover
-the combined correction on this fixture only.
+the combined correction on this fixture only. `ca8f8528` used momentum 1
+to identify saved statistics. The revised candidate marks StableHLO
+explicitly; the lowering and unmarked momentum-1 regressions pass.
+
+The unchanged Metal helper passed four public `ttnn.batch_norm` controls
+on the aligned simulator: BF16 7×3×23×23 at momentum 0, FP32 2×1×2×2
+at 0.1, aliased affine buffers at 1 and BF16 5×8×32×32 inference.
+These exercise the public API independently of FlatBuffer dispatch.
+See the [CNN operator audit](stack-alignment.md#fix-audit) for isolated
+compiler and kernel checks. Operator timing and peak RSS were unmeasured.
 
 ### Isolated residual guard
 

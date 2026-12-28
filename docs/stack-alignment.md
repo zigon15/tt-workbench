@@ -98,8 +98,8 @@ path, environment and simulator descriptor local to each stack.
 |---|---|
 | TT-XLA 01 | Retain for the unchanged wheel. Check training `running_var` and gradients. |
 | PyTorch/XLA 01 | Source builds only. Avoid double correction with the wheel. |
-| TT-MLIR 01 | The unpatched compiler missed the leading and interleaved scatter permutations. |
-| TT-MLIR 02 | The unpatched compiler omitted L1 accumulation with FP32 destinations. Explicit disable passed. |
+| TT-MLIR 01 | The unpatched compiler missed the leading and interleaved permutations. With 01 alone, `scatter_op.mlir` passed. |
+| TT-MLIR 02 | The control omitted L1 accumulation with FP32 destinations. With 02 alone, all eight `conv2d*.mlir` files passed, including explicit disable. |
 | TT-MLIR 03 | Reused by [aligned-batchnorm](../patches/candidates/aligned-batchnorm/README.md). Separate buffers verified in runtime IR. |
 | TT-MLIR 04 | Reference only. The aligned SDPA schema also lacks a compute configuration. No aligned port or device verification. |
 | TT-MLIR 05–06 | Reference only. Dynamic residual fusion and BF16 narrowing still require separate verification on aligned pins. |
@@ -107,8 +107,8 @@ path, environment and simulator descriptor local to each stack.
 | TT-Metal 01 | Unpatched reader pages needed 132 and 68 bytes with 64 reserved. Both tests passed with 01 alone. |
 | TT-Metal 02 | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
 | TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. |
-| TT-Metal 04 | Unpatched first-maximum tests failed for all three pooling widths (3, 5, 7). |
-| TT-Metal 05 | Unpatched singleton midpoint test failed the running mean check. |
+| TT-Metal 04 | `test_maxpool_first_maximum` went from 0/3 to 3/3 with 04 alone. Values and indices matched exactly for widths 3, 5 and 7. |
+| TT-Metal 05 | With 05 alone, `test_batch_norm_spatial_singleton_midpoints` corrected the failing BF16 mean. The FP32 `test_batch_norm_running_var_bessel_correction` control passed. |
 | TT-Metal 06 | Reference only. The former matmul candidate applied on aligned pins; device behaviour remains unverified. |
 | TT-Metal 07 | Reference only. Sharded reduction routing and rank-one padding have no aligned validation. |
 | Large filter gradient | Applies to the target TT-MLIR pin; keep optional pending the separate AlexNet investigation. |
@@ -118,7 +118,9 @@ the [reference regressions](../patches/fixes/README.md#reproducing-and-retiring-
 and the adapted Metal 03 test. The unpatched build failed all ten TT-NN
 cases. Reader sizing masked the block and two-block cancellation defects;
 the incremental builds above isolated them on Blackhole TT-Sim.
-These are operator checks, without device timing or host memory reservations.
+The independent compiler tests used `ttmlir-opt` and FileCheck. These are
+operator checks, without device timing or host memory reservations. They do
+not establish the correctness or cost of the complete CNN set.
 
 ## Matched validation
 
