@@ -19,8 +19,9 @@ The [transition block](../../../models/README.md#layer-diagnostics) isolates
 `layer3.0` at the spatial size used by the 64×64 network. In the saved
 backward IR, the projection and main branch share an input. Their filter
 gradient convolutions produce 512×256 and 1152×256 matrices respectively.
-The latter needs nine rows of 128 elements. Check the actual selected
-grids when using this smaller graph.
+The latter needs nine rows of 128 elements. The [isolated block](../../../docs/optimisations.md#layout-guards-and-gradient-mismatches)
+reproduced the overflow. With this guard alone, the compiler selected
+8×8 and 9×8 grids and completed backward. Strict gradients still failed.
 
 **Performance:** No isolated timing or memory measurement. Retire when
 upstream rejects the illegal layout, recovers on the mock and passes

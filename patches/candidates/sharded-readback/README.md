@@ -12,8 +12,9 @@ widths 8 and 16 on the control. With only this guard, all five
 `DecomposeLayouts` files passed FileCheck using the default descriptor.
 The width 32 IR was byte-identical, with no extra copy.
 [This guard alone](../../../docs/optimisations.md#isolated-layout-guards)
-recovered Residual CNN backward. In [combined checks](../layout-safety.md#validation),
-Tiny CNN and encoder-decoder gradients missed strict limits.
+recovered Residual CNN backward. [Isolated ReLU probes](../../../docs/optimisations.md#layout-guards-and-gradient-mismatches)
+showed that Tiny CNN and encoder-decoder now complete level 2 backward.
+All 24 tensors matched standard level 1 exactly, including its CPU mismatches.
 Use the [native backward preset](../../../benchmarks/presets/sharded-readback.json)
 with `--no-patches` and then `--candidate sharded-readback`.
 

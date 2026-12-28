@@ -10,8 +10,8 @@ aligned. Each guide links the reproducer and removal criteria.
 | [aligned-cnn](aligned-cnn/README.md) | Reference CNN fixes on newer pins | Three convolution fixes isolated; untimed |
 | [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
 | [reduction-shards](reduction-shards/README.md) | Bias gradients lose remote tiles | Classifier passed; 14/18 operator checks, four reshape errors |
-| [shard-grid](shard-grid/README.md) | Resharding exceeds available rows | 22/22 mock tests passed; untimed |
-| [sharded-readback](sharded-readback/README.md) | Unaligned shards fail host transfer | Both widths and Residual CNN backward passed; copy cost unmeasured |
+| [shard-grid](shard-grid/README.md) | Resharding exceeds available rows | 22/22 mock tests passed; ResNet-18 block runs but fails gradients; untimed |
+| [sharded-readback](sharded-readback/README.md) | Unaligned shards fail host transfer | Residual CNN passed; two CNNs reproduce standard level 1 gradient failures; copy cost unmeasured |
 
 See [combined layout checks](layout-safety.md) for the former `layout-safety` set.
 No upstream issues are known for the large filter or

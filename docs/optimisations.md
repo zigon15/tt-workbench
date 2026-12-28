@@ -748,3 +748,42 @@ remain unresolved.
 build `80562a02`. Both TT-NN regressions passed. AlexNet `446ed5ea` repeated
 the same untimed inference preset without optional patches or fallbacks.
 All 1,000 outputs matched `0dd96781` exactly. Peak host RSS was 1.49/9 GiB.
+
+### Layout guards and gradient mismatches
+
+Workbench `0864fd7`, Blackhole TT-Sim, reference TT-XLA Diagnostics level 2.
+One cold native step with all ReLU probes, seed 7, BF16, HiFi4, FP32 accumulation,
+one worker, strict CPU checks, no device timing or NoC. Standard `d1302edd`
+(build `80562a02`) failed during backward in all three cases. With one
+candidate at a time, all three completed without fallbacks but failed
+gradient checks. Model and fixture hashes matched within each comparison;
+all 13 available forward tensors matched the level 2 controls exactly.
+
+| Workload | Control failure → candidate suite · build | Parameter cosine / norm ratio | Control → candidate RSS / reserved GiB |
+|---|---|---|---|
+| Tiny CNN 8×8 | 32×8 readback → `4b7fba5f` · `6f843fd2` | 0.999485 / 0.998609 | 0.77 → 0.79 / 5 |
+| Encoder-decoder 32×32 | 32×16 readback → `4b7fba5f` · `6f843fd2` | 0.999875 / 0.999515 | 0.92 → 0.94 / 5 |
+| ResNet-18 `layer3.0` 8×8 | Nine rows over eight → `810078db` · `3ed5eb83` | 0.998696 / 0.999839 | 1.46 → 2.06 / 8 |
+
+**[Readback](../patches/candidates/sharded-readback/README.md).** The guard
+moved the affected operands to interleaved DRAM before untilizing. Standard
+level 1 `9ba2e663` already used interleaved DRAM. All 24 saved tensors
+matched exactly across levels, including every probe and gradient. Tiny CNN
+failed `conv1.weight.grad` and `x.grad` (4.65% and 4.28% relative L2).
+Both encoder weight gradients failed elementwise checks. The same ReLU
+mask differences were present before the level 2 control crashed, with the
+[previously observed amplification](#native-backward-diagnostics).
+
+**[Grid](../patches/candidates/shard-grid/README.md).** The isolated
+`resnet18_transition` block reproduced the full graph's overflow. Its
+projection used an 8×8 grid and the main branch 9×8. The final ReLU's
+incoming gradient matched CPU exactly. Ten of 8,192 forward mask positions
+differed, accounting for all the 4.36% relative L2 error immediately after
+that gate. Both gates matched their own device masks. All nine parameter
+gradients and `x.grad` failed strict checks. Level 1 stopped at the
+[missing transpose-convolution weight dtype](#resnet-18-projection);
+no independent backward comparison is available.
+
+Level 1 peak RSS was 0.77/5, 0.84/5 and 1.08/8 GiB respectively. Failed
+executions give partial memory peaks. These cross-level diagnostics establish
+neither a speedup nor a memory saving.
