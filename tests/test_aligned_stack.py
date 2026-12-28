@@ -126,7 +126,7 @@ def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
 )
 @pytest.mark.parametrize(
     "sets",
-    [("aligned-cnn", "matmul-tiles", "sharded-readback", "shard-grid"), ("aligned-batchnorm",)],
+    [("aligned-cnn", "sharded-readback", "shard-grid"), ("aligned-batchnorm",)],
 )
 def test_port_against_actual_sources(tmp_path, sets):
     for repo in ("tt-metal", "tt-mlir"):

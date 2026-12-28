@@ -95,9 +95,9 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | [JIT cache](campaigns/jit-cache-validation.json) | Temporary vs stable paths, cold vs warm caches and concurrency. Compare JIT hits, RSS, capture time and device cycles separately. |
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine standard-build ResNet-18 inference cases. Check the 32×32 level 2 shard regression and both final residual adds. |
 | [Residual guard coverage](campaigns/residual-guard-coverage.json) | Additional standard-build CNN inference and native backward cases. Count the shared 64×64 inference case once. |
-| [Layout safety](campaigns/layout-safety-validation.json) | All three guards on top of the [standard fixes](../patches/fixes/README.md); [combined results](../patches/candidates/layout-safety.md). |
+| [Layout safety](campaigns/layout-safety-validation.json) | Readback and grid guards on top of the [standard fixes](../patches/fixes/README.md); [combined results](../patches/candidates/layout-safety.md). |
 | [CNN correctness](campaigns/cnn-correctness.json) | `standard` → `layout` → `filter` → `shards` on shared workloads. Use [quick checks](#quick-correctness-checks) for iteration. The original `af62136e` also isolated the two guards now in the reference build. |
-| [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
+| [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. Isolate the grid guard on ResNet-18 and readback on the small CNNs. |
 | [Large filter](campaigns/large-filter-validation.json) | Standard, layout and AlexNet filter-gradient builds; check lost timing markers. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | Isolate the AlexNet bias reduction with timing and no detailed NoC. |
 | [Training forward](campaigns/training-forward-validation.json) | `layout` → `precise` adds optional arithmetic with BF16 rounding preserved in both builds. Probes only. |
@@ -113,10 +113,10 @@ Campaigns reference these paths relative to the campaign file.
   [cache peers](presets/resnet18-cache-peers.json).
 - CNN validation: [residual guard](presets/residual-guard-workloads.json),
   [filter gradients](presets/large-filter-workloads.json), [training forward](presets/training-forward-workloads.json).
-- Isolated layout failures: [AlexNet inference](presets/matmul-tiles.json) and
-  [Residual CNN backward](presets/sharded-readback.json). Run each preset with
-  `--no-patches` then `--candidate` and its basename without `.json`. These
-  level 2 Diagnostics controls can fail before any dispatch. The
+- Isolated layout checks: [AlexNet inference](presets/matmul-tiles.json)
+  verifies standard TT-Metal 06 with `--no-patches`. For
+  [Residual CNN backward](presets/sharded-readback.json), compare
+  `--no-patches` with `--candidate sharded-readback`. The
   [grid check](../patches/candidates/shard-grid/README.md) uses a mock device.
 
 The [archive](archive/README.md) preserves the original scripts and estimates.

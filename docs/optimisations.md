@@ -715,3 +715,31 @@ device timing.
 - BF16 diagnostic `5998fe03` (inference) and `1ec43709` (native training),
   Performance level 1: exact outputs and gradients against CPU and the
   isolated candidate. Peak host RSS 0.72/3 GiB in each mode.
+
+### Isolated layout guards
+
+Workbench `53ae80d`, reference TT-XLA Diagnostics level 2, TT-MLIR `3ef204e5`,
+TT-Metal `3cb68579`. Each pair used standard build `e8562be3` and one guard,
+identical model and fixture hashes, seed 7, BF16, HiFi4, FP32 accumulation,
+one worker and one cold Blackhole TT-Sim step. No device timing or NoC.
+Both controls failed, so their memory peaks are partial and no speed or
+memory savings can be inferred. Both candidates passed without fallbacks.
+
+| Candidate · build | Workload · control → candidate | Strict CPU checks | Peak RSS / reserved GiB |
+|---|---|---|---|
+| [matmul-tiles](../patches/fixes/tt-metal/README.md#tt-metal-06) · `35e7da76` | AlexNet 224×224 inference `7171440e` → `0dd96781` | SIGFPE before dispatch → output relative L2 0.312%, max absolute error 0.0001221 | 1.16 → 1.51 / 9 |
+| [sharded-readback](../patches/candidates/sharded-readback/README.md) · `9661560a` | Residual CNN 16×16 native training `998a34bc` → `bb60dd6c` | 32×16 shard error → 4/4 tensors passed, parameter cosine 0.999993, norm ratio 0.999614 | 0.80 → 0.78 / 5 |
+
+AlexNet retained five convolutions and three linear operations. All eight
+reported HiFi4 and FP32 accumulation. The crashed control's fallback count
+is unknown. Residual CNN backward IR moved the 32×1×16×16 BF16 operand
+from height-sharded L1 to interleaved DRAM before `to_layout` and `from_device`.
+Both weight gradients passed (relative L2 0.507% and 0.215%); input gradient
+relative L2 was 0.243%. All four backward compute calls reported HiFi4/FP32.
+
+With only [shard-grid](../patches/candidates/shard-grid/README.md), 22/22
+`TestOpModelLibMockDevice` tests passed. The test-only control threw on nine
+rows over eight. The patched compiler rejected that request and accepted the
+next legal layout. This mock has no workload memory or timing measurements.
+The [combined training failures](../patches/candidates/layout-safety.md#validation)
+remain unresolved.

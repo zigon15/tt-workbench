@@ -25,7 +25,7 @@ def test_precision_campaign(tmp_path):
     )
     assert list(stages) == ["standard", "layout", "precise"]
     assert not stages["standard"].get("performance_patches")
-    layout = ["matmul-tiles", "sharded-readback", "shard-grid"]
+    layout = ["sharded-readback", "shard-grid"]
     assert stages["layout"]["performance_patches"] == layout
     assert stages["precise"]["performance_patches"] == [*layout, "training-forward"]
     for data in stages.values():

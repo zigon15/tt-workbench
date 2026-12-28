@@ -12,7 +12,8 @@ from profiler.patches import read_series
 from profiler.scheduler import serial_training, worker_count
 from tt_trace.artifacts import WORKSPACE, load, save
 
-LAYOUT = ["matmul-tiles", "sharded-readback", "shard-grid"]
+LAYOUT = ["sharded-readback", "shard-grid"]
+MATMUL = WORKSPACE / "patches/fixes/tt-metal/06-matmul-tiles.patch"
 
 
 def standard_suite(tmp_path, name):
@@ -44,7 +45,9 @@ def test_native_guard_matrix(tmp_path):
     assert all(p["backward"] == "none" for p in rows)
 
 
-@pytest.mark.parametrize("name", ["residual-guard", "p2-residual-guard", "bf16-roundtrip"])
+@pytest.mark.parametrize(
+    "name", ["residual-guard", "p2-residual-guard", "bf16-roundtrip", "matmul-tiles"]
+)
 def test_promoted_names_require_original_snapshot(name, tmp_path):
     catalog = patches.patch_catalog()
     assert name not in catalog["candidate_patches"]
@@ -63,6 +66,7 @@ def test_standard_guards_include_regressions(tmp_path):
     for file, regression in (
         ("tt-mlir/05-residual-guard.patch", "dynamic_residual_bias.mlir"),
         ("tt-mlir/06-bf16-roundtrip.patch", "preserve_bf16_roundtrip.mlir"),
+        ("tt-metal/06-matmul-tiles.patch", "test_matmul_rejects_incomplete_output_tiles"),
     ):
         assert file in fixes
         patch = WORKSPACE / "patches/fixes" / file
@@ -124,8 +128,10 @@ def test_relu_diagnostics_preserve_native_training(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/relu-diagnostics.json", tmp_path)
     assert list(stages) == ["resnet18", "affected"]
     probes = []
-    for suite in stages.values():
-        assert suite["performance_patches"] == LAYOUT
+    for key, suite in stages.items():
+        assert suite["performance_patches"] == [
+            "shard-grid" if key == "resnet18" else "sharded-readback"
+        ]
         for profile in resolve_job(suite, tmp_path).profiles:
             if profile.probe_relu:
                 assert profile.backward == "native" and profile.probe_relu == "*"
@@ -151,7 +157,7 @@ def test_layout_safety_reproducers_match_affected_cases(tmp_path):
                 {**r, "variant": p["variant"], "warmup": 0, "steps": 1} == p for r in reference
             )
     _, files = read_series(stages["resnet18"], tmp_path)
-    assert len(files) == 3
+    assert len(files) == 2
     for name, data in files.items():
         assert b"+++ b/test" in data
         subprocess.run(
@@ -171,16 +177,24 @@ def test_layout_candidates_are_independent(tmp_path, name):
     assert name in patches.patch_catalog()["candidate_patches"]
     if name == "shard-grid":
         assert b"RejectReshardWithTooFewRows" in files[path]
-        return
+    else:
+        preset = load(WORKSPACE / f"benchmarks/presets/{name}.json")
+        assert (
+            resolve_job({**preset, "patches": [name]}, tmp_path).profiles
+            == resolve_job(preset, tmp_path).profiles
+        )
+
+
+@pytest.mark.parametrize(
+    "name,experiment,variant",
+    [("matmul-tiles", "alexnet", "infer"), ("sharded-readback", "residual_cnn", "train")],
+)
+def test_layout_presets_match_original_cases(tmp_path, name, experiment, variant):
     preset = load(WORKSPACE / f"benchmarks/presets/{name}.json")
     control = resolve_job(preset, tmp_path)
-    candidate = resolve_job({**preset, "patches": [name]}, tmp_path)
-    assert control.profiles == candidate.profiles and preset["workers"] == 1
+    assert not control.suite.get("performance_patches") and preset["workers"] == 1
     (profile,) = control.profiles
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/layout-safety-validation.json", tmp_path)
-    experiment, variant = (
-        ("alexnet", "infer") if name == "matmul-tiles" else ("residual_cnn", "train")
-    )
     (reference,) = (
         p
         for p in stages["affected"]["profiles"]
@@ -191,31 +205,38 @@ def test_layout_candidates_are_independent(tmp_path, name):
     assert profile.preset() == {**reference, "noc": False, "device_timing": False}
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_layout_split_preserves_original_snapshot(tmp_path, legacy):
-    name = "layout-safety"
+@pytest.mark.parametrize(
+    "name,legacy", [("layout-safety", False), ("layout-safety", True), ("matmul-tiles", False)]
+)
+def test_layout_split_preserves_original_snapshot(tmp_path, name, legacy):
     assert name not in patches.patch_catalog()["candidate_patches"]
-    with pytest.raises(ValueError, match="was split"):
+    reason = "was split" if name == "layout-safety" else "standard reference fix"
+    with pytest.raises(ValueError, match=reason):
         read_series({"patches": [name]}, tmp_path)
-    with pytest.raises(ValueError, match="was split"):
+    with pytest.raises(ValueError, match=reason):
         patches.import_patch(name, "tt-metal", WORKSPACE / "README.md")
 
-    # Reconstruct the old paths using the original per-file hashes from suite 909a1640.
-    current, files = read_series({"patches": LAYOUT}, tmp_path)
-    assert [entry["sha256"] for entry in current["files"]] == [
+    # Reconstruct the old paths using the hashes from 909a1640 and 0dd96781.
+    current, optional = read_series({"patches": LAYOUT}, tmp_path)
+    files = {"tt-metal/01-reject-empty-matmul-tiles.patch": MATMUL.read_bytes()}
+    if name == "layout-safety":
+        files.update({path.split("/", 1)[1]: data for path, data in optional.items()})
+    hashes = [
         "0904e50447fdf355f23b159f90a06613b22cfc19eb4ab619978ad73d9e930f2b",
         "66860f85f1fd026e8920774f728cc2a24a07b305816ab7a0f63ec5d4027d847f",
         "1455a3684e649d6c57fe22e9ab52059b693b4fc5f9d14321673a54a56f04688d",
     ]
     folder = tmp_path / "suites/original"
     manifest = []
-    for entry in current["files"]:
-        path = f"{name}/{entry['path'].split('/', 1)[1]}"
-        manifest.append({**entry, "path": path})
+    for index, (relative, contents) in enumerate(files.items()):
+        path = f"{name}/{relative}"
+        manifest.append({"path": path, "sha256": hashes[index]})
         dest = folder / "patches" / ("performance" if legacy else "candidates") / path
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(files[entry["path"]])
+        dest.write_bytes(contents)
     info = {"sets": [name], "files": manifest, "sha256": patches.fingerprint(manifest)}
+    if name == "matmul-tiles":
+        assert info["sha256"] == "862d21f07e55a28754e0636b2aec87fe95ab04c0a52b47c9eb85a73380ea2652"
     provenance = {"performance_patches": info}
     if not legacy:
         provenance["patch_categories"] = {name: "candidate"}

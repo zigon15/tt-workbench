@@ -20,8 +20,10 @@ CACHE = OUTPUT / "cache/performance"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SECTIONS = {"performance": "performance", "candidate": "candidates", "precision": "precision"}
 # Keep historical suite names unambiguous after promotion, even on other stacks.
-PROMOTED = frozenset(map(patch_id, ("sdpa-config", "residual-guard", "bf16-roundtrip")))
-SPLIT = {"layout-safety": ("matmul-tiles", "sharded-readback", "shard-grid")}
+PROMOTED = frozenset(
+    map(patch_id, ("sdpa-config", "residual-guard", "bf16-roundtrip", "matmul-tiles"))
+)
+SPLIT = {"layout-safety": ("sharded-readback", "shard-grid")}
 
 
 def libraries():

@@ -9,7 +9,9 @@ No other candidate is required.
 
 **Validation:** `OpModelLibMockDeviceBase.RejectReshardWithTooFewRows`
 checks that a 288×64 request is rejected and the next 256×64 request
-succeeds on the same device. The control threw. The [combined run](../layout-safety.md#validation)
+succeeds on the same device. The control threw. All 22 mock tests passed
+[with only this guard](../../../docs/optimisations.md#isolated-layout-guards).
+The [combined run](../layout-safety.md#validation)
 completed backward but missed strict gradient limits. The failed control
 provides no gradient comparison.
 

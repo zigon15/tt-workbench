@@ -1,9 +1,9 @@
 # Combined layout safety checks
 
 The [combined reproducers](../../benchmarks/campaigns/layout-safety-validation.json)
-select [matmul-tiles](matmul-tiles/README.md), [sharded-readback](sharded-readback/README.md)
-and [shard-grid](shard-grid/README.md) in the original order on top of the
-standard fixes. Historical runs used `layout-safety` and the residual guard.
+select [sharded-readback](sharded-readback/README.md) and [shard-grid](shard-grid/README.md)
+on top of [TT-Metal 06](../fixes/tt-metal/README.md#tt-metal-06).
+Historical runs used `layout-safety` and the residual guard.
 Use [saved snapshots](../README.md#saved-selections) to reproduce those builds.
 
 **Performance:** No valid isolated gain. [With the residual guard](#validation),

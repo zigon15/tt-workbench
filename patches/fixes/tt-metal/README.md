@@ -47,3 +47,24 @@ Related: [#70123](https://github.com/tenstorrent/tt-metal/issues/70123).
 
 **Regression:** `test_batch_norm_spatial_singleton_midpoints` checks ties
 between BF16 values. **Performance:** Unmeasured.
+
+## TT-Metal 06
+
+[Reject empty matmul tiles](06-matmul-tiles.patch) (formerly `matmul-tiles`)
+protects TT-NN's automatic program selection before device validation.
+AlexNet level 2 layout search passed a row-major operand with `Mt = 0` to
+`create_simple_matmul_program_config`, which divided by `min(per_core_M, Mt)`.
+Rejecting zero M or N tile counts lets the compiler discard that layout.
+No optional dependencies. Reference stack only.
+
+**Regression:** Both `test_matmul_rejects_incomplete_output_tiles` cases
+raised SIGFPE on the control. The guard rejects invalid row-major inputs
+and computes the corresponding tiled products correctly. Run the
+[AlexNet inference preset](../../../benchmarks/presets/matmul-tiles.json)
+with `--no-patches`. Remove once upstream passes both cases and the preset
+without this guard.
+
+**Performance:** [Isolated validation](../../../docs/optimisations.md#isolated-layout-guards)
+recovered AlexNet inference. The control crashed before dispatch, so no
+timed comparison is available. The [training filter limit](../../candidates/large-filter-gradient/README.md)
+is independent.

@@ -108,7 +108,8 @@ path, environment and simulator descriptor local to each stack.
 | TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. |
 | TT-Metal 04 | Unpatched first-maximum tests failed for all three pooling widths (3, 5, 7). |
 | TT-Metal 05 | Unpatched singleton midpoint test failed the running mean check. |
-| [Layout guards](../patches/candidates/layout-safety.md) | All three optional sets apply alongside `aligned-cnn`. |
+| TT-Metal 06 | Reference only. The former matmul candidate applied on aligned pins; device behaviour remains unverified. |
+| [Layout guards](../patches/candidates/layout-safety.md) | Both remaining optional sets apply alongside `aligned-cnn`. |
 | Large filter gradient | Applies to the target TT-MLIR pin; keep optional pending the separate AlexNet investigation. |
 
 The [aligned candidate](../patches/candidates/aligned-cnn/README.md) uses

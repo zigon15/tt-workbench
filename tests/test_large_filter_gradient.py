@@ -10,7 +10,7 @@ from profiler.patches import read_series
 from tt_trace.artifacts import WORKSPACE
 from tt_trace.ranking import TOLERANCES
 
-LAYOUT = ["matmul-tiles", "sharded-readback", "shard-grid"]
+LAYOUT = ["sharded-readback", "shard-grid"]
 
 
 def test_cnn_correctness_isolates_each_candidate(tmp_path):

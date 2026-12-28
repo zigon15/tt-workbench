@@ -8,11 +8,11 @@
     },
     {
       "id": "layout", "config": "../presets/large-filter-workloads.json",
-      "patches": ["matmul-tiles", "sharded-readback", "shard-grid"]
+      "patches": ["sharded-readback", "shard-grid"]
     },
     {
       "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["matmul-tiles", "sharded-readback", "shard-grid", "large-filter-gradient"]
+      "patches": ["sharded-readback", "shard-grid", "large-filter-gradient"]
     }
   ]
 }

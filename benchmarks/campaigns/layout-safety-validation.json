@@ -4,7 +4,7 @@
   "stages": [
     {
       "id": "resnet18",
-      "patches": ["matmul-tiles", "sharded-readback", "shard-grid"],
+      "patches": ["sharded-readback", "shard-grid"],
       "config": {
         "version": 1,
         "workers": 1,
@@ -23,7 +23,7 @@
     },
     {
       "id": "affected",
-      "patches": ["matmul-tiles", "sharded-readback", "shard-grid"],
+      "patches": ["sharded-readback", "shard-grid"],
       "config": {
         "version": 1,
         "workers": 4,
