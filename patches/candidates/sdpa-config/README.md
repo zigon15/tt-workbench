@@ -18,7 +18,7 @@ can silently ignore it. The included FileCheck cases cover global, explicit,
 partial and unset settings. See [device evidence](../../../docs/optimisations.md#fused-attention-precision)
 and the [Focus comparison](../../../benchmarks/campaigns/focus-xla-sdpa.json).
 Remove when upstream validation, serialization and dispatch all agree on the
-requested settings. The optional streaming trials require a separate
-[precision patch](../../precision/README.md). The original
+requested settings. The [retired streaming override](../../archive/precision/sdpa-precision/README.md)
+was used only to compare precision settings. The original
 [SDPA implementation](https://github.com/tenstorrent/tt-mlir/pull/5092)
 introduced the runtime path.

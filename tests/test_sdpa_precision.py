@@ -5,6 +5,7 @@ import json
 import pytest
 
 from profiler import api, campaign, patches
+from profiler.cli import parser, request_from_args
 from profiler.optimizations import compiler_options, worker_environment
 from tt_trace.artifacts import WORKSPACE
 from tt_trace.benchmarks import compare_metric
@@ -16,7 +17,6 @@ SETS = [
     "matmul-activation",
     "attention-permute",
     "sdpa-config",
-    "sdpa-precision",
 ]
 BASE = {"math_fidelity": "hifi4", "fp32_acc": True}
 
@@ -88,6 +88,7 @@ def test_sdpa_campaigns(tmp_path):
     )
     assert regression["sdpa"]["profiles"] == regression["standard"]["profiles"]
     assert regression["sdpa"]["performance_patches"] == SETS
+    assert set(suites) == {"infer-standard", "infer-fp32", "train-standard", "train-fp32"}
     for prefix in ("train", "infer"):
         base = suites[prefix + "-standard"]
         candidate = suites[prefix + "-fp32"]
@@ -95,17 +96,51 @@ def test_sdpa_campaigns(tmp_path):
         assert candidate["performance_patches"] == SETS
         assert base["profiles"] == candidate["profiles"]
         assert len(base["profiles"]) == 3
-    for fidelity in ("hifi2", "hifi4"):
-        trial = suites["infer-" + fidelity]
-        assert trial["performance_patches"] == SETS
-        assert trial["profiles"] == [
-            {**p, "sdpa_precision": fidelity + "-bf16"}
-            for p in suites["infer-standard"]["profiles"]
-        ]
+        for profile in candidate["profiles"]:
+            assert "sdpa_precision" not in profile
+            assert profile["math_fidelity"] == "hifi4" and profile["fp32_acc"]
+
+
+def test_retired_options_require_saved_snapshot(tmp_path):
+    catalog = api.catalog()
+    assert "sdpa_precision" not in catalog["optimizations"]
+    assert "sdpa_precision" not in catalog["choices"]
+    assert "sdpa-precision" not in catalog["precision_patches"]
+    assert "p5-compact-gradients" not in catalog["performance_patches"]
+    assert {"sdpa-config", "attention-permute"} <= set(
+        catalog["candidate_patches"] + catalog["performance_patches"]
+    )
+    for name in ("sdpa-precision", "p5-compact-gradients"):
+        with pytest.raises(ValueError, match="Retired patch set"):
+            patches.local_set(name)
+    with pytest.raises(SystemExit):
+        parser().parse_args(["suite", "--models", "tiny_mlp", "--sdpa-precision", "hifi2-bf16"])
+    profile = {
+        "version": 1,
+        "experiment": "tiny_mlp",
+        "backend": "ttsim",
+        **BASE,
+        "sdpa_precision": "hifi2-bf16",
+    }
+    trial = {"version": 1, "profiles": [profile], "performance_patches": SETS}
+    with pytest.raises(ValueError, match="saved patch snapshot"):
+        api.resolve_job(trial, tmp_path)
+    saved = {**trial, "patch_snapshot": {"suite": "original", "sha256": "a" * 64}}
+    original = [*SETS, "sdpa-precision"]
     with pytest.raises(ValueError, match="before"):
-        api.resolve_job({**trial, "performance_patches": SETS[::-1]}, tmp_path)
+        api.resolve_job({**saved, "performance_patches": original[::-1]}, tmp_path)
     with pytest.raises(ValueError, match="requires"):
-        api.resolve_job({**trial, "performance_patches": SETS[:-1]}, tmp_path)
+        api.resolve_job(saved, tmp_path)
+    config = tmp_path / "pinned.json"
+    config.write_text(json.dumps({**saved, "performance_patches": original}))
+    args = ["suite", "--config", str(config)]
+    pinned = request_from_args(parser().parse_args(args))
+    assert api.resolve_job(pinned, tmp_path).profiles[0].optimizations == {
+        **BASE,
+        "sdpa_precision": "hifi2-bf16",
+    }
+    standard = request_from_args(parser().parse_args([*args, "--no-patches"]))
+    assert api.resolve_job(standard, tmp_path).profiles[0].optimizations == BASE
 
 
 def test_sdpa_patch_series():

@@ -512,12 +512,19 @@ class ModelPicker(QWidget):
         return p
 
     def configuration(self, base, patches):
+        from profiler.optimizations import SNAPSHOT_OPTIONS
+
         order = dict.fromkeys((*self.overrides, *self.rows)) if self.initial else self.rows
         profiles = [
             self.row_profile(name, base) for name in order if self.rows[name][0].isChecked()
         ]
         if not profiles:
             raise ValueError("Choose at least one model")
+        # Hidden historical settings belong only to the original patch snapshot.
+        if "patch_snapshot" not in patches:
+            for profile in profiles:
+                for key in SNAPSHOT_OPTIONS:
+                    profile.pop(key, None)
         if len(profiles) == 1 and not (
             self.initial or patches or profiles[0].get("variant") or self.adaptive.isChecked()
         ):

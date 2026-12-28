@@ -55,7 +55,6 @@ class PatchPicker(QWidget):
         actions.addWidget(self.kind)
         self.add = self.button(actions, "Add patch…", self.import_patch)
         self.local = self.button(actions, "Use local files", self.use_local)
-        self.local.setToolTip("Replace the saved snapshot with the current local patch sets.")
         self.up = self.button(actions, "Move up", lambda: self.reorder(-1))
         self.down = self.button(actions, "Move down", lambda: self.reorder(1))
         self.remove = self.button(actions, "Remove", self.uncheck)
@@ -101,9 +100,19 @@ class PatchPicker(QWidget):
         self.sets.addItem(item)
         return item
 
-    def populate(self, suite):
+    def populate(self, suite, profiles=()):
+        from profiler.optimizations import SNAPSHOT_OPTIONS
+
         self.original = suite.get("performance_patches", [])
         self.snapshot = suite.get("patch_snapshot")
+        self.saved_options = sorted(
+            {
+                f"{key}={profile.optimizations[key]}"
+                for profile in profiles
+                for key in SNAPSHOT_OPTIONS
+                if key in profile.optimizations
+            }
+        )
         self.saved_kinds = {}
         self.locked = bool(suite.get("retry_of"))
         self.sets.blockSignals(True)
@@ -147,6 +156,12 @@ class PatchPicker(QWidget):
         self.add.setEnabled(not self.locked)
         self.kind.setEnabled(not self.locked)
         self.local.setVisible(not self.locked and "patch_snapshot" in config)
+        self.local.setEnabled(all(patch_id(key) in self.available for key in names))
+        self.local.setToolTip(
+            "Replace the saved snapshot with the current local patch sets."
+            if self.local.isEnabled()
+            else "One or more saved sets are retired or unavailable locally. Keep the saved snapshot."
+        )
         self.up.setEnabled(not self.locked and row > 0)
         self.down.setEnabled(not self.locked and 0 <= row < self.sets.count() - 1)
         name = item.data(Qt.ItemDataRole.UserRole) if item else None
@@ -180,6 +195,8 @@ class PatchPicker(QWidget):
         self.sets.blockSignals(False)
         if "patch_snapshot" in config:
             message = "Patched build · Saved patches · " + self.snapshot["sha256"][:12]
+            if self.saved_options:
+                message += " · " + ", ".join(self.saved_options)
         elif names:
             message = "Patched build · " + " → ".join(
                 self.sets.item(i).text()

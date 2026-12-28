@@ -114,12 +114,16 @@ regional training (`f461f466`) crossed a Python `.item()` graph break and
 passed gradient checks with zero fallbacks. All 27 dispatches had timing and
 NoC data but lacked verified source links. Fusion remains unverified.
 
+See [active performance sets](../patches/performance/README.md) and the
+[retired experiment log](../patches/archive/README.md) for implementation
+details, replacements and reasons for retirement.
+
 | Control or experiment | Measured effect or limitation |
 |---|---|
 | `compiler-controls` | At 64×64 (`f7211dfa`), TT-NN double buffering saved 34.2% vs native folding, TT-MLIR binary activation fusion 2.9%, both together 36.8% (`2a061289`). Buffers consume additional L1. Native folding and these controls supersede the standalone P2/P3 experiments. |
 | P1 NHWC | CPU checks only. Host input packing is a separate experiment. |
 | P4 L1 residency | 64×64 inference unchanged at 378,086 cycles. |
-| P5 compact gradients | 64×64 native BF16 training failed strict checks on both builds (cosine 0.878, norm ratio 1.015, zero fallbacks). Missing backward timings: control 2, P5 69. Speedup unavailable. |
+| [P5 compact gradients](../patches/archive/performance/p5-compact-gradients/README.md) | 64×64 native BF16 training failed strict checks on both builds (cosine 0.878, norm ratio 1.015, zero fallbacks). Missing backward timings: control 2, P5 69. Retired as inconclusive. |
 | P6 split-K | 32×32 inference passed but took 1.4% more cycles than control. |
 | Activation reuse | 224×224 inference passed but selected block shards, leaving reuse off. Span rose 19.6% vs native folding. |
 | `phase4-controls` | Convolution, grid, beam and halo overrides are implemented. Their performance and the effect of host NHWC packing are unverified. |
@@ -318,9 +322,11 @@ rankings. Training kept softmax probabilities and pre-activation values for back
 
 Workbench `0c29892`, standard build `106d12b8` vs `d3e01222` (patch hash
 `d6e5242a`). The same fusion sets with binary activation off, plus
-[sdpa-config](../patches/candidates/sdpa-config/README.md) and the optional
-[SDPA precision control](../patches/precision/README.md). Five compiler
-FileCheck runs passed. No defaults changed.
+[sdpa-config](../patches/candidates/sdpa-config/README.md) and the now
+[retired SDPA precision control](../patches/archive/precision/sdpa-precision/README.md).
+Five compiler FileCheck runs passed. The current campaigns omit that patch
+and the two streaming stages. Reproduce the original builds from saved
+suite snapshots. No defaults changed.
 
 [Focus `ed7a275c`](../benchmarks/campaigns/focus-xla-sdpa.json) used reference
 TT-XLA Performance level 1, BF16, batch 1, seed 7, one warm-up. All models

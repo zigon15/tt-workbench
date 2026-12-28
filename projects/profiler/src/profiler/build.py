@@ -16,7 +16,7 @@ from tt_trace.artifacts import METAL, OUTPUT, SIMULATOR, TOOLCHAINS, WORKSPACE, 
 
 from .config import resolve
 from .events import Progress
-from .optimizations import OPTIONS, supported
+from .optimizations import ALL_OPTIONS, supported
 from .patches import CACHE, prepare_sources, verify_stack
 from .process import run_stage
 from .provenance import (
@@ -269,7 +269,7 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     root = stack_root(record)
     requested = {key for profile in profiles for key in profile.optimizations}
     backend, plugin = (root / path.relative_to(OUTPUT) for path in (BACKEND, PLUGIN))
-    knobs = {k for k in requested if OPTIONS[k].key.startswith("TT_WORKBENCH_")}
+    knobs = {k for k in requested if ALL_OPTIONS[k].key.startswith("TT_WORKBENCH_")}
     if knobs:
         libs = root / LIBS.relative_to(OUTPUT)
         for lib in ("libTTMLIRCompiler.so", "libTTMLIRRuntime.so"):
@@ -281,7 +281,7 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
                     "sdpa_precision",
                 ):
                     continue
-                if OPTIONS[k].key.encode() not in binary:
+                if ALL_OPTIONS[k].key.encode() not in binary:
                     raise ValueError(f"Missing {k} in {lib}; check the selected patch sets")
             del binary
         requested -= knobs

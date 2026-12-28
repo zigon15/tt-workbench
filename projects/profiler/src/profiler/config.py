@@ -12,7 +12,7 @@ from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, valida
 from tt_trace.ranking import TOLERANCES
 
 from .frontends import FRONTENDS, selection
-from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
+from .optimizations import ALL_OPTIONS, MAXIMUM_PERFORMANCE, OPTIONS, SNAPSHOT_OPTIONS
 from .patches import patch_catalog, validate_selection
 
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
@@ -88,6 +88,8 @@ def preset(data):
             continue
         elif key in CHOICES:
             valid = type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
+        elif key in SNAPSHOT_OPTIONS:
+            valid = value in SNAPSHOT_OPTIONS[key].choices
         elif key in ("size", "steps", "timeout", "profiler_program_support_count"):
             valid = type(value) is int and value > 0
         elif key == "warmup":
@@ -227,7 +229,7 @@ def resolve(output, options):
     timing = values.get("device_timing", noc)
     if noc and not timing:
         raise ValueError("NoC capture requires device timing")
-    overrides = {k: request[k] for k in OPTIONS if k in request}
+    overrides = {k: request[k] for k in ALL_OPTIONS if k in request}
     if frontend == "crank":
         if "tt_mode" in request or overrides:
             raise ValueError("TT-Crank uses level 0; remove TT-XLA executor and compiler settings")
@@ -275,7 +277,7 @@ def resolve(output, options):
     if overrides.get("const_eval") is False and "const_eval_cpu" in overrides:
         raise ValueError("CPU constant evaluation requires constant evaluation")
     for key, value in overrides.items():
-        minimum = OPTIONS[key].min_level
+        minimum = ALL_OPTIONS[key].min_level
         if value is not False and overrides.get("optimization_level", 0) < minimum:
             raise ValueError(f"{key} requires optimization level {minimum} or higher")
     return Profile(

@@ -185,16 +185,6 @@ OPTIONS = {
         "Matrix inputs can still use reduced precision.",
         tradeoff="Fewer output tiles fit in the destination registers at once.",
     ),
-    "sdpa_precision": Option(
-        "TT-MLIR",
-        "TT_WORKBENCH_SDPA_PRECISION",
-        "Fused attention precision",
-        "Override only fused SDPA. Omit to inherit math fidelity and FP32 accumulation.",
-        tradeoff="Streaming attention disables FP32 destination accumulation. Rank separately.",
-        choices=("hifi2-bf16", "hifi4-bf16"),
-        experimental=True,
-        requires_patch="sdpa-precision",
-    ),
     "conv_tuning": Option(
         "TT-NN",
         "TT_WORKBENCH_CONV_TUNING",
@@ -301,6 +291,19 @@ OPTIONS = {
     ),
 }
 
+# Retired controls remain readable by pinned reruns, outside the CLI and UI catalogue.
+SNAPSHOT_OPTIONS = {
+    "sdpa_precision": Option(
+        "TT-MLIR",
+        "TT_WORKBENCH_SDPA_PRECISION",
+        "Fused attention precision",
+        "Saved streaming SDPA trial.",
+        choices=("hifi2-bf16", "hifi4-bf16"),
+        requires_patch="sdpa-precision",
+    ),
+}
+ALL_OPTIONS = OPTIONS | SNAPSHOT_OPTIONS
+
 MAXIMUM_PERFORMANCE = {
     "optimization_level": 2,
     "math_fidelity": "hifi4",
@@ -319,7 +322,7 @@ def worker_environment(overrides):
     """Each TT worker gets only its own explicit overrides, before importing torch_xla."""
     return {
         option.key: str(overrides[name]).lower() if name in overrides else None
-        for name, option in OPTIONS.items()
+        for name, option in ALL_OPTIONS.items()
         if option.key.startswith("TT_WORKBENCH_")
     }
 
@@ -327,7 +330,7 @@ def worker_environment(overrides):
 def compiler_options(overrides, run=None):
     fx, pjrt = {}, {}
     for name, value in overrides.items():
-        option = OPTIONS[name]
+        option = ALL_OPTIONS[name]
         if option.stage == "PyTorch FX":
             fx[option.key] = value
         elif option.key.startswith("TT_WORKBENCH_") or name == "nhwc_input":

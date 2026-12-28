@@ -10,6 +10,5 @@ and device time. Single-step gradient checks do not establish convergence.
 | [ordered-gradients](ordered-gradients/README.md) | Order native backward reductions | Device results pending |
 | [wide-forward](wide-forward/README.md) | Extend ordered sums to larger convolutions | Unmeasured |
 
-| Set | Scope |
-|---|---|
-| `sdpa-precision` | After [sdpa-config](../candidates/sdpa-config/README.md), allow `--sdpa-precision hifi2-bf16` or `hifi4-bf16` for streaming SDPA only. Omit to inherit the shared precision. |
+The [retired streaming attention experiment](../archive/precision/sdpa-precision/README.md)
+remains reproducible from saved suite snapshots.

@@ -51,6 +51,12 @@
   regressions. Label combined results and name the other changes. Mark
   unmeasured or invalid comparisons explicitly. A correctness improvement
   alone does not establish a speedup.
+- After [approval](#patch-decisions), move the whole retired set to the
+  [archive](patches/archive/README.md) at `patches/archive/<category>/<set>/`
+  with its original name and unchanged patch bytes. Record the rationale,
+  evidence, replacement and conditions for revisiting it in its README.
+  Update indexes, campaigns, tests and links. Reserve retired names and
+  aliases. Preserve saved snapshots, hashes, application order and pinned reruns.
 
 # Model profiling
 

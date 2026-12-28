@@ -16,7 +16,13 @@ def rewrite(tmp_path, name, module):
     # Extract only the new pure Python pass into a scratch directory. The suite
     # runner applies the complete series to an isolated copy for TT execution.
     path = f"python_package/tt_torch/backend/{module}.py"
-    patch = next((PATCHES / name / "tt-xla").glob("*.patch"))
+    # Keep the archived rewrite regressions independent of the active catalogue.
+    root = (
+        PATCHES.with_name("archive") / "performance"
+        if name in ("p2-bn-fold", "p6-split-k")
+        else PATCHES
+    )
+    patch = next((root / name / "tt-xla").glob("*.patch"))
     subprocess.run(["git", "apply", "--include", path, patch], cwd=tmp_path, check=True)
     return runpy.run_path(str(tmp_path / path))[module]
 

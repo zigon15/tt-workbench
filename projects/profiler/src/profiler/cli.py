@@ -28,7 +28,7 @@ from tt_trace.patches import selection_label
 from .api import PROFILE_KEYS, Cancellation, SuiteRerun, catalog, run_profile
 from .build import build_lock
 from .config import ADAPTIVE_WORKERS, CHOICES, DEFAULT_WORKERS, SCHEDULING, default_workers
-from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS
+from .optimizations import MAXIMUM_PERFORMANCE, OPTIONS, SNAPSHOT_OPTIONS
 from .patches import local_set, normalize_selection, patch_catalog
 from .sweeps import SWEEPS, confirmation, expand_sweeps, stock_reference
 
@@ -578,6 +578,9 @@ def request_from_args(args):
 
     def override(profile):
         result = {**profile, **values}
+        if args.command == "suite" and (args.performance_patches or args.no_patches):
+            for key in SNAPSHOT_OPTIONS:
+                result.pop(key, None)
         if values.get("frontend") == "crank":
             if "tt_mode" not in values:
                 result.pop("tt_mode", None)

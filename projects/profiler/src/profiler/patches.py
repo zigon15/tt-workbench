@@ -28,14 +28,41 @@ def libraries():
     }
 
 
+def retired_ids():
+    """Reserve archived names across categories, including historical aliases."""
+    archive = PATCHES.with_name("archive")
+    if archive.is_symlink():
+        raise ValueError("The retired patch archive cannot be a symlink")
+    names = set()
+    for section in SECTIONS.values():
+        root = archive / section
+        if root.is_symlink():
+            raise ValueError(f"Linked retired patch directory: {root}")
+        if root.is_dir():
+            names.update(patch_id(p.name) for p in root.iterdir() if p.is_symlink() or p.is_dir())
+    return names
+
+
+def check_active(names):
+    if names and (retired := retired_ids().intersection(map(patch_id, names))):
+        raise ValueError(
+            f"Retired patch set: {patch_name(min(retired))}. "
+            "Use a saved suite snapshot or see patches/archive/README.md."
+        )
+
+
 def available(kind="performance"):
     root = libraries()[kind]
     if not root.is_dir() or root.is_symlink():
         return []
+    retired = retired_ids()
     return sorted(
         p.name
         for p in root.iterdir()
-        if NAME.fullmatch(p.name) and p.is_dir() and not p.is_symlink()
+        if NAME.fullmatch(p.name)
+        and patch_id(p.name) not in retired
+        and p.is_dir()
+        and not p.is_symlink()
     )
 
 
@@ -57,6 +84,7 @@ def local_set(name):
     """Unqualified names must select exactly one trusted directory."""
     if not NAME.fullmatch(name):
         raise ValueError("Invalid patch set name")
+    check_active([name])
     matches = []
     for kind, root in libraries().items():
         if root.is_symlink():
@@ -78,6 +106,7 @@ def import_patch(name, repo, path, *, kind="performance"):
     """Copy one explicitly chosen file without replacing an existing set."""
     if not NAME.fullmatch(name) or repo not in STACK or not path.is_file() or path.is_symlink():
         raise ValueError("Choose a regular file, supported repository and simple patch set name")
+    check_active([name])
     data = path.read_bytes()
     if not data:
         raise ValueError("The patch is empty")
@@ -131,6 +160,8 @@ def validate_selection(suite):
             and re.fullmatch("[a-f0-9]{64}", ref["sha256"])
         ):
             raise ValueError("Invalid patch snapshot")
+    else:
+        check_active(names)
 
 
 def fingerprint(data):

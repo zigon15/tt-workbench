@@ -79,6 +79,44 @@ def test_patch_options_are_suite_only(library, tmp_path):
         patches.read_series(request("invalid"), tmp_path)
 
 
+@pytest.mark.parametrize("section", patches.SECTIONS.values())
+def test_retired_ids_block_local_selection_and_import(library, tmp_path, section, capsys):
+    retired = library.with_name("archive") / section
+    put(retired, "residual-guard", "tt-metal", "base", "retired")
+    # Even if a directory is copied back by hand, its archived name stays reserved.
+    source = put(library, "p2-residual-guard", "tt-metal", "base", "local")
+    assert main(["patches", "--json"]) == 0
+    assert "residual-guard" not in capsys.readouterr().out
+    for name in ("residual-guard", "p2-residual-guard"):
+        with pytest.raises(ValueError, match="Retired patch set"):
+            patches.local_set(name)
+        with pytest.raises(ValueError, match="Retired patch set"):
+            resolve_job(request(name))
+        with pytest.raises(ValueError, match="Retired patch set"):
+            patches.read_series(request(name), tmp_path)
+        for kind in patches.SECTIONS:
+            with pytest.raises(ValueError, match="Retired patch set"):
+                patches.import_patch(name, "tt-metal", source, kind=kind)
+
+
+def test_retiring_set_keeps_pinned_rerun(stack, library, tmp_path):
+    _, captures, _ = stack
+    original = run_profile(request("first", "second"), output=tmp_path)
+    assert original.code == 0
+    before = load(original.path / "suite.json")["provenance"]
+    archived = library.with_name("archive") / "performance"
+    archived.mkdir(parents=True)
+    (library / "second").rename(archived / "second")
+    put(archived, "second", "tt-metal", "one", "unrelated")
+    assert patches.available() == ["first"]
+    with pytest.raises(ValueError, match="Retired patch set"):
+        resolve_job(args("--models", "tiny_mlp", "--backend", "ttsim", "--patch", "second"))
+    result = run_profile(SuiteRerun(original.path.name, ("tiny_mlp--hifi3",)), output=tmp_path)
+    assert result.code == 0
+    assert captures[-1]["build_id"] == before["build_id"]
+    assert captures[-1]["performance_patches"] == before["performance_patches"]
+
+
 def test_candidate_discovery_order_and_aliases(library, tmp_path, capsys):
     candidates = library.with_name("candidates")
     put(candidates, "residual-guard", "tt-metal", "one", "two")

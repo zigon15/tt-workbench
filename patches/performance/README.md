@@ -1,7 +1,8 @@
 # Custom performance patches
 
 These [opt-in sets](../README.md#isolated-builds) target the reference stack.
-Results are changes in Blackhole TT-Sim device step cycles.
+Results are changes in Blackhole TT-Sim device step cycles. See the
+[retired experiments](../archive/README.md) for superseded or unsuccessful trials.
 
 | Set | Purpose | Measured impact |
 |---|---|---|
@@ -19,13 +20,3 @@ The [Focus trials](../../benchmarks/campaigns/focus-xla-sdpa.json) paired
 TT-Metal `3cb68579` against standard level 1, BF16, HiFi4 and FP32 accumulation.
 Five compiler FileCheck suites passed. [Host tests](../../tests/test_focus_fusion.py)
 cover rounding, permutations, patch order and campaign settings.
-
-## ResNet-18 experiments
-
-| Set | Change to verify |
-|---|---|
-| `p2-bn-fold` | Fold single-use inference BatchNorm into convolution weights and bias. Prefer native `--conv-multiply-fusion`. |
-| `p3-activation-fusion` | Fuse residual adds with activations. Prefer `compiler-controls` with `--eltwise-activation-fusion`. |
-| `p4-l1-residency` | Prefer compatible sharded L1 edges across convolutions, adds and ReLUs. Check reshards and payload. |
-| `p5-compact-gradients` | Transpose terminal weight-gradient matrices before restoring row-major OIHW. Check padding and gradients. |
-| `p6-split-k` | Split wide channel reductions on 1×1 feature maps across four batched products. Check fidelity and core participation. |

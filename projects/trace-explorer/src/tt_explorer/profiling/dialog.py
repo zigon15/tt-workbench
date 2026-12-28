@@ -608,7 +608,7 @@ class ProfileDialog(QDialog):
                     {**profile, "precision": spec.precision, "tt_mode": spec.tt_mode}
                 )
 
-        self.patches.populate(job.suite or {})
+        self.patches.populate(job.suite or {}, job.profiles)
         # Populate related controls together, without reacting to intermediate choices.
         values = {**self.catalog["defaults"], **profile}
         with ExitStack() as blockers:

@@ -18,7 +18,7 @@ from .config import (
     resolve_suite_config,
 )
 from .events import Cancellation, Event, Progress, Result
-from .optimizations import OPTIONS
+from .optimizations import ALL_OPTIONS, OPTIONS, SNAPSHOT_OPTIONS
 from .patches import normalize_selection
 from .provenance import DirtySources
 
@@ -126,7 +126,9 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
             )
     for profile in profiles:
         for key in profile.optimizations:
-            patch = OPTIONS[key].requires_patch
+            if key in SNAPSHOT_OPTIONS and not (suite or {}).get("patch_snapshot"):
+                raise ValueError(f"{key} requires a saved patch snapshot")
+            patch = ALL_OPTIONS[key].requires_patch
             if patch and patch not in patches:
                 raise ValueError(f"{key} requires a TT-Sim suite with --patch {patch}")
     return Job(tuple(profiles), suite)

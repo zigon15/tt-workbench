@@ -110,6 +110,15 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
     dialog.patches.local.click()
     assert "replacement" in dialog.patches.preview.toPlainText()
     assert "patch_snapshot" not in dialog.validated()
+    retired = tmp_path / "archive" / patches.SECTIONS[kind]
+    retired.mkdir(parents=True)
+    (patches.libraries()[kind] / "speed").rename(retired / "speed")
+    dialog.close()
+    dialog = ProfileDialog(None, catalog(), tmp_path, suite)
+    assert "speed" not in dialog.patches.available
+    assert not dialog.patches.local.isEnabled()
+    assert "original" in dialog.patches.preview.toPlainText()
+    assert dialog.validated()["patch_snapshot"] == suite["patch_snapshot"]
     dialog.populate({**suite, "retry_of": folder.name})
     assert not dialog.patches.remove.isEnabled()
     select(dialog.fields["backend"], "cpu")
@@ -145,6 +154,54 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
                 == json.loads(csv_row["patch_categories"])
                 == {"speed": kind}
             )
+
+
+def test_retired_sdpa_control_survives_only_with_snapshot(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    folder = tmp_path / "suites/streaming"
+    profile = {
+        "version": 1,
+        "experiment": "tiny_mlp",
+        "backend": "ttsim",
+        "sdpa_precision": "hifi4-bf16",
+        "math_fidelity": "hifi4",
+        "fp32_acc": True,
+    }
+    suite = {
+        "version": 1,
+        "profiles": [profile],
+        "performance_patches": ["sdpa-config", "sdpa-precision"],
+    }
+    with monkeypatch.context() as local:
+        local.setattr(patches, "PATCHES", tmp_path / "old/performance")
+        diff = tmp_path / "change.patch"
+        diff.write_text("saved diff")
+        patches.import_patch("sdpa-config", "tt-mlir", diff, kind="candidate")
+        patches.import_patch("sdpa-precision", "tt-mlir", diff, kind="precision")
+        kinds = {}
+        info = patches.archive(suite, tmp_path, folder, kinds=kinds)
+    save(
+        folder / "suite.json",
+        {
+            "suite_id": folder.name,
+            "provenance": {"performance_patches": info, "patch_categories": kinds},
+        },
+    )
+    suite["patch_snapshot"] = {"suite": folder.name, "sha256": info["sha256"]}
+    dialog = ProfileDialog(None, catalog(), tmp_path, suite)
+    assert "sdpa_precision" not in dialog.fields
+    assert "sdpa_precision=hifi4-bf16" in dialog.patches.status.text()
+    pinned = dialog.validated()
+    assert pinned["profiles"][0]["sdpa_precision"] == "hifi4-bf16"
+    assert patches.read_series(pinned, tmp_path)[0] == info
+    dialog.patches.sets.item(1).setCheckState(Qt.CheckState.Unchecked)
+    current = dialog.validated()
+    assert current["performance_patches"] == ["sdpa-config"]
+    assert "patch_snapshot" not in current
+    assert "sdpa_precision" not in current["profiles"][0]
+    assert current["profiles"][0]["fp32_acc"] is True
+    dialog.close()
+    app.processEvents()
 
 
 def test_import_and_order_all_patch_categories(tmp_path, monkeypatch):
