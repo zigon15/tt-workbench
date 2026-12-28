@@ -124,6 +124,26 @@ The first matching row applies. Missing, incompatible or non-finite gradients
 and results outside both rows fail. If both norms are ≤ 1e−12, maximum
 absolute error must meet the absolute tolerance. One near-zero norm alone fails.
 
+### Elementwise failure changes
+
+`tt-profile compare CONTROL CANDIDATE` keeps the direct comparison and
+its exit status. When both runs share the model, fixture, eager tensor
+hashes, precisions, backward path, step counts, probes and limits, it
+also compares each value to the common eager CPU value. Both saved CPU
+tensor files must match their fingerprints.
+
+**New** positions fail only on the candidate, **resolved** only on the
+control, and **persistent** on both. Within persistent failures,
+**worsened** means a larger absolute error and **unchanged** means the
+exact same result. Missing, non-finite or incompatible tensors have no
+counts. Relative L2, ReLU masks and parameter quality remain separate
+checks. Check build provenance and matching settings before attribution.
+
+Trace Explorer's **Checks** view reads `reports/against-*.json` when
+opening the candidate. Selecting a control adds these counts to each
+matching step, phase and tensor and to the filtered JSON and CSV exports.
+The original CPU checks and rankings are unchanged.
+
 ### ReLU probes
 
 TT-Sim probes require native training and the metadata executor.

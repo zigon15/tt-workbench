@@ -5,6 +5,7 @@ import json
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QTextCursor
 from PySide6.QtWidgets import (
+    QComboBox,
     QHeaderView,
     QPlainTextEdit,
     QTableWidget,
@@ -19,6 +20,7 @@ from tt_explorer.ui.controls import box, label
 from tt_explorer.ui.help import help_button
 from tt_explorer.ui.style import AMBER, BG, ERROR, PANEL, SUB, TEAL, font
 from tt_explorer.views.inspector import RunStatus
+from tt_trace.checks import FAILURE_COUNTS
 
 COLORS = {"pass": TEAL, "warning": AMBER, "fail": ERROR}
 METRICS = [
@@ -37,6 +39,7 @@ TENSORS = [
     ("mask_changes", "Mask changes"),
     ("gate_errors", "Gate errors"),
     ("mask_error_pct", "Error at changed masks %"),
+    *((f"cpu_{key}", key.capitalize()) for key in FAILURE_COUNTS),
 ]
 STEPS = [
     ("step", "Step"),
@@ -122,6 +125,14 @@ class ChecksView(QWidget):
         row.addWidget(self.check_title, 1)
         row.addWidget(help_button("checks", "Checks"))
         layout.addWidget(head)
+        self.reference = QComboBox()
+        self.reference.setAccessibleName("Compare elementwise CPU failures with a saved run")
+        self.reference.setToolTip(
+            "New and resolved failures compare both runs with the same CPU values. "
+            "Worsened and unchanged are subsets of persistent failures."
+        )
+        self.reference.currentIndexChanged.connect(self.change_reference)
+        layout.addWidget(self.reference)
         self.quality = label("")
         layout.addWidget(self.quality)
         self.gradient_steps = CheckTable(STEPS)
@@ -136,10 +147,28 @@ class ChecksView(QWidget):
         self.output_log.setFont(font(11, mono=True))
         layout.addWidget(self.output_log, 1)
 
+    def change_reference(self):
+        run = self.selection.run
+        if run:
+            run.failure_reference = self.reference.currentData()
+            self.display(False, True)
+
     def display(self, new_run, changed):
         if not (new_run or changed):
             return
         run = self.selection.run
+        if new_run or not run:
+            self.reference.blockSignals(True)
+            self.reference.clear()
+            if run and run.failure_comparisons:
+                self.reference.addItem("CPU failure changes · Off", None)
+                for name in run.failure_comparisons:
+                    self.reference.addItem(f"CPU failure changes vs {name}", name)
+                self.reference.setCurrentIndex(
+                    max(0, self.reference.findData(run.failure_reference))
+                )
+            self.reference.setVisible(bool(self.reference.count()))
+            self.reference.blockSignals(False)
         if not run:
             self.checks.setRowCount(0)
             self.gradient_steps.setRowCount(0)
@@ -174,6 +203,9 @@ class ChecksView(QWidget):
         height = self.gradient_steps.verticalHeader().defaultSectionSize()
         self.gradient_steps.setFixedHeight(header + min(len(steps), 3) * height + 6)
         for column, (key, _) in enumerate(TENSORS[5:], 5):
+            if key.startswith("cpu_"):
+                self.checks.setColumnHidden(column, not run.failure_reference)
+                continue
             probe = key in ("mask_changes", "gate_errors", "mask_error_pct")
             self.checks.setColumnHidden(column, not (meta.get("probe_relu") if probe else steps))
         self.checks.populate(rows)

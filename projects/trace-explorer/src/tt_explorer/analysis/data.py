@@ -10,7 +10,7 @@ from tt_explorer.analysis.operations import kernels, shape_text, short_op
 from tt_explorer.analysis.statistics import Statistics
 from tt_memory import read_pools, tensor_rows
 from tt_trace.artifacts import METAL, READABLE_FORMATS, load, run_files, sort_key
-from tt_trace.checks import read_checks, select_checks
+from tt_trace.checks import read_checks, read_failure_comparisons, select_checks
 from tt_trace.cycles import read_kernel_cycles
 from tt_trace.noc import clock_mhz, read_traffic, topology_for_run
 from tt_trace.traces import (
@@ -186,6 +186,7 @@ class Run:
         for link in links:
             self.links[link["event_id"]].append(link)
         self.comparison = read_checks(self.path)
+        self.failure_reference = None
         self.checks = self.comparison.get("tensors", [])
         memory = self.path / "traces/allocations.csv"
         self.pools, self.core_pools = read_pools(memory, self.meta.get("mock_meshes", []))
@@ -221,11 +222,21 @@ class Run:
 
         return Statistics(self)
 
+    @cached_property
+    def failure_comparisons(self):
+        return read_failure_comparisons(self.path, self.meta)
+
     def selected_checks(self, indices=None):
         passes = None
         if indices is not None and len(indices) != len(self.events):
             passes = {(self.events[i]["step"], self.events[i]["phase"]) for i in indices}
-        return select_checks(self.comparison, passes)
+        reference = self.failure_reference
+        return select_checks(
+            self.comparison,
+            passes,
+            reference=reference,
+            changes=self.failure_comparisons.get(reference) if reference else None,
+        )
 
     def _recover_tensors(self):
         # Older reports omit tensor metadata. Use matching raw events in memory

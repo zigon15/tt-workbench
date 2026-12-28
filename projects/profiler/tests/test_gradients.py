@@ -6,10 +6,11 @@ import math
 import pytest
 import torch
 
-from profiler.compare import compare, comparison_table
+from profiler.compare import compare, comparison_table, failure_changes
 from profiler.config import TOLERANCES
 from profiler.gradients import GradientStats
-from tt_trace.artifacts import save
+from profiler.tensors import fingerprint, read_tensors
+from tt_trace.artifacts import load, save
 
 
 def capture(path, ref, steps, *, backward="native"):
@@ -100,6 +101,86 @@ def test_independent_status_and_explicit_reference(tmp_path):
     assert step["norm_ratio"] == 2
     assert step["training_quality"] == "fail"
     assert "ratio" in step["reason"]
+
+
+def paired_capture(path, values):
+    cpu = {"x.grad": torch.zeros(7)}
+    run = capture(path, cpu, [{"x.grad": torch.tensor(values, dtype=torch.float32)}])
+    meta = load(run / "manifest.json")
+    meta.update(
+        precision="bfloat16",
+        model_sha256="same",
+        eager_sha256=fingerprint(read_tensors(run / "inputs/eager.pt")),
+    )
+    save(run / "manifest.json", meta)
+    return run
+
+
+def test_elementwise_changes_are_separate_from_pair_and_cpu_gates(tmp_path):
+    old = paired_capture(tmp_path / "old", [0, 1, 1, 1, 1, 1, 0])
+    new = paired_capture(tmp_path / "new", [1, 0, 1, 2, 0.5, -1, 0.125])
+    result = compare(new, old)
+    assert not result["pass"]
+    row = result["tensors"][-1]
+    assert row["cpu_failures"] == {
+        "new": 1,
+        "resolved": 1,
+        "persistent": 4,
+        "worsened": 1,
+        "unchanged": 1,
+    }
+    assert "| 0 | x.grad | 1 | 1 | 4 | 1 | 1 |" in comparison_table(result)
+    assert compare(old, old)["pass"]
+    assert not compare(old)["pass"]
+    assert "cpu_failures" not in compare(old)["tensors"][-1]
+    # The relative L2 gate can fail even when every element is close.
+    small = paired_capture(tmp_path / "small", [0.125] * 7)
+    assert not compare(small)["pass"]
+    assert compare(small, old)["tensors"][-1]["cpu_failures"]["new"] == 0
+
+
+@pytest.mark.parametrize(
+    "key", ["model_sha256", "eager_sha256", "tolerances", "precision", "backward"]
+)
+def test_incompatible_cpu_evidence_does_not_hide_pair_results(tmp_path, key):
+    old = paired_capture(tmp_path / "old", [1] * 7)
+    new = paired_capture(tmp_path / "new", [1] * 7)
+    file = old / "manifest.json"
+    save(file, {**load(file), key: "different"})
+    result = compare(new, old)
+    assert result["pass"] and key in result["cpu_comparison_unavailable"]
+    assert all("cpu_failures" not in row for row in result["tensors"])
+
+
+def test_missing_or_changed_evidence_never_reports_zero_failures(tmp_path):
+    old = paired_capture(tmp_path / "old", [1] * 7)
+    new = paired_capture(tmp_path / "new", [1] * 7)
+    (old / "tensors/0_backward.pt").unlink()
+    result = compare(new, old)
+    assert not result["pass"] and "cpu_failures" not in result["tensors"][-1]
+    assert "| 0 | x.grad | — | — | — | — | — |" in comparison_table(result)
+    torch.save({"y": torch.zeros(1)}, old / "inputs/eager.pt")
+    assert "changed" in compare(new, old)["cpu_comparison_unavailable"]
+
+
+def test_cpu_position_thresholds_and_chunk_boundaries():
+    limits = TOLERANCES["bfloat16"]
+    cpu = torch.zeros((1 << 20) + 1)
+    cpu[0] = 100
+    old = cpu.clone()
+    new = cpu.clone()
+    old[0], new[0] = 106, 105  # Relative tolerance is scaled by the CPU value.
+    new[-1] = 1
+    assert failure_changes(cpu, old, new, limits) == {
+        "new": 1,
+        "resolved": 1,
+        "persistent": 0,
+        "worsened": 0,
+        "unchanged": 0,
+    }
+    assert failure_changes(cpu[:1], old, new, limits) is None
+    cpu[-1] = torch.nan
+    assert failure_changes(cpu, old, new, limits) is None
 
 
 @pytest.mark.parametrize(

@@ -33,6 +33,8 @@ load `benchmarks/presets/cnn-quick.json` or select an individual
 [layer](../models/README.md#layer-diagnostics) in the model list.
 The eager Crank operation path groups dispatches by ATen call when source
 markers are available. JSON and CSV exports include these calls.
+**Checks** shows [elementwise failure changes](../docs/campaigns.md#elementwise-failure-changes)
+from saved comparisons, including for filtered passes and their exports.
 
 ```bash
 uv run tt-explorer-ui

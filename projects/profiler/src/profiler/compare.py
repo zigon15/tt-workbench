@@ -3,10 +3,55 @@
 import torch
 
 from tt_trace.artifacts import load, step_counts
-from tt_trace.checks import worst_quality
+from tt_trace.checks import FAILURE_COUNTS, worst_quality
 
 from .gradients import GRADIENT_LIMITS, GradientStats, GradientStep
-from .tensors import read_tensors
+from .tensors import fingerprint, read_tensors
+
+
+def cpu_reference_issue(cfg, reference, meta, eager):
+    """Keep direct comparisons available even when CPU attribution is unsafe."""
+    for key in (
+        "model_sha256",
+        "fixture_sha256",
+        "eager_sha256",
+        "reference_precision",
+        "precision",
+        "tolerances",
+        "backward",
+    ):
+        if not cfg.get(key) or meta.get(key) != cfg[key]:
+            return f"missing or different {key}"
+    if step_counts(cfg) != step_counts(meta):
+        return "warm-up or measured steps differ"
+    if fingerprint(eager) != cfg["eager_sha256"]:
+        return "candidate CPU tensors changed"
+    path = reference / "inputs/eager.pt"
+    if not path.is_file() or fingerprint(read_tensors(path)) != cfg["eager_sha256"]:
+        return "control CPU tensors missing or changed"
+    return None
+
+
+def failure_changes(cpu, control, candidate, limits):
+    """Classify positions against the same CPU values, independently of relative L2."""
+    if cpu is None or cpu.shape != candidate.shape or not torch.isfinite(cpu).all():
+        return None
+    counts = dict.fromkeys(FAILURE_COUNTS, 0)
+    # Bound temporary masks and double-precision buffers on large training tensors.
+    parts = (t.reshape(-1).split(1 << 20) for t in (cpu, control, candidate))
+    for expected, before, after in zip(*parts, strict=True):
+        expected, before, after = expected.double(), before.double(), after.double()
+        old = ~torch.isclose(before, expected, atol=limits["atol"], rtol=limits["rtol"])
+        new = ~torch.isclose(after, expected, atol=limits["atol"], rtol=limits["rtol"])
+        both = old & new
+        counts["new"] += int((new & ~old).sum())
+        counts["resolved"] += int((old & ~new).sum())
+        counts["persistent"] += int(both.sum())
+        counts["worsened"] += int(
+            (both & ((after - expected).abs() > (before - expected).abs())).sum()
+        )
+        counts["unchanged"] += int((both & (after == before)).sum())
+    return counts
 
 
 def tensor_error(expected, actual, limits):
@@ -87,6 +132,13 @@ def compare(run, reference=None):
             raise ValueError("Incompatible runs: ReLU probes differ")
         reference_id = meta["run_id"]
     eager = read_tensors(run / "inputs/eager.pt")
+    attribution = {}
+    if reference:
+        issue = cpu_reference_issue(cfg, reference, meta, eager)
+        if issue:
+            attribution["cpu_comparison_unavailable"] = issue
+        else:
+            attribution["cpu_reference_sha256"] = cfg["eager_sha256"]
     rows = []
     gradient_steps = []
     phases = ("forward",) if cfg.get("backward") == "none" else ("forward", "backward")
@@ -124,6 +176,10 @@ def compare(run, reference=None):
                     "tensor": name,
                     **tensor_error(ref, value, cfg["tolerances"]),
                 }
+                if "cpu_reference_sha256" in attribution and "reason" not in row:
+                    changes = failure_changes(eager.get(name), ref, value, cfg["tolerances"])
+                    if changes is not None:
+                        row["cpu_failures"] = changes
                 if name.startswith("bn:") and "reason" not in row:
                     # Every channel in the fixed diagnostic gets the same two examples.
                     # Retain the first value for diagnosis; the gate checks every element.
@@ -139,6 +195,7 @@ def compare(run, reference=None):
             if gradients is not None:
                 gradient_steps.append(gradients.summary())
     return {
+        **attribution,
         "reference": reference_id,
         "candidate": cfg["run_id"],
         "tolerances": cfg["tolerances"],
@@ -185,4 +242,19 @@ def comparison_table(result):
             f"{status} | {number(row, 'cosine_similarity')} | {number(row, 'norm_ratio')} | "
             f"{number(row, 'sign_disagreement_pct')} | {row.get('gradient_quality', '—')} |"
         )
+    if issue := result.get("cpu_comparison_unavailable"):
+        lines += ["", f"CPU failure changes unavailable: {issue}."]
+    if "cpu_reference_sha256" in result:
+        lines += [
+            "",
+            "Elementwise failures against the same CPU reference (— = unavailable).",
+            "Worsened and unchanged are subsets of persistent failures.",
+            "",
+            "| Step | Tensor | New | Resolved | Persistent | Worsened | Unchanged |",
+            "|---|---|---:|---:|---:|---:|---:|",
+        ]
+        for row in result["tensors"]:
+            counts = row.get("cpu_failures", {})
+            values = " | ".join(str(counts.get(key, "—")) for key in FAILURE_COUNTS)
+            lines.append(f"| {row['step']} | {row['tensor']} | {values} |")
     return "\n".join(lines)

@@ -119,6 +119,74 @@ def test_dashboard_and_history_keep_both_results(app, trace, gradients, tmp_path
         assert history["gradient_steps"][0]["worst_cosine"] == 0.98
 
 
+def test_saved_cpu_failure_counts_follow_filters_and_exports(app, trace, gradients, tmp_path):
+    path = trace / "manifest.json"
+    meta = {
+        **load(path),
+        "run_id": "candidate",
+        "eager_sha256": "gold",
+        "tolerances": {"atol": 0.125},
+    }
+    save(path, meta)
+    report = {
+        "candidate": meta["run_id"],
+        "reference": "control",
+        "tolerances": meta["tolerances"],
+        "cpu_reference_sha256": "gold",
+        "tensors": [
+            {
+                **gradients["tensors"][1],
+                "cpu_failures": {
+                    "new": 0,
+                    "resolved": 22,
+                    "persistent": 6,
+                    "worsened": 0,
+                    "unchanged": 4,
+                },
+            }
+        ],
+    }
+    save(trace / "reports/against-control.json", report)
+    save(
+        trace / "reports/against-old.json",
+        {**report, "reference": "old", "cpu_reference_sha256": "stale"},
+    )
+    state = Selection()
+    state.run = Run(trace)
+    state.filter()
+    view = ChecksView(state, {})
+    view.display(True, True)
+    assert view.reference.count() == 2 and view.checks.isColumnHidden(12)
+    view.reference.setCurrentIndex(1)
+    assert not view.checks.isColumnHidden(12)
+    assert view.checks.item(1, 13).text() == "22"
+    assert view.checks.item(1, 14).text() == "6"
+    assert view.checks.item(1, 4).text() == "Fail"
+    assert view.checks.item(2, 12).text() == "—"
+    full = tmp_path / "full.zip"
+    export_run(state.run, full, state.indices)
+    with ZipFile(full) as archive:
+        rows = json.loads(archive.read("report.json"))["checks"]
+        assert len(rows) == 4 and rows[1]["cpu_persistent"] == 6
+        assert "cpu_new" not in rows[0]
+        check_csv(archive, "checks", rows)
+    state.filter(phase="backward")
+    view.display(False, True)
+    assert view.checks.rowCount() == 3
+    assert view.checks.item(0, 16).text() == "4"
+    destination = tmp_path / "with-counts.zip"
+    export_run(state.run, destination, state.indices)
+    with ZipFile(destination) as archive:
+        rows = json.loads(archive.read("report.json"))["checks"]
+        assert len(rows) == 3 and rows[0]["cpu_failure_reference"] == "control"
+        assert rows[0]["cpu_persistent"] == 6
+        check_csv(archive, "checks", rows)
+    view.reference.setCurrentIndex(0)
+    assert view.checks.isColumnHidden(12)
+    assert state.run.selected_checks()["checks"] == gradients["tensors"]
+    view.close()
+
+
 @pytest.mark.parametrize("phase", [None, "forward", "backward"])
 def test_relu_probes_and_exports(app, trace, gradients, tmp_path, phase):
     manifest = trace / "manifest.json"

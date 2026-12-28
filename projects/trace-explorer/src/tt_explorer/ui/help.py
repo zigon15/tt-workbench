@@ -134,6 +134,10 @@ TOPICS = {
         (
             "Each row compares a tensor to its CPU reference. Sort by clicking a heading. "
             "Hover a cell for the full result. Filters select whole steps and passes.<br><br>"
+            "After <code>tt-profile compare</code>, select a saved control to see which positions "
+            "failed against the same CPU reference. Worsened means a larger absolute error at a "
+            "persistent failure. Unchanged means exactly the same value. Counts exclude relative "
+            "L2 and ReLU mask checks. Missing counts are shown as a dash.<br><br>"
             "<b>Training quality</b> is a provisional measure of gradient agreement. "
             "Parameter gradients determine direction (cosine) and scale (candidate norm divided by reference norm). "
             "Sign flips % counts opposite nonzero signs among positions where either value is nonzero. "
