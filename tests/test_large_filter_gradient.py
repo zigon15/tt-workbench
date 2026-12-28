@@ -11,6 +11,40 @@ from tt_trace.artifacts import WORKSPACE
 from tt_trace.ranking import TOLERANCES
 
 
+def test_cnn_correctness_isolates_each_candidate(tmp_path):
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/cnn-correctness.json", tmp_path)
+    layout = ["p2-residual-guard", "layout-safety"]
+    expected = {
+        "standard": [],
+        "guard": layout[:1],
+        "layout": layout,
+        "roundtrip": [*layout, "bf16-roundtrip"],
+        "filter": [*layout, "large-filter-gradient"],
+        "shards": [*layout, "large-filter-gradient", "reduction-shards"],
+    }
+    assert list(stages) == list(expected)
+    controls = stages["standard"]["profiles"]
+    assert len(controls) == 6
+    assert stages["filter"]["profiles"] == stages["shards"]["profiles"]
+    for key, suite in stages.items():
+        assert suite.get("performance_patches", []) == expected[key]
+        assert suite["workers"] == 1 and suite["adaptive_workers"] and suite["ram_target"] == 80
+        assert not suite["fail_fast"]
+        profiles = suite["profiles"]
+        if key in ("filter", "shards"):
+            assert [p for p in profiles if p["backward"] == "native"] == [controls[1], controls[-1]]
+        else:
+            assert profiles == controls
+        for p in profiles:
+            assert p["precision"] == "bfloat16" and p["math_fidelity"] == "hifi4" and p["fp32_acc"]
+            assert p["steps"] == 1 and not p["warmup"] and p["seed"] == 7
+            assert not p["noc"] and p["device_timing"] and not p.get("probe_relu")
+            assert p["tt_mode"] == "metadata" and p["profiler_program_support_count"] == 8000
+            assert all(p[k] == v for k, v in TOLERANCES["bfloat16"].items())
+            if p["variant"] == "train":
+                assert p["backward"] == "native" and p["optimization_level"] == 2
+
+
 def test_large_filter_campaign_preserves_controls(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/large-filter-validation.json", tmp_path)
     assert list(stages) == ["standard", "layout", "filter"]

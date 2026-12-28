@@ -67,6 +67,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine fixed ResNet-18 inference cases per build. Check the 32×32 level 2 shard failure and both final residual adds. |
 | [Residual guard coverage](campaigns/residual-guard-coverage.json) | Other affected CNN inference and native backward cases. Count the shared 64×64 inference pair once. |
 | [Layout safety](campaigns/layout-safety-validation.json) | Residual guard plus layout candidates; [reproducers and results](../patches/candidates/layout-safety/README.md). |
+| [CNN correctness](campaigns/cnn-correctness.json) | One cold, timed Diagnostics step per [CNN workload](presets/cnn-correctness.json), no probes or optional arithmetic. Compare `standard` → `guard` → `layout`, then separately `layout` → `roundtrip` and `layout` → `filter` → `shards` on shared workloads. |
 | [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
 | [Large filter](campaigns/large-filter-validation.json) | Standard, layout and AlexNet filter-gradient builds; check lost timing markers. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | Isolate the AlexNet bias reduction with timing and no detailed NoC. |
