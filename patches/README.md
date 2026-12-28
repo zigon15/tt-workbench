@@ -48,3 +48,8 @@ pins the original bytes and hashes for retries and reruns, including the
 `p2-residual-guard` ID. The original `training-forward` candidate
 split into `--candidate bf16-roundtrip --precision-patch training-forward`;
 selecting both locally produces a new manifest and build identity.
+
+Snapshots containing `sdpa-config` require their original reference base
+(TT-MLIR `30c73554`). The current reference build already includes
+[TT-MLIR 04](fixes/tt-mlir/README.md#tt-mlir-04) and rejects double application.
+For a new comparison, omit `sdpa-config` and any retired precision override.

@@ -6,7 +6,6 @@ aligned. Each guide links the reproducer and removal criteria.
 
 | Set | Problem | Validation and performance |
 |---|---|---|
-| [sdpa-config](sdpa-config/README.md) | Fused attention loses requested precision | Precision verified; combined gain only |
 | [aligned-batchnorm](aligned-batchnorm/README.md) | Shared statistics and double variance correction | 20/20 checks passed; untimed |
 | [aligned-cnn](aligned-cnn/README.md) | Reference CNN fixes on newer pins | Application only; unmeasured |
 | [residual-guard](residual-guard/README.md) | Dynamic shortcut mistaken for bias | 0.34% fewer cycles at 32×32 level 1 |

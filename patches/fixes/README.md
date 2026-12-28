@@ -2,12 +2,12 @@
 
 Both standard and patched reference builds include these fixes. The
 [aligned stack audit](../../docs/stack-alignment.md#fix-audit) lists exceptions.
-[Candidate fixes](../candidates/README.md) are opt-in. No matched device
-timings isolate any of the ten standard fixes.
+[Candidate fixes](../candidates/README.md) are opt-in. Each series records
+the available regression and performance evidence.
 
 | Repository | Fixes in application order |
 |---|---|
-| [TT-MLIR](tt-mlir/README.md) | [01 Scatter order](tt-mlir/README.md#tt-mlir-01), [02 Convolution accumulation](tt-mlir/README.md#tt-mlir-02), [03 BatchNorm buffers](tt-mlir/README.md#tt-mlir-03) |
+| [TT-MLIR](tt-mlir/README.md) | [01 Scatter order](tt-mlir/README.md#tt-mlir-01), [02 Convolution accumulation](tt-mlir/README.md#tt-mlir-02), [03 BatchNorm buffers](tt-mlir/README.md#tt-mlir-03), [04 SDPA precision](tt-mlir/README.md#tt-mlir-04) |
 | [TT-Metal](tt-metal/README.md) | [01 Reader sizing](tt-metal/README.md#tt-metal-01), [02 Block count](tt-metal/README.md#tt-metal-02), [03 FP32 partials](tt-metal/README.md#tt-metal-03), [04 Pooling ties](tt-metal/README.md#tt-metal-04), [05 Mean rounding](tt-metal/README.md#tt-metal-05) |
 | [PyTorch/XLA](pytorch-xla/README.md) | 01 Running variance in source builds |
 | [TT-XLA](tt-xla/README.md) | 01 Running variance with the pinned wheel |

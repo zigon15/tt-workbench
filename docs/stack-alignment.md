@@ -101,6 +101,7 @@ path, environment and simulator descriptor local to each stack.
 | TT-MLIR 01 | Candidate unchanged. Test scatter update ordering. |
 | TT-MLIR 02 | Candidate unchanged. Test explicit and default convolution accumulation. |
 | TT-MLIR 03 | Reused by [aligned-batchnorm](../patches/candidates/aligned-batchnorm/README.md). Separate buffers verified in runtime IR. |
+| TT-MLIR 04 | Reference only. The aligned SDPA schema also lacks a compute configuration. No aligned port or device verification. |
 | TT-Metal 01 | Candidate unchanged. Test discontinuous reader indices. |
 | TT-Metal 02 | Candidate unchanged. Test asymmetric block sharding. |
 | TT-Metal 03 | Ported after 02. Test two-block cancellation, width sharding and depthwise mode. |

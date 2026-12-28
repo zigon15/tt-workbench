@@ -16,7 +16,6 @@ SETS = [
     "compiler-controls",
     "matmul-activation",
     "attention-permute",
-    "sdpa-config",
 ]
 BASE = {"math_fidelity": "hifi4", "fp32_acc": True}
 
@@ -107,9 +106,13 @@ def test_retired_options_require_saved_snapshot(tmp_path):
     assert "sdpa_precision" not in catalog["choices"]
     assert "sdpa-precision" not in catalog["precision_patches"]
     assert "p5-compact-gradients" not in catalog["performance_patches"]
-    assert {"sdpa-config", "attention-permute"} <= set(
-        catalog["candidate_patches"] + catalog["performance_patches"]
-    )
+    assert "attention-permute" in catalog["performance_patches"]
+    assert "tt-mlir/04-sdpa-config.patch" in catalog["standard_fixes"]
+    assert "sdpa-config" not in catalog["candidate_patches"]
+    with pytest.raises(ValueError, match="standard reference fix"):
+        patches.local_set("sdpa-config")
+    with pytest.raises(ValueError, match="standard reference fix"):
+        patches.import_patch("sdpa-config", "tt-mlir", WORKSPACE / "README.md")
     for name in ("sdpa-precision", "p5-compact-gradients"):
         with pytest.raises(ValueError, match="Retired patch set"):
             patches.local_set(name)
@@ -126,7 +129,7 @@ def test_retired_options_require_saved_snapshot(tmp_path):
     with pytest.raises(ValueError, match="saved patch snapshot"):
         api.resolve_job(trial, tmp_path)
     saved = {**trial, "patch_snapshot": {"suite": "original", "sha256": "a" * 64}}
-    original = [*SETS, "sdpa-precision"]
+    original = [*SETS, "sdpa-config", "sdpa-precision"]
     with pytest.raises(ValueError, match="before"):
         api.resolve_job({**saved, "performance_patches": original[::-1]}, tmp_path)
     with pytest.raises(ValueError, match="requires"):

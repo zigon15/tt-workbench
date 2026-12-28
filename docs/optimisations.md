@@ -322,11 +322,11 @@ rankings. Training kept softmax probabilities and pre-activation values for back
 
 Workbench `0c29892`, standard build `106d12b8` vs `d3e01222` (patch hash
 `d6e5242a`). The same fusion sets with binary activation off, plus
-[sdpa-config](../patches/candidates/sdpa-config/README.md) and the now
+[sdpa-config](../patches/fixes/tt-mlir/README.md#tt-mlir-04) and the now
 [retired SDPA precision control](../patches/archive/precision/sdpa-precision/README.md).
-Five compiler FileCheck runs passed. The current campaigns omit that patch
-and the two streaming stages. Reproduce the original builds from saved
-suite snapshots. No defaults changed.
+Five compiler FileCheck runs passed. Current campaigns use the standard
+precision fix and omit both streaming stages. Reproduce the original builds
+from [saved snapshots on their original base](../patches/README.md#saved-selections).
 
 [Focus `ed7a275c`](../benchmarks/campaigns/focus-xla-sdpa.json) used reference
 TT-XLA Performance level 1, BF16, batch 1, seed 7, one warm-up. All models
@@ -378,6 +378,35 @@ identical outputs, 221 timed calls, no fallbacks and 856,890 cycles.
 Both training runs hit the same missing transpose-convolution `weights_dtype`
 before backward, with no gradient or timing result. RSS peaked at 3.98/6
 GiB in inference and 7.40/26.97 GiB in training.
+
+### SDPA config validation
+
+Workbench `fb14c22`, reference TT-XLA Performance level 1, BF16, seed 7,
+HiFi4/FP32. Compared the previous fusion build `e63e56ce` (compiler controls,
+matmul activation, attention permutation) with `92fed96d` adding only
+`sdpa-config` (series `fe8b19cf`). Three FileCheck modes passed. The
+promoted reference series plus those three fusion sets produces the same
+TT-MLIR tree `87da349b`. Fusion remains opt-in.
+
+- **Transformer 32×64 inference:** three-worker, one-step screens `ab8f596a`
+  → `45f692df` showed HiFi2 with FP32 off → HiFi4/FP32, 34,198 → 34,200 cycles.
+  Different arithmetic precludes a speed comparison. CPU relative L2
+  improved from 0.432% to 0.428%, max absolute error 0.03125 on both.
+  Single-worker, three-step confirmation `02cd870a` matched `20401296`
+  exactly, including the warm-up output. All three SDPA and 18 other matmul
+  dispatches used HiFi4/FP32. Median 42,215 cycles vs 63,111 unfused
+  (`86b519e7`), the same combined 33.1% saving.
+- **Focus training:** `53c6a515` → `7c2d355c`, three workers, three measured
+  steps. All 120 saved tensors including warm-up matched exactly. No fused
+  SDPA. MLP, CNN and Transformer medians stayed at 81,897, 198,070 and
+  594,909 cycles. All Focus checks passed, complete timing, zero fallbacks.
+  Peak RSS exceeded 3 GiB for MLP training (3.27 GiB), CNN screens
+  (up to 3.24 GiB) and the standard MLP confirmation (3.26 GiB). Transformer
+  stayed within 4 GiB.
+- **ResNet-18 32×32:** `7384ab94` → `acd16ccb`, one cold step, one worker.
+  Inference matched exactly at 856,890 cycles with no fallbacks (3.98/6 GiB).
+  Both training runs failed on the same missing `weights_dtype` before
+  gradients (partial peaks 7.30/28.95 and 7.18/30.36 GiB).
 
 ### Level 1 fusion and layout
 

@@ -19,6 +19,8 @@ PATCHES = WORKSPACE / "patches/performance"
 CACHE = OUTPUT / "cache/performance"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SECTIONS = {"performance": "performance", "candidate": "candidates", "precision": "precision"}
+# Keep historical suite names unambiguous after promotion, even on other stacks.
+PROMOTED = frozenset({"sdpa-config"})
 
 
 def libraries():
@@ -44,6 +46,8 @@ def retired_ids():
 
 
 def check_active(names):
+    if promoted := PROMOTED.intersection(map(patch_id, names)):
+        raise ValueError(f"{min(promoted)} is now a standard reference fix; omit the optional set")
     if names and (retired := retired_ids().intersection(map(patch_id, names))):
         raise ValueError(
             f"Retired patch set: {patch_name(min(retired))}. "
@@ -55,12 +59,12 @@ def available(kind="performance"):
     root = libraries()[kind]
     if not root.is_dir() or root.is_symlink():
         return []
-    retired = retired_ids()
+    reserved = retired_ids() | PROMOTED
     return sorted(
         p.name
         for p in root.iterdir()
         if NAME.fullmatch(p.name)
-        and patch_id(p.name) not in retired
+        and patch_id(p.name) not in reserved
         and p.is_dir()
         and not p.is_symlink()
     )

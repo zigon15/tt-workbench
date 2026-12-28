@@ -174,6 +174,7 @@ def test_retired_sdpa_control_survives_only_with_snapshot(tmp_path, monkeypatch)
     }
     with monkeypatch.context() as local:
         local.setattr(patches, "PATCHES", tmp_path / "old/performance")
+        local.setattr(patches, "PROMOTED", frozenset())
         diff = tmp_path / "change.patch"
         diff.write_text("saved diff")
         patches.import_patch("sdpa-config", "tt-mlir", diff, kind="candidate")
@@ -194,9 +195,11 @@ def test_retired_sdpa_control_survives_only_with_snapshot(tmp_path, monkeypatch)
     pinned = dialog.validated()
     assert pinned["profiles"][0]["sdpa_precision"] == "hifi4-bf16"
     assert patches.read_series(pinned, tmp_path)[0] == info
+    assert not dialog.patches.local.isEnabled()
     dialog.patches.sets.item(1).setCheckState(Qt.CheckState.Unchecked)
+    dialog.patches.sets.item(0).setCheckState(Qt.CheckState.Unchecked)
     current = dialog.validated()
-    assert current["performance_patches"] == ["sdpa-config"]
+    assert not current.get("performance_patches")
     assert "patch_snapshot" not in current
     assert "sdpa_precision" not in current["profiles"][0]
     assert current["profiles"][0]["fp32_acc"] is True
