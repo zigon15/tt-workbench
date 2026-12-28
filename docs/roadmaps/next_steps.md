@@ -65,8 +65,11 @@ target against Performance level 0.
   [classifier correction](../optimisations.md#shard-fix-timing-controls)
   on full native backward. Investigate convolution rounding
   and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
-- Validate [aligned CNN and BatchNorm fixes](../stack-alignment.md#fix-audit)
-  on affected workloads. Resolve the [binary activation mismatch](../optimisations.md#fusion-experiments)
+- Follow the [aligned decisions](../stack-alignment.md#aligned-candidate-decisions).
+  Isolate the two new block mask errors and cover affected reader and
+  singleton BatchNorm layers. Aligned-specific standard fixes require a
+  separate bootstrap selection and approval.
+- Resolve the [binary activation mismatch](../optimisations.md#fusion-experiments)
   and level 2 Transformer gradient failure before using those settings for training.
 
 ## Later validation

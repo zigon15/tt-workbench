@@ -559,6 +559,108 @@ These exercise the public API independently of FlatBuffer dispatch.
 See the [CNN operator audit](stack-alignment.md#fix-audit) for isolated
 compiler and kernel checks. Operator timing and peak RSS were unmeasured.
 
+### Aligned CNN layers
+
+Blackhole TT-Sim 1.10.8, [aligned TT-XLA](stack-alignment.md#configurations)
+Diagnostics level 0, native training, BF16, HiFi4, FP32 accumulation, D2M off,
+seed 7, one worker, no NoC. Model, fixture and eager CPU hashes matched per
+layer. No fallbacks or source changes. All four forward outputs were unchanged
+between builds and passed strict CPU checks.
+
+[Cold checks](../benchmarks/campaigns/alignment-layers.json) `efa3c1b8`:
+one untimed step, standard `52e5fdad` → one candidate per layer. Errors are
+relative L2 against eager CPU BF16. All candidate checks passed.
+
+| Layer · training input | Candidate · suite | Input gradient error | Weight gradient error | Host RSS control → candidate / reserved GiB |
+|---|---|---:|---:|---:|
+| ResNet-18 BatchNorm · 2×64×8×8 | `aligned-batchnorm` · `db358752` | 0.506% → 0.200% | 0.525% → 0.222% | 0.80 → 0.79 / 5 |
+| ResNet-18 max pool · 2×64×16×16 | `aligned-pool-ties` · `54fb15d1` | **Fail** 2.585% → 0.131% | No weights | 0.75 → 0.77 / 5 |
+| Decoder upsampling · 1×32×8×8 | `aligned-scatter` · `aec91d45` | **Fail** 142.398% → 0% | No weights | 0.80 → 0.79 / 5 |
+| ResNet-18 projection · 2×256×2×2 | `aligned-conv-reader` · `174f3020` | 0.549% unchanged | 0.215% unchanged | 1.77 → 1.77 / 6 |
+
+The pooling control failed elementwise (maximum error 1.21094 → 0.03125).
+Backward used indexed pooling. Upsampling reordered updates to `[2,3,0,1]`
+before flattening for scatter. Both layers lack parameters, so parameter
+quality is unavailable and the runs stay excluded from rankings. BatchNorm
+parameter cosine improved from 0.999995 to 0.999999 and norm ratio from
+0.99821 to 0.99998. Projection cosine was 0.999998 and norm ratio 1.00002
+on both builds. All three projection tensors matched exactly; this layer
+did not reproduce the [reader overflow](stack-alignment.md#fix-audit).
+
+[Timed campaign](../benchmarks/campaigns/alignment-costs.json) `6a236782`:
+one warm-up and two measured steps, same builds and inputs. All six captures
+passed strict checks with complete dispatch timing. Median step spans include
+gaps. [Peak live](campaigns.md#measurement-limits) tracks allocations at
+dispatch timestamps and can miss scratch and circular buffers.
+
+| Layer | Control → candidate suite | Median device cycles | Calls/step | Peak live bytes | Host RSS GiB |
+|---|---|---:|---:|---:|---:|
+| BatchNorm | `1099fd3d` → `2e48918d` | 277,824 → 274,827 (−1.08%) | 87 → 86 | 3,246,336 unchanged | 0.92 → 0.93 / 5 |
+| Max pool | Failed control → `22ea7d9a` | 133,265.5 | 37 | 2,549,312 | 0.87 / 5 |
+| Upsampling | Failed control → `8c72c2ec` | 873,708 | 60 | 5,500,224 | 0.88 / 5 |
+| Projection | `9ffe4bd9` → `bed69c43` | 2,022,332.5 unchanged | 34 | 548,487,588 unchanged | 1.88 → 1.86 / 6 |
+
+The single BatchNorm layer used `ttnn.save_batch_stats` and one fewer
+forward multiply. It does not measure buffer copies between shared layers.
+Projection matched on both measured steps and the warm-up. Pool and
+scatter costs are absolute: the failed controls were left untimed.
+
+### Aligned ResNet-18 block
+
+The [block preset](../benchmarks/presets/alignment-block.json) isolates
+`layer1.0` at 2×64×8×8 with the cold settings above. `--no-patches`
+selected the aligned control; the preset selected the eight sets in order
+(`3b964e5808a4`, build `84ab7a9a0b27`). The [ReLU probes](campaigns.md#relu-probes)
+added `--probe-relu '*'` to both and to `--candidate aligned-batchnorm`
+alone. Fixture `bf25721901ef` and base pins matched. No fallbacks.
+
+**Strict CPU result:** Forward passed and all seven gradients failed on
+every build. The combined parameter aggregate passed, but elementwise
+failures remained even on tensors below 4% relative L2. No timing or ranking.
+
+| Build | Plain / probe suite | ReLU 1 / 2 mask errors (each of 8,192) | Parameter cosine / norm ratio | Host RSS plain / probe GiB (6 reserved) |
+|---|---|---:|---:|---:|
+| Standard | `da7373b0` / `039eff56` | 4 / 18 | 0.973563 / 0.613224 | 0.86 / 0.85 |
+| BatchNorm only | — / `935f01b5` | 4 / 18 | 0.997348 / 0.998956 | — / 0.86 |
+| Combined | `e77cf07c` / `f8ccff61` | 0 / 5 | 0.999225 / 0.999238 | 0.84 / 0.84 |
+
+Relative L2 against eager CPU BF16 (%), with probes:
+
+| Tensor | Standard | BatchNorm only | Combined |
+|---|---:|---:|---:|
+| Output | 0.827 | 0.827 | 0.444 |
+| `bn1.bias.grad` | 53.217 | 8.925 | 4.777 |
+| `bn1.weight.grad` | 50.360 | 8.278 | 4.606 |
+| `bn2.bias.grad` | 6.649 | 6.649 | 3.920 |
+| `bn2.weight.grad` | 64.311 | 5.702 | 4.369 |
+| `conv1.weight.grad` | 41.406 | 7.381 | 3.934 |
+| `conv2.weight.grad` | 44.203 | 7.144 | 3.934 |
+| `x.grad` | 31.433 | 7.183 | 3.899 |
+
+**BatchNorm: pre-existing mask mismatch.** The control reused `%15, %14`
+for both updates. The candidate used four distinct writable buffers and
+marked both calls for saved statistics. `tt-profile compare` found identical
+inputs and outputs at both ReLUs, identical final ReLU local gradients and
+identical `bn2.bias.grad`. The other six gradients improved in maximum
+absolute and relative L2 error. The same forward discrepancy predates the
+fix. Full attribution of the remaining upstream gradient errors is inconclusive.
+
+**Combined: regression in mask positions.** Relative to BatchNorm alone,
+the final mask changed in 17 places. Of the 18 original CPU disagreements,
+15 cleared and three remained: `(18 + 5 − 17) / 2 = 3` in common. Two
+previously correct positions became incorrect. The first mask corrected
+all four errors. All builds received the exact CPU gradient at the final
+ReLU and applied their own masks exactly. Changed positions account for
+100% of the immediate squared gradient error (6.774% → 3.813% relative L2).
+This does not isolate a particular convolution patch.
+
+All six combined convolutions requested L1 packing and reported FP32
+partials, HiFi4 and FP32 accumulation. Pooling, scatter and 1×1 spatial
+BatchNorm were absent. Unprobed dispatches rose from 248 to 254; tracked
+peak live bytes stayed at 36,050,344 (36,836,776 with probes). The
+[decision table](stack-alignment.md#aligned-candidate-decisions) limits
+each recommendation to the paths tested.
+
 ### Isolated residual guard
 
 [Residual guard](../patches/fixes/tt-mlir/05-residual-guard/README.md)

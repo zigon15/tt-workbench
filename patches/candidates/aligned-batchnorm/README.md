@@ -17,19 +17,26 @@ with the standard wheel workaround and no precision patches.
 
 Rebuild compiler and runtime together. The appended `save_batch_stats` field
 defaults to false. Recompile old graphs; use their pinned builds for replay.
-Scope is aligned TT-XLA's FlatBuffer runtime. The StableHLO regression checks absolute error because
+Scope is aligned TT-XLA's FlatBuffer runtime. The StableHLO regression
+checks absolute error because
 correlation cannot distinguish variance from twice that variance.
 See the [fix guide](../../fixes/README.md#batchnorm-and-upgrades).
 
-**Performance:** Untimed. With the original momentum-based selection, the
-[two-layer diagnostic](../../../docs/stack-alignment.md#matched-validation)
+**Performance:** [Isolated ResNet-18 BatchNorm](../../../docs/optimisations.md#aligned-cnn-layers)
+native training at 8×8 used 274,827 median device cycles against 277,824
+on the aligned control (−1.08%). This excludes shared-buffer copies.
+
+The untimed [two-layer diagnostic](../../../docs/stack-alignment.md#matched-validation)
 improved from 7/20 to 20/20 checks. All four parameter gradients matched
-exactly. The standard build
-reproduced double correction and shared buffers. The shared-buffer lowering
+exactly. The standard build reproduced double correction and shared buffers.
+The shared-buffer lowering
 test and the marked StableHLO and unmarked unit-momentum cases passed
 `ttmlir-opt` and `FileCheck`. With the original candidate, the StableHLO
 variance regression went from maximum error 4.0 (limit 0.01) to passing.
 See [matched results](../../../docs/optimisations.md#aligned-batchnorm).
+In the [8×8 block](../../../docs/optimisations.md#aligned-resnet-18-block),
+this set alone preserved the control's ReLU inputs, outputs and masks.
+All seven gradients still failed strict CPU checks.
 Retire the fixes when upstream preserves distinct saved tensors and population
 variance through backward, with one correction in running updates. Verify
 both the diagnostic and affected training workloads.

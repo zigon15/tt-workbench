@@ -122,6 +122,10 @@ The independent compiler tests used `ttmlir-opt` and FileCheck. These are
 operator checks, without device timing or host memory reservations. They do
 not establish the correctness or cost of the complete CNN set.
 
+The [isolated layers](optimisations.md#aligned-cnn-layers) cover native
+gradients, dispatches, cycles and memory. Pooling and upsampling reproduced
+the defects. The projection is an unaffected reader control.
+
 ## Matched validation
 
 The [aligned check](../benchmarks/campaigns/alignment-xla.json) compares
@@ -154,3 +158,24 @@ for peak RSS versus reservation and `tt-profile analyse ID` for compiler
 evidence. A campaign can pause when its only capture has a mismatch.
 These checks measure correctness; performance comparisons require separate
 matched instrumentation. Keep the reference default pending broader validation.
+
+## Aligned candidate decisions
+
+Scope: aligned TT-XLA only. All sets remain opt-in. See the
+[operator audit](#fix-audit), [BatchNorm statistics](optimisations.md#aligned-batchnorm),
+[layer measurements](optimisations.md#aligned-cnn-layers) and
+[block attribution](optimisations.md#aligned-resnet-18-block). All recorded
+host peaks stayed within reservations. Operator-only costs are unmeasured.
+
+| Candidate | Correctness and limitation | Performance and memory | Recommendation |
+|---|---|---|---|
+| `aligned-batchnorm` | **Pass** on saved statistics and isolated layer. Block masks match the failing control exactly. | Layer −1.08% cycles, tracked peak unchanged. Shared copies untimed. | Promote for saved statistics and isolation. No block-wide correctness claim. |
+| `aligned-bn-buffers` | **Pass** on shared-buffer lowering; included in `aligned-batchnorm`. | Four private buffers on the block; separate cost unknown. | Promote once within BatchNorm. |
+| `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Promote for Blackhole indexed pooling. |
+| `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Promote for scatter ordering. |
+| `aligned-conv-reader` | **Pass** on reader widths 1 and 2. Projection unaffected; affected integrated path unverified. | Projection unchanged; larger L1 bound can affect sharding. | Investigate a failing layer before promotion. |
+| `aligned-conv-blocks` | **Pass** on asymmetric operator after reader sizing. Block attribution inconclusive. | Isolated cycles and memory unknown. | Investigate separately. |
+| `aligned-conv-partials` | **Pass** on cancellation, depthwise and L1 tests. Block attribution inconclusive. | Extra L1 for FP32 spills; isolated cycles unknown. | Investigate separately. |
+| `aligned-conv-fp32` | **Pass** on configuration; combined dispatches verified. Block attribution inconclusive. | L1 packing enabled; isolated cost unknown. | Investigate separately. |
+| `aligned-batch-mean` | **Pass** on singleton rounding. Block lacks singleton spatial inputs. | Extra casts and FP32 temporary; cost unmeasured. | Investigate a singleton layer. |
+| Combined preset | **Regression**: two new final ReLU mask errors despite lower overall errors. | Six more dispatches, tracked peak unchanged, untimed. | Hold the combination. |
