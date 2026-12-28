@@ -12,7 +12,7 @@ from profiler.cli import main
 from profiler.tier_report import report, summary
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import WORKSPACE, save
-from tt_trace.campaigns import status
+from tt_trace.campaigns import benchmark_frontend, status
 
 
 def test_focus_training_level_campaign(tmp_path):
@@ -72,7 +72,9 @@ def test_uniform_xla_settings(tmp_path, tier, stack, tt_mode):
             assert all("optimization_level" not in p for p in suites[f"crank-{phase}"]["profiles"])
 
 
-def test_training_tiers_and_modes(tmp_path, capsys):
+def test_training_tiers_and_modes(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 30)
+
     def validate(*args):
         assert main(["benchmark", "validate", *args, "--output", str(tmp_path), "--json"]) == 0
         return json.loads(capsys.readouterr().out)
@@ -117,8 +119,51 @@ def test_training_tiers_and_modes(tmp_path, capsys):
         assert validate(tier, "--include-inference")["captures"] == 2 * count
     assert validate("--backward-only")["captures"] == 3
     assert validate("full", "--backward-only")["captures"] == 16
-    assert validate("full")["captures"] == 32
+    full = validate("full")
+    assert full["captures"] == 32 and full["frontend"] == "both"
+    assert validate("full", "--frontend", "both")["stages"] == full["stages"]
+    for frontend in ("xla", "crank"):
+        selected = validate("full", "--frontend", frontend)
+        assert selected["frontend"] == frontend and selected["captures"] == 16
+        assert selected["stages"] == [s for s in full["stages"] if s["id"].startswith(frontend)]
     assert not list(tmp_path.iterdir())
+
+
+def test_full_single_frontend_options(tmp_path, capsys):
+    args = ["--output", str(tmp_path), "benchmark", "validate", "full", "--inference-only"]
+    xla = ["--frontend", "xla", "--patch", "compiler-controls", "--optimization-level", "2"]
+    assert main([*args, *xla, "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["captures"] == 16 and "Crank" not in tiers.describe(result)
+    control, patched = result["stages"]
+    assert control["profiles"] == patched["profiles"]
+    assert control["patches"] == [] and patched["patches"] == ["compiler-controls"]
+    assert main(["--output", str(tmp_path), "benchmark", "run", "full", *xla]) == 1
+    assert "--approve-full" in capsys.readouterr().err
+    assert main([*args, "--frontend", "crank", "--crank-execution", "regional", "--json"]) == 0
+    crank = json.loads(capsys.readouterr().out)
+    assert crank["captures"] == 8 and "XLA" not in tiers.describe(crank)
+    (stage,) = crank["stages"]
+    assert stage["workers"] == 1 and all(p["execution"] == "regional" for p in stage["profiles"])
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["focus", "--frontend", "both"],
+        ["tune", "--frontend", "crank"],
+        ["full", "--frontend", "xla", "--crank-execution", "compiled"],
+        ["full", "--frontend", "crank", "--patch", "compiler-controls"],
+        ["full", "--frontend", "crank", "--optimization-level", "1"],
+        ["full", "--frontend", "crank", "--stack", "reference"],
+        ["full", "--frontend", "crank", "--tt-mode", "default"],
+        ["full", "--frontend", "crank", "--workers", "3"],
+    ],
+)
+def test_incompatible_frontend_options(tmp_path, args, capsys):
+    assert main(["--output", str(tmp_path), "benchmark", "validate", *args]) == 1
+    assert "TT-" in capsys.readouterr().err
 
 
 def test_search_preserves_native_backward(tmp_path):
@@ -141,14 +186,14 @@ def test_search_preserves_native_backward(tmp_path):
         tiers.plan(tmp_path, "full", sweep="baseline")
 
 
-def test_full_isolation_and_approval(tmp_path, monkeypatch, capsys):
+def test_full_scheduling_and_approval(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(scheduler, "memory_budget", lambda: 37)
     spec, suites = tiers.plan(tmp_path, "full", patches=["compiler-controls"])
     preview = tiers.preview(tmp_path, spec, suites)
     assert preview["xla_only"] and preview["captures"] == 48
     for stage in preview["stages"]:
         crank = stage["id"].startswith("crank")
-        assert stage["workers"] == 1
+        assert stage["workers"] == (1 if crank else 6)
         if crank:
             assert not stage["patches"]
         profiles = stage["profiles"]
@@ -156,7 +201,9 @@ def test_full_isolation_and_approval(tmp_path, monkeypatch, capsys):
         for p in profiles:
             assert p["size"] == MODELS[p["experiment"]].sizes[0]
             assert p["noc"] and p["steps"] == 3 and p["warmup"] == 1
-            if p["backward"] == "native" and p["experiment"] in ("resnet18", "alexnet"):
+            exclusive = p["backward"] == "native" and p["experiment"] in ("resnet18", "alexnet")
+            assert p["exclusive"] == exclusive
+            if exclusive:
                 assert p["reservation_gib"] == 37
             if crank:
                 assert p["frontend"] == "crank" and p["stack"] == "aligned"
@@ -183,6 +230,19 @@ def test_full_isolation_and_approval(tmp_path, monkeypatch, capsys):
     assert not control["performance_patches"] and patched["performance_patches"]
     assert all(p["fx_fusion"] is False for p in (control["profiles"][0], patched["profiles"][0]))
     assert "conv_tuning" not in control["profiles"][0]
+
+
+@pytest.mark.parametrize(("cap", "expected"), [("1", 1), ("3", 3), ("auto", 2)])
+def test_full_worker_override(tmp_path, capsys, monkeypatch, cap, expected):
+    monkeypatch.setattr(scheduler.os, "sched_getaffinity", lambda _: set(range(4)))
+    args = ["--output", str(tmp_path), "benchmark", "validate", "full", "--inference-only"]
+    assert main([*args, "--workers", cap, "--patch", "compiler-controls", "--json"]) == 0
+    stages = json.loads(capsys.readouterr().out)["stages"]
+    assert {s["id"]: s["workers"] for s in stages} == {
+        "xla-inference-control": expected,
+        "xla-inference": expected,
+        "crank-inference": 1,
+    }
 
 
 @pytest.fixture
@@ -234,6 +294,45 @@ def simulator(tmp_path, monkeypatch):
         return folder
 
     return run
+
+
+@pytest.mark.parametrize(("frontend", "stack"), [("xla", "reference"), ("crank", "crank")])
+def test_full_single_frontend_checkpoints_and_reports(simulator, frontend, stack, tmp_path):
+    first = simulator(frontend=frontend, mode="inference")
+    second = simulator(frontend=frontend, mode="inference", cycles=80)
+    state = status(second)
+    assert state["frontend"] == frontend and state["source_stack"] == stack
+    assert "stack_sources" not in state and state["builds"] == {"stock": frontend}
+    result = report(second, first.name)
+    assert result["frontend"] == frontend and len(result["comparisons"]) == 8
+    for row in result["comparisons"]:
+        assert row["frontend"] == frontend and row["saved_pct"] == 20
+        assert "transfer" not in row
+    campaign_runner.export(second, tmp_path / "report.zip")
+    with ZipFile(tmp_path / "report.zip") as archive:
+        data = json.loads(archive.read("report.json"))
+        assert data["configuration"]["frontend"] == frontend
+        rows = list(csv.DictReader(StringIO(archive.read("comparisons.csv").decode())))
+        assert len(rows) == 8 and {r["frontend"] for r in rows} == {frontend}
+
+
+def test_full_baseline_requires_shared_frontend(simulator):
+    assert benchmark_frontend({"tier": "full"}) == "both"
+    assert benchmark_frontend({"tier": "tune"}) == "xla"
+    both = simulator(mode="inference")
+    xla = simulator(frontend="xla", mode="inference", cycles=80)
+    crank = simulator(frontend="crank", mode="inference")
+    with pytest.raises(ValueError, match="shared frontend"):
+        report(xla, crank.name)
+    for row in report(xla, both.name)["comparisons"]:
+        assert row["saved_pct"] == 20 and "transfer" not in row
+
+
+def test_full_xla_controls_without_crank(simulator):
+    folder = simulator(frontend="xla", mode="inference", settings={"fx_fusion": False})
+    rows = report(folder)["comparisons"]
+    assert len(rows) == 16 and all("transfer" not in row for row in rows)
+    assert [r["saved_pct"] for r in rows if r["stage"] == "xla-inference"] == [25] * 8
 
 
 def test_full_transfer_and_unavailable_results(simulator, capsys, tmp_path):
@@ -299,6 +398,16 @@ def test_control_and_export(simulator, tmp_path):
     )
 
 
+def test_full_parallel_and_serial_results_are_separate(simulator):
+    serial = simulator(mode="inference", workers=1)
+    parallel = simulator(mode="inference", cycles=80)
+    for row in report(parallel, serial.name)["comparisons"]:
+        if row["frontend"] == "xla":
+            assert row["comparison"] == "unmatched workloads" and row["saved_pct"] is None
+        else:
+            assert row["saved_pct"] == 20
+
+
 def test_tune_screen_and_confirm(simulator):
     folder = simulator(tier="tune", mode="both", sweep="baseline")
     rows = report(folder)["comparisons"]
@@ -328,18 +437,31 @@ def test_executor_history_and_comparisons_are_separate(simulator, tmp_path):
         assert row["saved_pct"] is None
 
 
-def test_full_resume_rechecks_both_sources(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("frontend", "expected"),
+    [("both", ["reference", "crank"]), ("xla", ["reference"]), ("crank", ["crank"])],
+)
+def test_full_resume_rechecks_selected_sources(monkeypatch, tmp_path, frontend, expected):
+    inspected = []
+
     def inspect(stack, *_):
+        inspected.append(stack)
         return {"workbench": {}, "tt-mlir": {"commit": stack}}, {}
 
     monkeypatch.setattr(campaign, "inspect_sources", inspect)
-    folder = campaign.freeze(*tiers.plan(tmp_path, "full"), tmp_path)
-    monkeypatch.setattr(
-        campaign_runner,
-        "inspect_sources",
-        lambda stack, *_: inspect("different" if stack == "crank" else stack),
-    )
+    folder = campaign.freeze(*tiers.plan(tmp_path, "full", frontend=frontend), tmp_path)
+    assert inspected == expected
+    inspected.clear()
+
+    def changed(stack, *_):
+        sources, info = inspect(stack)
+        if stack == expected[-1]:
+            sources["tt-mlir"]["commit"] = "different"
+        return sources, info
+
+    monkeypatch.setattr(campaign_runner, "inspect_sources", changed)
     monkeypatch.setattr(campaign_runner.Runner, "execute", lambda _: pytest.fail("started workers"))
     assert launch(folder, background=False) == 1
+    assert inspected == expected
     state = status(folder)
     assert state["status"] == "paused" and "sources changed" in state["reason"]

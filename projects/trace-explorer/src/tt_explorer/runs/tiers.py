@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from tt_explorer.profiling.help import XLA_MODE_HELP, XLA_MODE_HINTS, XLA_MODE_LABEL
 from tt_explorer.profiling.patches import PatchPicker
 from tt_trace.benchmarks import XLA_MODES
-from tt_trace.campaigns import campaigns
+from tt_trace.campaigns import campaigns, share_frontend
 
 from .dashboard import button
 
@@ -34,19 +34,24 @@ class BenchmarkDialog(QDialog):
         self.setWindowTitle("New benchmark")
         self.resize(830, 650)
         layout = QVBoxLayout(self)
-        tabs = QTabWidget()
-        layout.addWidget(tabs)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
         page = QWidget()
-        tabs.addTab(page, "Workloads")
+        self.tabs.addTab(page, "Workloads")
         main = QVBoxLayout(page)
-        form = QFormLayout()
+        self.form = form = QFormLayout()
         main.addLayout(form)
         self.tier = QComboBox()
         self.tier.addItem("Focus · 3 models · TT-XLA", "focus")
         self.tier.addItem("Tune · 6 models · TT-XLA", "tune")
-        self.tier.addItem("Full · 8 models · TT-XLA and TT-Crank", "full")
+        self.tier.addItem("Full · 8 models", "full")
         self.tier.setCurrentIndex(self.tier.findData(tiers.DEFAULT_TIER))
         form.addRow("Benchmark tier", self.tier)
+        self.frontend = QComboBox()
+        for frontend, label in tiers.FRONTEND_LABELS.items():
+            self.frontend.addItem(label, frontend)
+        self.frontend.setCurrentIndex(self.frontend.findData("both"))
+        form.addRow("Full frontend", self.frontend)
         self.mode = QComboBox()
         for text, mode in (
             ("Tier default", "default"),
@@ -56,6 +61,16 @@ class BenchmarkDialog(QDialog):
         ):
             self.mode.addItem(text, mode)
         form.addRow("Coverage", self.mode)
+        self.workers = QComboBox()
+        self.workers.addItem(f"Auto · up to {tiers.DEFAULT_WORKERS}", "auto")
+        for n in range(1, tiers.DEFAULT_WORKERS + 1):
+            self.workers.addItem(str(n), n)
+        self.workers.setCurrentIndex(self.workers.findData(tiers.DEFAULT_WORKERS))
+        self.workers.setToolTip(
+            "Maximum concurrent TT-XLA captures within the RAM budget. Choose 1 for host "
+            "timings. Heavy training captures and TT-Crank run alone."
+        )
+        form.addRow("TT-XLA worker cap", self.workers)
         self.stack = QComboBox()
         self.stack.addItems(["reference", "aligned"])
         form.addRow("TT-XLA stack", self.stack)
@@ -88,7 +103,7 @@ class BenchmarkDialog(QDialog):
         scroll.setWidgetResizable(True)
         settings = QWidget()
         scroll.setWidget(settings)
-        tabs.addTab(scroll, "Fixed XLA candidate")
+        self.settings_tab = self.tabs.addTab(scroll, "Fixed XLA candidate")
         fields = QFormLayout(settings)
         self.options = {}
         for key, option in OPTIONS.items():
@@ -110,7 +125,7 @@ class BenchmarkDialog(QDialog):
             precision=catalog["precision_patches"],
         )
         self.patches.populate({})
-        tabs.addTab(self.patches, "XLA patches")
+        self.patches_tab = self.tabs.addTab(self.patches, "XLA patches")
         actions = QHBoxLayout()
         layout.addLayout(actions)
         actions.addStretch()
@@ -118,7 +133,9 @@ class BenchmarkDialog(QDialog):
         self.run = button(actions, "Run benchmark…", self.approve)
         for box in (
             self.tier,
+            self.frontend,
             self.mode,
+            self.workers,
             self.stack,
             self.tt_mode,
             self.execution,
@@ -134,16 +151,24 @@ class BenchmarkDialog(QDialog):
         from profiler import tiers
 
         tier = self.tier.currentData()
+        self.form.setRowVisible(self.frontend, tier == "full")
+        frontend = self.frontend.currentData() if tier == "full" else "xla"
+        xla = frontend != "crank"
+        self.tabs.setTabEnabled(self.settings_tab, xla)
+        self.tabs.setTabEnabled(self.patches_tab, xla)
+        self.stack.setEnabled(xla)
+        self.workers.setEnabled(xla)
+        self.xla_hint.setVisible(xla)
         default_mode = (
             "training and inference" if tier == "full" else "training · forward + backward"
         )
         self.mode.setItemText(0, f"Tier default · {default_mode}")
         search = tier != "full" and self.mode.currentData() in ("inference", "both")
-        self.execution.setEnabled(tier == "full")
+        self.execution.setEnabled(frontend != "xla")
         self.sweep.setEnabled(search)
         self.confirm.setEnabled(search)
         sweep = self.sweep.currentText() if search and self.sweep.currentIndex() else None
-        self.tt_mode.setEnabled(sweep != "executor" or self.mode.currentData() == "both")
+        self.tt_mode.setEnabled(xla and (sweep != "executor" or self.mode.currentData() == "both"))
         hint = XLA_MODE_HINTS[self.tt_mode.currentData()]
         if sweep == "executor":
             hint = "The executor sweep tests both modes for inference."
@@ -155,15 +180,19 @@ class BenchmarkDialog(QDialog):
             self.plan = tiers.plan(
                 self.output,
                 tier,
+                frontend=frontend,
                 mode=self.mode.currentData(),
-                stack=self.stack.currentText(),
-                tt_mode=self.tt_mode.currentData(),
+                workers=self.workers.currentData() if xla else None,
+                stack=self.stack.currentText() if xla else None,
+                tt_mode=self.tt_mode.currentData() if xla else None,
                 sweep=sweep,
                 confirm=self.confirm.currentData() if search else None,
-                crank_execution=self.execution.currentText() if tier == "full" else "eager",
-                patches=self.patches.configuration().get("performance_patches", []),
+                crank_execution=self.execution.currentText() if frontend != "xla" else None,
+                patches=self.patches.configuration().get("performance_patches", []) if xla else [],
                 settings={
-                    k: box.currentData() for k, box in self.options.items() if box.currentIndex()
+                    k: box.currentData()
+                    for k, box in self.options.items()
+                    if xla and box.currentIndex()
                 },
             )
             self.projected = tiers.preview(self.output, *self.plan, history=self.history)
@@ -175,7 +204,7 @@ class BenchmarkDialog(QDialog):
 
     def approve(self):
         text = self.preview.toPlainText().splitlines()[0]
-        if self.projected["tier"] == "full" and self.patches.configuration():
+        if self.projected["tier"] == "full" and any(s["patches"] for s in self.projected["stages"]):
             text += "\nApprove Full with XLA patches after reviewing the ResNet-18 results?"
         else:
             text += "\nRun in the background?"
@@ -200,6 +229,7 @@ class BenchmarkReport(QDialog):
         for state in campaigns(parent.output):
             if (
                 state.get("tier") == parent.state["tier"]
+                and share_frontend(state, parent.state)
                 and state["status"] == "completed"
                 and state["id"] != folder.name
             ):

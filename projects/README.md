@@ -23,8 +23,9 @@ profiler in the same environment.
 TT-Sim supports [reference and aligned TT-XLA](../docs/stack-alignment.md)
 and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)
-and custom campaigns. **Compare** shows per-frontend results and accepts a
-completed benchmark of the same tier as a baseline.
+and custom campaigns. Full can run either frontend independently or both.
+**Compare** accepts a completed benchmark of the same tier with a shared
+frontend as a baseline.
 The [TT-XLA execution mode](../benchmarks/README.md#benchmark-tiers) is on
 the Workloads tab for benchmarks and the Compiler tab for custom profiles.
 Custom profiles start in Diagnostics for source links and ReLU probes.

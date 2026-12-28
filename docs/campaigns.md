@@ -8,19 +8,23 @@ trials advance. Each stage uses one build and worker pool.
 
 [Benchmark tiers](../benchmarks/README.md#benchmark-tiers) use the same
 campaign IDs, status, recovery and export commands as custom campaigns.
-The coordinator validates each frontend independently and runs the groups
-sequentially. Full freezes both source inventories and tracks separate build
-IDs. A workload failure remains visible and does not block the next Full
+Full runs TT-XLA, TT-Crank or both (default). The coordinator validates and
+freezes sources only for selected frontends. When both are selected it runs
+the groups sequentially and tracks separate build IDs.
+A workload failure remains visible and does not block the next Full
 group. Setup errors and changes to sources, patches or builds still pause it.
 
 - **Focus and Tune:** BF16, one warm-up and one measured training step with
-  device timing. Independent captures run in parallel within the [RAM
-  budget](#worker-memory). Tune schedules ResNet-18 training alone. Cycle-only
-  results are provisional. [Inference sweeps](#screening-and-confirmation)
+  device timing. Cycle-only results are provisional.
+  [Inference sweeps](#screening-and-confirmation)
   require explicit inference coverage and add confirmation by default.
   Training stays outside the sweep when both modes are selected.
-- **Full:** one worker, one warm-up and three measured steps with NoC.
-  Crank defaults to aligned eager execution.
+- **Full:** one warm-up and three measured steps with NoC. TT-Crank defaults
+  to aligned eager execution and runs serially because its native cache
+  writes directly to the final path.
+- **All tiers:** TT-XLA uses the same worker cap (default six) for controls
+  and candidates within the [RAM budget](#worker-memory). Use `--workers 1`
+  for host timings and comparisons with earlier single-worker Full captures.
 - **TT-XLA:** all tiers use level 1, HiFi4 and FP32 accumulation for every
   model in both modes. Overrides apply to the entire candidate. Explicit
   level-2 tuning sweeps keep level 2 on both inference builds. Use a custom
@@ -30,12 +34,13 @@ group. Setup errors and changes to sources, patches or builds still pause it.
   use their own `control` when available. Keep patch-dependent settings on
   the isolated build. Review ResNet-18 results before approving a patched Full.
 
-For a change shared by both frontends, capture Full before and after it.
+For a change shared by both frontends, capture Full with both before and after it.
 Use `tt-profile benchmark report AFTER --baseline BEFORE` to compare median
-step span within each frontend. Savings are `100 × (before − after) / before`.
+step span within each shared frontend. Earlier Full baselines include both.
+Savings are `100 × (before − after) / before`.
 Both comparisons must be [eligible and matched](#comparability), with the
 same fixtures and models across frontends, to report a gain on both.
-XLA-only options and patches leave Crank on its standard build for coverage;
+When both are selected, XLA options and patches leave Crank on its standard build;
 their transfer is unsupported. Missing timings and failed checks never earn
 a speedup. Campaign ZIP exports include within-benchmark comparisons in
 `report.json` and `comparisons.csv`.

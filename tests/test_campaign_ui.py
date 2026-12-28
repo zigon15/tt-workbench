@@ -37,6 +37,9 @@ def test_benchmark_tier_preview(tmp_path):
     dialog.tier.setCurrentIndex(dialog.tier.findData("full"))
     assert not dialog.sweep.isEnabled() and dialog.projected["captures"] == 32
     assert dialog.tt_mode.isEnabled()
+    assert [s["workers"] for s in dialog.projected["stages"]] == [6, 6, 1, 1]
+    dialog.workers.setCurrentIndex(dialog.workers.findData(1))
+    assert all(s["workers"] == 1 for s in dialog.projected["stages"])
     for stage in dialog.projected["stages"]:
         for p in stage["profiles"]:
             if p["frontend"] == "xla":
@@ -48,6 +51,21 @@ def test_benchmark_tier_preview(tmp_path):
     assert "crank-backward" in dialog.preview.toPlainText()
     dialog.options["fx_fusion"].setCurrentIndex(2)
     assert dialog.projected["captures"] == 24 and dialog.projected["xla_only"]
+    dialog.frontend.setCurrentIndex(dialog.frontend.findData("crank"))
+    assert dialog.projected["captures"] == 8 and not dialog.projected["settings"]
+    assert not dialog.stack.isEnabled() and not dialog.workers.isEnabled()
+    assert not dialog.tt_mode.isEnabled() and dialog.execution.isEnabled()
+    assert not dialog.tabs.isTabEnabled(dialog.patches_tab)
+    assert not dialog.tabs.isTabEnabled(dialog.settings_tab)
+    dialog.execution.setCurrentText("regional")
+    dialog.frontend.setCurrentIndex(dialog.frontend.findData("xla"))
+    assert not dialog.execution.isEnabled() and dialog.stack.isEnabled()
+    assert dialog.projected["captures"] == 16 and dialog.projected["settings"]
+    assert "Crank" not in dialog.preview.toPlainText()
+    assert dialog.tabs.isTabEnabled(dialog.patches_tab)
+    dialog.frontend.setCurrentIndex(dialog.frontend.findData("crank"))
+    dialog.tier.setCurrentIndex(dialog.tier.findData("focus"))
+    assert dialog.projected["frontend"] == "xla" and dialog.projected["captures"] == 6
     assert dialog.run.isEnabled()
     dialog.close()
     monitor.close()

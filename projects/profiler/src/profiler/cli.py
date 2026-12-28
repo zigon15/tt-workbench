@@ -49,6 +49,10 @@ def positive(value):
     return int(value)
 
 
+def worker_cap(value):
+    return value if value == "auto" else positive(value)
+
+
 def age_days(value):
     days = int(value.removesuffix("d"))
     if not 0 <= days <= 36500:
@@ -93,7 +97,7 @@ def compiler_arguments(run):
 
 
 def benchmark_commands(subs):
-    from .tiers import DEFAULT_TIER, DEFAULT_TT_MODE, TIER_SWEEPS, TIERS
+    from .tiers import DEFAULT_TIER, FRONTEND_LABELS, TIER_SWEEPS, TIERS
 
     command = subs.add_parser("benchmark", help="benchmark Focus (default), Tune or Full")
     actions = command.add_subparsers(dest="action", required=True)
@@ -110,7 +114,12 @@ def benchmark_commands(subs):
             nargs="?",
             choices=TIERS,
             default=DEFAULT_TIER,
-            help="Focus (default): 3 training captures; Tune: 6; Full: training and inference on both frontends",
+            help="Focus (default): 3 training captures; Tune: 6; Full: training and inference on 8 models",
+        )
+        p.add_argument(
+            "--frontend",
+            choices=tuple(FRONTEND_LABELS),
+            help="Full runs both frontends by default. Focus and Tune support only xla.",
         )
         mode = p.add_mutually_exclusive_group()
         mode.add_argument(
@@ -136,17 +145,24 @@ def benchmark_commands(subs):
             help="run training and separate evaluation",
         )
         p.add_argument(
-            "--stack", choices=CHOICES["stack"], default="reference", help="TT-XLA stack"
+            "--stack", choices=CHOICES["stack"], help="TT-XLA stack (default: reference)"
+        )
+        p.add_argument(
+            "--workers",
+            type=worker_cap,
+            help="TT-XLA concurrency cap within the RAM budget (auto or positive integer; "
+            f"default {DEFAULT_WORKERS}). Use 1 for isolated host timings. TT-Crank runs serially.",
         )
         p.add_argument(
             "--tt-mode",
             choices=CHOICES["tt_mode"],
-            default=DEFAULT_TT_MODE,
             help="TT-XLA: default for performance (benchmark default); metadata for source "
             "diagnostics, which can repeat backward work. The executor sweep tests both.",
         )
         p.add_argument(
-            "--crank-execution", choices=("eager", "regional", "compiled"), default="eager"
+            "--crank-execution",
+            choices=("eager", "regional", "compiled"),
+            help="TT-Crank execution (default: eager)",
         )
         p.add_argument(
             "--compiler-sweep", choices=TIER_SWEEPS, help="screen and confirm XLA inference"

@@ -311,6 +311,7 @@ def freeze(spec, previews, output, *, allow_dirty=False):
             "created_at": now(),
             "configuration_sha256": fingerprint(spec),
             **({"tier": spec["tier"]} if "tier" in spec else {}),
+            **({"frontend": spec["frontend"]} if "frontend" in spec else {}),
             **({"stack_sources": sources} if len(sources) > 1 else {}),
             "sources": sources[stack],
             "source_stack": stack,

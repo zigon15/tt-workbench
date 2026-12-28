@@ -10,6 +10,16 @@ from .artifacts import load
 from .ranking import fingerprint
 
 
+def benchmark_frontend(benchmark):
+    """Full included both frontends before frontend selection was recorded."""
+    return benchmark.get("frontend", "both" if benchmark["tier"] == "full" else "xla")
+
+
+def share_frontend(left, right):
+    a, b = benchmark_frontend(left), benchmark_frontend(right)
+    return a == b or "both" in (a, b)
+
+
 def resource_summary(sample):
     def gib(name):
         value = sample.get(name)

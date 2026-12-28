@@ -44,7 +44,7 @@ inference uses evaluation mode.
 |---|---|---|---|---:|
 | [Focus](presets/focus.json) (default) | XLA | Tiny MLP 128, Residual CNN 16×16, Simple Transformer 64 | Training | 3 |
 | [Tune](presets/tune.json) | XLA | Focus plus Encoder-decoder CNN 32×32, ViT 32×32 and ResNet-18 64×64 | Training | 6 |
-| Full | XLA and Crank | All eight [benchmark models](../models/README.md#workloads) at default sizes | Training and inference | 32 |
+| Full | XLA, Crank or both (default) | All eight [benchmark models](../models/README.md#workloads) at default sizes | Training and inference | 16 per frontend |
 
 Use **Tune** to verify the best changes from a group of Focus experiments.
 Reserve **Full** for milestones after several iterations. Check performance
@@ -58,10 +58,12 @@ or a search without starting workers:
 uv run tt-profile benchmark validate
 uv run tt-profile benchmark validate tune
 uv run tt-profile benchmark validate focus --inference-only --compiler-sweep baseline
+uv run tt-profile benchmark validate full --frontend xla --inference-only
 ```
 
 After [simulator setup](../docs/setup.md), use `benchmark run` with the same
-selection. Full also requires [TT-Crank](../docs/crank.md#build-and-run).
+selection. Only Full runs that include Crank require
+[TT-Crank setup](../docs/crank.md#build-and-run).
 In Trace Explorer, choose **Runs → Benchmarks → New benchmark**. Preview
 includes candidate settings, projected trials, RAM reservations and timing
 estimates where history covers the workloads.

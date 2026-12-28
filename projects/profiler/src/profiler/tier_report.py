@@ -1,7 +1,13 @@
 """Compare eligible captures within each frontend before checking for shared gains."""
 
 from tt_trace.benchmarks import XLA_MODES, metric, xla_mode_warning
-from tt_trace.campaigns import configuration, read_campaign, store_path
+from tt_trace.campaigns import (
+    benchmark_frontend,
+    configuration,
+    read_campaign,
+    share_frontend,
+    store_path,
+)
 from tt_trace.ranking import candidates, workload
 
 from .campaign import checked_suite
@@ -69,10 +75,13 @@ def compare(row, meta, base):
         row["comparison"] = "faster" if saved > 0 else "slower" if saved < 0 else "unchanged"
 
 
-def comparisons(spec, records, baseline=None, *, baseline_xla_only=False):
+def comparisons(spec, records, baseline=None, *, baseline_spec=None):
     current = {(m["stage"], m["key"]): m for m in records}
     prior = {(m["stage"], m["key"]): m for m in baseline or []}
     controls = spec["controls"]
+    both = benchmark_frontend(spec) == "both" and (
+        baseline_spec is None or benchmark_frontend(baseline_spec) == "both"
+    )
     rows = []
     pairs = {}
     for (stage, key), meta in current.items():
@@ -94,13 +103,13 @@ def comparisons(spec, records, baseline=None, *, baseline_xla_only=False):
                     row["comparison"] = "missing control"
         if base:
             compare(row, meta, base)
-        if spec["tier"] == "full" and stage not in controls.values():
+        if both and stage not in controls.values():
             pairs.setdefault((row["experiment"], row["size"], row["backward"]), {})[
                 row["frontend"]
             ] = (row, meta)
     for pair in pairs.values():
         outcome = "insufficient evidence"
-        if controls or baseline_xla_only:
+        if controls or (baseline_spec and baseline_spec["controls"]):
             outcome = "XLA only; unsupported on Crank"
         elif "xla" in pair and "crank" in pair:
             xla, crank = pair["xla"], pair["crank"]
@@ -124,7 +133,7 @@ def report(folder, baseline_id=None):
     if "tier" not in spec:
         raise ValueError("Choose a benchmark ID")
     baseline = None
-    baseline_xla_only = False
+    prior_spec = None
     if baseline_id:
         other = store_path(folder.parents[1], "campaigns", baseline_id)
         prior = read_campaign(other)
@@ -135,15 +144,17 @@ def report(folder, baseline_id=None):
             or prior_spec.get("tier") != spec["tier"]
         ):
             raise ValueError("Choose another completed benchmark of the same tier")
+        if not share_frontend(spec, prior_spec):
+            raise ValueError("Choose a baseline with a shared frontend")
         baseline = captures(other, prior)
-        baseline_xla_only = bool(prior_spec["controls"])
     return {
         "id": folder.name,
         "tier": spec["tier"],
+        "frontend": benchmark_frontend(spec),
         "status": state["status"],
         "baseline": baseline_id,
         "comparisons": comparisons(
-            spec, captures(folder, state), baseline, baseline_xla_only=baseline_xla_only
+            spec, captures(folder, state), baseline, baseline_spec=prior_spec
         ),
     }
 
