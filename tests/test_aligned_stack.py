@@ -176,6 +176,22 @@ def test_projection_and_block_share_aligned_settings(tmp_path):
         assert p.steps == 1 and not p.warmup and not p.device_timing and not p.noc
 
 
+def test_projection_timing_uses_passing_dependencies_only(tmp_path):
+    _, stages = validate(
+        WORKSPACE / "benchmarks/campaigns/alignment-projection-costs.json", tmp_path
+    )
+    assert list(stages) == ["reader", "blocks", "partials"]
+    expected = []
+    for name, data in stages.items():
+        expected.append(f"aligned-conv-{name}")
+        job = resolve_job(data, tmp_path)
+        assert job.suite["workers"] == 1 and job.suite["performance_patches"] == expected
+        (p,) = job.profiles
+        assert p.experiment == "resnet18_projection" and p.size == 4
+        assert p.stack == "aligned" and p.backward == "native" and not p.probe_relu
+        assert p.device_timing and not p.noc and p.steps == 2 and p.warmup == 1
+
+
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))

@@ -665,6 +665,92 @@ peak live bytes stayed at 36,050,344 (36,836,776 with probes). The
 [decision table](stack-alignment.md#aligned-candidate-decisions) limits
 each recommendation to the paths tested.
 
+### Aligned standard verification
+
+`e77e89f` promoted the [six-file series](../patches/fixes/aligned/README.md)
+on aligned TT-XLA only. Build `d72190393a9d` uses TT-MLIR `ed855b9814c7`
+and TT-Metal `4dd50472774d`. With no optional patches, the four strict
+checks below passed on the same fixtures and all 28 tensors matched their
+individual candidates exactly. No timing, NoC or fallbacks.
+
+| Check | Promoted → saved suite | Identical tensors | Peak / reserved host GiB |
+|---|---|---:|---:|
+| Two-layer statistics | `c736becd` → `2692352a` | 20 | 0.79 / 3 |
+| ResNet-18 BatchNorm | `34d2f55e` → `db358752` | 4 | 0.79 / 5 |
+| ResNet-18 max pool | `34d2f55e` → `54fb15d1` | 2 | 0.77 / 5 |
+| Decoder upsampling | `34d2f55e` → `aec91d45` | 2 | 0.80 / 5 |
+
+`c736becd` retried interrupted `82bf99a3` (no tensors, partial RSS).
+The additional singleton control in `34d2f55e` failed independently.
+The 8×8 block in `f6b82e9c` matched all 16 tensors and probes from
+`935f01b5`, including its strict gradient failures and 4 / 18 mask
+disagreements (**pre-existing mismatch**).
+
+### Aligned singleton BatchNorm
+
+`resnet18_final_batchnorm`, ResNet-18 `layer4.1.bn2`, 2×512×1×1.
+One cold native training step on aligned TT-XLA, Diagnostics level 0,
+BF16, HiFi4, FP32 accumulation, D2M off, seed 7, one worker. Fixture
+`a0e80a18be74`, no fallbacks. Both graphs used saved population statistics.
+
+| Relative L2 vs CPU BF16 | Standard `34d2f55e` | `aligned-batch-mean` `b210b3bf` |
+|---|---:|---:|
+| Output | 4.066% fail | 0.274% pass |
+| Weight gradient | 4.157% fail | 0.243% pass |
+| Bias gradient | Exact | Exact |
+| Input gradient | 49.594% fail | 0.374% fail |
+
+**Inconclusive** for input gradients. Maximum absolute error fell from
+105 to 0.5625, but elementwise checks still failed. The improved parameter
+cosine (0.999565 → 0.999999) cannot establish the cause. The backward
+IR still uses BF16 inverse standard deviation and subtracts reduced terms;
+the first remaining discrepancy has not been isolated. Untimed, 85 → 84
+dispatches. Tracked peak stayed at 25,389,056 bytes; peak host RSS
+0.83 → 0.80 GiB of 5 reserved.
+
+### Aligned convolution isolation
+
+The [projection and block preset](../benchmarks/presets/alignment-convolution.json)
+used the promoted standard build, the same settings as the singleton check
+and [ReLU probes](campaigns.md#relu-probes) on the block only. Matched
+model, fixture and CPU reference hashes per layer. No timing or fallbacks.
+
+- **Projection, 2×256×4×4:** Standard `f6b82e9c` reproduced the full
+  network's 264-byte reader page against a 256-byte allocation in native
+  backward. Both gradients are missing. Reader sizing alone (`a28c41ac`)
+  preserved the output exactly and passed all strict checks. Weight and
+  input gradient relative L2 were 0.268% and 0.521%; parameter cosine
+  0.999996, norm ratio 1.000000. Adding block counting (`a5493785`)
+  matched all three tensors exactly. Peak host RSS was 1.03 (partial),
+  1.78 and 1.78 GiB respectively, each reserving 6 GiB.
+- **Block, 2×64×8×8:** Reader + counting matched all 16 standard tensors
+  including the incorrect gradients and both masks (**pre-existing
+  mismatch**). The projection weight-gradient convolution used one input
+  channel shard and eight output channel shards. Both layer controls had
+  `packer_l1_acc=0`: the count cannot change `determine_packer_l1_acc`
+  when disabled. The [operator regression](stack-alignment.md#fix-audit)
+  covers the enabled case. These layers check the unaffected path.
+- **FP32 packing alone** (`2c9a04eb`) changed the request from 0 to 1.
+  All 16 block tensors matched the historical combined probe `f8ccff61`
+  exactly. This setting alone reproduces the [two new mask errors](#aligned-resnet-18-block)
+  (**regression**), despite lower relative errors on all seven gradients.
+  Standard, reader + counting and packing alone used 253 dispatches,
+  36,836,776 tracked peak bytes and 0.87, 0.85 and 0.86 GiB host RSS
+  respectively, each reserving 6 GiB.
+- **Partial reloads after reader + counting** (`6edcaadd`, `cc1922e07eb1`):
+  the projection passed. Output, weight and input gradient errors were
+  0.111%, 0.219% and 0.119%. Parameter cosine was 0.999998 and norm
+  ratio 0.999996. All three projection and six block convolutions reported
+  FP32 partials. Peak host RSS was 1.78 and 0.85 GiB of 6 each.
+  **Block regression:** all seven strict gradient failures remained.
+  Input-gradient error fell from 7.183% to 4.521%; parameter cosine
+  rose to 0.998928. The first mask corrected all four errors. The second
+  went from 18 to seven errors with 21 changed positions: two errors
+  persisted and five were new. The final ReLU received the exact CPU
+  gradient and applied its own mask exactly. The mask differences account
+  for all immediate gradient error. Tracked peak and dispatch counts were
+  unchanged on both workloads.
+
 ### Isolated residual guard
 
 [Residual guard](../patches/fixes/tt-mlir/05-residual-guard/README.md)

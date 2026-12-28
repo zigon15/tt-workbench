@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "name": "Aligned TT-XLA · recovered projection device cycles",
+  "workers": 1,
+  "stages": [
+    {
+      "id": "reader", "config": "../presets/alignment-convolution.json",
+      "where": {"experiment": "resnet18_projection"},
+      "patches": ["aligned-conv-reader"],
+      "set": {"warmup": 1, "steps": 2, "device_timing": true}
+    },
+    {
+      "id": "blocks", "config": "../presets/alignment-convolution.json",
+      "where": {"experiment": "resnet18_projection"},
+      "patches": ["aligned-conv-reader", "aligned-conv-blocks"],
+      "set": {"warmup": 1, "steps": 2, "device_timing": true}
+    },
+    {
+      "id": "partials", "config": "../presets/alignment-convolution.json",
+      "where": {"experiment": "resnet18_projection"},
+      "patches": ["aligned-conv-reader", "aligned-conv-blocks", "aligned-conv-partials"],
+      "set": {"warmup": 1, "steps": 2, "device_timing": true}
+    }
+  ]
+}

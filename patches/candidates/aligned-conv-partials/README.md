@@ -14,5 +14,9 @@ An asymmetric projection stayed exact before, during and after pinning
 all banks to under 130 KiB of available space. This tests live occupancy;
 it does not prove that a different spill format was selected.
 
-**Performance:** Unmeasured. The additional FP32 buffer can exhaust L1;
+The [4×4 projection](../../../docs/optimisations.md#aligned-convolution-isolation)
+passed, but the 8×8 block acquired five new ReLU mask errors relative to
+reader sizing and block counting. All seven block gradients still failed.
+
+**Performance:** The additional FP32 buffer can exhaust L1;
 when it cannot fit, BF16 spills can still lose cancellation residuals.

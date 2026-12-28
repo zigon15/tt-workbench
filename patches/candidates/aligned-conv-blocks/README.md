@@ -6,4 +6,9 @@ test passes with [reader sizing](../aligned-conv-reader/README.md) first;
 the original reader aborted before exposing the error. Apply before
 [partial reloads](../aligned-conv-partials/README.md).
 
-**Performance:** Unmeasured. See the [operator audit](../../../docs/stack-alignment.md#fix-audit).
+The [4×4 projection and 8×8 block](../../../docs/optimisations.md#aligned-convolution-isolation)
+preserved every compared tensor. Both used disabled L1 packing; only the
+[operator audit](../../../docs/stack-alignment.md#fix-audit) exercised the
+affected packing decision.
+
+**Performance:** Tracked peak memory and dispatch counts were unchanged.

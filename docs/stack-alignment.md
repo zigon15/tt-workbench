@@ -173,9 +173,9 @@ host peaks stayed within reservations. Operator-only costs are unmeasured.
 | `aligned-bn-buffers` | **Pass** on shared-buffer lowering; included in `aligned-batchnorm`. | Four private buffers on the block; separate cost unknown. | Standard within BatchNorm. |
 | `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Standard for Blackhole indexed pooling. |
 | `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Standard for scatter ordering. |
-| `aligned-conv-reader` | **Pass** on reader widths 1 and 2. Projection unaffected; affected integrated path unverified. | Projection unchanged; larger L1 bound can affect sharding. | Investigate a failing layer before promotion. |
-| `aligned-conv-blocks` | **Pass** on asymmetric operator after reader sizing. Block attribution inconclusive. | Isolated cycles and memory unknown. | Investigate separately. |
-| `aligned-conv-partials` | **Pass** on cancellation, depthwise and L1 tests. Block attribution inconclusive. | Extra L1 for FP32 spills; isolated cycles unknown. | Investigate separately. |
-| `aligned-conv-fp32` | **Pass** on configuration; combined dispatches verified. Block attribution inconclusive. | L1 packing enabled; isolated cost unknown. | Investigate separately. |
-| `aligned-batch-mean` | **Pass** on singleton rounding. Block lacks singleton spatial inputs. | Extra casts and FP32 temporary; cost unmeasured. | Investigate a singleton layer. |
+| `aligned-conv-reader` | **Pass** on reader widths 1 and 2 and the recovered 4×4 projection. | 2×2 projection unchanged; larger L1 bound can affect sharding. | Promote for reader sizing. |
+| `aligned-conv-blocks` | **Pass** on asymmetric operator after reader sizing. Identical block and projection with packing off. | Unchanged tracked peak. | Check an affected layer with packing enabled. |
+| `aligned-conv-partials` | **Pass** on projection, cancellation, depthwise and L1 tests. **Regression** on block: five new mask errors. | FP32 spill storage can increase L1. | Hold for investigation. |
+| `aligned-conv-fp32` | **Regression**: alone reproduces the two new mask errors. | Unchanged dispatch count and tracked peak; untimed. | Hold for investigation. |
+| `aligned-batch-mean` | **Inconclusive** on [singleton backward](optimisations.md#aligned-singleton-batchnorm). Input gradient fails elementwise. | Untimed; tracked peak unchanged. | Investigate the remaining gradient error. |
 | Combined preset | **Regression**: two new final ReLU mask errors despite lower overall errors. | Six more dispatches, tracked peak unchanged, untimed. | Hold the combination. |

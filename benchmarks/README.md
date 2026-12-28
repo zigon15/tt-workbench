@@ -94,6 +94,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
 | [Aligned TT-XLA layers](campaigns/alignment-layers.json) | Four [native layer checks](../models/README.md#layer-diagnostics) on the aligned standard build. |
 | [Aligned layer costs](campaigns/alignment-costs.json) | Time the same four layers. The separate [block preset](presets/alignment-block.json) selects the remaining CNN candidates; `--no-patches` keeps the aligned standard series. |
+| [Aligned projection costs](campaigns/alignment-projection-costs.json) | Time the recovered 4×4 projection after [cold gradient checks](presets/alignment-convolution.json). Reader sizing is the first passing baseline. |
 | [ResNet-18 inference](campaigns/resnet18-campaign.json) | Standard build, executor, fidelity, input layout, compiler and convolution settings. The 64×64 searches require `infer-64--native`; the 224×224 spatial search requires an eligible level 2 result. Verify finalists with one worker. |
 | [JIT cache](campaigns/jit-cache-validation.json) | Temporary vs stable paths, cold vs warm caches and concurrency. Compare JIT hits, RSS, capture time and device cycles separately. |
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine standard-build ResNet-18 inference cases. Check the 32×32 level 2 shard regression and both final residual adds. |
