@@ -6,6 +6,24 @@ from statistics import median
 from .artifacts import step_counts
 from .cycles import read_kernel_cycles
 
+XLA_MODES = {"default": "Performance (default)", "metadata": "Diagnostics (metadata)"}
+
+
+def xla_mode_label(meta):
+    """Read the recorded executor without applying today's defaults to old runs."""
+    if meta.get("backend") != "ttsim" or meta.get("frontend", "xla") != "xla":
+        return None
+    mode = meta.get("tt_mode", meta.get("profile", {}).get("tt_mode"))
+    return XLA_MODES.get(mode, mode or "Unrecorded")
+
+
+def xla_mode_warning(before, after):
+    left, right = xla_mode_label(before), xla_mode_label(after)
+    if left and right and left != right:
+        return f"TT-XLA execution modes differ: {left} → {right}. Dispatch counts can change."
+    return None
+
+
 METRICS = {
     "cycles": ("Dispatch cycles", "cycles"),
     "span_cycles": ("Device span", "cycles"),
@@ -135,6 +153,10 @@ def compare_metric(before, after, phase, key, threshold):
         reasons.append("frontend")
     if before.get("execution", "compiled") != after.get("execution", "compiled"):
         reasons.append("execution")
+    if warning := xla_mode_warning(before, after):
+        reasons.append(warning)
+    elif before.get("tt_mode") != after.get("tt_mode"):
+        reasons.append("tt_mode")
     if before.get("backend") == after.get("backend") == "ttsim":
 
         def stack(meta):
@@ -158,7 +180,6 @@ def compare_metric(before, after, phase, key, threshold):
         "batch_size",
         "size",
         "noc",
-        "tt_mode",
         "profiler_program_support_count",
         "noc_firmware",
         "op_model",

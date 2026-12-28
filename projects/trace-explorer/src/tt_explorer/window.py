@@ -38,6 +38,7 @@ from tt_explorer.views.path_view import PathView
 from tt_explorer.views.performance import ExportJob, Performance
 from tt_explorer.views.timeline import TimelinePanel
 from tt_trace.artifacts import run_id, step_counts
+from tt_trace.benchmarks import xla_mode_label
 from tt_trace.traffic import DEFAULT_CAPACITY
 
 
@@ -576,6 +577,8 @@ class Viewer(QMainWindow):
         )
         if meta.get("variant"):
             name += f" · {meta['variant']}"
+        if mode := xla_mode_label(meta):
+            name += f" · TT-XLA {mode}"
         if meta.get("archive"):
             name += " · archived"
         provenance = meta.get("provenance", {})

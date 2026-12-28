@@ -29,7 +29,7 @@ from tt_explorer.runs.menu import can_change, model_menu, remove_runs, run_menu
 from tt_explorer.runs.store import check_entry
 from tt_explorer.ui.style import AMBER, BG, BLUE, ERROR, SUB, TEAL, font
 from tt_trace.artifacts import SuiteRerun, suite_for_run, suite_profile
-from tt_trace.benchmarks import METRICS, compare_metric, metric
+from tt_trace.benchmarks import METRICS, compare_metric, metric, xla_mode_label
 
 
 def value(number):
@@ -492,8 +492,16 @@ class RunsPage(QScrollArea):
             )
             if modes:
                 info.insert(0, "TT-Crank · " + ", ".join(modes))
-            elif any(m.get("stack") == "aligned" for _, m in entry.models.values()):
-                info.insert(0, "TT-XLA · aligned")
+            elif backend == "ttsim":
+                stack = (
+                    "aligned"
+                    if any(m.get("stack") == "aligned" for _, m in entry.models.values())
+                    else "reference"
+                )
+                labels = sorted(
+                    {label for _, m in entry.models.values() if (label := xla_mode_label(m))}
+                )
+                info.insert(0, f"TT-XLA · {stack} · " + ", ".join(labels))
             if entry.patch_label:
                 info.insert(0, "Optional patches: " + entry.patch_label)
             info.append(entry.description)
@@ -590,6 +598,8 @@ class RunsPage(QScrollArea):
             fidelity = meta.get("optimizations", {}).get("math_fidelity")
             if fidelity:
                 configuration += f" · {FIDELITIES.get(fidelity, fidelity)}"
+            if executor := xla_mode_label(meta):
+                configuration += f" · {executor}"
             item = QTreeWidgetItem(
                 self.results,
                 [

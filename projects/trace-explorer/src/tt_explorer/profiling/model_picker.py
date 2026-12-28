@@ -19,9 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tt_explorer.profiling.help import FIDELITIES, PRECISIONS
+from tt_explorer.profiling.help import FIDELITIES, PRECISIONS, XLA_MODE_HELP, XLA_MODE_LABEL
 from tt_explorer.ui.controls import combo, select
 from tt_trace.artifacts import load, suite_key
+from tt_trace.benchmarks import XLA_MODES
 
 
 class VariantDialog(QDialog):
@@ -62,12 +63,13 @@ class VariantDialog(QDialog):
         self.options["precision"] = precision
         form.addRow("Input precision", precision)
         if backend == "ttsim" and not crank:
-            path = combo("Execution path")
+            path = combo(XLA_MODE_LABEL)
+            path.setToolTip(XLA_MODE_HELP)
             for value in picker.catalog["choices"]["tt_mode"]:
-                path.addItem(value.capitalize(), value)
+                path.addItem(XLA_MODES[value], value)
             select(path, profile.get("tt_mode", picker.catalog["defaults"]["tt_mode"]))
             self.options["tt_mode"] = path
-            form.addRow("Execution path", path)
+            form.addRow(XLA_MODE_LABEL, path)
             for key, spec in picker.catalog["optimizations"].items():
                 box = combo(spec["label"])
                 box.addItem("Compiler default", None)

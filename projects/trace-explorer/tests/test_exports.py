@@ -8,6 +8,21 @@ import pytest
 from tt_explorer import command as cli
 from tt_explorer.analysis.data import Run
 from tt_explorer.exports.performance import export_run
+from tt_trace.benchmarks import compare_metric, xla_mode_label
+
+
+def test_mixed_executor_warning(trace):
+    from tt_explorer.analysis.comparison import compare_runs
+
+    a, b = Run(trace), Run(trace)
+    assert xla_mode_label(a.meta) == "Unrecorded"
+    assert xla_mode_label({**a.meta, "frontend": "crank"}) is None
+    a.meta["tt_mode"], b.meta["tt_mode"] = "metadata", "default"
+    result = compare_runs(a, b, {})
+    warning = next(w for w in result["warnings"] if "TT-XLA execution modes differ" in w)
+    assert "Diagnostics (metadata) → Performance (default)" in warning
+    metric = compare_metric(a.meta, b.meta, "step", "span_cycles", 5)
+    assert warning in metric["warnings"] and metric["change_pct"] is None
 
 
 def test_older_mock_dispatches_excluded_from_view_and_exports(trace, tmp_path):

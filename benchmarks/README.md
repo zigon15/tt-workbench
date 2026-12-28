@@ -36,6 +36,12 @@ In Trace Explorer, choose **Runs → Benchmarks → New benchmark**. Preview
 includes candidate settings, projected trials, RAM reservations and timing
 estimates where history covers the workloads.
 
+New tiers use **Performance (default)** for TT-XLA. Choose **Diagnostics
+(metadata)** or `--tt-mode metadata` for source attribution or to reproduce
+the [original Focus baseline](../docs/optimisations.md#focus-training-baseline).
+The [executor comparison](../docs/optimisations.md#focus-executor-confirmation)
+shows how this can change backward work. Compare results within the same mode.
+
 Use `tt-profile benchmark report ID` or **Compare** to review results. See
 [tier comparisons](../docs/campaigns.md#tier-comparisons) for controls,
 transfer checks and limitations. Check the [measured results](../docs/optimisations.md)
@@ -48,6 +54,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|
+| [Focus training levels](campaigns/focus-training-levels.json) | Three measured steps per model at TT-XLA levels 0, 1 and 2. Fixed Performance executor, BF16, HiFi4 and FP32 accumulation, with device timing only. |
 | [Focus training executors](campaigns/focus-training-executors.json) | Reference TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
 | [ResNet-18 inference](campaigns/resnet18-campaign.json) | Standard build, executor, fidelity, input layout, compiler and convolution settings. The 64×64 searches require `infer-64--native`; the 224×224 spatial search requires an eligible level 2 result. Verify finalists with one worker. |

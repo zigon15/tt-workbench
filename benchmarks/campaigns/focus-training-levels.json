@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "name": "Focus training · TT-XLA optimisation levels",
+  "workers": 3,
+  "stages": [
+    {
+      "id": "level-0", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "tt_mode": "default", "optimization_level": 0, "math_fidelity": "hifi4",
+        "fp32_acc": true, "steps": 3
+      }
+    },
+    {
+      "id": "level-1", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4",
+        "fp32_acc": true, "steps": 3
+      }
+    },
+    {
+      "id": "level-2", "config": "../presets/focus.json", "patches": [],
+      "set": {
+        "tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4",
+        "fp32_acc": true, "steps": 3
+      }
+    }
+  ]
+}

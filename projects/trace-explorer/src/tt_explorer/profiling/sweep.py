@@ -15,9 +15,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from tt_explorer.profiling.help import XLA_MODE_HELP, XLA_MODE_LABEL
 from tt_explorer.runs.dashboard import button, table
 from tt_explorer.ui.controls import label
 from tt_trace.artifacts import load, save, validate_variant
+from tt_trace.benchmarks import XLA_MODES
 
 
 class SweepDialog(QDialog):
@@ -53,7 +55,11 @@ class SweepDialog(QDialog):
         self.axes.setRootIsDecorated(True)
         self.inputs = {}
         options = {
-            "tt_mode": {"label": "Executor", "choices": parent.catalog["choices"]["tt_mode"]},
+            "tt_mode": {
+                "label": XLA_MODE_LABEL,
+                "help": XLA_MODE_HELP,
+                "choices": parent.catalog["choices"]["tt_mode"],
+            },
             **parent.catalog["optimizations"],
         }
         for name, option in options.items():
@@ -62,7 +68,10 @@ class SweepDialog(QDialog):
             self.axes.addTopLevelItem(group)
             self.inputs[name] = []
             for value in [None, *option["choices"]]:
-                item = QTreeWidgetItem(["Compiler default" if value is None else str(value)])
+                text = "Compiler default" if value is None else str(value)
+                if name == "tt_mode":
+                    text = XLA_MODES.get(value, "Profile default (metadata)")
+                item = QTreeWidgetItem([text])
                 item.setCheckState(0, Qt.CheckState.Unchecked)
                 group.addChild(item)
                 self.inputs[name].append((value, item))

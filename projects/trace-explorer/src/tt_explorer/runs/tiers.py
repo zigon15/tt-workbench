@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
     QHBoxLayout,
+    QLabel,
     QMessageBox,
     QPlainTextEdit,
     QScrollArea,
@@ -13,7 +14,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tt_explorer.profiling.help import XLA_MODE_HELP, XLA_MODE_HINTS, XLA_MODE_LABEL
 from tt_explorer.profiling.patches import PatchPicker
+from tt_trace.benchmarks import XLA_MODES
 from tt_trace.campaigns import campaigns
 
 from .dashboard import button
@@ -57,6 +60,16 @@ class BenchmarkDialog(QDialog):
         self.stack = QComboBox()
         self.stack.addItems(["reference", "aligned"])
         form.addRow("TT-XLA stack", self.stack)
+        self.tt_mode = QComboBox()
+        self.tt_mode.setAccessibleName(XLA_MODE_LABEL)
+        self.tt_mode.setToolTip(XLA_MODE_HELP)
+        for mode, title in XLA_MODES.items():
+            self.tt_mode.addItem(title, mode)
+        self.tt_mode.setCurrentIndex(self.tt_mode.findData(tiers.DEFAULT_TT_MODE))
+        form.addRow(XLA_MODE_LABEL, self.tt_mode)
+        self.xla_hint = QLabel()
+        self.xla_hint.setWordWrap(True)
+        form.addRow("", self.xla_hint)
         self.execution = QComboBox()
         self.execution.addItems(["eager", "regional", "compiled"])
         form.addRow("TT-Crank execution", self.execution)
@@ -106,6 +119,7 @@ class BenchmarkDialog(QDialog):
             self.tier,
             self.mode,
             self.stack,
+            self.tt_mode,
             self.execution,
             self.sweep,
             self.confirm,
@@ -127,6 +141,14 @@ class BenchmarkDialog(QDialog):
         self.execution.setEnabled(tier == "full")
         self.sweep.setEnabled(search)
         self.confirm.setEnabled(search)
+        sweep = self.sweep.currentText() if search and self.sweep.currentIndex() else None
+        self.tt_mode.setEnabled(sweep != "executor" or self.mode.currentData() == "both")
+        hint = XLA_MODE_HINTS[self.tt_mode.currentData()]
+        if sweep == "executor":
+            hint = "The executor sweep tests both modes for inference."
+            if self.mode.currentData() == "both":
+                hint += " The selected mode applies to training."
+        self.xla_hint.setText(hint)
         self.patches.set_stack(self.stack.currentText() == "aligned")
         try:
             self.plan = tiers.plan(
@@ -134,7 +156,8 @@ class BenchmarkDialog(QDialog):
                 tier,
                 mode=self.mode.currentData(),
                 stack=self.stack.currentText(),
-                sweep=self.sweep.currentText() if search and self.sweep.currentIndex() else None,
+                tt_mode=self.tt_mode.currentData(),
+                sweep=sweep,
                 confirm=self.confirm.currentData() if search else None,
                 crank_execution=self.execution.currentText() if tier == "full" else "eager",
                 patches=self.patches.configuration().get("performance_patches", []),

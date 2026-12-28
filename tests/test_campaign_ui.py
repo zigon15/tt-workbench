@@ -14,6 +14,12 @@ def test_benchmark_tier_preview(tmp_path):
     monitor = CampaignDialog(host.runs_page)
     dialog = BenchmarkDialog(monitor)
     assert dialog.projected["tier"] == "focus" and dialog.projected["captures"] == 3
+    assert dialog.tt_mode.currentText() == "Performance (default)"
+    assert "Performance (default)" in dialog.preview.toPlainText()
+    assert "source links" in dialog.xla_hint.text()
+    dialog.tt_mode.setCurrentIndex(dialog.tt_mode.findData("metadata"))
+    assert "repeat backward" in dialog.xla_hint.text()
+    assert "Diagnostics (metadata)" in dialog.preview.toPlainText()
     assert not dialog.sweep.isEnabled() and "training" in dialog.mode.currentText()
     dialog.tier.setCurrentIndex(dialog.tier.findData("tune"))
     assert dialog.projected["captures"] == 6
@@ -22,9 +28,21 @@ def test_benchmark_tier_preview(tmp_path):
     assert dialog.sweep.isEnabled() and dialog.projected["captures"] == 6
     dialog.sweep.setCurrentText("baseline")
     assert dialog.projected["captures"] == 72
+    dialog.sweep.setCurrentText("executor")
+    assert not dialog.tt_mode.isEnabled()
+    assert "both modes" in dialog.xla_hint.text()
+    assert "Performance (default)" in dialog.preview.toPlainText()
+    assert "Diagnostics (metadata)" in dialog.preview.toPlainText()
     dialog.mode.setCurrentIndex(dialog.mode.findData("default"))
     dialog.tier.setCurrentIndex(dialog.tier.findData("full"))
     assert not dialog.sweep.isEnabled() and dialog.projected["captures"] == 32
+    assert dialog.tt_mode.isEnabled()
+    for stage in dialog.projected["stages"]:
+        for p in stage["profiles"]:
+            if p["frontend"] == "xla":
+                assert p["tt_mode"] == "metadata"
+            else:
+                assert "tt_mode" not in p and p["execution"] == "eager"
     dialog.mode.setCurrentIndex(dialog.mode.findData("backward"))
     assert dialog.projected["captures"] == 16
     assert "crank-backward" in dialog.preview.toPlainText()

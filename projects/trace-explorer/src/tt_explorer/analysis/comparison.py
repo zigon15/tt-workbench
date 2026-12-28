@@ -3,6 +3,7 @@
 from tt_explorer.analysis.metrics import METRICS
 from tt_explorer.analysis.statistics import aggregate
 from tt_trace.artifacts import run_id, step_counts
+from tt_trace.benchmarks import xla_mode_warning
 from tt_trace.bottlenecks import differences, run_analysis
 from tt_trace.patches import categories
 from tt_trace.ranking import workload
@@ -130,10 +131,11 @@ def compare_runs(baseline, candidate, filters):
         "profiler_program_support_count",
         "noc_firmware",
         "simulator_sha256",
-        "tt_mode",
         "tracy_capture",
     }
     warnings = []
+    if warning := xla_mode_warning(baseline.meta, candidate.meta):
+        warnings.append(warning)
     changed = [
         c["setting"]
         for c in changes

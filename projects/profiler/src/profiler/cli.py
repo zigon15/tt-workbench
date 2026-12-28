@@ -93,7 +93,7 @@ def compiler_arguments(run):
 
 
 def benchmark_commands(subs):
-    from .tiers import DEFAULT_TIER, TIERS
+    from .tiers import DEFAULT_TIER, DEFAULT_TT_MODE, TIERS
 
     command = subs.add_parser("benchmark", help="benchmark Focus (default), Tune or Full")
     actions = command.add_subparsers(dest="action", required=True)
@@ -137,6 +137,13 @@ def benchmark_commands(subs):
         )
         p.add_argument(
             "--stack", choices=CHOICES["stack"], default="reference", help="TT-XLA stack"
+        )
+        p.add_argument(
+            "--tt-mode",
+            choices=CHOICES["tt_mode"],
+            default=DEFAULT_TT_MODE,
+            help="TT-XLA: default for performance (benchmark default); metadata for source "
+            "diagnostics, which can repeat backward work. The executor sweep tests both.",
         )
         p.add_argument(
             "--crank-execution", choices=("eager", "regional", "compiled"), default="eager"
@@ -310,7 +317,8 @@ def parser():
     run.add_argument(
         "--tt-mode",
         choices=CHOICES["tt_mode"],
-        help="tagged TT-XLA legacy path or unmodified default executor",
+        help="TT-XLA: metadata for source diagnostics (profile default, can repeat backward work) "
+        "or default for performance",
     )
     run.add_argument(
         "--profiler-program-support-count",

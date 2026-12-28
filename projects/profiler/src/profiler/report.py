@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tt_memory import allocations, tensor_rows
 from tt_trace.artifacts import load, save, step_counts
-from tt_trace.benchmarks import measurements
+from tt_trace.benchmarks import measurements, xla_mode_label
 from tt_trace.effectiveness import evidence
 from tt_trace.noc import summarize
 from tt_trace.traces import lowering, read_trace
@@ -90,6 +90,8 @@ def capture_summary(cfg, traffic):
     ]
     if cfg.get("frontend"):
         lines.append(f"- Frontend: {cfg['frontend']} · execution: {cfg['execution']}")
+    if mode := xla_mode_label(cfg):
+        lines.append(f"- TT-XLA execution mode: {mode}")
     if cfg.get("stack"):
         lines.append(
             f"- Compiler stack: {cfg['stack']} · build: `{cfg['provenance'].get('build_id', 'unknown')}`"

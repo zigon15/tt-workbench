@@ -1,6 +1,6 @@
 """Compare eligible captures within each frontend before checking for shared gains."""
 
-from tt_trace.benchmarks import metric
+from tt_trace.benchmarks import XLA_MODES, metric, xla_mode_warning
 from tt_trace.campaigns import configuration, read_campaign, store_path
 from tt_trace.ranking import candidates, workload
 
@@ -27,6 +27,7 @@ def measurement(meta):
         "frontend": meta.get("frontend"),
         "stack": meta.get("stack"),
         "execution": meta.get("execution"),
+        "tt_mode": meta.get("tt_mode"),
         "experiment": meta["experiment"],
         "size": meta.get("size"),
         "backward": meta.get("backward"),
@@ -43,6 +44,7 @@ def measurement(meta):
         "excluded": meta["excluded"],
         "error": meta.get("error"),
         "baseline": None,
+        "baseline_tt_mode": None,
         "baseline_cycles": None,
         "baseline_excluded": [],
         "saved_pct": None,
@@ -52,9 +54,12 @@ def measurement(meta):
 
 def compare(row, meta, base):
     row["baseline"] = base.get("run_id")
+    row["baseline_tt_mode"] = base.get("tt_mode")
     row["baseline_cycles"] = metric(base, "step", "span_cycles").get("median")
     row["baseline_excluded"] = base["excluded"]
-    if meta["excluded"] or base["excluded"]:
+    if warning := xla_mode_warning(base, meta):
+        row["comparison"] = warning
+    elif meta["excluded"] or base["excluded"]:
         row["comparison"] = "ineligible candidate" if meta["excluded"] else "ineligible control"
     elif workload(meta) != workload(base):
         row["comparison"] = "unmatched workloads"
@@ -163,8 +168,9 @@ def summary(result):
         if row["baseline_cycles"]:
             cycles = f"{row['baseline_cycles']} → {cycles}"
         checks = {True: "pass", False: "fail", None: "unknown"}[row["numeric_pass"]]
+        execution = XLA_MODES.get(row["tt_mode"], row["execution"] or "—")
         lines.append(
-            f"{row['stage']} {row['key']} · {cycles} cycles · "
+            f"{row['stage']} {row['key']} · {execution} · {cycles} cycles · "
             f"timed {row['timed_steps'] or 0}/{row['measured_steps'] or '?'} · "
             f"{row['comparison']}{saving} · checks {checks} · "
             f"gradients {row['training_quality'] or '—'} · fallbacks {row['fallbacks'] if row['fallbacks'] is not None else '?'} · "

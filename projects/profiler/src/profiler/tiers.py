@@ -4,6 +4,7 @@ import json
 
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import WORKSPACE, load
+from tt_trace.benchmarks import XLA_MODES
 
 from . import campaign, scheduler
 from .api import resolve_job
@@ -13,6 +14,7 @@ from .optimizations import OPTIONS
 
 TIERS = ("focus", "tune", "full")
 DEFAULT_TIER = "focus"
+DEFAULT_TT_MODE = "default"
 PRESETS = WORKSPACE / "benchmarks/presets"
 
 
@@ -90,6 +92,7 @@ def plan(
     settings=None,
     confirm=None,
     stack="reference",
+    tt_mode=DEFAULT_TT_MODE,
     crank_execution="eager",
 ):
     """Return frozen inputs and projected suites. No source checkout or device needed."""
@@ -114,6 +117,7 @@ def plan(
         dict(
             p,
             stack=stack,
+            tt_mode=tt_mode,
             optimization_level=2 if p["backward"] == "none" else 0,
             math_fidelity="hifi4",
             fp32_acc=True,
@@ -244,9 +248,10 @@ def describe(preview):
             f"  {mode} · {sample['warmup']} warm-up + {sample['steps']} measured · {trace}"
         )
         for p in stage["profiles"]:
+            execution = XLA_MODES[p["tt_mode"]] if p["frontend"] == "xla" else p["execution"]
             lines.append(
                 f"  {p['experiment']} {p['size']}{' ' + p['variant'] if 'variant' in p else ''} · {p['stack']} "
-                f"{p['execution']} · O{p.get('optimization_level', 0)} · "
+                f"{execution} · O{p.get('optimization_level', 0)} · "
                 f"{p['reservation_gib']:.2f} GiB" + (" · runs alone" if p["exclusive"] else "")
             )
     return "\n".join(lines)
@@ -273,6 +278,7 @@ def dispatch(args):
         settings={k: v for k, v in vars(args).items() if k in OPTIONS and v is not None},
         confirm=args.confirm,
         stack=args.stack,
+        tt_mode=args.tt_mode,
         crank_execution=args.crank_execution,
     )
     if args.action == "validate":

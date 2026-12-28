@@ -11,8 +11,25 @@ from profiler.capture import manifest
 from profiler.cli import main
 from profiler.tier_report import report, summary
 from tt_experiments import MODELS, benchmark_names
-from tt_trace.artifacts import save
+from tt_trace.artifacts import WORKSPACE, save
 from tt_trace.campaigns import status
+
+
+def test_focus_training_level_campaign(tmp_path):
+    _, suites = campaign.validate(
+        WORKSPACE / "benchmarks/campaigns/focus-training-levels.json", tmp_path
+    )
+    assert list(suites) == ["level-0", "level-1", "level-2"]
+    reference = suites["level-0"]["profiles"]
+    assert len(reference) == 3
+    for profile in reference:
+        assert profile["tt_mode"] == "default" and profile["backward"] == "native"
+        assert profile["precision"] == "bfloat16" and profile["math_fidelity"] == "hifi4"
+        assert profile["fp32_acc"] and profile["device_timing"] and not profile["noc"]
+        assert (profile["warmup"], profile["steps"]) == (1, 3)
+    for level, suite in enumerate(suites.values()):
+        assert not suite["performance_patches"] and suite["workers"] == 3
+        assert suite["profiles"] == [{**p, "optimization_level": level} for p in reference]
 
 
 def test_training_tiers_and_modes(tmp_path, capsys):
@@ -25,6 +42,12 @@ def test_training_tiers_and_modes(tmp_path, capsys):
     assert result["captures"] == 3
     assert result["seconds"] is None
     (focus,) = result["stages"]
+    assert {p["tt_mode"] for p in focus["profiles"]} == {"default"}
+    assert "Performance (default)" in tiers.describe(result)
+    diagnostics = validate("--tt-mode", "metadata", "--no-fx-fusion")
+    assert diagnostics["captures"] == 6
+    assert {p["tt_mode"] for s in diagnostics["stages"] for p in s["profiles"]} == {"metadata"}
+    assert "Diagnostics (metadata)" in tiers.describe(diagnostics)
     assert focus["workers"] == 3
     assert not any(p["exclusive"] for p in focus["profiles"])
     tune = validate("tune")
@@ -98,6 +121,7 @@ def test_full_isolation_and_approval(tmp_path, monkeypatch, capsys):
                 assert "optimization_level" not in p and "tt_mode" not in p
             else:
                 assert p["frontend"] == "xla" and p["stack"] == "reference"
+                assert p["tt_mode"] == "default"
     assert (
         main(
             ["--output", str(tmp_path), "benchmark", "run", "full", "--patch", "compiler-controls"]
@@ -246,6 +270,20 @@ def test_focus_training_comparison(simulator):
     assert len(rows) == 6
     assert all(row["backward"] == "native" and row["training_quality"] == "pass" for row in rows)
     assert [row["saved_pct"] for row in rows] == [None, None, None, 25, 25, 25]
+
+
+def test_executor_history_and_comparisons_are_separate(simulator, tmp_path):
+    diagnostic = simulator(tier="focus", tt_mode="metadata")
+    assert "Diagnostics (metadata)" in summary(report(diagnostic))
+    preview = tiers.preview(tmp_path, *tiers.plan(tmp_path))
+    assert preview["stages"][0]["estimate"]["matched"] == 0
+    performance = simulator(tier="focus", cycles=60)
+    result = report(performance, diagnostic.name)
+    assert "Performance (default)" in summary(result)
+    for row in result["comparisons"]:
+        assert row["tt_mode"] == "default" and row["baseline_tt_mode"] == "metadata"
+        assert "TT-XLA execution modes differ" in row["comparison"]
+        assert row["saved_pct"] is None
 
 
 def test_full_resume_rechecks_both_sources(monkeypatch, tmp_path):

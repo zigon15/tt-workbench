@@ -154,6 +154,7 @@ def estimate_key(meta):
         meta.get("stack") or ("reference" if meta.get("backend") == "ttsim" else None),
         meta.get("frontend", "xla" if meta.get("backend") == "ttsim" else "pytorch"),
         meta.get("execution", "compiled"),
+        meta.get("tt_mode"),
     )
 
 

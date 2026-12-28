@@ -21,12 +21,21 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.analysis.data import run_choices
-from tt_explorer.profiling.help import FIDELITIES, PRECISIONS, guidance, set_guidance
+from tt_explorer.profiling.help import (
+    FIDELITIES,
+    PRECISIONS,
+    XLA_MODE_HELP,
+    XLA_MODE_HINTS,
+    XLA_MODE_LABEL,
+    guidance,
+    set_guidance,
+)
 from tt_explorer.profiling.model_picker import ModelPicker
 from tt_explorer.profiling.patches import PatchPicker
 from tt_explorer.ui.controls import combo, select
 from tt_explorer.ui.style import AMBER
 from tt_trace.artifacts import load, save, saved_profile, step_counts
+from tt_trace.benchmarks import XLA_MODES
 
 SINGLE_MODEL_FIELDS = ("experiment", "variant", "reference", "size", "steps", "backward")
 
@@ -168,16 +177,12 @@ class ProfileDialog(QDialog):
         self.reset_compiler.setAutoDefault(False)
         self.reset_compiler.clicked.connect(self.restore_compiler)
         self.heading("TT-XLA", self.reset_compiler)
-        execution = {
-            "label": "Execution path",
-            "help": (
-                "Metadata: the legacy TT-XLA interpreter tags operations so the viewer can "
-                "link device dispatches to PyTorch source lines.\n"
-                "Default: the standard TT-XLA executor omits those tags. "
-                "Some dispatches may lack a source link."
-            ),
-        }
-        self.choice("tt_mode", execution["label"], compiler=execution)
+        self.choice(
+            "tt_mode", XLA_MODE_LABEL, compiler={"label": XLA_MODE_LABEL, "help": XLA_MODE_HELP}
+        )
+        self.xla_hint = QLabel()
+        self.xla_hint.setWordWrap(True)
+        self.form.addRow("", self.xla_hint)
         stage = ""
         for key, option in catalog["optimizations"].items():
             if stage != option["stage"]:
@@ -341,6 +346,8 @@ class ProfileDialog(QDialog):
         }
         if key == "math_fidelity":
             names.update(FIDELITIES)
+        if key == "tt_mode":
+            names.update(XLA_MODES)
         if key == "optimization_level":
             names.update(
                 {
@@ -512,6 +519,12 @@ class ProfileDialog(QDialog):
             else "Select TT-Sim on the Workload tab to edit compiler settings."
         )
         self.compiler_notice.setVisible(not xla)
+        self.xla_hint.setVisible(xla)
+        self.xla_hint.setText(
+            XLA_MODE_HINTS.get(
+                self.value("tt_mode"), "Mixed execution modes. Compare timings within each mode."
+            )
+        )
         self.maximum_performance.setEnabled(xla and bool(self.catalog.get("maximum_performance")))
         self.sweep.setEnabled(xla)
         self.picker.show_fidelity(xla and "math_fidelity" in self.compiler)
@@ -536,15 +549,23 @@ class ProfileDialog(QDialog):
         model, backend = self.value("experiment"), self.value("backend")
         reference = self.references.get(self.value("reference"))
         disabled = {}
-        if self.value("frontend") == "crank" or self.value("execution") == "regional":
-            disabled["probe_relu"] = "ReLU probes require compiled CPU or TT-XLA metadata graphs."
+        if (
+            self.value("frontend") == "crank"
+            or self.value("execution") == "regional"
+            or (self.value("frontend") == "xla" and self.value("tt_mode") == "default")
+        ):
+            disabled["probe_relu"] = (
+                "ReLU probes require compiled CPU or TT-XLA Diagnostics (metadata)."
+            )
         if backend == "cpu":
             disabled["frontend"] = "CPU captures use PyTorch."
             disabled["stack"] = "CPU runs have no Tenstorrent compiler stack."
         elif self.value("frontend") == "crank":
             disabled["stack"] = "TT-Crank uses the aligned compiler revisions."
         if self.value("frontend") == "xla":
-            disabled["execution"] = "Select TT-Crank or CPU for regional execution."
+            disabled["execution"] = (
+                "Choose the TT-XLA execution mode on the Compiler tab. Select TT-Crank or CPU for regional execution."
+            )
         if self.catalog["models"][model]["forward_only"]:
             disabled["backward"] = "This model supports inference only."
         elif reference and reference.get("backward") == "none":

@@ -38,7 +38,7 @@ and sharding determine which transformations take effect.
 | Native capability | Defaults and constraints on the pinned stack |
 |---|---|
 | Optimisation level | Level 0 still permits pattern fusion. Level 1 adds convolution weight preparation; level 2 adds memory layout analysis. |
-| Execution | Workbench defaults to the metadata interpreter for source attribution through StableHLO, TTIR, TT-NN and Tracy. Fusion can lose markers. `--tt-mode default` selects the ordinary executor. |
+| Execution | [Benchmark tiers](../benchmarks/README.md#benchmark-tiers) use the ordinary executor by default. Custom profiles and suites default to the metadata interpreter for source attribution through StableHLO, TTIR, TT-NN and Tracy. Fusion can lose markers. See [training results](#focus-executor-confirmation). |
 | Autograd | AOTAutograd defaults on. Disabling it requires inference. Lazy execution defaults off and requires metadata-mode inference. |
 | Frontend fusion | FX fusion, composite handling and transpose/matmul fusion default on. `--conv-multiply-fusion` enables inference BatchNorm decomposition and channel-scale folding; it defaults off. |
 | Constant evaluation | Constant subgraphs run on CPU by default. Moving constant inputs to system memory requires constant evaluation. |
@@ -143,7 +143,8 @@ These results used static scheduling. Adaptive throughput remains unmeasured.
 
 [Focus](../benchmarks/README.md#benchmark-tiers) campaign
 `2026-12-28_00-33-06Z_benchmark-focus_88d5bf76`, suite `47a3690d`, Workbench
-`cd9370a`, reference TT-XLA standard build `106d12b8`. No optional patches.
+`cd9370a`, reference TT-XLA standard build `106d12b8`. Diagnostics
+(`--tt-mode metadata`), no optional patches.
 Batch 1, seed 7, BF16, metadata executor, level 0 requested, HiFi4 and FP32
 accumulation observed on applicable dispatches. Three parallel workers,
 one warm-up and one measured native training step, device timing without NoC.

@@ -49,6 +49,9 @@
   `benchmark run` with the same selection and `--background` for long runs.
   Batch independent trials within the worker and RAM limits. Avoid adding
   captures just to fill worker slots. Review `benchmark report ID`.
+- Match TT-XLA execution modes. New benchmarks use Performance (`default`);
+  use Diagnostics (`metadata`) for source attribution and comparisons with
+  the original Focus baseline. Preserve saved modes when rerunning captures.
 - Use [benchmark campaigns](docs/campaigns.md) for multi-stage investigations.
   Keep model definitions in `models/`, campaigns in `benchmarks/campaigns/`
   and reusable suite presets in `benchmarks/presets/`. Reference presets

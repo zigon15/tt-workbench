@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from tt_explorer.ui.controls import label
 from tt_trace.artifacts import save
+from tt_trace.benchmarks import xla_mode_label
 from tt_trace.campaigns import campaigns
 from tt_trace.leaderboard import export, leaderboard, pin, preset
 from tt_trace.patches import selection_label
@@ -123,6 +124,8 @@ class Leaderboard(QDialog):
             if r["excluded"] and not self.excluded.isChecked():
                 continue
             title = f"{r['model']} {r['size']} · {r['mode']} · {r['precision']} · {r['fidelity'] or 'default'}"
+            if executor := xla_mode_label(r["workload"]):
+                title += f" · {executor}"
             cells = [
                 title,
                 ("★ " if r["preferred"] else "") + (r["variant"] or "default"),
@@ -158,7 +161,9 @@ class Leaderboard(QDialog):
             ):
                 continue
             self.visible.append(r)
-            self.results.addTopLevelItem(QTreeWidgetItem(cells))
+            item = QTreeWidgetItem(cells)
+            item.setToolTip(0, title)
+            self.results.addTopLevelItem(item)
         self.results.setCurrentItem(self.results.topLevelItem(0))
         self.selected()
 
@@ -169,7 +174,7 @@ class Leaderboard(QDialog):
         self.details.setText(
             f"{row['run_id']} · {', '.join(row['excluded']) or 'Eligible'}\n"
             f"Baseline: {row['baseline_id'] or 'none'} · Build: {row['build_id'] or 'unknown'}\n"
-            f"Requested: {row['settings']}"
+            f"{xla_mode_label(row['workload']) or row['workload'].get('execution', '')} · Requested: {row['settings']}"
             if row
             else "No matching results"
         )

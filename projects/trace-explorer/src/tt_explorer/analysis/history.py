@@ -6,7 +6,7 @@ from functools import cached_property
 from pathlib import Path
 
 from tt_trace.artifacts import READABLE_FORMATS, load, model_path, profile_key, sort_key
-from tt_trace.benchmarks import METRICS, compare_metric, metric
+from tt_trace.benchmarks import METRICS, compare_metric, metric, xla_mode_label
 from tt_trace.patches import categories, selection_label
 
 
@@ -149,6 +149,7 @@ class Entry:
                 *(str(meta.get("backend", "")) for _, meta in self.models.values()),
                 *(
                     f"{m.get('frontend', '')} {m.get('execution', '')} {m.get('stack', '')}"
+                    f" {xla_mode_label(m) or ''}"
                     for _, m in self.models.values()
                 ),
                 self.description,
@@ -224,6 +225,7 @@ def history_rows(entries, baseline=None, threshold=5):
                         "cancelled": meta.get("cancelled", False),
                         "numeric_pass": meta.get("numeric_pass"),
                         "training_quality": meta.get("training_quality"),
+                        "tt_mode": meta.get("tt_mode"),
                         "dirty": provenance.get("dirty"),
                         "commits": {
                             k: v["commit"] for k, v in provenance.get("repositories", {}).items()

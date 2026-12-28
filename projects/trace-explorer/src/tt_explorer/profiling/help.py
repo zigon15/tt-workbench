@@ -4,6 +4,17 @@ from html import escape
 
 from PySide6.QtGui import QTextDocumentFragment
 
+from tt_trace.benchmarks import XLA_MODES
+
+XLA_MODE_LABEL = "TT-XLA execution mode"
+XLA_MODE_HINTS = {
+    "default": "Use native compiled execution for performance measurements. "
+    "Dispatches may lack PyTorch source links.",
+    "metadata": "Tag dispatches with PyTorch source links for diagnostics. "
+    "This can repeat backward work and increase measured cycles.",
+}
+XLA_MODE_HELP = "\n".join(f"{label}: {XLA_MODE_HINTS[key]}" for key, label in XLA_MODES.items())
+
 PRECISIONS = {"float32": "FP32", "bfloat16": "BF16"}
 FIDELITIES = {
     "lofi": "LoFi",

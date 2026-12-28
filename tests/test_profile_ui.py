@@ -56,6 +56,30 @@ def test_batchnorm_isolated_preset(tmp_path, app):
     dialog.close()
 
 
+def test_xla_mode_guidance_and_saved_profiles(tmp_path, app):
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
+    field = dialog.fields["tt_mode"]
+    assert dialog.labels["tt_mode"].text() == "TT-XLA execution mode"
+    assert field.currentText() == "Diagnostics (metadata)"
+    assert "repeat backward" in dialog.xla_hint.text()
+    assert "Performance" in field.toolTip()
+    select(field, "default")
+    assert field.currentText() == "Performance (default)"
+    assert "source links" in dialog.xla_hint.text()
+    assert not dialog.fields["probe_relu"].isEnabled()
+    saved = dialog.validated()
+    assert saved["tt_mode"] == "default"
+    dialog.populate(saved)
+    assert dialog.value("tt_mode") == "default"
+    dialog.populate({"version": 1, "experiment": "tiny_mlp", "backend": "ttsim"})
+    assert dialog.value("tt_mode") == "metadata"
+    assert dialog.fields["probe_relu"].isEnabled()
+    select(dialog.fields["frontend"], "crank")
+    assert dialog.xla_hint.isHidden()
+    dialog.close()
+
+
 def test_crank_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     dialog.multi.setChecked(False)

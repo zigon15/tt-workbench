@@ -25,6 +25,9 @@ and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)
 and custom campaigns. **Compare** shows per-frontend results and accepts a
 completed benchmark of the same tier as a baseline.
+The [TT-XLA execution mode](../benchmarks/README.md#benchmark-tiers) is on
+the Workloads tab for benchmarks and the Compiler tab for custom profiles.
+Custom profiles start in Diagnostics for source links and ReLU probes.
 The eager Crank operation path groups dispatches by ATen call when source
 markers are available. JSON and CSV exports include these calls.
 
