@@ -8,12 +8,6 @@
       "where": {"experiment": "resnet18_projection"},
       "patches": [],
       "set": {"warmup": 1, "steps": 2, "device_timing": true}
-    },
-    {
-      "id": "blocks", "config": "../presets/alignment-convolution.json",
-      "where": {"experiment": "resnet18_projection"},
-      "patches": ["aligned-conv-blocks"],
-      "set": {"warmup": 1, "steps": 2, "device_timing": true}
     }
   ]
 }

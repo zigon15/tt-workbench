@@ -1,13 +1,11 @@
-# Aligned CNN fix selection
+# Historical aligned CNN manifest
 
-Use the [individual candidates](../README.md) on aligned TT-XLA (TT-MLIR
-`7dfb8586`, TT-Metal `cffd1752`). The [layer campaign](../../../benchmarks/campaigns/alignment-layers.json)
+On aligned TT-XLA (TT-MLIR `7dfb8586`, TT-Metal `cffd1752`),
+the [layer campaign](../../../benchmarks/campaigns/alignment-layers.json)
 checks the [aligned standard series](../../fixes/aligned/README.md).
 
-- Reader sizing is standard. `aligned-conv-blocks` is optional.
-  The [two FP32 experiments](../../archive/README.md) are archived.
-- `aligned-batch-mean` addresses singleton rounding independently of
-  the standard saved-statistics fix.
+Reader sizing, block counting and singleton mean rounding are standard.
+The [two FP32 experiments](../../archive/README.md) are archived.
 
 `aligned-cnn` is reserved for saved suites. Its [original manifest](fixes.json)
 pins seven reference fixes. Together with the unchanged [Metal 03](../../archive/candidates/aligned-conv-partials/tt-metal/03-conv-partials.patch)

@@ -1,14 +1,10 @@
 {
   "version": 1,
-  "name": "Large dilated filter gradient validation",
+  "name": "Standard large dilated filter gradient reproducer",
   "stages": [
     {
       "id": "standard", "config": "../presets/large-filter-workloads.json",
       "patches": []
-    },
-    {
-      "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["large-filter-gradient"]
     }
   ]
 }

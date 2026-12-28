@@ -111,9 +111,9 @@ path, environment and simulator descriptor local to each stack.
 | TT-Metal 05 | With 05 alone, `test_batch_norm_spatial_singleton_midpoints` corrected the failing BF16 mean. The FP32 `test_batch_norm_running_var_bessel_correction` control passed. |
 | TT-Metal 06 | Reference only. The former matmul candidate applied on aligned pins; device behaviour remains unverified. |
 | TT-Metal 07 | Reference only. Sharded reduction routing and rank-one padding have no aligned validation. |
-| Large filter gradient | Applies to the target TT-MLIR pin; keep optional pending the separate AlexNet investigation. |
+| Large filter gradient | [Archived](../patches/archive/candidates/large-filter-gradient/README.md) because the rewrite required exact dimensions. The AlexNet buffer limit remains open. |
 
-The [split candidates](../patches/candidates/aligned-cnn/README.md) use
+The [original aligned CNN checks](../patches/candidates/aligned-cnn/README.md) used
 the [reference regressions](../patches/fixes/README.md#reproducing-and-retiring-fixes)
 and the adapted Metal 03 test. The unpatched build failed all ten TT-NN
 cases. Reader sizing masked the block and two-block cancellation defects;
@@ -175,8 +175,8 @@ host peaks stayed within reservations. Operator-only costs are unmeasured.
 | `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Standard for Blackhole indexed pooling. |
 | `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Standard for scatter ordering. |
 | `aligned-conv-reader` | **Pass** on reader widths 1 and 2 and the recovered 4×4 projection. | 2,101,372.5 cycles; failed control. Larger L1 bound can affect sharding. | Standard for reader sizing. |
-| `aligned-conv-blocks` | **Pass** on asymmetric operator and [packed projection gradients](optimisations.md#packed-projection-gradients). Block mismatch pre-existing, all 16 tensors identical. | Unchanged projection span and tracked peak with packing off. Enabled cost unmeasured. | Promote for block counting, retaining native packing settings. |
+| `aligned-conv-blocks` | **Pass** on asymmetric operator and [packed projection gradients](optimisations.md#packed-projection-gradients). Block mismatch pre-existing, all 16 tensors identical. | Unchanged projection span and tracked peak with packing off. Enabled cost unmeasured. | Standard for block counting, retaining native packing settings. |
 | `aligned-conv-partials` | **Pass** on projection, cancellation, depthwise and L1 tests. **Regression** on block: five new mask errors. | +0.074% projection cycles; FP32 spill storage can increase L1. | Archived. |
 | `aligned-conv-fp32` | **Regression**: alone reproduces the two new mask errors. | Unchanged dispatch count and tracked peak; untimed. | Archived. |
-| `aligned-batch-mean` | **Pre-existing mismatch** on [singleton input gradients](optimisations.md#aligned-singleton-batchnorm). Two seeds, 63 resolved positions, none new or worse. Spatial control and two-layer checks pass. | Two-layer diagnostic −4.86% cycles, tracked peak unchanged. Failing layer untimed. | Promote for BF16 singleton mean rounding. Input gradients remain open. |
+| `aligned-batch-mean` | **Pre-existing mismatch** on [singleton input gradients](optimisations.md#aligned-singleton-batchnorm). Two seeds, 63 resolved positions, none new or worse. Spatial control and two-layer checks pass. | Two-layer diagnostic −4.86% cycles, tracked peak unchanged. Failing layer untimed. | Standard for BF16 singleton mean rounding. Input gradients remain open. |
 | Combined preset | **Regression**: two new final ReLU mask errors despite lower overall errors. | Six more dispatches, tracked peak unchanged, untimed. | Hold the combination. |

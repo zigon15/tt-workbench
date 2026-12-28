@@ -67,15 +67,13 @@ def test_layer_native_gradients(name, parent, path, x_shape, y_shape):
         assert (winners.sum((-1, -2)) > 1).any()
 
 
-def test_quick_preset_and_patch_controls(tmp_path):
+def test_quick_preset_and_standard_control(tmp_path):
     path = WORKSPACE / "benchmarks/presets/cnn-quick.json"
     control = resolve_job(load(path), tmp_path)
-    args = parser().parse_args(
-        ["suite", "--config", str(path), "--candidate", "large-filter-gradient"]
-    )
-    candidate = resolve_job(request_from_args(args), tmp_path)
-    assert candidate.suite["performance_patches"] == ["large-filter-gradient"]
-    assert candidate.profiles == control.profiles
+    args = parser().parse_args(["suite", "--config", str(path), "--no-patches"])
+    standard = resolve_job(request_from_args(args), tmp_path)
+    assert not standard.suite.get("performance_patches")
+    assert standard.profiles == control.profiles
     assert control.suite["workers"] == 1
     assert [p.experiment for p in control.profiles] == ["residual_cnn", "resnet18_block"]
     for p in control.profiles:

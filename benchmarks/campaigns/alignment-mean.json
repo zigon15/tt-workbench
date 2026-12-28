@@ -3,7 +3,6 @@
   "name": "Aligned TT-XLA · singleton mean attribution",
   "workers": 1,
   "stages": [
-    {"id": "standard", "config": "../presets/alignment-mean.json", "patches": []},
-    {"id": "mean", "config": "../presets/alignment-mean.json", "patches": ["aligned-batch-mean"]}
+    {"id": "standard", "config": "../presets/alignment-mean.json", "patches": []}
   ]
 }

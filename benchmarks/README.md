@@ -92,22 +92,22 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | Focus native options · [training](campaigns/focus-xla-training.json) and [inference](campaigns/focus-xla-inference.json) | Reference TT-XLA at fixed precision. Training uses independent suites with a level 1 control. Inference screens compiler options, execution paths and image layouts, then confirms the level 0 reference and native shortlist with NoC. |
 | [Focus training executors](campaigns/focus-training-executors.json) | Reference TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
-| [Aligned singleton mean](campaigns/alignment-mean.json) | Compare the final ResNet-18 BatchNorm at 1×1 and an unaffected 2×2 with [per-position CPU checks](../docs/campaigns.md#elementwise-failure-changes). |
+| [Aligned singleton mean](campaigns/alignment-mean.json) | Check the final ResNet-18 BatchNorm at 1×1 and an unaffected 2×2. See [pre-existing input-gradient errors](../docs/optimisations.md#aligned-singleton-batchnorm). |
 | [Aligned TT-XLA layers](campaigns/alignment-layers.json) | Four [native layer checks](../models/README.md#layer-diagnostics) on the aligned standard build. |
 | [Aligned layer costs](campaigns/alignment-costs.json) | Time the same four layers. The separate [block preset](presets/alignment-block.json) checks the standard residual block without timing. |
-| [Aligned projection costs](campaigns/alignment-projection-costs.json) | Compare the standard reader fix with optional block counting on the 4×4 projection after [cold checks](presets/alignment-convolution.json). |
+| [Aligned projection costs](campaigns/alignment-projection-costs.json) | Measure the standard 4×4 projection after [cold checks](presets/alignment-convolution.json). |
 | [ResNet-18 inference](campaigns/resnet18-campaign.json) | Standard build, executor, fidelity, input layout, compiler and convolution settings. The 64×64 searches require `infer-64--native`; the 224×224 spatial search requires an eligible level 2 result. Verify finalists with one worker. |
 | [JIT cache](campaigns/jit-cache-validation.json) | Temporary vs stable paths, cold vs warm caches and concurrency. Compare JIT hits, RSS, capture time and device cycles separately. |
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine standard-build ResNet-18 inference cases. Check the 32×32 level 2 shard regression and both final residual adds. |
 | [Residual guard coverage](campaigns/residual-guard-coverage.json) | Additional standard-build CNN inference and native backward cases. Count the shared 64×64 inference case once. |
 | [Layout safety](campaigns/layout-safety-validation.json) | Standard-build CNN checks; [historical comparisons](../patches/fixes/layout-safety.md). |
 | [Shard costs](campaigns/shard-costs.json) | Compare standard levels 1 and 2 on the [affected workloads](presets/shard-costs.json), with one Tiny MLP level 2 control. See [historical isolated costs](../docs/optimisations.md#shard-fix-device-costs). |
-| [CNN correctness](campaigns/cnn-correctness.json) | `standard` → `filter` on shared workloads. Use [quick checks](#quick-correctness-checks) for iteration. |
+| [CNN correctness](campaigns/cnn-correctness.json) | Standard CNN workloads. Use [quick checks](#quick-correctness-checks) for iteration. |
 | [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare standard-build [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
-| [Large filter](campaigns/large-filter-validation.json) | Standard and AlexNet filter-gradient builds; check lost timing markers. |
+| [Large filter](campaigns/large-filter-validation.json) | Standard control for the [AlexNet buffer limit](../patches/archive/candidates/large-filter-gradient/README.md). Full training can fail. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | One untimed native step on the isolated AlexNet classifier with standard TT-Metal 07. |
 | [Training forward](campaigns/training-forward-validation.json) | `standard` → `precise` adds optional arithmetic with BF16 rounding preserved in both builds. Probes only. |
-| [Native gradients](campaigns/native-gradient-validation.json) | `standard` → `filter` → ResNet-18 `forward` and combined `ordered` with timing and no probes. |
+| [Native gradients](campaigns/native-gradient-validation.json) | ResNet-18 `standard` → `forward` → combined `ordered`, with timing and no probes. AlexNet requires the retired filter workaround. |
 
 ## Suite presets
 

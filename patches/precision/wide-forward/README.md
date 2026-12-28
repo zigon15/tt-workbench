@@ -6,7 +6,6 @@ channels per temporary for stride-four 11×11 and larger 3×3 and 5×5
 convolutions. Classifier `addmm` uses FP32 products and a width reduction.
 AOTAutograd retains native backward. The scan can use substantial memory.
 
-**Performance:** No isolated result. Compare AlexNet `filter` and `ordered` in the
-[native gradient campaign](../../../benchmarks/campaigns/native-gradient-validation.json)
-for the combined precision changes. The [original gradient failures](../../candidates/large-filter-gradient/README.md#validation-results)
-remain unresolved.
+**Performance:** No isolated result. The [native gradient campaign](../../../benchmarks/campaigns/native-gradient-validation.json)
+now covers ResNet-18. The [AlexNet workaround](../../archive/candidates/large-filter-gradient/README.md#validation-results)
+was retired with unresolved gradient failures.

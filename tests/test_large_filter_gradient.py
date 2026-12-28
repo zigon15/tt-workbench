@@ -2,48 +2,38 @@
 
 import subprocess
 
+import pytest
 import torch
 import torch.nn.functional as F
 
+from profiler import patches
 from profiler.campaign import validate
-from profiler.patches import read_series
-from tt_trace.artifacts import WORKSPACE
+from profiler.provenance import digest
+from tt_trace.artifacts import WORKSPACE, save
 from tt_trace.ranking import TOLERANCES
 
 
-def test_cnn_correctness_isolates_each_candidate(tmp_path):
+def test_cnn_correctness_preserves_standard_controls(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/cnn-correctness.json", tmp_path)
-    expected = {
-        "standard": [],
-        "filter": ["large-filter-gradient"],
-    }
-    assert list(stages) == list(expected)
-    controls = stages["standard"]["profiles"]
-    assert len(controls) == 6
-    for key, suite in stages.items():
-        assert suite.get("performance_patches", []) == expected[key]
-        assert suite["workers"] == 1 and suite["adaptive_workers"] and suite["ram_target"] == 80
-        assert not suite["fail_fast"]
-        profiles = suite["profiles"]
-        if key == "filter":
-            assert [p for p in profiles if p["backward"] == "native"] == [controls[1], controls[-1]]
-        else:
-            assert profiles == controls
-        for p in profiles:
-            assert p["precision"] == "bfloat16" and p["math_fidelity"] == "hifi4" and p["fp32_acc"]
-            assert p["steps"] == 1 and not p["warmup"] and p["seed"] == 7
-            assert not p["noc"] and p["device_timing"] and not p.get("probe_relu")
-            assert p["tt_mode"] == "metadata" and p["profiler_program_support_count"] == 8000
-            assert all(p[k] == v for k, v in TOLERANCES["bfloat16"].items())
-            if p["variant"] == "train":
-                assert p["backward"] == "native" and p["optimization_level"] == 2
+    assert list(stages) == ["standard"]
+    suite = stages["standard"]
+    assert not suite.get("performance_patches")
+    assert suite["workers"] == 1 and suite["adaptive_workers"] and suite["ram_target"] == 80
+    assert not suite["fail_fast"] and len(suite["profiles"]) == 6
+    for p in suite["profiles"]:
+        assert p["precision"] == "bfloat16" and p["math_fidelity"] == "hifi4" and p["fp32_acc"]
+        assert p["steps"] == 1 and not p["warmup"] and p["seed"] == 7
+        assert not p["noc"] and p["device_timing"] and not p.get("probe_relu")
+        assert p["tt_mode"] == "metadata" and p["profiler_program_support_count"] == 8000
+        assert all(p[k] == v for k, v in TOLERANCES["bfloat16"].items())
+        if p["variant"] == "train":
+            assert p["backward"] == "native" and p["optimization_level"] == 2
 
 
 def test_large_filter_campaign_preserves_controls(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/large-filter-validation.json", tmp_path)
-    assert list(stages) == ["standard", "filter"]
+    assert list(stages) == ["standard"]
     assert not stages["standard"].get("performance_patches")
-    assert stages["filter"]["performance_patches"] == ["large-filter-gradient"]
     for suite in stages.values():
         assert suite["workers"] == 1 and not suite["fail_fast"]
         assert suite["profiles"] == stages["standard"]["profiles"]
@@ -59,14 +49,30 @@ def test_large_filter_campaign_preserves_controls(tmp_path):
             assert all(p[key] == value for key, value in TOLERANCES["bfloat16"].items())
             if p["backward"] == "native":
                 assert p["profiler_program_support_count"] == 16000
-    _, files = read_series(stages["filter"], tmp_path)
-    (path,) = [p for p in files if p.startswith("large-filter-gradient/tt-mlir/")]
-    assert b"+++ b/test/ttmlir/" in files[path]
-    subprocess.run(
-        ["git", "apply", "--numstat", WORKSPACE / "patches/candidates" / path],
-        cwd=tmp_path,
-        check=True,
-    )
+
+
+def test_large_filter_archived_for_pinned_replay_only(tmp_path):
+    name = "large-filter-gradient"
+    relative = f"{name}/tt-mlir/01-large-filter-gradient.patch"
+    source = WORKSPACE / "patches/archive/candidates" / relative
+    assert digest(source) == "f3386818592f29abb0a775cb6fab97cbc7bde1446a966f189cd8ea9856992d1c"
+    assert b"+++ b/test/ttmlir/" in source.read_bytes()
+    subprocess.run(["git", "apply", "--numstat", source], cwd=tmp_path, check=True)
+    with pytest.raises(ValueError, match="Retired patch set"):
+        patches.read_series({"patches": [name]}, tmp_path)
+    with pytest.raises(ValueError, match="Retired patch set"):
+        patches.import_patch(name, "tt-mlir", source)
+    folder = tmp_path / "suites/original"
+    target = folder / "patches/candidates" / relative
+    target.parent.mkdir(parents=True)
+    target.write_bytes(source.read_bytes())
+    files = [{"path": relative, "sha256": digest(source)}]
+    info = {"sets": [name], "files": files, "sha256": patches.fingerprint(files)}
+    provenance = {"performance_patches": info, "patch_categories": {name: "candidate"}}
+    save(folder / "suite.json", {"suite_id": "original", "provenance": provenance})
+    snap = {"suite": "original", "sha256": info["sha256"]}
+    saved, payload = patches.read_series({"patches": [name], "patch_snapshot": snap}, tmp_path)
+    assert saved == info and payload == {relative: source.read_bytes()}
 
 
 def test_large_filter_window_order_and_contraction():

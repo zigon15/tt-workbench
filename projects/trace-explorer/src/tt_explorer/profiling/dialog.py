@@ -514,7 +514,7 @@ class ProfileDialog(QDialog):
             warning = "Experimental TT-Crank · BF16 · level 0 · one worker. CPU fallbacks stop the run. Host timing includes output readback."
         elif xla and aligned:
             warning = (
-                "Experimental TT-XLA · aligned compiler. Additional CNN fixes are opt-in. "
+                "Experimental TT-XLA · aligned compiler. Uses the aligned standard fixes. "
                 + warning
             )
         self.warning.setText(warning)

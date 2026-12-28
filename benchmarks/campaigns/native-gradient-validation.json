@@ -1,27 +1,24 @@
 {
   "version": 1,
-  "name": "Native gradient and reduction validation",
+  "name": "ResNet-18 native gradient and reduction validation",
   "adaptive_workers": true, "workers": 1, "ram_target": 80,
   "stages": [
     {
       "id": "standard", "config": "../presets/large-filter-workloads.json",
+      "where": {"experiment": "resnet18"},
       "patches": [],
-      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
-    },
-    {
-      "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["large-filter-gradient"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "forward", "config": "../presets/large-filter-workloads.json",
       "where": {"experiment": "resnet18"},
-      "patches": ["large-filter-gradient", "training-forward"],
+      "patches": ["training-forward"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "ordered", "config": "../presets/large-filter-workloads.json",
-      "patches": ["large-filter-gradient", "training-forward", "ordered-gradients", "wide-forward"],
+      "where": {"experiment": "resnet18"},
+      "patches": ["training-forward", "ordered-gradients", "wide-forward"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     }
   ]

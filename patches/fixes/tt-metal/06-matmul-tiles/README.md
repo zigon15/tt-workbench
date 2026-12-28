@@ -16,5 +16,5 @@ without this guard.
 
 **Performance:** [Isolated and standard validation](../../../../docs/optimisations.md#isolated-layout-guards)
 recovered AlexNet inference. The control crashed before dispatch, so no
-timed comparison is available. The [training filter limit](../../../candidates/large-filter-gradient/README.md)
+timed comparison is available. The [training filter limit](../../../archive/candidates/large-filter-gradient/README.md)
 is independent.

@@ -36,7 +36,7 @@ failed elementwise checks for `encoder.0.weight.grad` and `encoder.2.weight.grad
 ResNet-18 input gradient relative L2 was 49.04%. All three small CNN training
 captures exceeded their 3 GiB reservations.
 
-AlexNet hit a [separate filter limit](../candidates/large-filter-gradient/README.md).
+AlexNet hit a [separate filter limit](../archive/candidates/large-filter-gradient/README.md).
 Its failed capture gives a partial RAM peak. Retire each guard when upstream
 passes its regressions and the corresponding matched workloads without it.
 

@@ -22,20 +22,17 @@ def test_combined_controls(tmp_path):
     _, stages = validate(
         WORKSPACE / "benchmarks/campaigns/native-gradient-validation.json", tmp_path
     )
-    assert list(stages) == ["standard", "filter", "forward", "ordered"]
+    assert list(stages) == ["standard", "forward", "ordered"]
     assert not stages["standard"].get("performance_patches")
-    base = stages["filter"]["performance_patches"]
-    assert base == ["large-filter-gradient"]
-    assert stages["filter"]["profiles"] == stages["standard"]["profiles"]
-    assert stages["forward"]["performance_patches"] == [*base, "training-forward"]
+    assert stages["forward"]["performance_patches"] == ["training-forward"]
     assert stages["ordered"]["performance_patches"] == [
-        *base,
         "training-forward",
         "ordered-gradients",
         "wide-forward",
     ]
     assert stages["ordered"]["profiles"] == stages["standard"]["profiles"]
-    assert stages["forward"]["profiles"] == stages["standard"]["profiles"][:2]
+    assert stages["forward"]["profiles"] == stages["standard"]["profiles"]
+    assert [p["experiment"] for p in stages["standard"]["profiles"]] == ["resnet18", "resnet18"]
     for key in stages:
         assert stages[key]["workers"] == 1 and stages[key]["adaptive_workers"]
         assert stages[key]["ram_target"] == 80

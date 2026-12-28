@@ -693,6 +693,15 @@ build `1d183383af3d`, no optional sets, passed the native 4×4 projection
 in `d9376b57`. Output and both gradients matched `a28c41ac` exactly.
 No fallbacks or timing; peak RSS 1.78/6 GiB.
 
+The final block-count and singleton-mean combination (`e7cf8e7da24e`,
+build `9bb77f1f104d`) used TT-Metal tree `f0b2e57d3c08`. `db2538eb`
+matched all 19 projection and block tensors from `a5493785`; `d00adc71`
+matched all eight final BatchNorm tensors from `fde7f3a1`. No new or
+worsened failures. Peak host RSS was 1.79 and 0.87 GiB of 6 for the
+projection and block, and 0.82 GiB of 5 for both BatchNorm cases.
+No timing or fallbacks. The [block](#aligned-convolution-isolation) and
+[singleton](#aligned-singleton-batchnorm) strict mismatches remain excluded.
+
 ### Aligned singleton BatchNorm
 
 `resnet18_final_batchnorm`, ResNet-18 `layer4.1.bn2`, 2×512×1×1.
@@ -708,7 +717,8 @@ BF16, HiFi4, FP32 accumulation, D2M off, seed 7, one worker. Fixture
 | Input gradient | 49.594% fail | 0.374% fail |
 
 **Pre-existing input-gradient mismatch.** The [independent check](../benchmarks/campaigns/alignment-mean.json)
-`9b7a682b` repeated the comparison on seed 19 with reader sizing standard.
+`9b7a682b` at `6f1297f` repeated the comparison on seed 19 with reader
+sizing standard. The campaign now runs only the promoted series.
 Both [elementwise comparisons](campaigns.md#elementwise-failure-changes)
 used identical eager tensors within each pair. Each resolved 22 of 28
 input-gradient failures. All six remaining failures per fixture were present
@@ -806,7 +816,7 @@ The failing block remains excluded from timing and rankings.
 
 #### Packed projection gradients
 
-The [TT-NN regression](../patches/candidates/aligned-conv-blocks/tt-metal/03-test-projection-gradient.patch)
+The [TT-NN regression](../patches/fixes/aligned/tt-metal/03-test-projection-gradient/03-test-projection-gradient.patch)
 checks both sides of the packing decision without the archived compiler
 override. It reproduces the stride-2, 1×1 projection and its input and
 weight gradient lowerings. It uses CPU autograd, two 4×4 images, BF16
@@ -938,11 +948,10 @@ Only residual CNN training and the ResNet-18 inference control passed.
 The probes locate amplification; the upstream source remains uncertain.
 Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
 
-- [Large filter `04a2a544`](../patches/candidates/large-filter-gradient/README.md#validation-results):
+- [Large filter `04a2a544`](../patches/archive/candidates/large-filter-gradient/README.md#validation-results):
   AlexNet native backward completed with no fallbacks, but gradient cosine was
   0.81678 and norm ratio 0.81737. Both models missed a backward timing.
-  The tested rewrite requires exact AlexNet dimensions. Recommend archiving
-  this implementation; the original buffer limit remains unresolved.
+  The exact-shape rewrite was archived; the original buffer limit remains unresolved.
 - [Forward precision `1be19d7b`](../patches/precision/training-forward/README.md#results):
   combined cast preservation and ordered sums matched all 17 ResNet-18 ReLU
   outputs. Parameter cosine rose from 0.89458 to 0.999892, but nine tensors
@@ -1167,7 +1176,7 @@ classifier and the ResNet-18 stride-2 convolution matched their respective
 [isolated fixes](#shard-fix-timing-controls) exactly, including gradients.
 Peak host RSS / reserved GiB in that order: 0.77/3, 0.80/5, 0.89/29.94 and
 1.09/8. The classifier check covers the affected layer; whole AlexNet
-backward also requires the [large-filter workaround](../patches/candidates/large-filter-gradient/README.md).
+backward remains limited by the [large-filter buffer](../patches/archive/candidates/large-filter-gradient/README.md).
 
 **ReLU probes:** `771b49dc` (Workbench `c1f7f8b`) supersedes `a7ff43a7`,
 excluded because the source fingerprint changed. All three strict CPU

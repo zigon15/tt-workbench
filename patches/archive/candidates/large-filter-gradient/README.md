@@ -1,14 +1,14 @@
-# Large filter gradient candidate
+# Archived large filter gradient
 
 This TT-MLIR candidate targets the first AlexNet weight gradient on
-Blackhole. In [the combined layout run](../../fixes/layout-safety.md#validation)
+Blackhole. In [the combined layout run](../../../fixes/layout-safety.md#validation)
 `82a1aaeb:alexnet--train`, native backward failed before the first backward
 dispatch. Buffer 1 needed 98,528 pages. TT-Metal checks the 65,535-page
 limit because its local circular buffer counters are 16-bit.
 
 ## Lowering
 
-With the [locked revisions](../../../revisions.lock), PyTorch/XLA's
+With the [locked revisions](../../../../revisions.lock), PyTorch/XLA's
 `BuildConvBackwardWeight` emits a convolution with the upstream gradient
 as its filter. TT-XLA passes it through. In `ttir_alexnet_g1_1798372958421.mlir`,
 `%77` uses a 55×55 filter with dilation 4, so each output covers a 217×217
@@ -17,7 +17,7 @@ block height and tries L1, DRAM width and DRAM height configurations.
 TT-NN slices spatial work; the filter's dilation and extent remain.
 The original validation reported no legal fallback.
 
-The [candidate](tt-mlir/01-large-filter-gradient.patch) runs before TT-MLIR's
+The [archived rewrite](tt-mlir/01-large-filter-gradient.patch) runs before TT-MLIR's
 generic channel-last conversion. For the exact ungrouped, bias-free BF16
 HWNC operation it pads the input, collects the original 11×11 RGB windows in
 two sets of three slices, and contracts `[64, 3025] × [3025, 363]` on device.
@@ -27,7 +27,7 @@ temporary storage and a different accumulation order are possible.
 
 ## Validation and retirement
 
-**Recommendation: archive this implementation.** The current patch
+**Retired for shape specificity; accuracy inconclusive.** The archived patch
 matches the bytes from `8a493567` (`f3386818592f`). It requires exact
 224×224×3×1, 64×1×55×55 and 11×11×3×64 types and literal contraction
 sizes, without checking device capacity. The CPU indexing test and both
@@ -36,11 +36,15 @@ These checks cannot qualify a shape-specific compiler rule. The failed control
 has no backward tensors to attribute the model errors. The page limit
 still requires a generic solution.
 
-The [CPU test](../../../tests/test_large_filter_gradient.py) checks `unfold`
+The [CPU test](../../../../tests/test_large_filter_gradient.py) checks `unfold`
 indexing and convolution autograd in double precision. FileCheck covers
-the rewrite, alternate padding and CPU fallback isolation. Retire when
-upstream supports the geometry within the hardware limit and passes
-[matched validation](../../../benchmarks/campaigns/large-filter-validation.json).
+the rewrite, alternate padding and CPU fallback isolation. There is no
+generic replacement. Revisit with a geometry- and capacity-based solution
+that passes boundary, unaffected and native gradient checks. The
+[standard reproducer](../../../../benchmarks/campaigns/large-filter-validation.json)
+retains only the control. For historical replay, use the snapshot in
+`8a493567` with its recorded base, residual guard and layout fixes.
+No upstream issue is known for this reproducer.
 
 ## Validation results
 
@@ -67,8 +71,8 @@ The first layer dispatched one matmul, two concatenations and seven slices.
 All 16 parameter gradients returned, but aggregate cosine was 0.81678 and
 norm ratio 0.81737. First-layer weight and input gradient relative L2 were
 22.04% and 22.07%. The worst tensor `classifier.5.bias.grad` (98.10%)
-comes from a [singleton batch reduction](../../fixes/tt-metal/07-reduction-shards/README.md).
-The standard build now includes that correction; the filter rewrite remains opt-in.
+comes from a [singleton batch reduction](../../../fixes/tt-metal/07-reduction-shards/README.md).
+The standard build now includes that separate correction.
 
 The completed runs recorded no XLA fallbacks. Both completed ResNet-18
 backward passes timed 1,726/1,727 dispatches and AlexNet timed 337/338;

@@ -1,6 +1,6 @@
 # TT-Metal 07 · Height reductions across different width shards
 
-In [AlexNet training](../../../candidates/large-filter-gradient/README.md#validation-results)
+In [AlexNet training](../../../archive/candidates/large-filter-gradient/README.md#validation-results)
 `8a493567:alexnet--train`, `classifier.5.bias.grad` had relative L2 98.10%
 and norm ratio 0.19443. AOT `sum_1` reduces a 1×1000 tensor over a singleton
 batch and should preserve every value.

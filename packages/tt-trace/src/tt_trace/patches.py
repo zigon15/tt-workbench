@@ -16,15 +16,15 @@ ALIGNED_PROMOTED = frozenset(
         "aligned-scatter",
         "aligned-pool-ties",
         "aligned-conv-reader",
+        "aligned-conv-blocks",
+        "aligned-batch-mean",
     }
 )
 ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
     {
         "aligned-cnn",  # Saved pre-split suites.
         "aligned-conv-fp32",
-        "aligned-conv-blocks",
         "aligned-conv-partials",
-        "aligned-batch-mean",
     }
 )
 
