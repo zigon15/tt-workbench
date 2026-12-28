@@ -139,6 +139,28 @@ These results used static scheduling. Adaptive throughput remains unmeasured.
 
 ## Correctness and training
 
+### Focus training baseline
+
+[Focus](../benchmarks/README.md#benchmark-tiers) campaign
+`2026-12-28_00-33-06Z_benchmark-focus_88d5bf76`, suite `47a3690d`, Workbench
+`cd9370a`, reference TT-XLA standard build `106d12b8`. No optional patches.
+Batch 1, seed 7, BF16, metadata executor, level 0 requested, HiFi4 and FP32
+accumulation observed on applicable dispatches. Three parallel workers,
+one warm-up and one measured native training step, device timing without NoC.
+The campaign took 76 s including setup.
+
+| Model · input | Forward cycles | Backward cycles | Step cycles | Timed calls | Gradient cosine | Norm ratio | Max relative L2 | Peak RSS / reserved GiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Tiny MLP · 128 features | 16,685 | 126,733 | 144,498 | 39/39 | 0.99999946 | 1.000008 | 0.212% | **3.28 / 3** |
+| Residual CNN · 16×16 | 61,628 | 412,788 | 475,528 | 70/70 | 0.99999258 | 0.999567 | 0.504% | 3.31 / 5 |
+| Simple Transformer · 32 tokens × 64 features | 159,799 | 833,796 | 994,674 | 420/420 | 0.99996477 | 0.998459 | 2.336% | 3.84 / 4 |
+
+Step span includes the gap between phases. All three pinned controls passed
+strict CPU BF16 and [parameter-gradient checks](campaigns.md#numerical-checks)
+with zero fallbacks. Tiny MLP exceeded its reservation by 0.28 GiB. These
+single-step results support [matched comparisons](campaigns.md#tier-comparisons);
+they do not measure convergence or run-to-run variability.
+
 ### Aligned BatchNorm
 
 Aligned TT-XLA `batchnorm_check`, BF16 2×32×1×1, one native training step
