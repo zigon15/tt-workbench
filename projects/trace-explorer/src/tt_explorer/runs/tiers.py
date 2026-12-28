@@ -44,7 +44,7 @@ class BenchmarkDialog(QDialog):
         self.tier = QComboBox()
         self.tier.addItem("Focus · 3 models · TT-XLA", "focus")
         self.tier.addItem("Tune · 6 models · TT-XLA", "tune")
-        self.tier.addItem("Full · 8 models", "full")
+        self.tier.addItem("Full · 8 models · training and inference", "full")
         self.tier.setCurrentIndex(self.tier.findData(tiers.DEFAULT_TIER))
         form.addRow("Benchmark tier", self.tier)
         self.frontend = QComboBox()
@@ -54,7 +54,7 @@ class BenchmarkDialog(QDialog):
         form.addRow("Full frontend", self.frontend)
         self.mode = QComboBox()
         for text, mode in (
-            ("Tier default", "default"),
+            ("Tier default · training · forward + backward", "default"),
             ("Inference only", "inference"),
             ("Training only · forward + backward", "backward"),
             ("Training and separate inference", "both"),
@@ -159,11 +159,9 @@ class BenchmarkDialog(QDialog):
         self.stack.setEnabled(xla)
         self.workers.setEnabled(xla)
         self.xla_hint.setVisible(xla)
-        default_mode = (
-            "training and inference" if tier == "full" else "training · forward + backward"
-        )
-        self.mode.setItemText(0, f"Tier default · {default_mode}")
-        search = tier != "full" and self.mode.currentData() in ("inference", "both")
+        self.form.setRowVisible(self.mode, tier != "full")
+        mode = "both" if tier == "full" else self.mode.currentData()
+        search = tier != "full" and mode in ("inference", "both")
         self.execution.setEnabled(frontend != "xla")
         self.sweep.setEnabled(search)
         self.confirm.setEnabled(search)
@@ -181,7 +179,7 @@ class BenchmarkDialog(QDialog):
                 self.output,
                 tier,
                 frontend=frontend,
-                mode=self.mode.currentData(),
+                mode=mode,
                 workers=self.workers.currentData() if xla else None,
                 stack=self.stack.currentText() if xla else None,
                 tt_mode=self.tt_mode.currentData() if xla else None,

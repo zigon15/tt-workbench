@@ -56,7 +56,7 @@ class CheckItem(QTableWidgetItem):
         if key == "pass" and value is not None:
             value = "pass" if value else "fail"
         if isinstance(value, float):
-            text = f"{value:.6g}"
+            text = f"{value:.10g}" if key == "cosine_similarity" else f"{value:.6g}"
         elif key in ("training_quality", "gradient_quality", "pass") and value:
             text = value.capitalize()
             self.value = {"fail": 0, "warning": 1, "pass": 2}.get(value)
@@ -203,6 +203,9 @@ class ChecksView(QWidget):
         height = self.gradient_steps.verticalHeader().defaultSectionSize()
         self.gradient_steps.setFixedHeight(header + min(len(steps), 3) * height + 6)
         for column, (key, _) in enumerate(TENSORS[5:], 5):
+            if key == "cosine_similarity":
+                self.checks.setColumnHidden(column, not any(key in row for row in rows))
+                continue
             if key.startswith("cpu_"):
                 self.checks.setColumnHidden(column, not run.failure_reference)
                 continue

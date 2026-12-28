@@ -46,6 +46,9 @@ cycle medians matched exactly, although worker counts differed.
 All 32 captures passed strict CPU checks with zero fallbacks. Matched model,
 fixture and CPU hashes; all eight `tt-profile compare` checks passed.
 ResNet-18 had the largest CPU relative L2 error (0.782% → 0.922% at L2).
+Recomputed [forward cosines](campaigns.md#numerical-checks) from all 32
+saved captures had minima of 0.99997830 (L1), 0.99998006 (L2) and 0.99998141
+(combined L2), all on ResNet-18.
 Inference only; no gradient or training cost evidence.
 
 `tt-profile analyse` showed ResNet-18 TTNN permutations falling from 37 to

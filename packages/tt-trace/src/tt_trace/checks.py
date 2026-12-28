@@ -1,6 +1,6 @@
 """Read saved checks and select whole passes without loading tensors or PyTorch."""
 
-from .artifacts import load
+from .artifacts import load, step_counts
 
 FAILURE_COUNTS = ("new", "resolved", "persistent", "worsened", "unchanged")
 
@@ -50,6 +50,27 @@ def worst_quality(statuses):
 def read_checks(path):
     file = path / "reports/comparison.json"
     return load(file) if file.is_file() else {}
+
+
+def cosine_summary(meta, checks):
+    """Report a minimum only when every step, including warm-up, has a cosine."""
+    total = step_counts(meta)[2]
+
+    def minimum(rows):
+        values = {row["step"]: row.get("cosine_similarity") for row in rows}
+        if total and values.keys() == set(range(total)) and None not in values.values():
+            return min(values.values())
+        return None
+
+    outputs = (
+        row
+        for row in checks.get("tensors", [])
+        if row.get("phase") == "forward" and row.get("tensor") == "y"
+    )
+    return {
+        "min_output_cosine": minimum(outputs),
+        "min_parameter_cosine": minimum(checks.get("gradient_steps", [])),
+    }
 
 
 def select_checks(comparison, passes=None, *, reference=None, changes=None):

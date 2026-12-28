@@ -33,8 +33,8 @@ def test_benchmark_tier_preview(tmp_path):
     assert "both modes" in dialog.xla_hint.text()
     assert "Performance (default)" in dialog.preview.toPlainText()
     assert "Diagnostics (metadata)" in dialog.preview.toPlainText()
-    dialog.mode.setCurrentIndex(dialog.mode.findData("default"))
     dialog.tier.setCurrentIndex(dialog.tier.findData("full"))
+    assert dialog.mode.isHidden()
     assert not dialog.sweep.isEnabled() and dialog.projected["captures"] == 32
     assert dialog.tt_mode.isEnabled()
     assert [s["workers"] for s in dialog.projected["stages"]] == [6, 6, 1, 1]
@@ -47,12 +47,12 @@ def test_benchmark_tier_preview(tmp_path):
             else:
                 assert "tt_mode" not in p and p["execution"] == "eager"
     dialog.mode.setCurrentIndex(dialog.mode.findData("backward"))
-    assert dialog.projected["captures"] == 16
+    assert dialog.projected["captures"] == 32
     assert "crank-backward" in dialog.preview.toPlainText()
     dialog.options["fx_fusion"].setCurrentIndex(2)
-    assert dialog.projected["captures"] == 24 and dialog.projected["xla_only"]
+    assert dialog.projected["captures"] == 48 and dialog.projected["xla_only"]
     dialog.frontend.setCurrentIndex(dialog.frontend.findData("crank"))
-    assert dialog.projected["captures"] == 8 and not dialog.projected["settings"]
+    assert dialog.projected["captures"] == 16 and not dialog.projected["settings"]
     assert not dialog.stack.isEnabled() and not dialog.workers.isEnabled()
     assert not dialog.tt_mode.isEnabled() and dialog.execution.isEnabled()
     assert not dialog.tabs.isTabEnabled(dialog.patches_tab)
@@ -60,7 +60,7 @@ def test_benchmark_tier_preview(tmp_path):
     dialog.execution.setCurrentText("regional")
     dialog.frontend.setCurrentIndex(dialog.frontend.findData("xla"))
     assert not dialog.execution.isEnabled() and dialog.stack.isEnabled()
-    assert dialog.projected["captures"] == 16 and dialog.projected["settings"]
+    assert dialog.projected["captures"] == 32 and dialog.projected["settings"]
     assert "Crank" not in dialog.preview.toPlainText()
     assert dialog.tabs.isTabEnabled(dialog.patches_tab)
     dialog.frontend.setCurrentIndex(dialog.frontend.findData("crank"))

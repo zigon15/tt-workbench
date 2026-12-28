@@ -19,7 +19,7 @@ from tt_trace.artifacts import (
     validate_variant,
 )
 from tt_trace.campaigns import configuration, read_campaign
-from tt_trace.checks import read_checks
+from tt_trace.checks import cosine_summary, read_checks
 from tt_trace.compilation import row as compilation_row
 from tt_trace.ranking import candidates, fingerprint, winners
 from tt_trace.reports import bundle
@@ -107,11 +107,13 @@ def export(folder, destination, stages=None):
                 "key": run.name,
                 "run_id": meta.get("run_id"),
             }
-            report["captures"].append({**meta, **labels, "excluded": reasons})
+            checks = read_checks(run)
+            report["captures"].append(
+                {**meta, **cosine_summary(meta, checks), **labels, "excluded": reasons}
+            )
             report["compilation"].append({**compilation_row(run, meta, reasons), **labels})
             for sample in meta.get("benchmark", {}).get("samples", []):
                 report["samples"].append({**labels, **sample})
-            checks = read_checks(run)
             for source, target in (("tensors", "checks"), ("gradient_steps", "gradient_steps")):
                 report[target].extend({**labels, **row} for row in checks.get(source, []))
     if "tier" in report["configuration"] and stages is None:

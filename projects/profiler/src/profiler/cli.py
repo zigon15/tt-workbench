@@ -108,6 +108,11 @@ def benchmark_commands(subs):
         if action == "report":
             p.add_argument("id")
             p.add_argument("--baseline", help="compare with a completed benchmark ID")
+            p.add_argument(
+                "--refresh-cosines",
+                action="store_true",
+                help="add missing CPU output cosines from retained tensors in a completed benchmark",
+            )
             continue
         p.add_argument(
             "tier",
@@ -127,14 +132,14 @@ def benchmark_commands(subs):
             dest="mode",
             action="store_const",
             const="inference",
-            help="run evaluation instead of training",
+            help="Focus or Tune: run evaluation instead of training",
         )
         mode.add_argument(
             "--backward-only",
             dest="mode",
             action="store_const",
             const="backward",
-            help="run native forward and backward in one training capture",
+            help="Focus or Tune: run native forward and backward in one training capture",
         )
         mode.add_argument(
             "--include-inference",

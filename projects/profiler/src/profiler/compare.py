@@ -2,7 +2,7 @@
 
 import torch
 
-from tt_trace.artifacts import load, step_counts
+from tt_trace.artifacts import load, save, step_counts
 from tt_trace.checks import FAILURE_COUNTS, worst_quality
 
 from .gradients import GRADIENT_LIMITS, GradientStats, GradientStep
@@ -54,8 +54,10 @@ def failure_changes(cpu, control, candidate, limits):
     return counts
 
 
-def tensor_error(expected, actual, limits):
+def tensor_error(expected, actual, limits, *, forward=False):
     error = {"pass": False}
+    if forward:
+        error["cosine_similarity"] = None
     if expected is None or actual is None:
         return {**error, "reason": "missing reference" if expected is None else "missing result"}
     error.update(
@@ -71,7 +73,13 @@ def tensor_error(expected, actual, limits):
         return {**error, "reason": "non-finite tensor"}
     ref, value = expected.double(), actual.double()
     diff = value - ref
-    relative = float(diff.norm() / ref.norm().clamp_min(1e-12))
+    norm = ref.norm()
+    relative = float(diff.norm() / norm.clamp_min(1e-12))
+    if forward:
+        other = value.norm()
+        if min(norm, other) > 1e-12:
+            dot = ref.reshape(-1).dot(value.reshape(-1))
+            error["cosine_similarity"] = float((dot / (norm * other)).clamp(-1, 1))
     close = torch.allclose(value, ref, rtol=limits["rtol"], atol=limits["atol"])
     return {
         **error,
@@ -174,7 +182,7 @@ def compare(run, reference=None):
                     "step": step,
                     "phase": phase,
                     "tensor": name,
-                    **tensor_error(ref, value, cfg["tolerances"]),
+                    **tensor_error(ref, value, cfg["tolerances"], forward=phase == "forward"),
                 }
                 if "cpu_reference_sha256" in attribution and "reason" not in row:
                     changes = failure_changes(eager.get(name), ref, value, cfg["tolerances"])
@@ -207,9 +215,44 @@ def compare(run, reference=None):
     }
 
 
+def refresh_cosines(run, cfg, checks):
+    """Add missing forward diagnostics without rewriting a capture or regrading it."""
+    rows = [
+        row
+        for row in checks.get("tensors", [])
+        if row.get("phase") == "forward" and "cosine_similarity" not in row
+    ]
+    if not rows or cfg.get("archive") or cfg.get("status") != "completed":
+        return
+    eager = read_tensors(run / "inputs/eager.pt")
+    if (
+        checks.get("candidate") != cfg["run_id"]
+        or checks.get("reference") != f"eager_{cfg.get('reference_precision', 'float32')}"
+        or checks.get("tolerances") != cfg["tolerances"]
+        or fingerprint(eager) != cfg.get("eager_sha256")
+    ):
+        raise ValueError(f"Cannot verify saved CPU reference for {cfg['run_id']}")
+    for step in range(step_counts(cfg)[2]):
+        actual = read_tensors(run / f"tensors/{step}_forward.pt")
+        for row in rows:
+            if row["step"] != step:
+                continue
+            name = row["tensor"]
+            result = tensor_error(
+                eager.get(name), actual.get(name), cfg["tolerances"], forward=True
+            )
+            cosine = result.pop("cosine_similarity")
+            if any(row.get(key) != value for key, value in result.items()):
+                raise ValueError(f"Saved check differs for {cfg['run_id']} step {step} {name}")
+            row["cosine_similarity"] = cosine
+    save(run / "reports/comparison.json", checks)
+
+
 def comparison_table(result):
     def number(row, key):
-        return f"{row[key]:.6g}" if row.get(key) is not None else "—"
+        if row.get(key) is None:
+            return "—"
+        return f"{row[key]:.10g}" if key == "cosine_similarity" else f"{row[key]:.6g}"
 
     lines = [
         f"Reference: `{result['reference']}`. Candidate: `{result['candidate']}`.",

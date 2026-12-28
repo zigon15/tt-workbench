@@ -8,18 +8,30 @@ from tt_trace.campaigns import (
     share_frontend,
     store_path,
 )
+from tt_trace.checks import cosine_summary, read_checks
 from tt_trace.ranking import candidates, workload
 
 from .campaign import checked_suite
 
 
-def captures(folder, state):
+def captures(folder, state, *, refresh=False):
     for stage in state["stages"]:
         if not stage.get("suite"):
             continue
         path = checked_suite(folder.parents[1], stage)
         for run, meta, reasons in candidates(path):
-            yield {**meta, "key": run.name, "stage": stage["id"], "excluded": reasons}
+            checks = read_checks(run)
+            if refresh:
+                from .compare import refresh_cosines
+
+                refresh_cosines(run, meta, checks)
+            yield {
+                **meta,
+                **cosine_summary(meta, checks),
+                "key": run.name,
+                "stage": stage["id"],
+                "excluded": reasons,
+            }
 
 
 def measurement(meta):
@@ -42,6 +54,8 @@ def measurement(meta):
         "timed_steps": span.get("covered"),
         "measured_steps": meta.get("measured_steps"),
         "numeric_pass": meta.get("numeric_pass"),
+        "min_output_cosine": meta.get("min_output_cosine"),
+        "min_parameter_cosine": meta.get("min_parameter_cosine"),
         "training_quality": meta.get("training_quality"),
         "fallbacks": len(meta["fallbacks"]) if isinstance(meta.get("fallbacks"), list) else None,
         "peak_rss_gib": peak / 2**30 if peak is not None else None,
@@ -127,11 +141,13 @@ def comparisons(spec, records, baseline=None, *, baseline_spec=None):
     return rows
 
 
-def report(folder, baseline_id=None):
+def report(folder, baseline_id=None, *, refresh=False):
     state = read_campaign(folder)
     spec = configuration(folder, state)
     if "tier" not in spec:
         raise ValueError("Choose a benchmark ID")
+    if refresh and state["status"] != "completed":
+        raise ValueError("Choose a completed benchmark to refresh cosines")
     baseline = None
     prior_spec = None
     if baseline_id:
@@ -154,7 +170,7 @@ def report(folder, baseline_id=None):
         "status": state["status"],
         "baseline": baseline_id,
         "comparisons": comparisons(
-            spec, captures(folder, state), baseline, baseline_spec=prior_spec
+            spec, captures(folder, state, refresh=refresh), baseline, baseline_spec=prior_spec
         ),
     }
 
@@ -179,12 +195,16 @@ def summary(result):
         if row["baseline_cycles"]:
             cycles = f"{row['baseline_cycles']} → {cycles}"
         checks = {True: "pass", False: "fail", None: "unknown"}[row["numeric_pass"]]
+        cosines = ""
+        for key, label in (("min_output_cosine", "output"), ("min_parameter_cosine", "parameter")):
+            if row.get(key) is not None:
+                cosines += f"min {label} cosine {row[key]:.10g} · "
         execution = XLA_MODES.get(row["tt_mode"], row["execution"] or "—")
         lines.append(
             f"{row['stage']} {row['key']} · {execution} · {cycles} cycles · "
             f"timed {row['timed_steps'] or 0}/{row['measured_steps'] or '?'} · "
             f"{row['comparison']}{saving} · checks {checks} · "
-            f"gradients {row['training_quality'] or '—'} · fallbacks {row['fallbacks'] if row['fallbacks'] is not None else '?'} · "
+            f"{cosines}gradients {row['training_quality'] or '—'} · fallbacks {row['fallbacks'] if row['fallbacks'] is not None else '?'} · "
             f"RSS {memory}"
             + (f" · {row['transfer']}" if row.get("transfer") else "")
             + (" · " + ", ".join(row["excluded"]) if row["excluded"] else "")

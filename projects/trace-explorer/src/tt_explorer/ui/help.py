@@ -134,6 +134,8 @@ TOPICS = {
         (
             "Each row compares a tensor to its CPU reference. Sort by clicking a heading. "
             "Hover a cell for the full result. Filters select whole steps and passes.<br><br>"
+            "Forward cosine measures direction across the flattened tensor in FP64. "
+            "It does not affect strict checks. A dash means unavailable, including near-zero norms.<br><br>"
             "After <code>tt-profile compare</code>, select a saved control to see which positions "
             "failed against the same CPU reference. Worsened means a larger absolute error at a "
             "persistent failure. Unchanged means exactly the same value. Counts exclude relative "

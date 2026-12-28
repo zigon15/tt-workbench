@@ -3,8 +3,8 @@
 ## Current priority: inference only
 
 Use `--inference-only` for routine [Focus and Tune benchmarks](../../benchmarks/README.md#benchmark-tiers).
-Keep training sweeps on hold. Reserve further Full runs for milestones
-against the [TT-XLA inference baseline](../optimisations.md#full-tt-xla-inference-baseline).
+Keep routine training sweeps on hold. Full milestones always cover both
+inference and training. Preserve the earlier [TT-XLA inference baseline](../optimisations.md#full-tt-xla-inference-baseline).
 For training bugs, use
 [operator and layer checks](../../benchmarks/README.md#quick-correctness-checks).
 Leave campaigns `73db3593` and `af62136e` paused.

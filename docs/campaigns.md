@@ -19,7 +19,9 @@ group. Setup errors and changes to sources, patches or builds still pause it.
   [Inference sweeps](#screening-and-confirmation)
   require explicit inference coverage and add confirmation by default.
   Training stays outside the sweep when both modes are selected.
-- **Full:** one warm-up and three measured steps with NoC. TT-Crank defaults
+- **Full:** always separate inference and native training captures, each with
+  one warm-up and three measured steps with NoC. Earlier single-mode Full
+  campaigns keep their recorded coverage. TT-Crank defaults
   to aligned eager execution and runs serially because its native cache
   writes directly to the final path.
 - **All tiers:** TT-XLA uses the same worker cap (default six) for controls
@@ -113,6 +115,16 @@ relative L2 checks. Relative L2 is `‖actual − reference‖₂ / max(‖refer
 |---|---:|---:|---:|
 | FP32 | 1e-5 | 1e-5 | 1e-5 |
 | BF16 | 0.125 | 0.05 | 0.04 |
+
+Forward cosine is the FP64 dot product of the flattened tensors divided by
+their L2 norms, clamped to [−1, 1]. It is diagnostic only. Missing, incompatible,
+non-finite or empty tensors and norms ≤1e-12 give no cosine. The reference
+is eager CPU for capture checks and the selected control for `tt-profile compare`.
+Benchmark reports show minimum `y` and aggregate parameter-gradient cosines
+separately, requiring all steps including warm-up. `benchmark report ID
+--refresh-cosines` fills missing forward cosines in completed captures from
+retained tensors after verifying the CPU hash and existing checks. It leaves
+manifests, grades and prior exports unchanged. Archived tensors cannot be replayed.
 
 The provisional [gradient rating](../projects/profiler/src/profiler/gradients.py)
 combines parameter gradients into one vector per backward step, excluding

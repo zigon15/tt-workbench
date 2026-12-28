@@ -118,7 +118,9 @@ def test_training_tiers_and_modes(tmp_path, capsys, monkeypatch):
         assert all(p["backward"] == "none" for p in inference["stages"][0]["profiles"])
         assert validate(tier, "--include-inference")["captures"] == 2 * count
     assert validate("--backward-only")["captures"] == 3
-    assert validate("full", "--backward-only")["captures"] == 16
+    for flag in ("--backward-only", "--inference-only"):
+        assert main(["--output", str(tmp_path), "benchmark", "validate", "full", flag]) == 1
+        assert "Full always runs inference and native training" in capsys.readouterr().err
     full = validate("full")
     assert full["captures"] == 32 and full["frontend"] == "both"
     assert validate("full", "--frontend", "both")["stages"] == full["stages"]
@@ -130,21 +132,23 @@ def test_training_tiers_and_modes(tmp_path, capsys, monkeypatch):
 
 
 def test_full_single_frontend_options(tmp_path, capsys):
-    args = ["--output", str(tmp_path), "benchmark", "validate", "full", "--inference-only"]
+    args = ["--output", str(tmp_path), "benchmark", "validate", "full"]
     xla = ["--frontend", "xla", "--patch", "compiler-controls", "--optimization-level", "2"]
     assert main([*args, *xla, "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["captures"] == 16 and "Crank" not in tiers.describe(result)
-    control, patched = result["stages"]
-    assert control["profiles"] == patched["profiles"]
-    assert control["patches"] == [] and patched["patches"] == ["compiler-controls"]
+    assert result["captures"] == 32 and "Crank" not in tiers.describe(result)
+    for control, patched in zip(result["stages"][:2], result["stages"][2:], strict=True):
+        assert control["profiles"] == patched["profiles"]
+        assert control["patches"] == [] and patched["patches"] == ["compiler-controls"]
     assert main(["--output", str(tmp_path), "benchmark", "run", "full", *xla]) == 1
     assert "--approve-full" in capsys.readouterr().err
     assert main([*args, "--frontend", "crank", "--crank-execution", "regional", "--json"]) == 0
     crank = json.loads(capsys.readouterr().out)
-    assert crank["captures"] == 8 and "XLA" not in tiers.describe(crank)
-    (stage,) = crank["stages"]
-    assert stage["workers"] == 1 and all(p["execution"] == "regional" for p in stage["profiles"])
+    assert crank["captures"] == 16 and "XLA" not in tiers.describe(crank)
+    for stage in crank["stages"]:
+        assert stage["workers"] == 1 and all(
+            p["execution"] == "regional" for p in stage["profiles"]
+        )
     assert not list(tmp_path.iterdir())
 
 
@@ -235,13 +239,16 @@ def test_full_scheduling_and_approval(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(("cap", "expected"), [("1", 1), ("3", 3), ("auto", 2)])
 def test_full_worker_override(tmp_path, capsys, monkeypatch, cap, expected):
     monkeypatch.setattr(scheduler.os, "sched_getaffinity", lambda _: set(range(4)))
-    args = ["--output", str(tmp_path), "benchmark", "validate", "full", "--inference-only"]
+    args = ["--output", str(tmp_path), "benchmark", "validate", "full"]
     assert main([*args, "--workers", cap, "--patch", "compiler-controls", "--json"]) == 0
     stages = json.loads(capsys.readouterr().out)["stages"]
     assert {s["id"]: s["workers"] for s in stages} == {
         "xla-inference-control": expected,
         "xla-inference": expected,
         "crank-inference": 1,
+        "xla-backward-control": expected,
+        "xla-backward": expected,
+        "crank-backward": 1,
     }
 
 
@@ -298,13 +305,13 @@ def simulator(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("frontend", "stack"), [("xla", "reference"), ("crank", "crank")])
 def test_full_single_frontend_checkpoints_and_reports(simulator, frontend, stack, tmp_path):
-    first = simulator(frontend=frontend, mode="inference")
-    second = simulator(frontend=frontend, mode="inference", cycles=80)
+    first = simulator(frontend=frontend)
+    second = simulator(frontend=frontend, cycles=80)
     state = status(second)
     assert state["frontend"] == frontend and state["source_stack"] == stack
     assert "stack_sources" not in state and state["builds"] == {"stock": frontend}
     result = report(second, first.name)
-    assert result["frontend"] == frontend and len(result["comparisons"]) == 8
+    assert result["frontend"] == frontend and len(result["comparisons"]) == 16
     for row in result["comparisons"]:
         assert row["frontend"] == frontend and row["saved_pct"] == 20
         assert "transfer" not in row
@@ -313,15 +320,15 @@ def test_full_single_frontend_checkpoints_and_reports(simulator, frontend, stack
         data = json.loads(archive.read("report.json"))
         assert data["configuration"]["frontend"] == frontend
         rows = list(csv.DictReader(StringIO(archive.read("comparisons.csv").decode())))
-        assert len(rows) == 8 and {r["frontend"] for r in rows} == {frontend}
+        assert len(rows) == 16 and {r["frontend"] for r in rows} == {frontend}
 
 
 def test_full_baseline_requires_shared_frontend(simulator):
     assert benchmark_frontend({"tier": "full"}) == "both"
     assert benchmark_frontend({"tier": "tune"}) == "xla"
-    both = simulator(mode="inference")
-    xla = simulator(frontend="xla", mode="inference", cycles=80)
-    crank = simulator(frontend="crank", mode="inference")
+    both = simulator()
+    xla = simulator(frontend="xla", cycles=80)
+    crank = simulator(frontend="crank")
     with pytest.raises(ValueError, match="shared frontend"):
         report(xla, crank.name)
     for row in report(xla, both.name)["comparisons"]:
@@ -329,9 +336,9 @@ def test_full_baseline_requires_shared_frontend(simulator):
 
 
 def test_full_xla_controls_without_crank(simulator):
-    folder = simulator(frontend="xla", mode="inference", settings={"fx_fusion": False})
+    folder = simulator(frontend="xla", settings={"fx_fusion": False})
     rows = report(folder)["comparisons"]
-    assert len(rows) == 16 and all("transfer" not in row for row in rows)
+    assert len(rows) == 32 and all("transfer" not in row for row in rows)
     assert [r["saved_pct"] for r in rows if r["stage"] == "xla-inference"] == [25] * 8
 
 
@@ -367,7 +374,7 @@ def test_full_transfer_and_unavailable_results(simulator, capsys, tmp_path):
             assert row["transfer"] == "insufficient evidence"
             if row["frontend"] == "xla":
                 assert "gradient quality" in row["excluded"] and row["saved_pct"] is None
-    changed = simulator(cycles=120, changed=True, mode="inference")
+    changed = simulator(cycles=120, changed=True)
     for row in report(changed, first.name)["comparisons"]:
         assert row["transfer"] == "insufficient evidence"
         if row["frontend"] == "crank":
@@ -377,12 +384,12 @@ def test_full_transfer_and_unavailable_results(simulator, capsys, tmp_path):
 
 
 def test_control_and_export(simulator, tmp_path):
-    folder = simulator(settings={"fx_fusion": False}, mode="inference")
+    folder = simulator(settings={"fx_fusion": False})
     result = report(folder)
     assert "100 → 75 cycles" in summary(result)
-    assert len(result["comparisons"]) == 24
+    assert len(result["comparisons"]) == 48
     for row in result["comparisons"]:
-        if row["stage"] == "xla-inference":
+        if row["stage"] in ("xla-inference", "xla-backward"):
             assert row["saved_pct"] == 25
         elif row["frontend"] == "crank":
             assert "unsupported" in row["transfer"] and row["saved_pct"] is None
@@ -390,17 +397,17 @@ def test_control_and_export(simulator, tmp_path):
     with ZipFile(tmp_path / "report.zip") as archive:
         assert json.loads(archive.read("report.json"))["comparisons"] == result["comparisons"]
         rows = list(csv.DictReader(StringIO(archive.read("comparisons.csv").decode())))
-        assert len(rows) == 24
-        assert rows[8]["saved_pct"] == "25.0"
-    standard = simulator(mode="inference", cycles=60)
+        assert len(rows) == 48
+        assert rows[16]["saved_pct"] == "25.0"
+    standard = simulator(cycles=60)
     assert all(
         "unsupported" in row["transfer"] for row in report(standard, folder.name)["comparisons"]
     )
 
 
 def test_full_parallel_and_serial_results_are_separate(simulator):
-    serial = simulator(mode="inference", workers=1)
-    parallel = simulator(mode="inference", cycles=80)
+    serial = simulator(workers=1)
+    parallel = simulator(cycles=80)
     for row in report(parallel, serial.name)["comparisons"]:
         if row["frontend"] == "xla":
             assert row["comparison"] == "unmatched workloads" and row["saved_pct"] is None

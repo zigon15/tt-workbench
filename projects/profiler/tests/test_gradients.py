@@ -6,11 +6,18 @@ import math
 import pytest
 import torch
 
-from profiler.compare import compare, comparison_table, failure_changes
+from profiler.compare import (
+    compare,
+    comparison_table,
+    failure_changes,
+    refresh_cosines,
+    tensor_error,
+)
 from profiler.config import TOLERANCES
 from profiler.gradients import GradientStats
 from profiler.tensors import fingerprint, read_tensors
 from tt_trace.artifacts import load, save
+from tt_trace.checks import cosine_summary
 
 
 def capture(path, ref, steps, *, backward="native"):
@@ -35,6 +42,42 @@ def capture(path, ref, steps, *, backward="native"):
         if actual is not None:
             torch.save(actual, path / f"tensors/{index}_backward.pt")
     return path
+
+
+@pytest.mark.parametrize("backward", ["none", "native"])
+def test_forward_cosines_and_saved_checks(tmp_path, backward):
+    ref = torch.tensor([[3.0, 4.0]], dtype=torch.bfloat16)
+    run = capture(tmp_path, {"y": ref}, [{}, {}], backward=backward)
+    torch.save({"y": ref}, run / "tensors/0_forward.pt")
+    torch.save({"y": torch.tensor([[1.0, 0.0]])}, run / "tensors/1_forward.pt")
+    cfg = load(run / "manifest.json")
+    cfg.update(status="completed", eager_sha256=fingerprint(read_tensors(run / "inputs/eager.pt")))
+    save(run / "manifest.json", cfg)
+    result = compare(run)
+    rows = result["tensors"]
+    assert [r["cosine_similarity"] for r in rows] == [1.0, 0.6]
+    assert rows[0]["pass"] and not rows[1]["pass"]
+    assert cosine_summary(cfg, result)["min_output_cosine"] == 0.6
+    assert all("gradient_quality" not in r for r in rows)
+    for row in rows:
+        del row["cosine_similarity"]
+    assert cosine_summary(cfg, result)["min_output_cosine"] is None
+    (run / "reports").mkdir()
+    with pytest.raises(ValueError, match="CPU reference"):
+        refresh_cosines(run, {**cfg, "eager_sha256": "changed"}, result)
+    refresh_cosines(run, cfg, result)
+    assert load(run / "reports/comparison.json") == compare(run)
+    assert load(run / "manifest.json") == cfg
+
+
+@pytest.mark.parametrize("value", [None, [], [0, 0], [1e-14, 0], [float("inf"), 1], [1]])
+def test_unavailable_output_cosine_does_not_change_strict_checks(value):
+    ref = torch.ones(2)
+    actual = torch.tensor(value) if value is not None else None
+    limits = TOLERANCES["bfloat16"]
+    row = tensor_error(ref, actual, limits, forward=True)
+    assert row.pop("cosine_similarity") is None
+    assert row == tensor_error(ref, actual, limits)
 
 
 def test_concatenated_parameter_gradients_and_worst_step(tmp_path):

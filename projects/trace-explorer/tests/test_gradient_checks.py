@@ -100,6 +100,31 @@ def test_selected_gradient_checks_and_exports(app, trace, gradients, tmp_path, p
     view.close()
 
 
+def test_forward_only_cosine_visible_and_exported(app, trace, tmp_path):
+    row = {
+        "step": 0,
+        "phase": "forward",
+        "tensor": "y",
+        "pass": True,
+        "cosine_similarity": 0.99999987,
+    }
+    save(trace / "reports/comparison.json", {"tensors": [row]})
+    state = Selection()
+    state.run = Run(trace)
+    view = ChecksView(state, {})
+    for phase in (None, "forward"):
+        state.filter(phase=phase)
+        view.display(True, True)
+        assert not view.checks.isColumnHidden(5) and view.checks.isColumnHidden(8)
+        assert view.checks.item(0, 5).text() == "0.99999987"
+        path = tmp_path / "forward.zip"
+        export_run(state.run, path, state.indices)
+        with ZipFile(path) as archive:
+            assert json.loads(archive.read("report.json"))["checks"] == [row]
+            check_csv(archive, "checks", [row])
+    view.close()
+
+
 def test_dashboard_and_history_keep_both_results(app, trace, gradients, tmp_path):
     window = Viewer(tmp_path)
     table = window.runs_page.results

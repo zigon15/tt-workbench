@@ -31,6 +31,10 @@ def workloads(tier, mode):
     if mode == "default":
         mode = "both" if tier == "full" else "backward"
     if tier == "full":
+        if mode != "both":
+            raise ValueError(
+                "Full always runs inference and native training. Use Focus or Tune for one mode."
+            )
         profiles = [
             {
                 "version": 1,
@@ -296,7 +300,9 @@ def dispatch(args):
     if args.action == "report":
         from .tier_report import report, summary
 
-        result = report(store_path(output, "campaigns", args.id), args.baseline)
+        result = report(
+            store_path(output, "campaigns", args.id), args.baseline, refresh=args.refresh_cosines
+        )
         print(json.dumps(result) if args.json else summary(result))
         return 0
     spec, suites = plan(
