@@ -18,3 +18,17 @@ The regression failed on the standard compiler and passed with existing
 typecast tests on the [combined build](../../precision/training-forward/README.md#results).
 The isolated compiler also passed the regression. Retire the guard
 once both upstream canonicalisers preserve narrowing and matched checks pass.
+
+## Focused check
+
+The [rounding diagnostic](../../../models/src/tt_experiments/roundtrip.py)
+makes the discarded bits observable in the output and gain gradient.
+[CPU tests](../../../tests/test_bf16_roundtrip.py) check ties and the native
+backward path. Run the same selection with `--candidate bf16-roundtrip`
+in place of `--no-patches`:
+
+```bash
+uv run tt-profile suite --models bf16_roundtrip --backend ttsim --workers 1 \
+  --tt-mode default --optimization-level 1 --precision bfloat16 --math-fidelity hifi4 \
+  --fp32-acc --steps 1 --backward native --capture-mode minimal --no-patches
+```

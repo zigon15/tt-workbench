@@ -367,7 +367,9 @@ def parser():
         help="benchmark names or, with --rerun, saved MODEL--VARIANT keys: "
         + ", ".join(benchmark_names())
         + ". Layer diagnostics: "
-        + ", ".join(name for name, spec in MODELS.items() if spec.submodule),
+        + ", ".join(name for name, spec in MODELS.items() if spec.submodule)
+        + ". Standalone diagnostics (select one alone): "
+        + ", ".join(name for name, spec in MODELS.items() if spec.standalone_diagnostic),
     )
     suite.add_argument(
         "--workers",

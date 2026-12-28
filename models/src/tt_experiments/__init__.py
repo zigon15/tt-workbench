@@ -55,6 +55,7 @@ class ModelSpec:
     training_help: str = "Record input and parameter gradients through the original model."
     policy: CapturePolicy = CapturePolicy()
     submodule: str | None = None
+    standalone_diagnostic: bool = False
 
     @property
     def source(self):
@@ -162,6 +163,15 @@ MODELS = {
         policy=CapturePolicy(4, 8000),
     ),
     "single_conv": pointwise("Single convolution", "SingleConv", benchmark=False),
+    "bf16_roundtrip": ModelSpec(
+        "BF16 rounding check",
+        "roundtrip",
+        "BF16Roundtrip",
+        (32,),
+        benchmark=False,
+        standalone_diagnostic=True,
+        training_help="Check explicit FP32 → BF16 → FP32 rounding in the output and gain gradient.",
+    ),
     "resnet18_block": ModelSpec(
         "ResNet-18 · first residual block",
         "resnet18",
@@ -216,6 +226,7 @@ MODELS = {
         training_batch_size=2,
         backward_paths=("native",),
         benchmark=False,
+        standalone_diagnostic=True,
         training_help="Compare two layers' saved statistics, updates, evaluation and native gradients.",
     ),
     "dynamic_mlp": ModelSpec(

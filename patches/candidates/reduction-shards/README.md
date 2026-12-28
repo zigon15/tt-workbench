@@ -15,7 +15,28 @@ Otherwise `TensorAccessor` routes input and output separately, potentially
 increasing NoC traffic. Tests cover matching, consolidated and reoriented
 grids at heights 1 and 33 with a partial tile.
 
-**Performance:** Unmeasured. Device validation is pending.
-Compare `filter` and `shards` in the [validation campaign](../../../benchmarks/campaigns/reduction-shards-validation.json).
-Check bias values, grids, reader/writer selection, native gradients and timing.
+## Operator validation
+
+On Blackhole TT-Sim, the reference TT-Metal build `3cb68579` and a copy
+with only this candidate ran the same `test_reduce_height_shards.py` cases.
+The test compares every BF16 element exactly at heights 1 and 33. The
+expanded regression keeps all six original cases. Only test coverage changed.
+
+| Destination | Width and shape | Standard | Candidate |
+|---|---|---|---|
+| One core | 1,000, rank one | 968/1,000 wrong at each height | 2/2 passed |
+| One core | 1,024 rank one or 1,000 with `keepdim` | 0/4 passed | 4/4 passed |
+| 8×4, column-major | Same two controls | 0/4 passed | 4/4 passed |
+| 8×4, row-major | Same two controls | 4/4 passed | 4/4 passed |
+| 8×4, either orientation | 1,000, rank one | 4 reshape errors | 4 reshape errors |
+
+The guard corrected all ten wrong-value cases (4/18 → 14/18 passing).
+For a 32-wide output shard, `adjust_shape` requests `[1000]` from padded
+`[1,1,32,1024]`. `tensor_ops.cpp` rejects that width change. Keeping the
+dimension or using a full tile removes this separate failure. The four
+original failing assertions remain enabled.
+
+**Performance:** Unmeasured. Operator tests have no device timing or
+Workbench memory reservations. The [AlexNet comparison](../../../benchmarks/campaigns/reduction-shards-validation.json)
+is unverified. Keep opt-in pending the reshape cases and native gradient checks.
 Retire when upstream passes the same cases without the guard.

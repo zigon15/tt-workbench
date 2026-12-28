@@ -53,6 +53,7 @@ def catalog():
                     "training_help": m.training_help,
                     "training_warning": m.policy.training_warning,
                     "submodule": m.submodule,
+                    "standalone_diagnostic": m.standalone_diagnostic,
                     "noc_program_count": m.policy.noc_program_count,
                 }
                 for k, m in MODELS.items()
@@ -353,7 +354,7 @@ def resolve_suite_config(output, data):
         raise ValueError("Invalid fail_fast")
     validate_scheduling(data)
     profiles = [resolve(output, preset(item)) for item in data["profiles"]]
-    standalone = len(profiles) == 1 and profiles[0].experiment == "batchnorm_check"
+    standalone = len(profiles) == 1 and MODELS[profiles[0].experiment].standalone_diagnostic
     models = (MODELS[p.experiment] for p in profiles)
     if not standalone and any(not m.benchmark and not m.submodule for m in models):
         raise ValueError("Choose benchmark models or layer diagnostics for suites")

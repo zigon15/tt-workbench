@@ -51,6 +51,11 @@ profile or suite; they are excluded from Focus, Tune and Full.
 Isolating a layer can change layout selection, fusion, saved activations
 and rounding. A layer passing cannot establish whole-model correctness.
 
+The standalone [BF16 rounding check](src/tt_experiments/roundtrip.py)
+centres 32 inputs near one, rounds to BF16, then scales the residual back
+to expose lost rounding in the output and the gain gradient. Use
+`tt-profile suite --models bf16_roundtrip` for [matched comparisons](../patches/candidates/bf16-roundtrip/README.md).
+
 [Dynamic MLP](../docs/crank.md#exercise-a-graph-break)
 exercises Python control flow. [BatchNorm](../docs/stack-alignment.md#matched-validation)
 checks two layers’ saved statistics, running buffers, evaluation and gradients

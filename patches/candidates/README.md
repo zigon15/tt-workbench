@@ -12,7 +12,7 @@ aligned. Each guide links the reproducer and removal criteria.
 | [layout-safety](layout-safety/README.md) | Invalid tile counts, grids and readback | Mixed results; no valid speedup |
 | [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
 | [bf16-roundtrip](bf16-roundtrip/README.md) | Cast folding drops BF16 rounding | Compiler test passed; ResNet-18 gradients unchanged |
-| [reduction-shards](reduction-shards/README.md) | Bias gradients lose remote tiles | Device validation pending |
+| [reduction-shards](reduction-shards/README.md) | Bias gradients lose remote tiles | 4/18 → 14/18 operator checks; four reshape errors remain |
 
 No upstream issues are known for the large filter, BF16 rounding or
 reduction reproducers. Use [matched validation](../../benchmarks/README.md#campaigns)

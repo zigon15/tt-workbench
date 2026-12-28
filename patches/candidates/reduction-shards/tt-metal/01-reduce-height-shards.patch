@@ -26,7 +26,7 @@ diff --git a/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.p
 new file mode 100644
 --- /dev/null
 +++ b/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,43 @@
 +# SPDX-License-Identifier: Apache-2.0
 +import pytest
 +import torch
@@ -42,6 +42,8 @@ new file mode 100644
 +    )
 +
 +
++# Separate tile routing from the final rank-one reshape of a partial tile.
++@pytest.mark.parametrize("width,keepdim", [(1000, False), (1024, False), (1000, True)])
 +@pytest.mark.parametrize("height", [1, 33])
 +@pytest.mark.parametrize(
 +    "nx, ny, orientation",
@@ -51,20 +53,20 @@ new file mode 100644
 +        (8, 4, ttnn.ShardOrientation.ROW_MAJOR),
 +    ],
 +)
-+def test_sum_height_width_shard_ownership(device, height, nx, ny, orientation):
++def test_sum_height_width_shard_ownership(device, height, nx, ny, orientation, width, keepdim):
 +    # Each tile has a different nonzero value, including the last partial
 +    # tile. A batch-one classifier bias gradient must preserve every entry.
 +    grid = device.compute_with_storage_grid_size()
 +    if grid.x < 8 or grid.y < 4:
 +        pytest.skip("Requires 8x4 cores")
-+    x = torch.zeros(height, 1000, dtype=torch.bfloat16)
-+    x[0] = torch.arange(1000) // 32 + 1
++    x = torch.zeros(height, width, dtype=torch.bfloat16)
++    x[0] = torch.arange(width) // 32 + 1
 +    if height > 1:
 +        x[-1] = 2
 +    src = _width_shards(8, 4, 32 if height == 1 else 64, ttnn.ShardOrientation.ROW_MAJOR)
 +    dst = _width_shards(nx, ny, 32, orientation)
 +    data = ttnn.from_torch(x, layout=ttnn.TILE_LAYOUT, memory_config=src, device=device)
-+    reduced = ttnn.sum(data, dim=0, keepdim=False, memory_config=dst)
++    reduced = ttnn.sum(data, dim=0, keepdim=keepdim, memory_config=dst)
 +    assert reduced.memory_config().shard_spec.grid == dst.shard_spec.grid
 +    actual = ttnn.to_torch(ttnn.to_memory_config(reduced, ttnn.DRAM_MEMORY_CONFIG))
-+    torch.testing.assert_close(actual, x.sum(dim=0), rtol=0, atol=0)
++    torch.testing.assert_close(actual, x.sum(dim=0, keepdim=keepdim), rtol=0, atol=0)
