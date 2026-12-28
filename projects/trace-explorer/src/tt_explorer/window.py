@@ -577,7 +577,7 @@ class Viewer(QMainWindow):
         )
         if meta.get("variant"):
             name += f" · {meta['variant']}"
-        if mode := xla_mode_label(meta):
+        if mode := xla_mode_label(meta, unknown=None):
             name += f" · TT-XLA {mode}"
         if meta.get("archive"):
             name += " · archived"

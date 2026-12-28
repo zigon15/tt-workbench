@@ -9,12 +9,12 @@ from .cycles import read_kernel_cycles
 XLA_MODES = {"default": "Performance (default)", "metadata": "Diagnostics (metadata)"}
 
 
-def xla_mode_label(meta):
+def xla_mode_label(meta, *, unknown="Unrecorded"):
     """Read the recorded executor without applying today's defaults to old runs."""
     if meta.get("backend") != "ttsim" or meta.get("frontend", "xla") != "xla":
         return None
     mode = meta.get("tt_mode", meta.get("profile", {}).get("tt_mode"))
-    return XLA_MODES.get(mode, mode or "Unrecorded")
+    return XLA_MODES.get(mode, mode or unknown)
 
 
 def xla_mode_warning(before, after):

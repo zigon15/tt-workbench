@@ -134,6 +134,10 @@ def test_runs_button_folder_picker_and_shortcuts(viewer, trace, app, monkeypatch
     QTest.keyClick(w, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
     assert modes == ["new"]
     assert w.project.text() == "cnn / trial"
+    assert "Performance (default)" in w.project_name(trace, {**w.run.meta, "tt_mode": "default"})
+    assert "Diagnostics (metadata)" in w.project_name(
+        trace, {**w.run.meta, "profile": {"tt_mode": "metadata"}}
+    )
     assert w.badge.x() == w.project.x() + w.project.full_width + w.run_controls.layout().spacing()
     w.runs_button.click()
     app.processEvents()
