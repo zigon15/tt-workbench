@@ -81,6 +81,9 @@
 - Get explicit user approval before promoting, archiving, reclassifying or
   removing a patch, or changing compiler defaults. Approval to evaluate a
   patch covers testing and recommendations only.
+- Keep independently useful or reversible fixes in separate candidate sets.
+  Give each its own regression tests, evidence, README and promotion decision.
+  Document genuine dependencies and their application order.
 - End each patch investigation with a decision table covering every patch
   evaluated. Include correctness, performance, memory, limitations and a
   reasoned recommendation: promote, archive or investigate further.
@@ -89,11 +92,49 @@
   changes by accuracy and cost. Mark abandoned trials with invalid comparisons
   **inconclusive**. Follow the separate [standard fix removal rules](patches/fixes/README.md#reproducing-and-retiring-fixes).
 
+### Patch combination approval
+
+- Test candidates individually first on the smallest meaningful workload,
+  including only required dependencies. Prefer one combined confirmation
+  of the strongest individually validated candidates.
+- Before testing multiple patch combinations or launching a combination
+  matrix, list each proposed combination, the question it answers, the
+  capture count and estimated runtime. Flag unknown estimates and wait for
+  explicit user approval. Approval to investigate a patch does not cover
+  broader combination testing. Avoid exhaustive permutations.
+
+### Numerical validation
+
+Report the strict CPU result and classify each affected workload separately:
+
+| Classification | Evidence |
+|---|---|
+| **Pass** | All required strict checks pass, including gradients for training. |
+| **Pre-existing mismatch** | Matched evidence shows the same discrepancy without the fix and no new or worsened errors with it. |
+| **Regression** | The fix introduces an error or worsens an existing discrepancy. |
+| **Inconclusive** | Evidence is missing, incompatible or insufficient to establish the cause. |
+
+Compare individual outputs and gradients with `tt-profile compare`. Use
+operator tests, probes and compiler IR to locate the first divergence.
+Aggregate similarity or a crashed control alone cannot establish a
+pre-existing mismatch. If the control stops early, identify which tensors
+are missing and seek independent evidence for them. Keep strict failures
+visible and excluded from performance rankings regardless of attribution.
+
 ## Benchmark investigations
 
-- Reuse valid, matched evidence before launching TT-Sim. Identify the
-  unanswered question for each new capture. Repeat completed checks only
-  when changes invalidate the evidence or further confirmation is required.
+- Prefer fast, meaningful investigations. Reuse valid, matched controls and
+  results before launching TT-Sim. For each new capture, identify an unresolved
+  question that could change the decision. Stop when the evidence supports
+  a decision. Repeat checks only if the evidence is invalid or confirmation
+  is required.
+- Keep the investigation focused on the original defect. Record independent
+  defects separately with their reproducers. Once the original question is
+  answered, pursue another defect only if it blocks the decision or the user
+  requests it.
+- Run lengthy builds and captures in the background where possible. Continue
+  independent work and report meaningful results as they arrive. Keep tracked
+  sources stable until captures finish, including documentation and Git state.
 - Follow the [current benchmark priority](docs/roadmaps/next_steps.md)
   when selecting modes. Pass `--inference-only` for inference benchmarks.
   Keep BF16, HiFi4 and FP32 accumulation for standard comparisons.
@@ -195,6 +236,10 @@
 
 ## Correctness, performance and precision patches
 
+- Make compiler fixes and optimisations model-independent. Base decisions on
+  operation semantics, tensor properties, layout and hardware constraints.
+  Never special-case model or layer names or benchmark dimensions. Test
+  representative shapes, boundary cases and unaffected controls.
 - Follow the [patch categories and paths](patches/README.md). Keep experiments
   out of installed TT checkouts. Keep unvalidated fixes and their tests in
   `patches/candidates/`. Validate discarded rounding as a correctness issue
@@ -236,17 +281,28 @@
 - Isolate each patch's effect where possible. For dependent patches, compare
   against an otherwise identical build with just the required dependencies.
   Attribute combined results to the set until individual effects are measured.
+- Follow the [combination approval rules](#patch-combination-approval).
+  Before promoting related fixes together, compare the combined outputs
+  and gradients against the baseline and individually validated candidates.
+  Investigate unexplained differences before promotion.
 - Keep base revisions, model code, inputs, seeds, precision, compiler settings,
   instrumentation, workers, step counts and numerical limits matched. Check
   fixture hashes, applied patch hashes, build IDs and any source-change flags.
 - Report performance alongside CPU BF16 checks, fallbacks and, for training,
   parameter-gradient quality. Preserve native backward and strict tolerances.
   Report failures and missing measurements. Use one worker for host timings.
+- If a control crashes or produces incorrect results, report absolute costs
+  for passing cases, compare with the nearest correct alternative and check
+  an unaffected workload at matched settings. Identify configuration
+  differences explicitly. Never attribute a cross-configuration delta to
+  the patch alone or claim a speedup against a failed control.
 - Keep candidate fixes opt-in. Recommend promotion only after reproducing
-  the defect, passing regression tests and passing strict matched checks on
-  affected workloads. Separate pre-existing failures from regressions caused
-  by the patch. Measure and report performance and memory costs; a correctness
-  fix need not improve speed.
+  and fixing the defect, passing regression tests, checking affected workloads
+  and reporting performance and memory costs. A correctness fix need not
+  improve speed. Only **Pass** and demonstrated **Pre-existing mismatch**
+  outcomes under [numerical validation](#numerical-validation) are eligible
+  for correctness-fix promotion. A regression or inconclusive result blocks
+  the recommendation.
 - After [approval](#patch-decisions), promote the tested fix and its tests
   together into `patches/fixes/`. Remove the candidate copy, preserve
   snapshots and baselines, and verify the new standard build.
