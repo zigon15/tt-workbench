@@ -14,7 +14,11 @@ for the standard stack.
 | [Retired experiments](archive/README.md) | `archive/<category>/<set>/` | Saved suite snapshots only |
 
 [Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes.
-`--no-patches` keeps those fixes and clears optional sets.
+`--no-patches` keeps the selected stack's standard fixes and clears optional sets.
+The [aligned TT-XLA series](fixes/aligned/README.md) includes BatchNorm
+buffer isolation and saved statistics, pooling ties and scatter ordering.
+`aligned-batchnorm`, `aligned-bn-buffers`, `aligned-pool-ties` and
+`aligned-scatter` are reserved for snapshots on the original bases.
 
 Name diffs `NN-description.patch`. Use unique set names across active and retired categories
 (1–128 letters, digits, `.`, `_` or `-`, starting with a letter or digit).

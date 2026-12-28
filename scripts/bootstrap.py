@@ -189,6 +189,17 @@ def aligned_entries():
     return rows
 
 
+def aligned_series():
+    # Bootstrap runs before uv sync. The manifest reader is stdlib-only.
+    sys.path.insert(0, str(ROOT / "packages/tt-trace/src"))
+    from tt_trace.patches import aligned_fixes
+
+    series = {}
+    for name, patch in aligned_fixes(ROOT / "patches/fixes").items():
+        series.setdefault(name.split("/")[0], []).append(patch)
+    return series
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stack", choices=("reference", "aligned"), default="reference")
@@ -200,6 +211,7 @@ def main():
     output = OUTPUT / "stacks/aligned" if aligned else OUTPUT
     upstream = output / "upstream"
     rows = aligned_entries() if aligned else entries(ROOT / "revisions.lock")
+    series = aligned_series() if aligned else {}
     if not args.check:
         for path in (
             upstream,
@@ -220,9 +232,7 @@ def main():
             raise ValueError(f"Invalid lock entry: {name} {commit}")
         print(f"{name:12} {commit[:12]}", end="  ", flush=True)
         url = f"https://github.com/{repo}.git"
-        # The aligned baseline uses pristine compiler/runtime pins, just like Crank.
-        # Keep the wheel correction for the unchanged frontend.
-        patches = [] if aligned and name != "tt-xla" else fix_series(repo.split("/")[-1])
+        patches = series.get(name, []) if aligned else fix_series(repo.split("/")[-1])
         count = check_repo(path, url, commit, tags[0] if tags else None, args.check, patches)
         if patches:
             print(f"-> {git(path, 'rev-parse', 'HEAD')[:12]}", end="  ")

@@ -184,6 +184,18 @@ MODELS = {
         training_help="Check BatchNorm outputs and input, scale and bias gradients without convolution.",
         policy=CapturePolicy(5),
     ),
+    "resnet18_final_batchnorm": ModelSpec(
+        "ResNet-18 · final BatchNorm",
+        "resnet18",
+        "ResNet18",
+        (1, 2),
+        channels=512,
+        training_batch_size=2,
+        benchmark=False,
+        submodule="layer4.1.bn2",
+        training_help="Check midpoint rounding with two values per channel at spatial size 1×1.",
+        policy=CapturePolicy(5),
+    ),
     "resnet18_maxpool": ModelSpec(
         "ResNet-18 · max pooling",
         "resnet18",

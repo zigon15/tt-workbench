@@ -3,14 +3,6 @@
   "name": "Aligned TT-XLA · isolated layer corrections",
   "workers": 1,
   "stages": [
-    {"id": "standard", "config": "../presets/alignment-layers.json", "patches": []},
-    {"id": "batchnorm", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_batchnorm"}, "patches": ["aligned-batchnorm"]},
-    {"id": "pool", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_maxpool"}, "patches": ["aligned-pool-ties"]},
-    {"id": "scatter", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "decoder_upsample"}, "patches": ["aligned-scatter"]},
-    {"id": "reader", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_projection"}, "patches": ["aligned-conv-reader"]}
+    {"id": "standard", "config": "../presets/alignment-layers.json", "patches": []}
   ]
 }

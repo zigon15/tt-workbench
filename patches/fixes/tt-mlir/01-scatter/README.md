@@ -10,4 +10,6 @@ interleaved and trailing windows. The [unpatched aligned compiler](../../../../d
 missed the first two permutations. Retire when upstream preserves update
 order for all three cases and passes the affected upsampling gradients.
 
-**Performance:** Unmeasured. Reordered inputs can require a permutation.
+**Performance:** Reference cost unmeasured. On [aligned TT-XLA](../../../../docs/optimisations.md#aligned-cnn-layers),
+8×8 decoder upsampling training took 873,708 median device cycles with
+exact gradients. The failed control precludes a speed comparison.

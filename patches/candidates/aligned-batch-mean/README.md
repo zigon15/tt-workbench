@@ -2,8 +2,8 @@
 
 The [aligned patch](tt-metal/05-batch-mean.patch) uses the implementation
 and regression from [TT-Metal 05](../../fixes/tt-metal/05-batch-mean/README.md)
-with shorter include context. It applies alone or after
-[aligned-batchnorm](../aligned-batchnorm/README.md). The BF16 singleton
+with shorter include context. It applies after the
+[aligned standard series](../../fixes/aligned/README.md). The BF16 singleton
 midpoint and FP32 running-variance checks passed in the
 [operator audit](../../../docs/stack-alignment.md#fix-audit).
 

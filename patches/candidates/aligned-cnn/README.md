@@ -2,15 +2,13 @@
 
 Use the [individual candidates](../README.md) on aligned TT-XLA (TT-MLIR
 `7dfb8586`, TT-Metal `cffd1752`). The [layer campaign](../../../benchmarks/campaigns/alignment-layers.json)
-tests each selected correction separately against its aligned control.
+checks the [aligned standard series](../../fixes/aligned/README.md).
 
 - For narrow convolutions apply `aligned-conv-reader` before
   `aligned-conv-blocks`. The [partial reload](../aligned-conv-partials/README.md)
   requires block counting. `aligned-conv-fp32` configures eligible kernels.
-- Use `aligned-bn-buffers` alone for writable buffer isolation or
-  `aligned-batchnorm` for isolation and saved variance. Apply
-  `aligned-batch-mean` after the latter when testing both.
-- `aligned-scatter` and `aligned-pool-ties` are independent.
+- `aligned-batch-mean` addresses singleton rounding independently of
+  the standard saved-statistics fix.
 
 `aligned-cnn` is reserved for saved suites. Its [original manifest](fixes.json)
 pins seven reference fixes. Together with the unchanged [Metal 03](../aligned-conv-partials/tt-metal/03-conv-partials.patch)

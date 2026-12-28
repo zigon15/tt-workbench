@@ -9,5 +9,7 @@ Related: [TT-Metal #70989](https://github.com/tenstorrent/tt-metal/pull/70989).
 compares both values and indices with PyTorch for 3×3, 5×5 and 7×7
 windows. All three failed on the [unpatched aligned pin](../../../../docs/stack-alignment.md#fix-audit).
 
-**Performance:** Unmeasured. Retire when upstream matches PyTorch's tie
+**Performance:** Reference cost unmeasured. On [aligned TT-XLA](../../../../docs/optimisations.md#aligned-cnn-layers),
+16×16 ResNet-18 max-pool training took 133,265.5 median device cycles.
+The failed control precludes a speed comparison. Retire when upstream matches PyTorch's tie
 ordering across window sizes and passes the affected backward checks.

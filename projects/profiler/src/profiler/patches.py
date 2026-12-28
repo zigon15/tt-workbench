@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tt_trace.artifacts import OUTPUT, WORKSPACE, load
-from tt_trace.patches import categories, patch_id, patch_name
+from tt_trace.patches import ALIGNED_PROMOTED, aligned_fixes, categories, patch_id, patch_name
 
 from .events import Progress
 from .process import run_stage
@@ -61,6 +61,10 @@ def retired_ids():
 
 
 def check_active(names):
+    if aligned := ALIGNED_PROMOTED.intersection(names):
+        raise ValueError(
+            f"{min(aligned)} is now a standard aligned TT-XLA fix; omit the optional set"
+        )
     if split := SPLIT.intersection(map(patch_id, names)):
         raise ValueError(
             f"{min(split)} was split into individual candidates. "
@@ -81,7 +85,7 @@ def available(kind="performance"):
     root = libraries()[kind]
     if not root.is_dir() or root.is_symlink():
         return []
-    reserved = retired_ids() | PROMOTED | SPLIT
+    reserved = retired_ids() | PROMOTED | ALIGNED_PROMOTED | SPLIT
     return sorted(
         p.name
         for p in root.iterdir()
@@ -100,6 +104,7 @@ def standard_fix(repo, name):
 def patch_catalog():
     fixes = PATCHES.with_name("fixes")
     return {
+        "aligned_fixes": list(aligned_fixes(fixes)) if (fixes / "aligned").exists() else [],
         "standard_fixes": sorted(
             f"{p.parent.parent.name}/{p.name}"
             for p in fixes.glob("*/*/*.patch")

@@ -1,7 +1,8 @@
 # Standard bug fixes
 
-Both standard and patched reference builds include these fixes. The
-[aligned stack audit](../../docs/stack-alignment.md#fix-audit) lists exceptions.
+Both standard and patched reference builds include the series below.
+[Aligned TT-XLA](aligned/README.md) uses its own pinned subset and
+variance corrections. TT-Crank uses neither series.
 [Candidate fixes](../candidates/README.md) are opt-in. Each series records
 the available regression and performance evidence.
 
@@ -49,5 +50,5 @@ standard deviation for backward must use population variance.
 Check the StableHLO contract after [TT-Metal #55440](https://github.com/tenstorrent/tt-metal/pull/55440)
 and [TT-MLIR #9395](https://github.com/tenstorrent/tt-mlir/issues/9395).
 Recommend removing the [wheel workaround](tt-xla/01-batch-norm-wheel/README.md) once the installed wheel
-returns the correct running variance. See the [aligned BatchNorm reproducer](../candidates/aligned-batchnorm/README.md)
+returns the correct running variance. See the [aligned BatchNorm reproducer](aligned/tt-mlir/04-save-population-variance/README.md)
 for double correction and shared buffers on newer revisions.

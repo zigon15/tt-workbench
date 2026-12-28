@@ -3,23 +3,7 @@
   "name": "Aligned TT-XLA · isolated layer device cycles",
   "workers": 1,
   "stages": [
-    {"id": "bn-control", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_batchnorm"}, "patches": [],
-     "set": {"warmup": 1, "steps": 2, "device_timing": true}},
-    {"id": "batchnorm", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_batchnorm"}, "patches": ["aligned-batchnorm"],
-     "set": {"warmup": 1, "steps": 2, "device_timing": true}},
-    {"id": "pool", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_maxpool"}, "patches": ["aligned-pool-ties"],
-     "set": {"warmup": 1, "steps": 2, "device_timing": true}},
-    {"id": "scatter", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "decoder_upsample"}, "patches": ["aligned-scatter"],
-     "set": {"warmup": 1, "steps": 2, "device_timing": true}},
-    {"id": "reader-control", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_projection"}, "patches": [],
-     "set": {"warmup": 1, "steps": 2, "device_timing": true}},
-    {"id": "reader", "config": "../presets/alignment-layers.json",
-     "where": {"experiment": "resnet18_projection"}, "patches": ["aligned-conv-reader"],
+    {"id": "standard", "config": "../presets/alignment-layers.json", "patches": [],
      "set": {"warmup": 1, "steps": 2, "device_timing": true}}
   ]
 }

@@ -45,9 +45,13 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert all(p.stack == "aligned" for p in resolve_job(data).profiles)
         dialog.populate(data)
         assert dialog.value("stack") == "aligned"
-        assert "tt-mlir/" not in dialog.patches.standard.toolTip()
-        assert dialog.patches.standard.toolTip() == "tt-xla/01-batch-norm-wheel.patch"
+        fixes = dialog.patches.standard.toolTip().splitlines()
+        assert fixes == catalog()["aligned_fixes"]
+        assert "tt-mlir/04-save-population-variance.patch" in fixes
+        assert "tt-metal/04-pool-ties.patch" in fixes
+        assert "tt-mlir/04-sdpa-config.patch" not in fixes
     select(fields["frontend"], "crank")
+    assert not dialog.patches.standard.toolTip()
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
     select(fields["backend"], "cpu")
@@ -65,7 +69,12 @@ def test_quick_cnn_preset(tmp_path, app):
     assert "resnet18_block" not in dialog.picker.rows
     assert dialog.value("experiment") == "resnet18_projection"
     assert dialog.value("size") == 2
-    for name in ("resnet18_batchnorm", "resnet18_maxpool", "decoder_upsample"):
+    for name in (
+        "resnet18_batchnorm",
+        "resnet18_final_batchnorm",
+        "resnet18_maxpool",
+        "decoder_upsample",
+    ):
         dialog.populate({"version": 1, "experiment": name})
         assert name not in dialog.picker.rows
         assert dialog.value("experiment") == name

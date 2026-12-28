@@ -848,7 +848,10 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(sets))
             else:
-                print("Standard fixes (bootstrap):", ", ".join(sets["standard_fixes"]) or "none")
+                print("Standard fixes (reference):", ", ".join(sets["standard_fixes"]) or "none")
+                print(
+                    "Standard fixes (aligned TT-XLA):", ", ".join(sets["aligned_fixes"]) or "none"
+                )
                 print("Candidate fixes:", ", ".join(sets["candidate_patches"]) or "none")
                 print("Performance experiments:", ", ".join(sets["performance_patches"]) or "none")
                 print("Precision patches:", ", ".join(sets["precision_patches"]) or "none")

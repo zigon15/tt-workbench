@@ -44,6 +44,7 @@ profile or suite; they are excluded from Focus, Tune and Full.
 | Experiment | Parent layer | Training input |
 |---|---|---|
 | `resnet18_batchnorm` | ResNet-18 `layer1.0.bn1` | 2×64×8×8 or 2×64×16×16 |
+| `resnet18_final_batchnorm` | ResNet-18 `layer4.1.bn2` | 2×512×1×1 or 2×512×2×2 |
 | `resnet18_maxpool` | ResNet-18 `maxpool` | 2×64×16×16 or 2×64×32×32 |
 | `decoder_upsample` | Encoder-decoder CNN `decoder.0` | 1×32×S×S, S = 8, 16 or 32 |
 | `resnet18_block` | ResNet-18 `layer1.0` | 2×64×8×8 or 2×64×16×16 |

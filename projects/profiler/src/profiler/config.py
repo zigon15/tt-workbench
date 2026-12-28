@@ -374,18 +374,12 @@ def resolve_suite_config(output, data):
     aligned = ALIGNED_CANDIDATES.intersection(names)
     if aligned and profiles[0].stack != "aligned":
         raise ValueError(f"The {min(aligned)} candidate requires --stack aligned")
-    if aligned and "patch_snapshot" not in data:
-        if {"aligned-bn-buffers", "aligned-batchnorm"} <= aligned:
-            raise ValueError("aligned-bn-buffers and aligned-batchnorm both include TT-MLIR fix 03")
-        if (
-            "aligned-conv-partials" in aligned
-            and "aligned-conv-blocks" not in names[: names.index("aligned-conv-partials")]
-        ):
-            raise ValueError("Select aligned-conv-blocks before aligned-conv-partials")
-        if {"aligned-batch-mean", "aligned-batchnorm"} <= aligned and names.index(
-            "aligned-batch-mean"
-        ) < names.index("aligned-batchnorm"):
-            raise ValueError("Select aligned-batchnorm before aligned-batch-mean")
+    if (
+        "patch_snapshot" not in data
+        and "aligned-conv-partials" in aligned
+        and "aligned-conv-blocks" not in names[: names.index("aligned-conv-partials")]
+    ):
+        raise ValueError("Select aligned-conv-blocks before aligned-conv-partials")
     if data.get("performance_patches") and profiles[0].backend != "ttsim":
         raise ValueError("Optional patches require a TT-Sim suite")
     return profiles

@@ -22,7 +22,9 @@ from tt_trace.patches import ALIGNED_CANDIDATES, patch_id, patch_label
 class PatchPicker(QWidget):
     changed = Signal()
 
-    def __init__(self, output, available, candidates=(), fixes=(), *, precision=()):
+    def __init__(
+        self, output, available, candidates=(), fixes=(), *, aligned_fixes=(), precision=()
+    ):
         super().__init__()
         self.output = output
         self.available = {patch_id(name): "performance" for name in available}
@@ -39,6 +41,7 @@ class PatchPicker(QWidget):
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.fixes = fixes
+        self.aligned_fixes = aligned_fixes
         self.standard = QLabel()
         layout.addWidget(self.standard)
         self.set_stack(False)
@@ -72,8 +75,8 @@ class PatchPicker(QWidget):
         self.sets.itemChanged.connect(self.refresh)
         self.sets.currentRowChanged.connect(self.refresh)
 
-    def set_stack(self, aligned):
-        fixes = [p for p in self.fixes if not aligned or p.startswith("tt-xla/")]
+    def set_stack(self, aligned, *, xla=True):
+        fixes = (self.aligned_fixes if aligned else self.fixes) if xla else ()
         self.standard.setText(f"Standard fixes ({len(fixes)}) · managed by bootstrap")
         self.standard.setToolTip("\n".join(fixes))
         self.standard.setVisible(bool(fixes))
@@ -81,7 +84,9 @@ class PatchPicker(QWidget):
             for row in range(self.sets.count()):
                 item = self.sets.item(row)
                 if item.data(Qt.ItemDataRole.UserRole) in ALIGNED_CANDIDATES:
-                    item.setHidden(not aligned and item.checkState() != Qt.CheckState.Checked)
+                    item.setHidden(
+                        not (aligned and xla) and item.checkState() != Qt.CheckState.Checked
+                    )
 
     @staticmethod
     def button(layout, label, action):

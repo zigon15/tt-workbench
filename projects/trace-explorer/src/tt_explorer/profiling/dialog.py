@@ -214,6 +214,7 @@ class ProfileDialog(QDialog):
             catalog.get("performance_patches", ()),
             catalog.get("candidate_patches", ()),
             catalog.get("standard_fixes", ()),
+            aligned_fixes=catalog.get("aligned_fixes", ()),
             precision=catalog.get("precision_patches", ()),
         )
         self.patch_tab = self.tabs.addTab(self.patches, "Optional patches")
@@ -475,7 +476,7 @@ class ProfileDialog(QDialog):
         crank = frontend == "crank"
         xla = tt and not crank
         aligned = self.value("stack") == "aligned"
-        self.patches.set_stack(aligned)
+        self.patches.set_stack(aligned, xla=xla)
         if xla:
             self.tt_noc = self.value("noc")
         model_box = self.fields["experiment"]
@@ -513,7 +514,7 @@ class ProfileDialog(QDialog):
             warning = "Experimental TT-Crank · BF16 · level 0 · one worker. CPU fallbacks stop the run. Host timing includes output readback."
         elif xla and aligned:
             warning = (
-                "Experimental TT-XLA · aligned compiler. Select aligned CNN fixes individually. "
+                "Experimental TT-XLA · aligned compiler. Additional CNN fixes are opt-in. "
                 + warning
             )
         self.warning.setText(warning)

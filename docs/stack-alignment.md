@@ -17,7 +17,7 @@ gradient checks are still required before promotion.
 | Tracy | 0.13.3 | 0.14.1 | 0.14.1 |
 | SFPI requested by Metal | 7.72.0 | 7.79.0 | 7.79.0 |
 | Worker PyTorch | 2.11.0 | 2.11.0 | 2.10.0 |
-| Standard corrections | [reference series](../patches/fixes/README.md) | TT-XLA wheel correction | none |
+| Standard corrections | [reference series](../patches/fixes/README.md) | [aligned series](../patches/fixes/aligned/README.md) | none |
 
 Use **New run → TT-Sim → Frontend → Compiler stack**. TT-XLA defaults to
 Reference. Crank uses Aligned. CPU runs have no stack setting. Keep each
@@ -100,7 +100,7 @@ path, environment and simulator descriptor local to each stack.
 | PyTorch/XLA 01 | Source builds only. Avoid double correction with the wheel. |
 | TT-MLIR 01 | The unpatched compiler missed the leading and interleaved permutations. With 01 alone, `scatter_op.mlir` passed. |
 | TT-MLIR 02 | The control omitted L1 accumulation with FP32 destinations. With 02 alone, all eight `conv2d*.mlir` files passed, including explicit disable. |
-| TT-MLIR 03 | Reused by [aligned-batchnorm](../patches/candidates/aligned-batchnorm/README.md). Separate buffers verified in runtime IR. |
+| TT-MLIR 03 | Standard with [aligned saved statistics](../patches/fixes/aligned/tt-mlir/04-save-population-variance/README.md). Separate buffers verified in runtime IR. |
 | TT-MLIR 04 | Reference only. The aligned SDPA schema also lacks a compute configuration. No aligned port or device verification. |
 | TT-MLIR 05–06 | Reference only. Dynamic residual fusion and BF16 narrowing still require separate verification on aligned pins. |
 | TT-MLIR 07–08 | Reference only. The original readback and grid guards applied alongside `aligned-cnn`; aligned device validation is outstanding. |
@@ -132,8 +132,8 @@ The [aligned check](../benchmarks/campaigns/alignment-xla.json) compares
 native backward against eager CPU in one step without warm-up. The
 [preset](../benchmarks/presets/alignment-batchnorm.json) uses BF16, HiFi4,
 FP32 accumulation, optimisation level 0, seed 7 and one worker. Device timing,
-NoC and optional patches are off for the control. The [matched candidate](optimisations.md#aligned-batchnorm)
-uses the same preset with `--candidate aligned-batchnorm`.
+NoC and optional patches are off. The [matched comparison](optimisations.md#aligned-batchnorm)
+predates promotion. The current preset includes the corrections automatically.
 
 The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel/README.md)
 into one graph with two 32-channel BatchNorm layers. Each sees two values per
@@ -161,7 +161,7 @@ matched instrumentation. Keep the reference default pending broader validation.
 
 ## Aligned candidate decisions
 
-Scope: aligned TT-XLA only. All sets remain opt-in. See the
+Scope: aligned TT-XLA only. See the
 [operator audit](#fix-audit), [BatchNorm statistics](optimisations.md#aligned-batchnorm),
 [layer measurements](optimisations.md#aligned-cnn-layers) and
 [block attribution](optimisations.md#aligned-resnet-18-block). All recorded
@@ -169,10 +169,10 @@ host peaks stayed within reservations. Operator-only costs are unmeasured.
 
 | Candidate | Correctness and limitation | Performance and memory | Recommendation |
 |---|---|---|---|
-| `aligned-batchnorm` | **Pass** on saved statistics and isolated layer. Block masks match the failing control exactly. | Layer −1.08% cycles, tracked peak unchanged. Shared copies untimed. | Promote for saved statistics and isolation. No block-wide correctness claim. |
-| `aligned-bn-buffers` | **Pass** on shared-buffer lowering; included in `aligned-batchnorm`. | Four private buffers on the block; separate cost unknown. | Promote once within BatchNorm. |
-| `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Promote for Blackhole indexed pooling. |
-| `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Promote for scatter ordering. |
+| `aligned-batchnorm` | **Pass** on saved statistics and isolated layer. Block masks match the failing control exactly. | Layer −1.08% cycles, tracked peak unchanged. Shared copies untimed. | Standard for saved statistics and isolation. No block-wide correctness claim. |
+| `aligned-bn-buffers` | **Pass** on shared-buffer lowering; included in `aligned-batchnorm`. | Four private buffers on the block; separate cost unknown. | Standard within BatchNorm. |
+| `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Standard for Blackhole indexed pooling. |
+| `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Standard for scatter ordering. |
 | `aligned-conv-reader` | **Pass** on reader widths 1 and 2. Projection unaffected; affected integrated path unverified. | Projection unchanged; larger L1 bound can affect sharding. | Investigate a failing layer before promotion. |
 | `aligned-conv-blocks` | **Pass** on asymmetric operator after reader sizing. Block attribution inconclusive. | Isolated cycles and memory unknown. | Investigate separately. |
 | `aligned-conv-partials` | **Pass** on cancellation, depthwise and L1 tests. Block attribution inconclusive. | Extra L1 for FP32 spills; isolated cycles unknown. | Investigate separately. |

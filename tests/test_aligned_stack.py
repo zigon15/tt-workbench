@@ -1,6 +1,8 @@
 """Isolation, provenance and matched Workbench campaigns for the compiler uplift."""
 
 import hashlib
+import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,7 @@ from profiler.cli import parser, request_from_args
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
 from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
-from tt_trace.patches import ALIGNED_CANDIDATES
+from tt_trace.patches import ALIGNED_CANDIDATES, ALIGNED_PROMOTED, aligned_fixes
 from tt_trace.ranking import workload
 
 
@@ -76,57 +78,42 @@ def test_alignment_campaign_is_one_unpatched_diagnostic(tmp_path):
     }
 
 
-def test_batchnorm_candidate_requires_aligned_stack():
+def test_aligned_selection_order():
     profile = ProfileRequest(backend="ttsim", experiment="batchnorm_check").preset()
-    suite = {"version": 1, "profiles": [profile], "patches": ["aligned-batchnorm"]}
+    suite = {"version": 1, "profiles": [profile], "patches": ["aligned-batch-mean"]}
     with pytest.raises(ValueError, match="requires --stack aligned"):
         resolve_job(suite)
     profile["stack"] = "aligned"
-    assert resolve_job(suite).suite["performance_patches"] == ["aligned-batchnorm"]
-    with pytest.raises(ValueError, match="both include"):
-        resolve_job({**suite, "patches": ["aligned-batchnorm", "aligned-bn-buffers"]})
+    assert resolve_job(suite).suite["performance_patches"] == ["aligned-batch-mean"]
     for invalid in (
         ["aligned-conv-partials"],
         ["aligned-conv-partials", "aligned-conv-blocks"],
-        ["aligned-batch-mean", "aligned-batchnorm"],
     ):
         with pytest.raises(ValueError, match="before"):
             resolve_job({**suite, "patches": invalid})
 
 
-def test_aligned_layer_isolation(tmp_path):
-    _, stages = validate(WORKSPACE / "benchmarks/campaigns/alignment-layers.json", tmp_path)
-    standard = resolve_job(stages.pop("standard"), tmp_path)
-    assert not standard.suite.get("performance_patches")
-    assert len(standard.profiles) == len(stages) == 4
-    for data, control, patch in zip(
-        stages.values(),
-        standard.profiles,
-        ("aligned-batchnorm", "aligned-pool-ties", "aligned-scatter", "aligned-conv-reader"),
-        strict=True,
-    ):
-        job = resolve_job(data, tmp_path)
-        assert job.profiles == (control,) and job.suite["performance_patches"] == [patch]
-        assert control.stack == "aligned" and control.backward == "native"
-        assert control.steps == 1 and not control.warmup and not control.device_timing
-        assert job.suite["workers"] == 1
-
-
-def test_aligned_costs_match_passing_layers(tmp_path):
+def test_aligned_costs_match_standard_layers(tmp_path):
     root = WORKSPACE / "benchmarks/campaigns"
     _, cold = validate(root / "alignment-layers.json", tmp_path)
     _, timed = validate(root / "alignment-costs.json", tmp_path)
-    assert set(timed) == {"bn-control", "batchnorm", "pool", "scatter", "reader-control", "reader"}
-    for key, data in timed.items():
-        (profile,) = data["profiles"]
-        assert data["workers"] == 1
-        if key.endswith("-control"):
-            assert not data.get("performance_patches")
-            paired = timed["batchnorm" if key == "bn-control" else "reader"]
-            assert profile == paired["profiles"][0]
-        else:
-            assert data["performance_patches"] == cold[key]["performance_patches"]
-            assert profile == dict(cold[key]["profiles"][0], warmup=1, steps=2, device_timing=True)
+    for stages in (cold, timed):
+        assert list(stages) == ["standard"]
+        assert not stages["standard"].get("performance_patches")
+        assert stages["standard"]["workers"] == 1
+    controls = cold["standard"]["profiles"]
+    assert [p["experiment"] for p in controls] == [
+        "resnet18_batchnorm",
+        "resnet18_maxpool",
+        "decoder_upsample",
+        "resnet18_projection",
+    ]
+    for p in controls:
+        assert p["stack"] == "aligned" and p["backward"] == "native"
+        assert p["steps"] == 1 and not p["warmup"] and not p["device_timing"]
+    assert timed["standard"]["profiles"] == [
+        dict(p, warmup=1, steps=2, device_timing=True) for p in controls
+    ]
 
 
 def test_combined_block_uses_one_copy_of_each_fix(tmp_path):
@@ -136,15 +123,63 @@ def test_combined_block_uses_one_copy_of_each_fix(tmp_path):
     (profile,) = job.profiles
     assert profile.stack == "aligned" and profile.experiment == "resnet18_block"
     assert profile.size == 8 and profile.backward == "native" and not profile.device_timing
-    assert set(preset["patches"]) == ALIGNED_CANDIDATES - {"aligned-cnn", "aligned-bn-buffers"}
+    assert set(preset["patches"]) == ALIGNED_CANDIDATES - ALIGNED_PROMOTED - {"aligned-cnn"}
     _, files = patches.read_series(job.suite, tmp_path)
-    assert sum(path.endswith("/03-batch-norm.patch") for path in files) == 1
+    standard = patches.patch_catalog()["aligned_fixes"]
+    assert not {path.split("/", 1)[1] for path in files}.intersection(standard)
+    assert standard == [
+        "tt-xla/01-batch-norm-wheel.patch",
+        "tt-mlir/01-scatter.patch",
+        "tt-mlir/03-batch-norm.patch",
+        "tt-mlir/04-save-population-variance.patch",
+        "tt-metal/01-save-population-variance.patch",
+        "tt-metal/04-pool-ties.patch",
+    ]
+    assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
+
+
+@pytest.mark.parametrize("fault", ["path", "duplicate", "checksum", "linked", "missing"])
+def test_aligned_manifest_rejects_invalid_inputs(tmp_path, fault):
+    root = tmp_path / "fixes"
+    shutil.copytree(WORKSPACE / "patches/fixes", root)
+    path = root / "aligned/series.json"
+    data = json.loads(path.read_text())
+    key = "tt-mlir/03-batch-norm.patch"
+    file = aligned_fixes(root)[key]
+    if fault == "path":
+        data["../" + key] = data.pop(key)
+    if fault == "duplicate":
+        data["aligned/" + key] = data[key]
+    if fault == "checksum":
+        file.write_text("changed")
+    if fault in ("linked", "missing"):
+        other = tmp_path / "moved"
+        file.rename(other)
+        if fault == "linked":
+            file.symlink_to(other)
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="aligned fix"):
+        aligned_fixes(root)
+
+
+def test_projection_and_block_share_aligned_settings(tmp_path):
+    preset = load(WORKSPACE / "benchmarks/presets/alignment-convolution.json")
+    job = resolve_job(preset, tmp_path)
+    assert job.suite["workers"] == 1 and not job.suite.get("performance_patches")
+    projection, block = job.profiles
+    assert projection.experiment == "resnet18_projection" and projection.size == 4
+    assert not projection.probe_relu and block.probe_relu == "*"
+    assert block.experiment == "resnet18_block" and block.size == 8
+    for p in job.profiles:
+        assert p.stack == "aligned" and p.tt_mode == "metadata" and p.backward == "native"
+        assert p.optimizations == block.optimizations
+        assert p.steps == 1 and not p.warmup and not p.device_timing and not p.noc
 
 
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
-    assert active.intersection(ALIGNED_CANDIDATES) == ALIGNED_CANDIDATES - {name}
+    assert active.intersection(ALIGNED_CANDIDATES) == ALIGNED_CANDIDATES - ALIGNED_PROMOTED - {name}
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
     root = WORKSPACE / "patches/candidates"
@@ -167,25 +202,50 @@ def test_split_cnn_snapshot(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name,count,expected_hash",
+    "name,ids,expected_hash",
     [
         (
             "aligned-batchnorm",
-            3,
+            [
+                "tt-metal/01-save-population-variance.patch",
+                "tt-mlir/03-batch-norm.patch",
+                "tt-mlir/04-save-population-variance.patch",
+            ],
             "d9ed2cf8b34e4edf6850033655cd3ab8131749d3ed44b0d415697e757bc5ab8d",
         ),
+        (
+            "aligned-pool-ties",
+            ["tt-metal/04-pool-ties.patch"],
+            "21d74a004eb4eb9c3cdbeb46ce977f9c96877c2dbbad81238d5a07a824d616cd",
+        ),
+        (
+            "aligned-scatter",
+            ["tt-mlir/01-scatter.patch"],
+            "acfe04861d6589b7802d13ad701f62c20f954c428e4fab9efac24055addf0ad0",
+        ),
+        ("aligned-bn-buffers", ["tt-mlir/03-batch-norm.patch"], None),
     ],
 )
-def test_candidate_snapshot_is_self_contained(tmp_path, monkeypatch, name, count, expected_hash):
+def test_promoted_snapshot_is_self_contained(tmp_path, monkeypatch, name, ids, expected_hash):
     suite = {"patches": [name]}
     folder = tmp_path / "suites/original"
     folder.mkdir(parents=True)
-    kinds = {}
-    info = patches.archive(suite, tmp_path, folder, kinds=kinds)
-    assert len(info["files"]) == count
-    # Includes the original flat paths and application order.
-    assert info["sha256"] == expected_hash
-    assert kinds == {name: "candidate"}
+    assert not (WORKSPACE / "patches/candidates" / name).exists()
+    with pytest.raises(ValueError, match="standard aligned"):
+        patches.read_series(suite, tmp_path)
+    with pytest.raises(ValueError, match="standard aligned"):
+        patches.import_patch(name, "tt-mlir", WORKSPACE / "README.md")
+    fixes = aligned_fixes(WORKSPACE / "patches/fixes")
+    files = []
+    for key in ids:
+        dest = folder / "patches/candidates" / name / key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(fixes[key], dest)
+        files.append({"path": f"{name}/{key}", "sha256": digest(dest)})
+    info = {"sets": [name], "files": files, "sha256": patches.fingerprint(files)}
+    if expected_hash:
+        assert info["sha256"] == expected_hash
+    kinds = {name: "candidate"}
     save(
         folder / "suite.json",
         {
@@ -236,7 +296,7 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
 @pytest.mark.parametrize(
     "sets",
     [
-        ("aligned-batchnorm",),
+        ("aligned-batch-mean",),
         tuple(load(WORKSPACE / "benchmarks/presets/alignment-block.json")["patches"]),
     ],
 )
@@ -253,9 +313,10 @@ def test_port_against_actual_sources(tmp_path, sets):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(contents)
                     files.append(path)
-        assert patches.check_series(root, sha, files) != patches.git(
+        changed = patches.check_series(root, sha, files) != patches.git(
             root, "rev-parse", "HEAD^{tree}"
         )
+        assert changed == (repo == "tt-metal" or "aligned-conv-fp32" in sets)
 
 
 @pytest.mark.skipif(

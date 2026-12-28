@@ -106,6 +106,7 @@ class BenchmarkDialog(QDialog):
             catalog["performance_patches"],
             catalog["candidate_patches"],
             catalog["standard_fixes"],
+            aligned_fixes=catalog["aligned_fixes"],
             precision=catalog["precision_patches"],
         )
         self.patches.populate({})

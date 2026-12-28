@@ -16,6 +16,7 @@ from tt_trace.ranking import TOLERANCES
     "name, parent, path, x_shape, y_shape",
     [
         ("resnet18_batchnorm", "resnet18", "layer1.0.bn1", (2, 64, 8, 8), (2, 64, 8, 8)),
+        ("resnet18_final_batchnorm", "resnet18", "layer4.1.bn2", (2, 512, 1, 1), (2, 512, 1, 1)),
         ("resnet18_maxpool", "resnet18", "maxpool", (2, 64, 16, 16), (2, 64, 8, 8)),
         ("decoder_upsample", "encoder_decoder_cnn", "decoder.0", (1, 32, 8, 8), (1, 32, 16, 16)),
         ("resnet18_block", "resnet18", "layer1.0", (2, 64, 8, 8), (2, 64, 8, 8)),

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "Aligned TT-XLA · convolution gradient checks",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {
+      "version": 1, "experiment": "resnet18_projection", "size": 4,
+      "backend": "ttsim", "frontend": "xla", "stack": "aligned", "tt_mode": "metadata",
+      "backward": "native", "precision": "bfloat16", "seed": 7,
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "d2m_fusion": false, "steps": 1, "warmup": 0, "device_timing": false, "noc": false
+    },
+    {
+      "version": 1, "experiment": "resnet18_block", "size": 8, "probe_relu": "*",
+      "backend": "ttsim", "frontend": "xla", "stack": "aligned", "tt_mode": "metadata",
+      "backward": "native", "precision": "bfloat16", "seed": 7,
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "d2m_fusion": false, "steps": 1, "warmup": 0, "device_timing": false, "noc": false
+    }
+  ]
+}

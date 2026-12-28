@@ -4,8 +4,7 @@
   "workers": 1,
   "patches": [
     "aligned-conv-reader", "aligned-conv-blocks", "aligned-conv-partials",
-    "aligned-batchnorm", "aligned-batch-mean", "aligned-pool-ties",
-    "aligned-scatter", "aligned-conv-fp32"
+    "aligned-batch-mean", "aligned-conv-fp32"
   ],
   "profiles": [
     {

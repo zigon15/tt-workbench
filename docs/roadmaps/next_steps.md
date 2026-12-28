@@ -67,8 +67,7 @@ target against Performance level 0.
   and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
 - Follow the [aligned decisions](../stack-alignment.md#aligned-candidate-decisions).
   Isolate the two new block mask errors and cover affected reader and
-  singleton BatchNorm layers. Aligned-specific standard fixes require a
-  separate bootstrap selection and approval.
+  singleton BatchNorm layers on the new aligned standard series.
 - Resolve the [binary activation mismatch](../optimisations.md#fusion-experiments)
   and level 2 Transformer gradient failure before using those settings for training.
 

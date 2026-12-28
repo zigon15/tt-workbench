@@ -538,7 +538,7 @@ the four parameter gradients.
 |---|---:|---:|---:|---:|
 | Standard `5ed32399` · `5d8e3fd0` | 7/20 | 0.940126 | 1.090551 | 0.80 / 3 |
 | Original candidate `ca8f8528` · `6f37f1f2` | 20/20 | 1 | 1 | 0.77 / 3 |
-| [Explicit saved statistics](../patches/candidates/aligned-batchnorm/README.md) `2692352a` · `b1972f07` | 20/20 | 1 | 1 | 0.78 / 3 |
+| [Explicit saved statistics](../patches/fixes/aligned/tt-mlir/04-save-population-variance/README.md) `2692352a` · `b1972f07` | 20/20 | 1 | 1 | 0.78 / 3 |
 
 Both standard training outputs matched, but both `ttnn.batch_norm_training`
 calls wrote `%1` and `%0`. The first running variance was 4 instead of 2;
@@ -560,6 +560,10 @@ See the [CNN operator audit](stack-alignment.md#fix-audit) for isolated
 compiler and kernel checks. Operator timing and peak RSS were unmeasured.
 
 ### Aligned CNN layers
+
+The following isolated comparisons and original combined block used
+pre-promotion bases. Reproduce them with their saved snapshots at `f8bfc6a`
+or `93f3e90` as recorded. New campaigns use the [aligned standard series](../patches/fixes/aligned/README.md).
 
 Blackhole TT-Sim 1.10.8, [aligned TT-XLA](stack-alignment.md#configurations)
 Diagnostics level 0, native training, BF16, HiFi4, FP32 accumulation, D2M off,
@@ -611,8 +615,8 @@ The [block preset](../benchmarks/presets/alignment-block.json) isolates
 `layer1.0` at 2×64×8×8 with the cold settings above. `--no-patches`
 selected the aligned control; the preset selected the eight sets in order
 (`3b964e5808a4`, build `84ab7a9a0b27`). The [ReLU probes](campaigns.md#relu-probes)
-added `--probe-relu '*'` to both and to `--candidate aligned-batchnorm`
-alone. Fixture `bf25721901ef` and base pins matched. No fallbacks.
+added `--probe-relu '*'` to both and to the original BatchNorm-only build.
+Fixture `bf25721901ef` and base pins matched. No fallbacks.
 
 **Strict CPU result:** Forward passed and all seven gradients failed on
 every build. The combined parameter aggregate passed, but elementwise
