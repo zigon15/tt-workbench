@@ -162,6 +162,36 @@ with zero fallbacks. Tiny MLP exceeded its reservation by 0.28 GiB. These
 single-step results support [matched comparisons](campaigns.md#tier-comparisons);
 they do not measure convergence or run-to-run variability.
 
+### Focus training levels
+
+[Campaign `5ea71dc6`](../benchmarks/campaigns/focus-training-levels.json),
+Workbench `4895427`, reference TT-XLA `106d12b8`, Performance executor,
+standard build, batch 1, seed 7, BF16, HiFi4 and FP32 accumulation. Three
+workers, one warm-up and three measured steps without NoC. Median training
+step span in cycles. Levels 1 and 2 use the [13×10 compiler mock descriptor](../projects/profiler/src/profiler/op_model.py);
+level 0 skips the optimiser, so Workbench ranks it separately.
+
+| Model · input | Level 0 `c31eee02` | Level 1 `9a8a89e5` | Level 2 `5ba0136f` | Best saving vs 0 | Peak RSS at 0 / 1 / 2 (reserved GiB) |
+|---|---:|---:|---:|---:|---:|
+| Tiny MLP · 128 | 83,147 | 83,147 | 100,194 | 0% | **3.28 / 3.28 / 3.30 (3)** |
+| Residual CNN · 16×16 | 475,502 | 198,070 | Shard error | 58.3% | 3.31 / 3.32 / 3.32 (5) |
+| Simple Transformer · 32×64 | 627,198 | 594,909 | Mismatch | 5.1% | 3.69 / 3.85 / 3.82 (4) |
+
+The [tiers](../projects/profiler/src/profiler/tiers.py) select level 1 for
+these CNN and Transformer training shapes and keep level 0 for the MLP tie.
+All seven timed results passed strict CPU BF16 and gradient checks with
+complete timing and zero fallbacks. Selected gradient cosines were 0.99999946,
+0.99999264 and 0.99996477 respectively in table order. Tiny MLP exceeded its
+reservation at all levels.
+
+At level 1 the CNN IR prepares convolution weights for tiled inputs. The
+four backward interleaved-to-sharded calls fell from 237,515 to 2,851 cycles
+on measured step 1. Transformer backward uses native head concatenation and
+five fewer reshape calls. Level 2 added memory conversions to Tiny MLP
+(25 → 38 dispatches), rejected the CNN's 32×16 physical shard and failed
+Transformer gradients (cosine 0.90690, norm ratio 0.90931, 344/346 calls
+timed per step). Neither failure had a fallback or a usable step span.
+
 ### Focus backward costs
 
 On the [Focus baseline](#focus-training-baseline), `tt-profile analyse` with

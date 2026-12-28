@@ -32,6 +32,32 @@ def test_focus_training_level_campaign(tmp_path):
         assert suite["profiles"] == [{**p, "optimization_level": level} for p in reference]
 
 
+def test_measured_levels_are_scoped_to_validated_workloads(tmp_path):
+    for tier in tiers.TIERS:
+        _, suites = tiers.plan(tmp_path, tier, mode="both")
+        for p in suites["xla-backward"]["profiles"]:
+            assert p["optimization_level"] == (
+                1 if p["experiment"] in ("residual_cnn", "simple_transformer") else 0
+            )
+        assert all(p["optimization_level"] == 2 for p in suites["xla-inference"]["profiles"])
+    for options in ({"stack": "aligned"}, {"tt_mode": "metadata"}):
+        _, suites = tiers.plan(tmp_path, **options)
+        assert all(p["optimization_level"] == 0 for p in suites["xla-backward"]["profiles"])
+    _, suites = tiers.plan(tmp_path, settings={"optimization_level": 0})
+    assert [p["optimization_level"] for p in suites["xla-backward-control"]["profiles"]] == [
+        0,
+        1,
+        1,
+    ]
+    assert all(p["optimization_level"] == 0 for p in suites["xla-backward"]["profiles"])
+    assert (
+        tiers.optimization_level(
+            {"experiment": "residual_cnn", "size": 32, "backward": "native"}, "reference", "default"
+        )
+        == 0
+    )
+
+
 def test_training_tiers_and_modes(tmp_path, capsys):
     def validate(*args):
         assert main(["benchmark", "validate", *args, "--output", str(tmp_path), "--json"]) == 0

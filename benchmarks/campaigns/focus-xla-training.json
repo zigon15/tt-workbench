@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "name": "Focus · reference TT-XLA training options",
+  "workers": 3,
+  "stages": [
+    {
+      "id": "control", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "no-fx", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": false}
+    },
+    {
+      "id": "no-composites", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "composite_ops": false}
+    },
+    {
+      "id": "no-frontend-fusion", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": false, "composite_ops": false}
+    },
+    {
+      "id": "no-permute", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "permute_matmul_fusion": false}
+    },
+    {
+      "id": "dram-saving", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "dram_saving": true}
+    },
+    {
+      "id": "device-inputs", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "const_eval_inputs_to_system_memory": false}
+    },
+    {
+      "id": "device-constants", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "const_eval_cpu": false}
+    },
+    {
+      "id": "no-constants", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "const_eval": false}
+    },
+    {
+      "id": "d2m", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "d2m_fusion": true}
+    }
+  ]
+}

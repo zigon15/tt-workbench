@@ -17,6 +17,17 @@ DEFAULT_TIER = "focus"
 DEFAULT_TT_MODE = "default"
 PRESETS = WORKSPACE / "benchmarks/presets"
 
+# Reference TT-XLA, native backward, Performance executor. See docs/optimisations.md.
+TRAINING_LEVELS = {("residual_cnn", 16): 1, ("simple_transformer", 64): 1}
+
+
+def optimization_level(profile, stack, tt_mode):
+    if profile["backward"] == "none":
+        return 2
+    if stack == "reference" and tt_mode == "default" and profile["backward"] == "native":
+        return TRAINING_LEVELS.get((profile["experiment"], profile["size"]), 0)
+    return 0
+
 
 def workloads(tier, mode):
     if tier not in TIERS or mode not in ("default", "inference", "backward", "both"):
@@ -118,7 +129,7 @@ def plan(
             p,
             stack=stack,
             tt_mode=tt_mode,
-            optimization_level=2 if p["backward"] == "none" else 0,
+            optimization_level=optimization_level(p, stack, tt_mode),
             math_fidelity="hifi4",
             fp32_acc=True,
         )

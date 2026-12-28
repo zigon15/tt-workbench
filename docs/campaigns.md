@@ -20,9 +20,10 @@ group. Setup errors and changes to sources, patches or builds still pause it.
   require explicit inference coverage and add confirmation by default.
   Training stays outside the sweep when both modes are selected.
 - **Full:** one worker, one warm-up and three measured steps with NoC.
-  Reference TT-XLA uses HiFi4 and FP32 accumulation at level 2 for inference
-  and level 0 for backward in all tiers. Crank defaults to aligned eager
-  execution.
+  Crank defaults to aligned eager execution.
+- **TT-XLA:** all tiers request HiFi4 and FP32 accumulation. Training uses
+  the [measured levels](optimisations.md#focus-training-levels) on validated
+  reference workloads, otherwise level 0. Inference defaults to level 2.
 - **Controls:** fixed XLA settings add a run of the tier defaults. Optional
   patches add an unpatched control with the same native settings. Sweep trials
   use their own `control` when available. Keep patch-dependent settings on

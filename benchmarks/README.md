@@ -55,6 +55,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | Campaign | What to compare |
 |---|---|
 | [Focus training levels](campaigns/focus-training-levels.json) | Three measured steps per model at TT-XLA levels 0, 1 and 2. Fixed Performance executor, BF16, HiFi4 and FP32 accumulation, with device timing only. |
+| Focus native options · [training](campaigns/focus-xla-training.json) and [inference](campaigns/focus-xla-inference.json) | Reference TT-XLA at fixed precision. Training uses independent suites with a level 1 control. Inference screens compiler options, execution paths and image layouts, then confirms the level 0 reference and native shortlist with NoC. |
 | [Focus training executors](campaigns/focus-training-executors.json) | Reference TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
 | [ResNet-18 inference](campaigns/resnet18-campaign.json) | Standard build, executor, fidelity, input layout, compiler and convolution settings. The 64×64 searches require `infer-64--native`; the 224×224 spatial search requires an eligible level 2 result. Verify finalists with one worker. |

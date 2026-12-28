@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "name": "Focus · reference TT-XLA inference options",
+  "workers": 3,
+  "stages": [
+    {
+      "id": "level-0", "config": "../presets/focus.json", "patches": [], "screen": true,
+      "set": {
+        "backward": "none", "tt_mode": "default", "optimization_level": 0,
+        "math_fidelity": "hifi4", "fp32_acc": true
+      }
+    },
+    {
+      "id": "native", "config": "../presets/focus.json", "patches": [], "screen": true,
+      "set": {
+        "backward": "none", "tt_mode": "default", "optimization_level": 1,
+        "math_fidelity": "hifi4", "fp32_acc": true
+      },
+      "matrix": {
+        "mode": "explicit",
+        "variants": [
+          {"variant": "control"},
+          {"variant": "level-2", "optimization_level": 2},
+          {"variant": "no-fx", "fx_fusion": false},
+          {"variant": "no-composites", "composite_ops": false},
+          {"variant": "no-frontend-fusion", "fx_fusion": false, "composite_ops": false},
+          {"variant": "no-permute", "permute_matmul_fusion": false},
+          {"variant": "dram-saving", "dram_saving": true},
+          {"variant": "device-inputs", "const_eval_inputs_to_system_memory": false},
+          {"variant": "device-constants", "const_eval_cpu": false},
+          {"variant": "no-constants", "const_eval": false},
+          {"variant": "d2m", "d2m_fusion": true},
+          {"variant": "d2m-level-2", "optimization_level": 2, "d2m_fusion": true}
+        ]
+      }
+    },
+    {
+      "id": "execution", "config": "../presets/focus.json", "patches": [], "screen": true,
+      "set": {"backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true},
+      "matrix": {
+        "mode": "explicit",
+        "variants": [
+          {"variant": "no-aot", "tt_mode": "default", "aot_autograd": false},
+          {"variant": "metadata", "tt_mode": "metadata"},
+          {"variant": "lazy", "tt_mode": "metadata", "lazy_execution": true}
+        ]
+      }
+    },
+    {
+      "id": "images", "config": "../presets/focus.json", "patches": [], "screen": true,
+      "where": {"experiment": "residual_cnn"},
+      "set": {
+        "backward": "none", "tt_mode": "default", "optimization_level": 1,
+        "math_fidelity": "hifi4", "fp32_acc": true
+      },
+      "matrix": {
+        "mode": "explicit",
+        "variants": [
+          {"variant": "control"},
+          {"variant": "nhwc", "nhwc_input": true},
+          {"variant": "nhwc-level-2", "optimization_level": 2, "nhwc_input": true},
+          {"variant": "conv-scale", "conv_multiply_fusion": true}
+        ]
+      }
+    },
+    {"id": "reference-trace", "confirm": "level-0"},
+    {"id": "native-trace", "confirm": "native"}
+  ]
+}

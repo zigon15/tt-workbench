@@ -28,6 +28,11 @@ Use [Focus](../../benchmarks/README.md#benchmark-tiers) for routine training
 experiments and Tune to check promising combinations. Review gradient failures
 before comparing timings. Reserve Full for milestones across both frontends.
 
+For the three Focus models, target 95% lower median step span than reference
+TT-XLA Performance level 0, independently for training and inference. Screen
+applicable native compiler controls, then combine and verify promising changes.
+Keep BF16, HiFi4, FP32 accumulation, native gradients and strict checks.
+
 ### TT-Crank: custom PyTorch training
 
 1. **Eager execution.** Load custom PyTorch models through Workbench. Train
