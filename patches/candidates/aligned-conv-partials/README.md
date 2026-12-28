@@ -1,0 +1,18 @@
+# Aligned FP32 convolution partials
+
+Apply [block counting](../aligned-conv-blocks/README.md) first. The narrow
+test cases also require [reader sizing](../aligned-conv-reader/README.md)
+before block counting. The [aligned port](tt-metal/03-conv-partials.patch)
+of [TT-Metal 03](../../fixes/tt-metal/03-conv-partials/README.md) preserves
+the newer depthwise unpacking and ReLU packing paths. It requests FP32
+spill storage when the extra buffer fits alongside live L1 allocations.
+
+All three [cancellation tests](../../../docs/stack-alignment.md#fix-audit)
+passed, including width sharding. The [capacity regression](tt-metal/04-test-partial-capacity.patch)
+checks exact fit and a one-byte deficit, with and without an L1 output.
+An asymmetric projection stayed exact before, during and after pinning
+all banks to under 130 KiB of available space. This tests live occupancy;
+it does not prove that a different spill format was selected.
+
+**Performance:** Unmeasured. The additional FP32 buffer can exhaust L1;
+when it cannot fit, BF16 spills can still lose cancellation residuals.

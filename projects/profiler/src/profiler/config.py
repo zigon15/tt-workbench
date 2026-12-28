@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, validate_variant
+from tt_trace.patches import ALIGNED_CANDIDATES
 from tt_trace.ranking import TOLERANCES
 
 from .frontends import FRONTENDS, selection
@@ -369,11 +370,22 @@ def resolve_suite_config(output, data):
     if profiles[0].frontend == "crank" and data.get("performance_patches"):
         raise ValueError("Optional patches require the TT-XLA stack")
     validate_selection(data)
-    aligned = {"aligned-cnn", "aligned-batchnorm"}.intersection(data.get("performance_patches", []))
+    names = data.get("performance_patches", [])
+    aligned = ALIGNED_CANDIDATES.intersection(names)
     if aligned and profiles[0].stack != "aligned":
         raise ValueError(f"The {min(aligned)} candidate requires --stack aligned")
-    if len(aligned) > 1:
-        raise ValueError("aligned-cnn and aligned-batchnorm both include TT-MLIR fix 03")
+    if aligned and "patch_snapshot" not in data:
+        if {"aligned-bn-buffers", "aligned-batchnorm"} <= aligned:
+            raise ValueError("aligned-bn-buffers and aligned-batchnorm both include TT-MLIR fix 03")
+        if (
+            "aligned-conv-partials" in aligned
+            and "aligned-conv-blocks" not in names[: names.index("aligned-conv-partials")]
+        ):
+            raise ValueError("Select aligned-conv-blocks before aligned-conv-partials")
+        if {"aligned-batch-mean", "aligned-batchnorm"} <= aligned and names.index(
+            "aligned-batch-mean"
+        ) < names.index("aligned-batchnorm"):
+            raise ValueError("Select aligned-batchnorm before aligned-batch-mean")
     if data.get("performance_patches") and profiles[0].backend != "ttsim":
         raise ValueError("Optional patches require a TT-Sim suite")
     return profiles

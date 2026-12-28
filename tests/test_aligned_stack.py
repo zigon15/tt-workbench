@@ -1,5 +1,6 @@
 """Isolation, provenance and matched Workbench campaigns for the compiler uplift."""
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from profiler.cli import parser, request_from_args
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
 from tt_trace.artifacts import OUTPUT, WORKSPACE, save, saved_profile
 from tt_trace.benchmarks import compare_metric
+from tt_trace.patches import ALIGNED_CANDIDATES
 from tt_trace.ranking import workload
 
 
@@ -32,7 +34,7 @@ def test_stack_selection_and_replay(tmp_path):
         ProfileRequest(backend="cpu", stack="aligned"),
         ProfileRequest(backend="ttsim", frontend="crank", stack="reference"),
         {"version": 1, "profiles": [ref.preset(), {**aligned.preset(), "variant": "new"}]},
-        {"version": 1, "profiles": [ref.preset()], "patches": ["aligned-cnn"]},
+        {"version": 1, "profiles": [ref.preset()], "patches": ["aligned-conv-reader"]},
     ):
         with pytest.raises(ValueError, match="stack"):
             resolve_job(invalid)
@@ -82,13 +84,62 @@ def test_batchnorm_candidate_requires_aligned_stack():
     profile["stack"] = "aligned"
     assert resolve_job(suite).suite["performance_patches"] == ["aligned-batchnorm"]
     with pytest.raises(ValueError, match="both include"):
-        resolve_job({**suite, "patches": ["aligned-batchnorm", "aligned-cnn"]})
+        resolve_job({**suite, "patches": ["aligned-batchnorm", "aligned-bn-buffers"]})
+    for invalid in (
+        ["aligned-conv-partials"],
+        ["aligned-conv-partials", "aligned-conv-blocks"],
+        ["aligned-batch-mean", "aligned-batchnorm"],
+    ):
+        with pytest.raises(ValueError, match="before"):
+            resolve_job({**suite, "patches": invalid})
+
+
+def test_aligned_layer_isolation(tmp_path):
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/alignment-layers.json", tmp_path)
+    standard = resolve_job(stages.pop("standard"), tmp_path)
+    assert not standard.suite.get("performance_patches")
+    assert len(standard.profiles) == len(stages) == 4
+    for data, control, patch in zip(
+        stages.values(),
+        standard.profiles,
+        ("aligned-batchnorm", "aligned-pool-ties", "aligned-scatter", "aligned-conv-reader"),
+        strict=True,
+    ):
+        job = resolve_job(data, tmp_path)
+        assert job.profiles == (control,) and job.suite["performance_patches"] == [patch]
+        assert control.stack == "aligned" and control.backward == "native"
+        assert control.steps == 1 and not control.warmup and not control.device_timing
+        assert job.suite["workers"] == 1
+
+
+def test_split_cnn_snapshot(tmp_path):
+    name = "aligned-cnn"
+    active = set(patches.available("candidate"))
+    assert active.intersection(ALIGNED_CANDIDATES) == ALIGNED_CANDIDATES - {name}
+    with pytest.raises(ValueError, match="split"):
+        patches.read_series({"patches": [name]}, tmp_path)
+    root = WORKSPACE / "patches/candidates"
+    original = dict(patches.referenced_fixes(root / name / "fixes.json"))
+    path = "tt-metal/03-conv-partials.patch"
+    original[path] = (root / "aligned-conv-partials" / path).read_bytes()
+    folder = tmp_path / "suites/original"
+    files = []
+    for path, data in sorted(original.items()):
+        dest = folder / "patches/candidates" / name / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        files.append({"path": f"{name}/{path}", "sha256": hashlib.sha256(data).hexdigest()})
+    sha = "1c85fc51ea64d1e52fed2265a0ef773c5d0952f18588c31087a7bf88076ca001"
+    info = {"sets": [name], "files": files, "sha256": sha}
+    provenance = {"performance_patches": info, "patch_categories": {name: "candidate"}}
+    save(folder / "suite.json", {"suite_id": "original", "provenance": provenance})
+    suite = {"patches": [name], "patch_snapshot": {"suite": "original", "sha256": sha}}
+    assert patches.read_series(suite, tmp_path)[0] == info
 
 
 @pytest.mark.parametrize(
     "name,count,expected_hash",
     [
-        ("aligned-cnn", 8, "1c85fc51ea64d1e52fed2265a0ef773c5d0952f18588c31087a7bf88076ca001"),
         (
             "aligned-batchnorm",
             3,
@@ -155,7 +206,19 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
 )
 @pytest.mark.parametrize(
     "sets",
-    [("aligned-cnn",), ("aligned-batchnorm",)],
+    [
+        ("aligned-batchnorm",),
+        (
+            "aligned-conv-reader",
+            "aligned-conv-blocks",
+            "aligned-conv-partials",
+            "aligned-batchnorm",
+            "aligned-batch-mean",
+            "aligned-pool-ties",
+            "aligned-scatter",
+            "aligned-conv-fp32",
+        ),
+    ],
 )
 def test_port_against_actual_sources(tmp_path, sets):
     for repo in ("tt-metal", "tt-mlir"):

@@ -1,0 +1,67 @@
+diff --git a/tests/ttnn/unit_tests/operations/conv/test_conv2d_partials.py b/tests/ttnn/unit_tests/operations/conv/test_conv2d_partials.py
+--- a/tests/ttnn/unit_tests/operations/conv/test_conv2d_partials.py
++++ b/tests/ttnn/unit_tests/operations/conv/test_conv2d_partials.py
+@@ -94,3 +94,34 @@ def test_width_sharded_partial_cancellation(device):
+     )
+     expected = torch.nn.functional.conv2d(x, weights, stride=2)
+     torch.testing.assert_close(ttnn.to_torch(out).reshape(2, 4, 4, 128).permute(0, 3, 1, 2), expected, rtol=0, atol=0)
++
++
++def test_partial_reload_with_resident_l1(device):
++    if device.arch() != ttnn.device.Arch.BLACKHOLE:
++        pytest.skip("Blackhole FP32 partial storage")
++    # Warm the program cache, constrain every L1 bank, then release the
++    # reservation. Exact projection values are representable on both paths.
++    x = (torch.arange(4096).reshape(128, 2, 4, 4) % 229 + 1).bfloat16()
++    weights = torch.eye(8).reshape(8, 2, 2, 2).repeat(32, 1, 1, 1).bfloat16()
++    expected = torch.nn.functional.conv2d(x, weights, dilation=2)
++
++    def check():
++        torch.testing.assert_close(_dilated_conv(device, x, weights), expected, rtol=0, atol=0)
++
++    check()
++    info = ttnn._ttnn.reports.get_device_info(device)
++    headroom = 128 * 1024
++    tile_bytes = 32 * 32 * 2
++    per_bank = (info.cb_limit - headroom) // tile_bytes
++    assert per_bank > 0
++    resident = ttnn.allocate_tensor_on_device(
++        ttnn.Shape([1, 1, 32 * per_bank, 32 * info.l1_num_banks]),
++        ttnn.bfloat16, ttnn.TILE_LAYOUT, device, ttnn.L1_MEMORY_CONFIG,
++    )
++    try:
++        actual = resident.buffer_address() - info.address_at_first_l1_cb_buffer
++        assert 0 < actual < headroom + tile_bytes
++        check()
++    finally:
++        ttnn.deallocate(resident)
++    check()
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_op_program_factory_common.cpp
+@@ -736,6 +736,16 @@ static conv_op_l1_usage predicted_conv2d_l1_usage(
+         operation_attributes.fp32_partials);
+ }
+
++static constexpr bool partial_storage_fits(uint64_t base, uint32_t cb, uint32_t output, uint64_t limit) {
++    return base + cb + output <= limit;
++}
++
++// Exact fit, then one byte short with and without an L1 output.
++static_assert(partial_storage_fits(1024, 4096, 2048, 7168));
++static_assert(!partial_storage_fits(1024, 4096, 2048, 7167));
++static_assert(partial_storage_fits(1024, 4096, 0, 5120));
++static_assert(!partial_storage_fits(1024, 4096, 0, 5119));
++
+ bool fp32_partials_fit_in_l1(const Conv2dParams& attributes, const Conv2dInputs& inputs) {
+     auto candidate = attributes;
+     candidate.fp32_partials = true;
+@@ -745,7 +755,7 @@ bool fp32_partials_fit_in_l1(const Conv2dParams& attributes, const Conv2dInputs& inputs) {
+     const auto limit = device->lowest_occupied_compute_l1_address().value_or(device->l1_size_per_core());
+     const uint64_t base = device->allocator()->get_base_allocator_addr(tt::tt_metal::HalMemType::L1);
+     const auto output_bytes = attributes.memory_config.is_l1() ? usage.tensor_allocation_size : 0;
+-    return base + usage.CB_allocation_size + output_bytes <= limit;
++    return partial_storage_fits(base, usage.CB_allocation_size, output_bytes, limit);
+ }
+
+ tt::tt_metal::ComputeConfigDescriptor::UnpackToDestModes configure_partial_reload(

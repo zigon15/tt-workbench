@@ -65,6 +65,13 @@ def test_quick_cnn_preset(tmp_path, app):
     assert "resnet18_block" not in dialog.picker.rows
     assert dialog.value("experiment") == "resnet18_projection"
     assert dialog.value("size") == 2
+    for name in ("resnet18_batchnorm", "resnet18_maxpool", "decoder_upsample"):
+        dialog.populate({"version": 1, "experiment": name})
+        assert name not in dialog.picker.rows
+        assert dialog.value("experiment") == name
+        box = dialog.fields["experiment"]
+        assert not box.view().isRowHidden(box.findData(name))
+        assert resolve_job(dialog.validated()).profiles[0].backward == "native"
     dialog.close()
 
 

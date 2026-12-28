@@ -19,6 +19,7 @@ PATCHES = WORKSPACE / "patches/performance"
 CACHE = OUTPUT / "cache/performance"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SECTIONS = {"performance": "performance", "candidate": "candidates", "precision": "precision"}
+SPLIT = frozenset({"aligned-cnn"})
 # Keep historical suite names unambiguous after promotion, even on other stacks.
 PROMOTED = frozenset(
     map(
@@ -60,6 +61,11 @@ def retired_ids():
 
 
 def check_active(names):
+    if split := SPLIT.intersection(map(patch_id, names)):
+        raise ValueError(
+            f"{min(split)} was split into individual candidates. "
+            "Choose its components or use a saved suite snapshot."
+        )
     if promoted := PROMOTED.intersection(map(patch_id, names)):
         raise ValueError(
             f"{patch_name(min(promoted))} is now a standard reference fix; omit the optional set"
@@ -75,7 +81,7 @@ def available(kind="performance"):
     root = libraries()[kind]
     if not root.is_dir() or root.is_symlink():
         return []
-    reserved = retired_ids() | PROMOTED
+    reserved = retired_ids() | PROMOTED | SPLIT
     return sorted(
         p.name
         for p in root.iterdir()

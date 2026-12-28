@@ -529,7 +529,7 @@ so elapsed host times cannot isolate executor overhead.
 ### Aligned BatchNorm
 
 Aligned TT-XLA `batchnorm_check`, BF16 2×32×1×1, one native training step
-against eager CPU. Both [captures](stack-alignment.md#matched-validation)
+against eager CPU. All three [captures](stack-alignment.md#matched-validation)
 used identical model, fixture and simulator hashes, with zero CPU fallbacks
 and no precision patches, device timing or NoC. Cosine and norm ratio cover
 the four parameter gradients.
@@ -537,7 +537,8 @@ the four parameter gradients.
 | Suite · build | Checks passed | Cosine | Norm ratio | Peak / reserved GiB |
 |---|---:|---:|---:|---:|
 | Standard `5ed32399` · `5d8e3fd0` | 7/20 | 0.940126 | 1.090551 | 0.80 / 3 |
-| [Candidate](../patches/candidates/aligned-batchnorm/README.md) `ca8f8528` · `6f37f1f2` | 20/20 | 1 | 1 | 0.77 / 3 |
+| Original candidate `ca8f8528` · `6f37f1f2` | 20/20 | 1 | 1 | 0.77 / 3 |
+| [Explicit saved statistics](../patches/candidates/aligned-batchnorm/README.md) `2692352a` · `b1972f07` | 20/20 | 1 | 1 | 0.78 / 3 |
 
 Both standard training outputs matched, but both `ttnn.batch_norm_training`
 calls wrote `%1` and `%0`. The first running variance was 4 instead of 2;
@@ -547,7 +548,9 @@ buffers and gradients matched exactly. Only the second evaluation differed
 (maximum absolute error 0.0078125, within tolerance). These results cover
 the combined correction on this fixture only. `ca8f8528` used momentum 1
 to identify saved statistics. The revised candidate marks StableHLO
-explicitly; the lowering and unmarked momentum-1 regressions pass.
+explicitly; the lowering and unmarked momentum-1 regressions pass. Both
+runtime calls in `2692352a` carried the marker and all 20 tensors matched
+`ca8f8528` exactly with `tt-profile compare`.
 
 The unchanged Metal helper passed four public `ttnn.batch_norm` controls
 on the aligned simulator: BF16 7×3×23×23 at momentum 0, FP32 2×1×2×2

@@ -43,6 +43,9 @@ profile or suite; they are excluded from Focus, Tune and Full.
 
 | Experiment | Parent layer | Training input |
 |---|---|---|
+| `resnet18_batchnorm` | ResNet-18 `layer1.0.bn1` | 2×64×8×8 or 2×64×16×16 |
+| `resnet18_maxpool` | ResNet-18 `maxpool` | 2×64×16×16 or 2×64×32×32 |
+| `decoder_upsample` | Encoder-decoder CNN `decoder.0` | 1×32×S×S, S = 8, 16 or 32 |
 | `resnet18_block` | ResNet-18 `layer1.0` | 2×64×8×8 or 2×64×16×16 |
 | `resnet18_transition` | ResNet-18 `layer3.0` including the stride-2 shortcut | 2×128×8×8 |
 | `resnet18_transition_conv` | ResNet-18 `layer3.0.conv1` before BatchNorm and ReLU | 2×128×8×8 |
@@ -52,6 +55,8 @@ profile or suite; they are excluded from Focus, Tune and Full.
 
 Isolating a layer can change layout selection, fusion, saved activations
 and rounding. A layer passing cannot establish whole-model correctness.
+Max pooling and upsampling have no parameters. Their strict checks cover
+the output and input gradient; parameter-gradient quality is unavailable.
 
 The standalone [BF16 rounding check](src/tt_experiments/roundtrip.py)
 centres 32 inputs near one, rounds to BF16, then scales the residual back

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "name": "Aligned TT-XLA · isolated CNN layers",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {
+      "version": 1, "experiment": "resnet18_batchnorm", "size": 8,
+      "backend": "ttsim", "frontend": "xla", "stack": "aligned", "tt_mode": "metadata",
+      "backward": "native", "precision": "bfloat16", "seed": 7,
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "d2m_fusion": false, "steps": 1, "warmup": 0, "device_timing": false, "noc": false
+    },
+    {
+      "version": 1, "experiment": "resnet18_maxpool", "size": 16,
+      "backend": "ttsim", "frontend": "xla", "stack": "aligned", "tt_mode": "metadata",
+      "backward": "native", "precision": "bfloat16", "seed": 7,
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "d2m_fusion": false, "steps": 1, "warmup": 0, "device_timing": false, "noc": false
+    },
+    {
+      "version": 1, "experiment": "decoder_upsample", "size": 8,
+      "backend": "ttsim", "frontend": "xla", "stack": "aligned", "tt_mode": "metadata",
+      "backward": "native", "precision": "bfloat16", "seed": 7,
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "d2m_fusion": false, "steps": 1, "warmup": 0, "device_timing": false, "noc": false
+    },
+    {
+      "version": 1, "experiment": "resnet18_projection", "size": 2,
+      "backend": "ttsim", "frontend": "xla", "stack": "aligned", "tt_mode": "metadata",
+      "backward": "native", "precision": "bfloat16", "seed": 7,
+      "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,
+      "d2m_fusion": false, "steps": 1, "warmup": 0, "device_timing": false, "noc": false
+    }
+  ]
+}

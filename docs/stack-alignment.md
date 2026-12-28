@@ -106,14 +106,14 @@ path, environment and simulator descriptor local to each stack.
 | TT-MLIR 07–08 | Reference only. The original readback and grid guards applied alongside `aligned-cnn`; aligned device validation is outstanding. |
 | TT-Metal 01 | Unpatched reader pages needed 132 and 68 bytes with 64 reserved. Both tests passed with 01 alone. |
 | TT-Metal 02 | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
-| TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. |
+| TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. The [live L1 check](../patches/candidates/aligned-conv-partials/README.md) also passed. |
 | TT-Metal 04 | `test_maxpool_first_maximum` went from 0/3 to 3/3 with 04 alone. Values and indices matched exactly for widths 3, 5 and 7. |
 | TT-Metal 05 | With 05 alone, `test_batch_norm_spatial_singleton_midpoints` corrected the failing BF16 mean. The FP32 `test_batch_norm_running_var_bessel_correction` control passed. |
 | TT-Metal 06 | Reference only. The former matmul candidate applied on aligned pins; device behaviour remains unverified. |
 | TT-Metal 07 | Reference only. Sharded reduction routing and rank-one padding have no aligned validation. |
 | Large filter gradient | Applies to the target TT-MLIR pin; keep optional pending the separate AlexNet investigation. |
 
-The [aligned candidate](../patches/candidates/aligned-cnn/README.md) uses
+The [split candidates](../patches/candidates/aligned-cnn/README.md) use
 the [reference regressions](../patches/fixes/README.md#reproducing-and-retiring-fixes)
 and the adapted Metal 03 test. The unpatched build failed all ten TT-NN
 cases. Reader sizing masked the block and two-block cancellation defects;

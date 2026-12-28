@@ -5,6 +5,20 @@ _DISPLAY = {"p2-residual-guard": "residual-guard"}
 _IDS = {label: key for key, label in _DISPLAY.items()}
 _OLD_CANDIDATES = {"p2-residual-guard", "layout-safety"}
 LABELS = {"candidate": "Candidate fix", "performance": "Performance", "precision": "Precision"}
+ALIGNED_CANDIDATES = frozenset(
+    {
+        "aligned-cnn",  # Saved pre-split suites.
+        "aligned-batchnorm",
+        "aligned-bn-buffers",
+        "aligned-scatter",
+        "aligned-conv-fp32",
+        "aligned-conv-reader",
+        "aligned-conv-blocks",
+        "aligned-conv-partials",
+        "aligned-pool-ties",
+        "aligned-batch-mean",
+    }
+)
 
 
 def patch_id(name):

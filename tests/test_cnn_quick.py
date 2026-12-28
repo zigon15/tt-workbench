@@ -15,6 +15,9 @@ from tt_trace.ranking import TOLERANCES
 @pytest.mark.parametrize(
     "name, parent, path, x_shape, y_shape",
     [
+        ("resnet18_batchnorm", "resnet18", "layer1.0.bn1", (2, 64, 8, 8), (2, 64, 8, 8)),
+        ("resnet18_maxpool", "resnet18", "maxpool", (2, 64, 16, 16), (2, 64, 8, 8)),
+        ("decoder_upsample", "encoder_decoder_cnn", "decoder.0", (1, 32, 8, 8), (1, 32, 16, 16)),
         ("resnet18_block", "resnet18", "layer1.0", (2, 64, 8, 8), (2, 64, 8, 8)),
         ("resnet18_transition", "resnet18", "layer3.0", (2, 128, 8, 8), (2, 256, 4, 4)),
         ("resnet18_transition_conv", "resnet18", "layer3.0.conv1", (2, 128, 8, 8), (2, 256, 4, 4)),
@@ -56,6 +59,11 @@ def test_layer_native_gradients(name, parent, path, x_shape, y_shape):
         assert torch.equal(grad, expected[f"{key}.grad"])
     if name == "alexnet_classifier":
         assert torch.equal(expected["bias.grad"], fixture["dy"][0].bfloat16())
+    if name == "resnet18_maxpool":
+        padded = torch.nn.functional.pad(x.detach(), (1, 1, 1, 1), value=-torch.inf)
+        windows = padded.unfold(2, 3, 2).unfold(3, 3, 2)
+        winners = windows == expected["y"][..., None, None]
+        assert (winners.sum((-1, -2)) > 1).any()
 
 
 def test_quick_preset_and_patch_controls(tmp_path):

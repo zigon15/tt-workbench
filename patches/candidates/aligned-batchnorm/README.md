@@ -5,8 +5,8 @@
 with the standard wheel workaround and no precision patches.
 
 - The pinned [TT-MLIR 03](../../fixes/tt-mlir/03-batch-norm/README.md) keeps
-  each layer's writable buffers distinct. `aligned-cnn` already contains
-  this fix; the two sets cannot be combined.
+  each layer's writable buffers distinct. Omit `aligned-bn-buffers` when
+  selecting this set. Apply `aligned-batch-mean` afterwards if needed.
 - TT-Metal exposes the population variance before the running-statistics
   correction. Public `ttnn::batch_norm` retains its sample variance update.
 - [TT-MLIR 04](tt-mlir/04-save-population-variance.patch) marks StableHLO

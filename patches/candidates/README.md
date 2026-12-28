@@ -7,9 +7,17 @@ aligned. Each guide links the reproducer and removal criteria.
 | Set | Problem | Validation and performance |
 |---|---|---|
 | [aligned-batchnorm](aligned-batchnorm/README.md) | Shared statistics and double variance correction | Explicit saved-statistics lowering passed; original candidate 20/20 |
-| [aligned-cnn](aligned-cnn/README.md) | Reference CNN fixes on newer pins | Operator and lowering checks passed; integrated cost and gradients unverified |
+| [aligned-bn-buffers](aligned-bn-buffers/README.md) | Shared writable statistics | Lowering passed; included in `aligned-batchnorm` |
+| [aligned-scatter](aligned-scatter/README.md) | Scatter update ordering | Compiler regression passed |
+| [aligned-conv-fp32](aligned-conv-fp32/README.md) | Convolution accumulation | Eight configuration files passed |
+| [aligned-conv-reader](aligned-conv-reader/README.md) | Narrow reader indices | Both widths passed |
+| [aligned-conv-blocks](aligned-conv-blocks/README.md) | Asymmetric reduction count | Exact with reader sizing |
+| [aligned-conv-partials](aligned-conv-partials/README.md) | Partial-sum reload | Cancellation and live L1 checks passed after block counting |
+| [aligned-pool-ties](aligned-pool-ties/README.md) | First maximum on ties | Three widths passed |
+| [aligned-batch-mean](aligned-batch-mean/README.md) | BF16 midpoint rounding | Singleton and variance checks passed |
 | [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
 
+See the [aligned CNN application order and historical manifest](aligned-cnn/README.md).
 No upstream issue is known for the large filter reproducer.
 Use [matched validation](../../benchmarks/README.md#campaigns)
 on affected workloads and follow the [patch decision rules](../../AGENTS.md#patch-decisions).

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tt_trace.patches import patch_id, patch_label
+from tt_trace.patches import ALIGNED_CANDIDATES, patch_id, patch_label
 
 
 class PatchPicker(QWidget):
@@ -80,7 +80,7 @@ class PatchPicker(QWidget):
         if hasattr(self, "sets"):
             for row in range(self.sets.count()):
                 item = self.sets.item(row)
-                if item.data(Qt.ItemDataRole.UserRole) == "aligned-cnn":
+                if item.data(Qt.ItemDataRole.UserRole) in ALIGNED_CANDIDATES:
                     item.setHidden(not aligned and item.checkState() != Qt.CheckState.Checked)
 
     @staticmethod
