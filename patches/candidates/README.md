@@ -7,11 +7,11 @@ aligned. Each guide links the reproducer and removal criteria.
 | Set | Problem | Validation and performance |
 |---|---|---|
 | [aligned-batchnorm](aligned-batchnorm/README.md) | Shared statistics and double variance correction | 20/20 checks passed; untimed |
-| [aligned-cnn](aligned-cnn/README.md) | Reference CNN fixes on newer pins | Application only; unmeasured |
+| [aligned-cnn](aligned-cnn/README.md) | Reference CNN fixes on newer pins | Three convolution fixes isolated; untimed |
 | [residual-guard](residual-guard/README.md) | Dynamic shortcut mistaken for bias | 0.34% fewer cycles at 32×32 level 1 |
 | [layout-safety](layout-safety/README.md) | Invalid tile counts, grids and readback | Mixed results; no valid speedup |
 | [large-filter-gradient](large-filter-gradient/README.md) | AlexNet exceeds the buffer page limit | Inference unchanged; training failed checks |
-| [bf16-roundtrip](bf16-roundtrip/README.md) | Cast folding drops BF16 rounding | Compiler test passed; untimed |
+| [bf16-roundtrip](bf16-roundtrip/README.md) | Cast folding drops BF16 rounding | Compiler test passed; ResNet-18 gradients unchanged |
 | [reduction-shards](reduction-shards/README.md) | Bias gradients lose remote tiles | Device validation pending |
 
 No upstream issues are known for the large filter, BF16 rounding or

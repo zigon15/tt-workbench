@@ -597,6 +597,34 @@ L1 capacity against live allocations. Mock counts alone cannot quantify
 the time saved by changing a pass. Use [quick checks](../benchmarks/README.md#quick-correctness-checks)
 to isolate a layer; whole-network confirmation remains necessary.
 
+### ResNet-18 projection
+
+After TT-MLIR 04, campaign `f7aa8c36` repeated the 32×32 level 1 check.
+Standard `d3449027` and fusion `11129dc4` both passed inference at 856,890
+cycles with identical tensors, no fallbacks and peak RSS ≤3.98/6 GiB.
+Both failed in backward on `ttnn.conv_transpose2d` (partial peaks
+7.32/30.09 and 7.32/28.14 GiB).
+
+The [projection diagnostic](../benchmarks/README.md#quick-correctness-checks)
+`dfe401da` reproduced the same missing `weights_dtype` on build `6c3c4335`
+in 28 s (partial RSS 1.03/6 GiB). The backward op uses a 1×1 kernel,
+stride two, 512 input and 256 output channels. TT-NN's `ConvT2DSliceAttr`
+holds the weight type separately, but `get_L1_usage` passes a configuration
+without it to buffer sizing.
+
+Isolated `ttmlir-opt` validation with the captured Blackhole 13×10 descriptor
+and slow dispatch found a second issue. Supplying BF16 exposed eight output
+blocks versus 16 weight blocks under automatic sharding. Explicit height
+sharding with BF16 passed validation; height sharding alone failed. This
+checks compiler legality only. No device timing or gradient result.
+
+The [quick CNN preset](../benchmarks/presets/cnn-quick.json) `056b4da0`
+used the same standard build. Residual CNN passed in 22 s (0.80/5 GiB).
+ResNet-18's first block completed in 48 s (0.88/6 GiB). Its parameter
+cosine was 0.999073 and norm ratio 0.998789, but all six parameter gradients
+and the input gradient exceeded the 4% relative L2 limit. Both captures
+had zero fallbacks. Times are host capture durations for different scopes.
+
 ### Native backward diagnostics
 
 Reference TT-XLA campaign `73db3593` passed ResNet-18 BF16 inference at
@@ -630,7 +658,7 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
   outputs. Parameter cosine rose from 0.89458 to 0.999892, but nine tensors
   failed strict checks. All three small CNNs passed. No fallbacks or device timings.
 
-[Reduction shards](../patches/candidates/reduction-shards/README.md) and
-[BF16 rounding](../patches/candidates/bf16-roundtrip/README.md) lack independent
-workload validation. Device cost and convergence remain unknown for the
+[BF16 rounding alone](../patches/candidates/bf16-roundtrip/README.md)
+left ResNet-18 gradients unchanged. The [reduction guard](../patches/candidates/reduction-shards/README.md)
+still lacks independent workload validation. Device cost and convergence remain unknown for the
 [training precision patches](../patches/precision/README.md).

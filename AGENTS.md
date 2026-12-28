@@ -93,10 +93,9 @@
 - Reuse valid, matched evidence before launching TT-Sim. Identify the
   unanswered question for each new capture. Repeat completed checks only
   when changes invalidate the evidence or further confirmation is required.
-- Prioritise training performance and correctness, including forward, native
-  backward and parameter gradients. Keep BF16, HiFi4 and FP32 accumulation
-  for standard optimisation comparisons. Evaluate inference separately
-  when relevant.
+- Follow the [current benchmark priority](docs/roadmaps/next_steps.md)
+  when selecting modes. Pass `--inference-only` for inference benchmarks.
+  Keep BF16, HiFi4 and FP32 accumulation for standard comparisons.
 - Use [quick correctness checks](benchmarks/README.md#quick-correctness-checks)
   for patch iteration and **Focus** for performance measurements. Follow the
   [benchmark tiers](benchmarks/README.md#benchmark-tiers) for wider comparisons.
@@ -106,8 +105,8 @@
   below. Compare each frontend against its own matched control.
 - Use one compiler configuration across all models in each trial. Never
   select benchmark defaults by model identity, input size or per-model winner.
-  Test shared settings in both modes where supported. Keep shape-specific
-  diagnostics separate and report regressions alongside aggregate gains.
+  Verify each mode separately before claiming gains in both. Keep
+  shape-specific diagnostics separate and report regressions alongside gains.
 - Preview with `tt-profile benchmark validate` and the intended flags. Use
   `benchmark run` with the same selection and `--background` for long runs.
   Batch independent trials within the worker and RAM limits. Avoid adding
