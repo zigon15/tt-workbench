@@ -37,8 +37,11 @@ and compare the generated programs and dispatches with the
   The two new patches are tested together; do not attribute a combined timing
   difference to one rewrite without dispatch evidence.
 
-The patches include TT-MLIR FileCheck cases. Host tests cover the arithmetic
-and permutation identities, patch application and campaign settings.
+The patches passed five TT-MLIR FileCheck suites on the isolated build.
+Host tests cover arithmetic and permutation identities, patch application
+and campaign settings. See [device results](../../docs/optimisations.md#fusion-experiments)
+before use: the attention path loses the requested precision, and binary
+activation fusion failed a strict gradient check. Keep these sets opt-in.
 
 ## ResNet-18 experiments
 

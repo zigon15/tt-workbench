@@ -257,6 +257,62 @@ of training span respectively. They added 30 training cycles and six inference
 cycles on MLP and provided no inference gain. The alternate placement stays
 available via `--no-const-eval-inputs-to-system-memory`.
 
+### Fusion experiments
+
+Workbench `bf67d45`, reference TT-XLA Performance, level 1, seed 7, BF16,
+HiFi4 and FP32 accumulation requested. Standard build `106d12b8` vs the
+[combined experiments](../patches/performance/README.md#activation-and-attention-fusion)
+on build `e63e56ce` (patch hash `fb6fe1a0`). The `binary` trial additionally
+enabled elementwise activation fusion. No defaults changed.
+
+[ResNet-18 `f29dc50a`](../benchmarks/campaigns/resnet18-fusion.json), 32×32,
+one cold step, one worker, no NoC. Inference passed with identical outputs
+and complete timing. Standard and fusion both took 856,890 cycles. Binary
+fused eight residual ReLUs, reducing calls from 221 to 213 and cycles to
+845,599 (1.32%). All three training attempts failed before backward dispatch:
+`ttnn.conv_transpose2d` validation required a missing `weights_dtype`.
+No training span or gradient result. No reported fallbacks. Maximum RSS was
+4.00/6 GiB for inference and 7.40 GiB for training (reservations ≥28.94 GiB).
+
+[Focus `bfde2402`](../benchmarks/campaigns/focus-xla-fusion.json), three
+workers, one warm-up, cycle-only. All 18 captures had complete timing and
+zero fallbacks. Only binary Transformer training failed: `block.mlp.2.weight.grad`
+relative L2 was 4.044% (limit 4%) on every step despite overall parameter
+cosine 0.999566. The switch fused GELU, three reciprocal square roots, erf
+and exp; the individual source of error is unresolved. MLP and CNN
+inference exceeded 3 GiB (peaks 3.26 and 3.25 GiB); training peaked at
+3.28/3 and 3.32/5 GiB. Transformer stayed below 4 GiB.
+
+**Single-worker confirmation without the binary switch.** Matched fixtures,
+one warm-up and three measured steps with NoC. Inference `e76a597a` →
+`d0d4e098` confirmed screens `7554dbb9` and `ab8f596a`. Training `53009f62`
+→ `c34eff49` used the same settings with native backward. Median step spans:
+
+| Model · input | Mode | Calls | Standard cycles | Fusion cycles | Saving | Peak RSS GiB (reserved) |
+|---|---|---:|---:|---:|---:|---:|
+| Tiny MLP · 128 | Inference | 8 → 7 | 18,687 | 17,309 | 7.37% | **3.26 → 1.10 (3)** |
+| Residual CNN · 16×16 | Inference | 16 → 16 | 65,703 | 65,703 | 0% | 3.28 → 3.27 (4) |
+| Simple Transformer · 32×64 | Inference | 25 → 21 | 63,111 | 42,299 | **Precision mismatch** | 3.76 → 3.75 (4) |
+| Tiny MLP · 128 | Training | 25 → 24 | 90,266 | 88,956 | 1.45% | **3.29 → 3.27 (3)** |
+| Residual CNN · 16×16 | Training | 64 → 64 | 416,557 | 416,557 | 0% | 3.82 → 3.81 (5) |
+| Simple Transformer · 32×64 | Training | 266 → 266 | 807,438 | 807,438 | 0% | 3.95 → 3.96 (4) |
+
+All 12 confirmations passed CPU checks with complete timing and zero
+fallbacks. Training tensors were identical across builds, with the same
+[gradient scores](#shared-tt-xla-verification). The sum of training medians
+fell 0.10% vs standard level 1 and 41.5% vs level 0. The MLP matmul program
+includes ReLU and preserves the FP32 → BF16 → FP32 rounding boundary.
+MLP inference was also exact. The low patched MLP inference RSS sample
+does not justify reducing its reservation.
+
+Transformer inference dispatched fused GELU and one `SDPAOperation`. The
+TT-MLIR runtime and op model pass no compute configuration to SDPA. TT-NN
+selected HiFi2 with FP32 destination accumulation off. CPU relative L2 was
+0.432%, but precision differs and no speedup qualifies. Workbench's
+effective-setting summary covers matmuls and convolutions and missed this
+discrepancy. Do not use this capture as a matched baseline. Training kept
+softmax probabilities and pre-activation values for backward.
+
 ### Level 1 fusion and layout
 
 The opt-in [activation and attention experiments](../patches/performance/README.md#activation-and-attention-fusion)

@@ -56,11 +56,12 @@ leave substantial gaps to the target.
 1. **Layout conversions.** Trace the [remaining costs](../optimisations.md#level-1-fusion-and-layout)
    to producers and consumers. Prioritise redundant permutations, padded
    tilization and reshapes. Preserve rounding and saved backward values.
-2. **Fusion.** Test whether an explicit grid lets TT-NN fuse GELU without
-   new transfers. Check the combined key permutation against the native
-   attention matcher. Training must retain the intermediates needed by
-   backward. Test binary activation fusion only on eligible chains. Verify
-   actual dispatches, numerical checks and end-to-end step span.
+2. **Fusion.** The [first experiments](../optimisations.md#fusion-experiments)
+   exposed an SDPA precision mismatch. Check fused attention configurations
+   in Workbench and propagate the requested precision through TT-MLIR's op
+   model and runtime before ranking it. Isolate binary activation rounding
+   failures and retain saved training intermediates. Investigate the shared
+   ResNet-18 transpose-convolution validation failure independently.
 3. **Layout search reliability.** Isolate the level 2 shard error and
    Transformer gradient mismatch, then recover timing coverage. Keep D2M
    disabled until its fusion assertion has regression coverage.
