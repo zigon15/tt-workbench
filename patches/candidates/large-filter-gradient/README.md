@@ -1,7 +1,7 @@
 # Large filter gradient candidate
 
 This TT-MLIR candidate targets the first AlexNet weight gradient on
-Blackhole. In [the combined layout run](../layout-safety/README.md#validation)
+Blackhole. In [the combined layout run](../layout-safety.md#validation)
 `82a1aaeb:alexnet--train`, native backward failed before the first backward
 dispatch. Buffer 1 needed 98,528 pages. TT-Metal checks the 65,535-page
 limit because its local circular buffer counters are 16-bit.

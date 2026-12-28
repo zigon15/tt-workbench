@@ -13,7 +13,7 @@
     },
     {
       "id": "layout", "config": "../presets/training-forward-workloads.json",
-      "patches": ["layout-safety"],
+      "patches": ["matmul-tiles", "sharded-readback", "shard-grid"],
       "set": {
         "precision": "bfloat16", "seed": 7, "noc": false, "device_timing": false, "warmup": 0, "steps": 1,
         "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,
@@ -22,7 +22,7 @@
     },
     {
       "id": "precise", "config": "../presets/training-forward-workloads.json",
-      "patches": ["layout-safety", "training-forward"],
+      "patches": ["matmul-tiles", "sharded-readback", "shard-grid", "training-forward"],
       "set": {
         "precision": "bfloat16", "seed": 7, "noc": false, "device_timing": false, "warmup": 0, "steps": 1,
         "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,

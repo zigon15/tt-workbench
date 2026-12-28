@@ -58,9 +58,9 @@ def test_layer_native_gradients(name, parent, path, x_shape, y_shape):
 def test_quick_preset_and_patch_controls(tmp_path):
     path = WORKSPACE / "benchmarks/presets/cnn-quick.json"
     control = resolve_job(load(path), tmp_path)
-    args = parser().parse_args(["suite", "--config", str(path), "--candidate", "layout-safety"])
+    args = parser().parse_args(["suite", "--config", str(path), "--candidate", "sharded-readback"])
     candidate = resolve_job(request_from_args(args), tmp_path)
-    assert candidate.suite["performance_patches"] == ["layout-safety"]
+    assert candidate.suite["performance_patches"] == ["sharded-readback"]
     assert candidate.profiles == control.profiles
     assert control.suite["workers"] == 1
     assert [p.experiment for p in control.profiles] == ["residual_cnn", "resnet18_block"]

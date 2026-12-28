@@ -52,3 +52,8 @@ For new runs omit `sdpa-config`, `residual-guard` (also `p2-residual-guard`)
 and `bf16-roundtrip`. They are [TT-MLIR fixes 04–06](fixes/tt-mlir/README.md#tt-mlir-04).
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.
+
+`layout-safety` is reserved for saved snapshots. For new combined runs select
+`--candidate matmul-tiles --candidate sharded-readback --candidate shard-grid`
+in that order. The [split](candidates/layout-safety.md) keeps the patch bytes
+and produces a new manifest and build identity.

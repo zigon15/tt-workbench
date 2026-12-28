@@ -642,7 +642,7 @@ ratio was 1.00017 with zero fallbacks and 9,605/9,970 fully timed dispatches.
 Peak host RSS exceeded reservations in 64 and 224 inference (6.10/6 and
 11.01/9 GiB) and 224 training (32.63/32.59 GiB).
 
-[Layout safety `134a4dda`](../patches/candidates/layout-safety/README.md#validation)
+[Layout safety `134a4dda`](../patches/candidates/layout-safety.md#validation)
 had three passes, three mismatches and one compile failure. [ReLU probes](../benchmarks/campaigns/relu-diagnostics.json)
 (`75d9a73b`) reproduced the gradient metrics. One cold BF16 step, seed 7,
 zero fallbacks, timing disabled. Every backward gate matched its own device mask.
@@ -701,3 +701,17 @@ Four multi-core reshape cases still fail on both builds.
 Neither diagnostic establishes whole-model correctness or a speedup.
 Device cost and convergence remain unknown for the
 [training precision patches](../patches/precision/README.md).
+
+### Standard build verification: TT-MLIR 05 and 06
+
+Workbench `21e9abc`, TT-MLIR `3ef204e5`, standard reference build `e8562be3`.
+Three one-worker Blackhole TT-Sim checks passed with no optional patches
+or CPU fallbacks. Each used one cold BF16 step at HiFi4/FP32 without
+device timing.
+
+- ResNet-18 32×32 inference `3165ee38`, Diagnostics level 2 with native
+  folding: 1.158% relative L2, max absolute error 0.015625. IR kept all
+  eight residual adds and 20 convolutions. Peak host RSS 1.00/5 GiB.
+- BF16 diagnostic `5998fe03` (inference) and `1ec43709` (native training),
+  Performance level 1: exact outputs and gradients against CPU and the
+  isolated candidate. Peak host RSS 0.72/3 GiB in each mode.

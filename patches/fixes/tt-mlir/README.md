@@ -73,7 +73,7 @@ describe related alignment errors with different shard shapes.
 **Performance:** [ResNet-18 32×32 inference](../../../docs/optimisations.md#isolated-residual-guard)
 used 0.34% fewer cycles at level 1. Level 2 recovered from a compilation
 failure. Both levels were unchanged at 64×64 and 224×224. The separate
-[layout failures](../../candidates/layout-safety/README.md#validation)
+[layout failures](../../candidates/layout-safety.md#validation)
 occurred with and without the guard.
 
 ## TT-MLIR 06

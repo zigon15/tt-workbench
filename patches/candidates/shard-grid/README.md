@@ -1,0 +1,18 @@
+# Reject overflowing shard grids
+
+The [TT-MLIR op-model guard and mock regression](tt-mlir/02-reject-overflowing-grid.patch)
+target the reference compiler. ResNet-18 64×64 native backward reused an
+eight-row layout for nine rows during `validateReshard`. `convertToTensorSpec`
+threw before the op-model query could return an error. The guard calls
+Metal's `can_shape_fits_shard_grid` before constructing `TensorSpec`.
+No other candidate is required.
+
+**Validation:** `OpModelLibMockDeviceBase.RejectReshardWithTooFewRows`
+checks that a 288×64 request is rejected and the next 256×64 request
+succeeds on the same device. The control threw. The [combined run](../layout-safety.md#validation)
+completed backward but missed strict gradient limits. The failed control
+provides no gradient comparison.
+
+**Performance:** No isolated timing or memory measurement. Retire when
+upstream rejects the illegal layout, recovers on the mock and passes
+the affected workload without the guard.

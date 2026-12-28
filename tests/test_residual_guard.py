@@ -10,7 +10,9 @@ from profiler.campaign import validate
 from profiler.config import TOLERANCES
 from profiler.patches import read_series
 from profiler.scheduler import serial_training, worker_count
-from tt_trace.artifacts import WORKSPACE, save
+from tt_trace.artifacts import WORKSPACE, load, save
+
+LAYOUT = ["matmul-tiles", "sharded-readback", "shard-grid"]
 
 
 def standard_suite(tmp_path, name):
@@ -123,7 +125,7 @@ def test_relu_diagnostics_preserve_native_training(tmp_path):
     assert list(stages) == ["resnet18", "affected"]
     probes = []
     for suite in stages.values():
-        assert suite["performance_patches"] == ["layout-safety"]
+        assert suite["performance_patches"] == LAYOUT
         for profile in resolve_job(suite, tmp_path).profiles:
             if profile.probe_relu:
                 assert profile.backward == "native" and profile.probe_relu == "*"
@@ -141,7 +143,7 @@ def test_layout_safety_reproducers_match_affected_cases(tmp_path):
     ]
     assert [len(s["profiles"]) for s in stages.values()] == [2, 5]
     for key, suite in stages.items():
-        assert suite["performance_patches"] == ["layout-safety"]
+        assert suite["performance_patches"] == LAYOUT
         for p in suite["profiles"]:
             assert (p["experiment"] == "resnet18") == (key == "resnet18")
             assert (p["warmup"], p["steps"]) == (0, 1)
@@ -157,3 +159,70 @@ def test_layout_safety_reproducers_match_affected_cases(tmp_path):
             check=True,
             cwd=tmp_path,
         )
+
+
+@pytest.mark.parametrize("name", LAYOUT)
+def test_layout_candidates_are_independent(tmp_path, name):
+    kinds = {}
+    info, files = read_series({"patches": [name]}, tmp_path, kinds=kinds)
+    assert info["sets"] == [name] and kinds == {name: "candidate"}
+    (path,) = files
+    assert path.startswith(name + "/")
+    assert name in patches.patch_catalog()["candidate_patches"]
+    if name == "shard-grid":
+        assert b"RejectReshardWithTooFewRows" in files[path]
+        return
+    preset = load(WORKSPACE / f"benchmarks/presets/{name}.json")
+    control = resolve_job(preset, tmp_path)
+    candidate = resolve_job({**preset, "patches": [name]}, tmp_path)
+    assert control.profiles == candidate.profiles and preset["workers"] == 1
+    (profile,) = control.profiles
+    _, stages = validate(WORKSPACE / "benchmarks/campaigns/layout-safety-validation.json", tmp_path)
+    experiment, variant = (
+        ("alexnet", "infer") if name == "matmul-tiles" else ("residual_cnn", "train")
+    )
+    (reference,) = (
+        p
+        for p in stages["affected"]["profiles"]
+        if p["experiment"] == experiment and p["variant"] == variant
+    )
+    # The profiler buffer size is valid only with timing or NoC enabled.
+    reference.pop("profiler_program_support_count", None)
+    assert profile.preset() == {**reference, "noc": False, "device_timing": False}
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_layout_split_preserves_original_snapshot(tmp_path, legacy):
+    name = "layout-safety"
+    assert name not in patches.patch_catalog()["candidate_patches"]
+    with pytest.raises(ValueError, match="was split"):
+        read_series({"patches": [name]}, tmp_path)
+    with pytest.raises(ValueError, match="was split"):
+        patches.import_patch(name, "tt-metal", WORKSPACE / "README.md")
+
+    # Reconstruct the old paths using the original per-file hashes from suite 909a1640.
+    current, files = read_series({"patches": LAYOUT}, tmp_path)
+    assert [entry["sha256"] for entry in current["files"]] == [
+        "0904e50447fdf355f23b159f90a06613b22cfc19eb4ab619978ad73d9e930f2b",
+        "66860f85f1fd026e8920774f728cc2a24a07b305816ab7a0f63ec5d4027d847f",
+        "1455a3684e649d6c57fe22e9ab52059b693b4fc5f9d14321673a54a56f04688d",
+    ]
+    folder = tmp_path / "suites/original"
+    manifest = []
+    for entry in current["files"]:
+        path = f"{name}/{entry['path'].split('/', 1)[1]}"
+        manifest.append({**entry, "path": path})
+        dest = folder / "patches" / ("performance" if legacy else "candidates") / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(files[entry["path"]])
+    info = {"sets": [name], "files": manifest, "sha256": patches.fingerprint(manifest)}
+    provenance = {"performance_patches": info}
+    if not legacy:
+        provenance["patch_categories"] = {name: "candidate"}
+    save(folder / "suite.json", {"suite_id": folder.name, "provenance": provenance})
+    ref = {"suite": folder.name, "sha256": info["sha256"]}
+    kinds = {}
+    saved, data = read_series({"patches": [name], "patch_snapshot": ref}, tmp_path, kinds=kinds)
+    assert saved == info and kinds == {name: "candidate"}
+    assert list(data.values()) == list(files.values())
+    assert saved["sha256"] != current["sha256"]

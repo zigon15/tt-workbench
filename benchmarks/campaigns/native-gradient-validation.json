@@ -10,23 +10,23 @@
     },
     {
       "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["layout-safety", "large-filter-gradient"],
+      "patches": ["matmul-tiles", "sharded-readback", "shard-grid", "large-filter-gradient"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "shards", "config": "../presets/large-filter-workloads.json",
-      "patches": ["layout-safety", "large-filter-gradient", "reduction-shards"],
+      "patches": ["matmul-tiles", "sharded-readback", "shard-grid", "large-filter-gradient", "reduction-shards"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "forward", "config": "../presets/large-filter-workloads.json",
       "where": {"experiment": "resnet18"},
-      "patches": ["layout-safety", "large-filter-gradient", "reduction-shards", "training-forward"],
+      "patches": ["matmul-tiles", "sharded-readback", "shard-grid", "large-filter-gradient", "reduction-shards", "training-forward"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     },
     {
       "id": "ordered", "config": "../presets/large-filter-workloads.json",
-      "patches": ["layout-safety", "large-filter-gradient", "reduction-shards", "training-forward", "ordered-gradients", "wide-forward"],
+      "patches": ["matmul-tiles", "sharded-readback", "shard-grid", "large-filter-gradient", "reduction-shards", "training-forward", "ordered-gradients", "wide-forward"],
       "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     }
   ]
