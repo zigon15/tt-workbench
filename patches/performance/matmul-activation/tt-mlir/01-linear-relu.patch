@@ -1,0 +1,75 @@
+diff --git a/lib/Dialect/TTNN/Transforms/TTNNFusing.cpp b/lib/Dialect/TTNN/Transforms/TTNNFusing.cpp
+--- a/lib/Dialect/TTNN/Transforms/TTNNFusing.cpp
++++ b/lib/Dialect/TTNN/Transforms/TTNNFusing.cpp
+@@ -178,6 +178,47 @@
+   }
+ };
+ 
++// ReLU commutes with FP32 -> BF16 rounding for finite values. Retain the
++// narrowing itself, including when its next consumer widens back to FP32.
++class MatmulRelu final : public mlir::OpRewritePattern<ReluOp> {
++  using OpRewritePattern::OpRewritePattern;
++
++public:
++  LogicalResult matchAndRewrite(ReluOp relu,
++                                PatternRewriter &rewriter) const override {
++    Value input = relu.getInput();
++    if (!input.hasOneUse() || input.getType() != relu.getType()) {
++      return failure();
++    }
++    auto cast = input.getDefiningOp<TypecastOp>();
++    Value result = cast ? cast.getInput() : input;
++    auto type = mlir::cast<RankedTensorType>(result.getType());
++    if (!result.hasOneUse() || type.getRank() != 2 ||
++        !(type.getElementType().isF32() || type.getElementType().isBF16())) {
++      return failure();
++    }
++    if (cast && (!type.getElementType().isF32() ||
++                 !cast.getType().getElementType().isBF16())) {
++      return failure();
++    }
++    Operation *producer = result.getDefiningOp();
++    if (!producer || !isa<LinearOp, MatmulOp>(producer) ||
++        producer->hasAttr("activation") || producer->hasAttr("matmul_program_config")) {
++      return failure();
++    }
++    rewriter.modifyOpInPlace(producer, [&] {
++      producer->setAttr("activation", rewriter.getStringAttr("relu"));
++    });
++    if (cast) {
++      rewriter.modifyOpInPlace(cast, [&] {
++        cast->setAttr("ttnn.preserve_relu_rounding", rewriter.getUnitAttr());
++      });
++    }
++    rewriter.replaceOp(relu, input);
++    return success();
++  }
++};
++
+ namespace {
+ bool hasInterveningWrite(Value value, Operation *from, Operation *to) {
+   if (from->getBlock() != to->getBlock()) {
+@@ -679,6 +720,7 @@
+     }
+     // TODO(mvasiljevic): Add HardsigmoidOp once tt-metal issue is resolved
+     // https://github.com/tenstorrent/tt-metal/issues/30973
++    patterns.add<MatmulRelu>(&getContext());
+     patterns.add<
+         TTNNConv2dWithActivation<ReluOp>, TTNNConv2dWithActivation<Relu6Op>,
+         TTNNConv2dWithActivation<SiluOp>, TTNNConv2dWithActivation<SigmoidOp>,
+diff --git a/lib/Dialect/TTNN/IR/TTNNOps.cpp b/lib/Dialect/TTNN/IR/TTNNOps.cpp
+--- a/lib/Dialect/TTNN/IR/TTNNOps.cpp
++++ b/lib/Dialect/TTNN/IR/TTNNOps.cpp
+@@ -1353,6 +1353,12 @@
+ ::llvm::LogicalResult
+ mlir::tt::ttnn::TypecastOp::canonicalize(TypecastOp typecastOp,
+                                          ::mlir::PatternRewriter &rewriter) {
++  // Removing a ReLU must not also remove its BF16 rounding boundary.
++  if (auto previous = typecastOp.getInput().getDefiningOp<TypecastOp>()) {
++    if (previous->hasAttr("ttnn.preserve_relu_rounding")) {
++      return ::mlir::failure();
++    }
++  }
+   // NOLINTNEXTLINE
+   return foldConsecutiveDataCastOps(typecastOp, rewriter);
+ }

@@ -35,6 +35,21 @@
 
 # Model profiling
 
+## Performance changes require approval
+
+- Before implementing each optimisation, explain the issue to the user and
+  present the proposed fix. Do this before drafting a patch, changing code
+  or changing compiler defaults. Read-only investigation can proceed first.
+- Show the available evidence (cycles, dispatches and compiler IR), identify
+  the affected stack layer and explain how the fix should help. Distinguish
+  estimates from measurements and flag unknowns. Cover accuracy, gradients,
+  memory and compatibility risks, then describe the matched verification.
+- Wait for explicit user approval of the proposed change. If the approach
+  changes materially, explain the revision and get approval before proceeding.
+  Existing approval requirements for broader benchmark runs still apply.
+- Report measured improvements and regressions as results arrive, then
+  summarise the cumulative effect against the original baseline.
+
 ## Benchmark investigations
 
 - Use the [benchmark tiers](benchmarks/README.md#benchmark-tiers) to limit

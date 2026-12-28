@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "name": "Focus · activation and attention fusion",
+  "workers": 3,
+  "stages": [
+    {
+      "id": "infer-standard", "config": "../presets/focus.json", "patches": [], "screen": true,
+      "set": {"tt_mode": "default", "backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "train-standard", "config": "../presets/focus.json", "patches": [],
+      "set": {"tt_mode": "default", "steps": 3, "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "infer-fusion", "config": "../presets/focus.json", "screen": true,
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute"],
+      "set": {"tt_mode": "default", "backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "train-fusion", "config": "../presets/focus.json",
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute"],
+      "set": {"tt_mode": "default", "steps": 3, "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "infer-binary", "config": "../presets/focus.json", "screen": true,
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute"],
+      "set": {"tt_mode": "default", "backward": "none", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "eltwise_activation_fusion": true}
+    },
+    {
+      "id": "train-binary", "config": "../presets/focus.json",
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute"],
+      "set": {"tt_mode": "default", "steps": 3, "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true, "eltwise_activation_fusion": true}
+    }
+  ]
+}

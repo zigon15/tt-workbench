@@ -259,6 +259,10 @@ available via `--no-const-eval-inputs-to-system-memory`.
 
 ### Level 1 fusion and layout
 
+The opt-in [activation and attention experiments](../patches/performance/README.md#activation-and-attention-fusion)
+target the unfused operations below. The counts in this section are from
+the standard build.
+
 `tt-profile analyse SUITE:MODEL --step 1` for suites `18788a14` (inference)
 and `91bc796b` (training). Counts below cover one forward pass per model.
 Training includes the extra dispatches required to save backward inputs.

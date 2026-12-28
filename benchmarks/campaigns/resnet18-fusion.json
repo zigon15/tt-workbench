@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "ResNet-18 · activation and attention fusion regression",
+  "workers": 1,
+  "stages": [
+    {"id": "standard", "config": "../presets/resnet18-fusion.json", "patches": []},
+    {
+      "id": "fusion", "config": "../presets/resnet18-fusion.json",
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute"]
+    },
+    {
+      "id": "binary", "config": "../presets/resnet18-fusion.json",
+      "patches": ["compiler-controls", "matmul-activation", "attention-permute"],
+      "set": {"eltwise_activation_fusion": true}
+    }
+  ]
+}

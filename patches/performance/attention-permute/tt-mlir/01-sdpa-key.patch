@@ -1,0 +1,77 @@
+diff --git a/lib/Dialect/TTIR/Transforms/Fusing/SDPAFusingPattern.cpp b/lib/Dialect/TTIR/Transforms/Fusing/SDPAFusingPattern.cpp
+--- a/lib/Dialect/TTIR/Transforms/Fusing/SDPAFusingPattern.cpp
++++ b/lib/Dialect/TTIR/Transforms/Fusing/SDPAFusingPattern.cpp
+@@ -276,9 +276,8 @@
+ 
+ // Validate Q, K, V have compatible 4D SDPA shapes:
+ //   Q [B, Hq, Sq, D], K/V [B, Hkv, Sk, D].
+-bool validateShapes(Value query, Value key, Value value) {
++bool validateShapes(Value query, RankedTensorType kType, Value value) {
+   auto qType = mlir::dyn_cast<RankedTensorType>(query.getType());
+-  auto kType = mlir::dyn_cast<RankedTensorType>(key.getType());
+   auto vType = mlir::dyn_cast<RankedTensorType>(value.getType());
+   if (!qType || !kType || !vType) {
+     return false;
+@@ -547,6 +546,7 @@
+   // real-model form) or transpose(multiply(K)) (pre).
+   auto [kOuterStripped, kScaleAfter] = peelScale(c.scoreKRaw);
+   Value kTransposedInput;
++  bool splitHeads = false;
+   if (scoreKTransposed) {
+     // The score matmul folded Kᵀ into transpose_b=true, so its B operand is the
+     // un-transposed K itself — there is no explicit transpose/permute op.
+@@ -557,7 +557,11 @@
+     }
+     kTransposedInput = kTranspose.getInput();
+   } else if (auto kPermute = kOuterStripped.getDefiningOp<PermuteOp>()) {
+-    if (!isLastTwoDimsPermute(kPermute)) {
++    // A single permute can both separate the heads and transpose K:
++    // [B,S,H,D] -> [B,H,D,S]. SDPA needs [B,H,S,D] instead.
++    if (kPermute.getPermutation() == ArrayRef<int64_t>({0, 2, 3, 1})) {
++      splitHeads = true;
++    } else if (!isLastTwoDimsPermute(kPermute)) {
+       return failure();
+     }
+     kTransposedInput = kPermute.getInput();
+@@ -585,12 +589,21 @@
+   }
+ 
+   // Shape validation (strict 4D, no unsqueezing).
+-  if (!validateShapes(c.query, c.key, c.value)) {
++  auto keyType = mlir::dyn_cast<RankedTensorType>(c.key.getType());
++  if (splitHeads) {
++    if (!keyType || keyType.getRank() != 4 || keyType.getEncoding() ||
++        !keyType.hasStaticShape()) {
++      return failure();
++    }
++    auto shape = keyType.getShape();
++    keyType = RankedTensorType::get({shape[0], shape[2], shape[1], shape[3]},
++                                    keyType.getElementType());
++  }
++  if (!validateShapes(c.query, keyType, c.value)) {
+     return failure();
+   }
+   auto qShape = mlir::cast<RankedTensorType>(c.query.getType()).getShape();
+-  int64_t kSeqLen =
+-      mlir::cast<RankedTensorType>(c.key.getType()).getShape()[kSeqLenDim];
++  int64_t kSeqLen = keyType.getShape()[kSeqLenDim];
+ 
+   if (c.mask && !validateMask(c.mask, qShape, kSeqLen)) {
+     return failure();
+@@ -602,10 +615,15 @@
+   // Q-vs-output) paths makes the matcher decline rather than emit an op that
+   // fails its own verifier.
+   mlir::Type resultType = c.attentionMatmul.getResult().getType();
+-  if (c.key.getType() != c.value.getType() || c.query.getType() != resultType) {
++  if (keyType != c.value.getType() || c.query.getType() != resultType) {
+     return failure();
+   }
+ 
++  // Leave the original IR untouched on every failed match.
++  if (splitHeads) {
++    c.key = rewriter.create<PermuteOp>(srcOp.getLoc(), keyType, c.key,
++                                       ArrayRef<int64_t>({0, 2, 1, 3}));
++  }
+   FloatAttr scaleAttr = rewriter.getF32FloatAttr(c.scale.value_or(1.0f));
+   auto newOp = rewriter.create<ScaledDotProductAttentionOp>(
+       c.attentionMatmul.getLoc(),

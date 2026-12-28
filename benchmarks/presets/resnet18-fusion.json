@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "ResNet-18 · fusion regression checks",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {
+      "version": 1, "experiment": "resnet18", "variant": "infer", "size": 32,
+      "backend": "ttsim", "tt_mode": "default", "precision": "bfloat16", "backward": "none",
+      "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true,
+      "device_timing": true, "noc": false, "warmup": 0, "steps": 1, "seed": 7
+    },
+    {
+      "version": 1, "experiment": "resnet18", "variant": "train", "size": 32,
+      "backend": "ttsim", "tt_mode": "default", "precision": "bfloat16", "backward": "native",
+      "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true,
+      "device_timing": true, "noc": false, "warmup": 0, "steps": 1, "seed": 7
+    }
+  ]
+}

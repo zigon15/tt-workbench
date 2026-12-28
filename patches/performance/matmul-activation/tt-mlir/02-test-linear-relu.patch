@@ -1,0 +1,76 @@
+diff --git a/test/ttmlir/Dialect/TTNN/Transforms/Fusing/linear_fusing.mlir b/test/ttmlir/Dialect/TTNN/Transforms/Fusing/linear_fusing.mlir
+--- a/test/ttmlir/Dialect/TTNN/Transforms/Fusing/linear_fusing.mlir
++++ b/test/ttmlir/Dialect/TTNN/Transforms/Fusing/linear_fusing.mlir
+@@ -64,13 +64,13 @@
+     }
+ }
+ 
+-// Test linear with different activation (relu, should not fuse)
++// Test a single-use linear with ReLU.
+ module {
+-    func.func @linear_relu_not_sigmoid(%arg0: tensor<64x128xbf16>, %arg1: tensor<128x256xbf16>) -> tensor<64x256xbf16> {
++    func.func @linear_relu(%arg0: tensor<64x128xbf16>, %arg1: tensor<128x256xbf16>) -> tensor<64x256xbf16> {
+         // CHECK: %[[LINEAR:[0-9]+]] = "ttnn.linear"(%arg0, %arg1)
+-        // CHECK-NOT: activation
+-        // CHECK: %[[RELU:[0-9]+]] = "ttnn.relu"(%[[LINEAR]])
+-        // CHECK: return %[[RELU]]
++        // CHECK-SAME: activation = "relu"
++        // CHECK-NOT: "ttnn.relu"
++        // CHECK: return %[[LINEAR]]
+         %0 = "ttnn.linear"(%arg0, %arg1) <{transpose_a = false, transpose_b = false}> : (tensor<64x128xbf16>, tensor<128x256xbf16>) -> tensor<64x256xbf16>
+         %1 = "ttnn.relu"(%0) : (tensor<64x256xbf16>) -> tensor<64x256xbf16>
+         return %1 : tensor<64x256xbf16>
+diff --git a/test/ttmlir/Dialect/TTNN/Transforms/Fusing/matmul_fusing.mlir b/test/ttmlir/Dialect/TTNN/Transforms/Fusing/matmul_fusing.mlir
+--- a/test/ttmlir/Dialect/TTNN/Transforms/Fusing/matmul_fusing.mlir
++++ b/test/ttmlir/Dialect/TTNN/Transforms/Fusing/matmul_fusing.mlir
+@@ -92,13 +92,13 @@
+     }
+ }
+ 
+-// Test matmul with different activation (relu, should not fuse)
++// Test a single-use matmul with ReLU.
+ module {
+-    func.func @matmul_relu_not_sigmoid(%arg0: tensor<64x128xbf16>, %arg1: tensor<128x256xbf16>) -> tensor<64x256xbf16> {
++    func.func @matmul_relu(%arg0: tensor<64x128xbf16>, %arg1: tensor<128x256xbf16>) -> tensor<64x256xbf16> {
+         // CHECK: %[[MATMUL:[0-9]+]] = "ttnn.matmul"(%arg0, %arg1)
+-        // CHECK-NOT: activation
+-        // CHECK: %[[RELU:[0-9]+]] = "ttnn.relu"(%[[MATMUL]])
+-        // CHECK: return %[[RELU]]
++        // CHECK-SAME: activation = "relu"
++        // CHECK-NOT: "ttnn.relu"
++        // CHECK: return %[[MATMUL]]
+         %0 = "ttnn.matmul"(%arg0, %arg1) <{transpose_a = false, transpose_b = false}> : (tensor<64x128xbf16>, tensor<128x256xbf16>) -> tensor<64x256xbf16>
+         %1 = "ttnn.relu"(%0) : (tensor<64x256xbf16>) -> tensor<64x256xbf16>
+         return %1 : tensor<64x256xbf16>
+diff --git a/test/ttmlir/Dialect/TTNN/Transforms/Fusing/linear_relu_rounding.mlir b/test/ttmlir/Dialect/TTNN/Transforms/Fusing/linear_relu_rounding.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTNN/Transforms/Fusing/linear_relu_rounding.mlir
+@@ -0,0 +1,27 @@
++// RUN: ttmlir-opt --ttnn-fusing --canonicalize %s | FileCheck %s
++
++// CHECK-LABEL: @round_after_relu
++// CHECK: "ttnn.linear"
++// CHECK-SAME: activation = "relu"
++// CHECK: "ttnn.typecast"
++// CHECK-SAME: -> tensor<32x64xbf16>
++// CHECK-NOT: "ttnn.relu"
++// CHECK: "ttnn.typecast"
++// CHECK-SAME: -> tensor<32x64xf32>
++func.func @round_after_relu(%x: tensor<32x64xf32>, %w: tensor<64x64xf32>) -> tensor<32x64xf32> {
++  %0 = "ttnn.linear"(%x, %w) : (tensor<32x64xf32>, tensor<64x64xf32>) -> tensor<32x64xf32>
++  %1 = "ttnn.typecast"(%0) : (tensor<32x64xf32>) -> tensor<32x64xbf16>
++  %2 = "ttnn.relu"(%1) : (tensor<32x64xbf16>) -> tensor<32x64xbf16>
++  %3 = "ttnn.typecast"(%2) : (tensor<32x64xbf16>) -> tensor<32x64xf32>
++  return %3 : tensor<32x64xf32>
++}
++
++// CHECK-LABEL: @saved_pre_activation
++// CHECK-NOT: activation =
++// CHECK: "ttnn.relu"
++func.func @saved_pre_activation(%x: tensor<32x64xf32>, %w: tensor<64x64xf32>) -> (tensor<32x64xbf16>, tensor<32x64xbf16>) {
++  %0 = "ttnn.linear"(%x, %w) : (tensor<32x64xf32>, tensor<64x64xf32>) -> tensor<32x64xf32>
++  %1 = "ttnn.typecast"(%0) : (tensor<32x64xf32>) -> tensor<32x64xbf16>
++  %2 = "ttnn.relu"(%1) : (tensor<32x64xbf16>) -> tensor<32x64xbf16>
++  return %1, %2 : tensor<32x64xbf16>, tensor<32x64xbf16>
++}

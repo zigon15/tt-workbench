@@ -1,0 +1,30 @@
+diff --git a/test/ttmlir/Dialect/TTIR/Transforms/sdpa_fusing/combined_key.mlir b/test/ttmlir/Dialect/TTIR/Transforms/sdpa_fusing/combined_key.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTIR/Transforms/sdpa_fusing/combined_key.mlir
+@@ -0,0 +1,25 @@
++// RUN: ttmlir-opt --ttir-fusing %s | FileCheck %s
++
++// Unequal S and D catch a mistaken identity or transpose.
++// CHECK-LABEL: @combined
++// CHECK: "ttir.permute"
++// CHECK-SAME: permutation = array<i64: 0, 2, 1, 3>
++// CHECK: "ttir.scaled_dot_product_attention"
++func.func @combined(%q: tensor<1x2x64x32xbf16>, %k: tensor<1x64x2x32xbf16>, %v: tensor<1x2x64x32xbf16>) -> tensor<1x2x64x32xbf16> {
++  %0 = "ttir.permute"(%k) <{permutation = array<i64: 0, 2, 3, 1>}> : (tensor<1x64x2x32xbf16>) -> tensor<1x2x32x64xbf16>
++  %1 = "ttir.matmul"(%q, %0) <{transpose_a = false, transpose_b = false}> : (tensor<1x2x64x32xbf16>, tensor<1x2x32x64xbf16>) -> tensor<1x2x64x64xbf16>
++  %2 = "ttir.softmax"(%1) <{dimension = -1 : si32, numericStable = true}> : (tensor<1x2x64x64xbf16>) -> tensor<1x2x64x64xbf16>
++  %3 = "ttir.matmul"(%2, %v) <{transpose_a = false, transpose_b = false}> : (tensor<1x2x64x64xbf16>, tensor<1x2x64x32xbf16>) -> tensor<1x2x64x32xbf16>
++  return %3 : tensor<1x2x64x32xbf16>
++}
++
++// CHECK-LABEL: @saved_probabilities
++// CHECK-NOT: "ttir.scaled_dot_product_attention"
++// CHECK: "ttir.softmax"
++func.func @saved_probabilities(%q: tensor<1x2x64x32xbf16>, %k: tensor<1x64x2x32xbf16>, %v: tensor<1x2x64x32xbf16>) -> (tensor<1x2x64x32xbf16>, tensor<1x2x64x64xbf16>) {
++  %0 = "ttir.permute"(%k) <{permutation = array<i64: 0, 2, 3, 1>}> : (tensor<1x64x2x32xbf16>) -> tensor<1x2x32x64xbf16>
++  %1 = "ttir.matmul"(%q, %0) <{transpose_a = false, transpose_b = false}> : (tensor<1x2x64x32xbf16>, tensor<1x2x32x64xbf16>) -> tensor<1x2x64x64xbf16>
++  %2 = "ttir.softmax"(%1) <{dimension = -1 : si32, numericStable = true}> : (tensor<1x2x64x64xbf16>) -> tensor<1x2x64x64xbf16>
++  %3 = "ttir.matmul"(%2, %v) <{transpose_a = false, transpose_b = false}> : (tensor<1x2x64x64xbf16>, tensor<1x2x64x32xbf16>) -> tensor<1x2x64x32xbf16>
++  return %3, %2 : tensor<1x2x64x32xbf16>, tensor<1x2x64x64xbf16>
++}
