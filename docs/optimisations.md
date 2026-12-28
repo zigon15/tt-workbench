@@ -695,8 +695,10 @@ ratio 0.98901, input gradient relative L2 49.04%). No fallbacks. Peak RSS
 was 12.96/31.58 and 12.64/31.37 GiB. Four captures were skipped on pause.
 
 **[Reduction ownership](../patches/candidates/reduction-shards/README.md#alexnet-output-layer).**
-The candidate restored the isolated AlexNet classifier bias gradient.
-Four multi-core reshape cases still fail on both builds.
+The routing fix restored the isolated AlexNet classifier bias gradient.
+Four multi-core reshape cases failed on both original builds. The additional
+[rank-one padding fix](../patches/candidates/reduction-shards/README.md#operator-validation)
+passed all 18 reductions and six reshape checks on TT-Metal `b651e026`.
 
 Neither diagnostic establishes whole-model correctness or a speedup.
 Device cost and convergence remain unknown for the

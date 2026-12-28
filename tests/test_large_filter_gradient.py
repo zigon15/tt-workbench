@@ -118,10 +118,16 @@ def test_reduction_shard_controls(tmp_path):
             assert p["profiler_program_support_count"] == 8000
             assert p["backward"] == ("native" if p["variant"] == "train" else "none")
     _, files = read_series(stages["shards"], tmp_path)
-    (path,) = [p for p in files if p.startswith("reduction-shards/tt-metal/")]
-    assert b"+++ b/tests/ttnn/" in files[path]
-    subprocess.run(
-        ["git", "apply", "--numstat", WORKSPACE / "patches/candidates" / path],
-        cwd=tmp_path,
-        check=True,
-    )
+    prefix = "reduction-shards/tt-metal/"
+    paths = [p for p in files if p.startswith(prefix)]
+    assert paths == [
+        prefix + "01-reduce-height-shards.patch",
+        prefix + "02-preserve-vector-padding.patch",
+    ]
+    for path in paths:
+        assert b"+++ b/tests/ttnn/" in files[path]
+        subprocess.run(
+            ["git", "apply", "--numstat", WORKSPACE / "patches/candidates" / path],
+            cwd=tmp_path,
+            check=True,
+        )

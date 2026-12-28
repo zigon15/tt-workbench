@@ -1,0 +1,48 @@
+diff --git a/tests/ttnn/unit_tests/base_functionality/test_reshape.py b/tests/ttnn/unit_tests/base_functionality/test_reshape.py
+index 62ac5ca2..f9b2d33a 100644
+--- a/tests/ttnn/unit_tests/base_functionality/test_reshape.py
++++ b/tests/ttnn/unit_tests/base_functionality/test_reshape.py
+@@ -149,6 +149,23 @@ def test_reshape_height_shard(device, layout):
+     assert torch.allclose(expected_output, actual_output)
+ 
+ 
++@pytest.mark.parametrize("width", [119, 128])
++def test_squeeze_tiled_width_shards(device, width):
++    # Squeezing singleton dimensions keeps the same four tiles and their owners.
++    config = ttnn.create_sharded_memory_config(
++        shape=(32, 128), core_grid=ttnn.CoreGrid(y=1, x=4), strategy=ttnn.ShardStrategy.WIDTH
++    )
++    values = torch.arange(width, dtype=torch.bfloat16).reshape(1, 1, 1, width)
++    x = ttnn.from_torch(values, layout=ttnn.TILE_LAYOUT, device=device, memory_config=config)
++    vector = ttnn.reshape(x, [width])
++    assert tuple(vector.shape) == (width,)
++    assert vector.padded_shape[-1] == x.padded_shape[-1] == 128
++    assert vector.memory_config() == x.memory_config()
++    assert vector.buffer_address() == x.buffer_address()
++    actual = ttnn.to_torch(ttnn.to_memory_config(vector, ttnn.DRAM_MEMORY_CONFIG))
++    torch.testing.assert_close(actual, values.flatten(), atol=0, rtol=0)
++
++
+ @pytest.mark.parametrize("layout", [ttnn.TILE_LAYOUT, ttnn.ROW_MAJOR_LAYOUT])
+ def test_reshape_width_shard(device, layout):
+     input_shape = [1, 1, 256, 256]
+diff --git a/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp b/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp
+index 8af5c7b4..9b4eed37 100644
+--- a/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp
++++ b/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp
+@@ -325,6 +325,15 @@ ttnn::Tensor PerformView(
+         return tensor;
+     }
+     if (logical_shape.rank() == 1) {
++        // Removing leading singleton dimensions preserves tile ownership. Passing the
++        // unpadded width to view_device would look like a change to the shard layout.
++        if (tensor.layout() == ttnn::TILE_LAYOUT &&
++            tensor.memory_config().memory_layout() == TensorMemoryLayout::WIDTH_SHARDED &&
++            tensor.logical_shape().rank() > 1 && tensor.logical_shape()[-1] == logical_shape[0] &&
++            tensor.logical_volume() == logical_shape[0] && padded_shape == logical_shape &&
++            tensor.padded_shape()[-1] != logical_shape[0]) {
++            return ttnn::experimental::view(tensor, logical_shape, ttnn::Shape{tensor.padded_shape()[-1]});
++        }
+         return ttnn::experimental::view(tensor, logical_shape);
+     }
+     if (tensor.layout() == ttnn::TILE_LAYOUT &&

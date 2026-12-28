@@ -15,14 +15,20 @@ Otherwise `TensorAccessor` routes input and output separately, potentially
 increasing NoC traffic. Tests cover matching, consolidated and reoriented
 grids at heights 1 and 33 with a partial tile.
 
+The [rank-one view fix](tt-metal/02-preserve-vector-padding.patch) keeps
+the physical width when removing leading singleton dimensions from tiled,
+width-sharded tensors. `PerformView` passed logical width 1,000 as the
+padded width instead of 1,024. That looked like a redistribution of
+32-wide shards. Actual width changes still go through the original checks.
+
 ## Operator validation
 
 On Blackhole TT-Sim, the reference TT-Metal build `3cb68579` and a copy
-with only this candidate ran the same `test_reduce_height_shards.py` cases.
+with only patch 01 ran the same `test_reduce_height_shards.py` cases.
 The test compares every BF16 element exactly at heights 1 and 33. The
 expanded regression keeps all six original cases. Only test coverage changed.
 
-| Destination | Width and shape | Standard | Candidate |
+| Destination | Width and shape | Standard | Patch 01 |
 |---|---|---|---|
 | One core | 1,000, rank one | 968/1,000 wrong at each height | 2/2 passed |
 | One core | 1,024 rank one or 1,000 with `keepdim` | 0/4 passed | 4/4 passed |
@@ -30,11 +36,13 @@ expanded regression keeps all six original cases. Only test coverage changed.
 | 8×4, row-major | Same two controls | 4/4 passed | 4/4 passed |
 | 8×4, either orientation | 1,000, rank one | 4 reshape errors | 4 reshape errors |
 
-The guard corrected all ten wrong-value cases (4/18 → 14/18 passing).
-For a 32-wide output shard, `adjust_shape` requests `[1000]` from padded
-`[1,1,32,1024]`. `tensor_ops.cpp` rejects that width change. Keeping the
-dimension or using a full tile removes this separate failure. The four
-original failing assertions remain enabled.
+Patch 01 corrected all ten wrong-value cases (4/18 → 14/18). On reference
+TT-Metal `b651e026`, patch 01 alone reproduced all four reshape failures.
+Adding 02 passed **18/18** with the original assertions. In the independent
+`test_squeeze_tiled_width_shards`, width 119 failed before 02 and passed
+afterwards; width 128 passed on both. The test verifies exact values, shape,
+buffer address and shard placement. Four existing tiled and row-major
+height/width reshape controls also passed with both changes.
 
 ## AlexNet output layer
 
@@ -51,7 +59,7 @@ model and fixture hashes (`aab52709`, `b3b81bf3`), zero fallbacks.
 | Suite · build | Bias gradient relative L2 | Bias cosine | Peak / reserved GiB |
 |---|---|---|---|
 | Standard `78210906` · `6c3c4335` | 123.83% | 0.06844 | 0.91 / 29.87 |
-| Only `reduction-shards` `05fe6030` · `349b9a69` | 0 | 1 | 0.90 / 30.28 |
+| Patch 01 `05fe6030` · `349b9a69` | 0 | 1 | 0.90 / 30.28 |
 
 The patched run passed all checks. The weight gradient matched exactly
 on both builds. Output and input-gradient relative L2 stayed at 0.148%
@@ -61,6 +69,5 @@ with `--candidate reduction-shards` for the patched comparison.
 
 **Performance:** Both captures recorded 33 calls without device timing.
 Operator tests have no Workbench memory reservations. No speedup or
-whole-model gradient result is established. Keep opt-in while the four
-reshape cases fail. Retire when upstream passes the same cases without
-the guard.
+whole-model gradient result is established. Retire when upstream passes
+the same cases without the fixes. Use the saved snapshot for 01 alone.

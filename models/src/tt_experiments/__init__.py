@@ -196,6 +196,18 @@ MODELS = {
         training_help="Check the shared input to the stride-2 convolution and projection in layer3.0.",
         policy=CapturePolicy(8),
     ),
+    "resnet18_transition_conv": ModelSpec(
+        "ResNet-18 · stride-2 3×3 convolution",
+        "resnet18",
+        "ResNet18",
+        (8,),
+        channels=128,
+        training_batch_size=2,
+        benchmark=False,
+        submodule="layer3.0.conv1",
+        training_help="Isolate the 1152-row weight gradient before BatchNorm and ReLU.",
+        policy=CapturePolicy(8),
+    ),
     "resnet18_projection": ModelSpec(
         "ResNet-18 · stride-2 projection",
         "resnet18",
