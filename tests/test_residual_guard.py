@@ -1,5 +1,6 @@
 """Check standard CNN fixes, historical identities and the remaining candidates."""
 
+import hashlib
 import subprocess
 
 import pytest
@@ -12,8 +13,12 @@ from profiler.patches import read_series
 from profiler.scheduler import serial_training, worker_count
 from tt_trace.artifacts import WORKSPACE, load, save
 
-LAYOUT = ["sharded-readback", "shard-grid"]
 MATMUL = patches.standard_fix("tt-metal", "06-matmul-tiles.patch")
+SHARD_FIXES = {
+    "sharded-readback": ("tt-mlir", "07-sharded-readback.patch"),
+    "shard-grid": ("tt-mlir", "08-shard-grid.patch"),
+    "reduction-shards": ("tt-metal", "07-reduction-shards.patch"),
+}
 
 
 def standard_suite(tmp_path, name):
@@ -46,7 +51,15 @@ def test_native_guard_matrix(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name", ["residual-guard", "p2-residual-guard", "bf16-roundtrip", "matmul-tiles"]
+    "name",
+    [
+        "residual-guard",
+        "p2-residual-guard",
+        "bf16-roundtrip",
+        "matmul-tiles",
+        "layout-safety",
+        *SHARD_FIXES,
+    ],
 )
 def test_promoted_names_require_original_snapshot(name, tmp_path):
     catalog = patches.patch_catalog()
@@ -67,6 +80,10 @@ def test_standard_guards_include_regressions(tmp_path):
         ("tt-mlir/05-residual-guard.patch", "dynamic_residual_bias.mlir"),
         ("tt-mlir/06-bf16-roundtrip.patch", "preserve_bf16_roundtrip.mlir"),
         ("tt-metal/06-matmul-tiles.patch", "test_matmul_rejects_incomplete_output_tiles"),
+        ("tt-mlir/07-sharded-readback.patch", "@partial_matrix"),
+        ("tt-mlir/08-shard-grid.patch", "RejectReshardBeyondEitherAxis"),
+        ("tt-metal/07-reduction-shards.patch", "test_sum_height_small_grids"),
+        ("tt-metal/07-reduction-shards.patch", "test_squeeze_tiled_width_shards"),
     ):
         assert file in fixes
         patch = patches.standard_fix(*file.split("/"))
@@ -128,10 +145,8 @@ def test_relu_diagnostics_preserve_native_training(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/relu-diagnostics.json", tmp_path)
     assert list(stages) == ["resnet18", "affected"]
     probes = []
-    for key, suite in stages.items():
-        assert suite["performance_patches"] == [
-            "shard-grid" if key == "resnet18" else "sharded-readback"
-        ]
+    for suite in stages.values():
+        assert not suite.get("performance_patches")
         for profile in resolve_job(suite, tmp_path).profiles:
             if profile.probe_relu:
                 assert profile.backward == "native" and profile.probe_relu == "*"
@@ -149,66 +164,13 @@ def test_layout_safety_reproducers_match_affected_cases(tmp_path):
     ]
     assert [len(s["profiles"]) for s in stages.values()] == [2, 5]
     for key, suite in stages.items():
-        assert suite["performance_patches"] == LAYOUT
+        assert not suite.get("performance_patches")
         for p in suite["profiles"]:
             assert (p["experiment"] == "resnet18") == (key == "resnet18")
             assert (p["warmup"], p["steps"]) == (0, 1)
             assert any(
                 {**r, "variant": p["variant"], "warmup": 0, "steps": 1} == p for r in reference
             )
-    _, files = read_series(stages["resnet18"], tmp_path)
-    assert len(files) == 4
-    for name, data in files.items():
-        assert b"+++ b/test" in data
-        subprocess.run(
-            ["git", "apply", "--numstat", WORKSPACE / "patches/candidates" / name],
-            check=True,
-            cwd=tmp_path,
-        )
-
-
-@pytest.mark.parametrize("name", LAYOUT)
-def test_layout_candidates_are_independent(tmp_path, name):
-    kinds = {}
-    info, files = read_series({"patches": [name]}, tmp_path, kinds=kinds)
-    assert info["sets"] == [name] and kinds == {name: "candidate"}
-    implementation, regression = files
-    assert all(path.startswith(name + "/tt-mlir/") for path in files)
-    assert b"+++ b/lib/" in files[implementation]
-    assert b"+++ b/test/" in files[regression] and b"+++ b/lib/" not in files[regression]
-    assert name in patches.patch_catalog()["candidate_patches"]
-    if name == "shard-grid":
-        assert b"RejectReshardWithTooFewRows" in files[implementation]
-        assert b"RejectReshardBeyondEitherAxis" in files[regression]
-    else:
-        assert b"@partial_matrix" in files[regression]
-        preset = load(WORKSPACE / f"benchmarks/presets/{name}.json")
-        assert (
-            resolve_job({**preset, "patches": [name]}, tmp_path).profiles
-            == resolve_job(preset, tmp_path).profiles
-        )
-
-
-@pytest.mark.parametrize(
-    "name,repo,implementation_count",
-    [
-        ("sharded-readback", "tt-mlir", 1),
-        ("shard-grid", "tt-mlir", 1),
-        ("reduction-shards", "tt-metal", 2),
-    ],
-)
-def test_shard_cost_builds_only_extend_tests(tmp_path, name, repo, implementation_count):
-    root = patches.UPSTREAM / repo
-    if not (root / ".git").is_dir():
-        pytest.skip("requires reference TT sources")
-    _, files = read_series({"patches": [name]}, tmp_path)
-    series = [WORKSPACE / "patches/candidates" / path for path in files]
-    assert len(series) == implementation_count + 1
-    commit = patches.git(root, "rev-parse", "HEAD")
-    patches.check_series(root, commit, series)
-    # Additional cases must only touch the component's regression suite.
-    changed = patches.git(root, "apply", "--numstat", series[-1]).splitlines()
-    assert changed and all(line.split("\t")[-1].startswith(("test/", "tests/")) for line in changed)
 
 
 @pytest.mark.parametrize(
@@ -231,49 +193,71 @@ def test_layout_presets_match_original_cases(tmp_path, name, experiment, variant
     assert profile.preset() == {**reference, "noc": False, "device_timing": False}
 
 
-@pytest.mark.parametrize(
-    "name,legacy", [("layout-safety", False), ("layout-safety", True), ("matmul-tiles", False)]
-)
-def test_layout_split_preserves_original_snapshot(tmp_path, name, legacy):
-    assert name not in patches.patch_catalog()["candidate_patches"]
-    reason = "was split" if name == "layout-safety" else "standard reference fix"
-    with pytest.raises(ValueError, match=reason):
-        read_series({"patches": [name]}, tmp_path)
-    with pytest.raises(ValueError, match=reason):
-        patches.import_patch(name, "tt-metal", WORKSPACE / "README.md")
+def shard_snapshot_files():
+    # File names and byte lengths from 771b49dc, before concatenating each set.
+    parts = {
+        "sharded-readback": [
+            ("01-untilize-readback.patch", 5124),
+            ("02-test-matrix-reads.patch", 2397),
+        ],
+        "shard-grid": [
+            ("02-reject-overflowing-grid.patch", 2639),
+            ("03-test-grid-axes.patch", 1635),
+        ],
+        "reduction-shards": [
+            ("01-reduce-height-shards.patch", 4098),
+            ("02-preserve-vector-padding.patch", 2760),
+            ("03-test-small-grids.patch", 2178),
+        ],
+    }
+    files = {}
+    for name, (repo, patch) in SHARD_FIXES.items():
+        data = patches.standard_fix(repo, patch).read_bytes()
+        for filename, length in parts[name]:
+            files[f"{name}/{repo}/{filename}"], data = data[:length], data[length:]
+        assert not data
+    return files
 
-    # Reconstruct the old paths using the hashes from 909a1640 and 0dd96781.
-    current, optional = read_series({"patches": LAYOUT}, tmp_path)
-    files = {"tt-metal/01-reject-empty-matmul-tiles.patch": MATMUL.read_bytes()}
-    if name == "layout-safety":
-        for original in (
-            "sharded-readback/tt-mlir/01-untilize-readback.patch",
-            "shard-grid/tt-mlir/02-reject-overflowing-grid.patch",
-        ):
-            files[original.split("/", 1)[1]] = optional[original]
-    hashes = [
-        "0904e50447fdf355f23b159f90a06613b22cfc19eb4ab619978ad73d9e930f2b",
-        "66860f85f1fd026e8920774f728cc2a24a07b305816ab7a0f63ec5d4027d847f",
-        "1455a3684e649d6c57fe22e9ab52059b693b4fc5f9d14321673a54a56f04688d",
-    ]
+
+@pytest.mark.parametrize(
+    "names,legacy",
+    [
+        (["layout-safety"], False),
+        (["layout-safety"], True),
+        (["matmul-tiles"], False),
+        (list(SHARD_FIXES), False),
+    ],
+)
+def test_shard_fixes_preserve_original_snapshots(tmp_path, names, legacy):
+    files = shard_snapshot_files()
+    if names == ["layout-safety"] or names == ["matmul-tiles"]:
+        name = names[0]
+        originals = {f"{name}/tt-metal/01-reject-empty-matmul-tiles.patch": MATMUL.read_bytes()}
+        if name == "layout-safety":
+            for path in (
+                "sharded-readback/tt-mlir/01-untilize-readback.patch",
+                "shard-grid/tt-mlir/02-reject-overflowing-grid.patch",
+            ):
+                originals[f"{name}/{path.split('/', 1)[1]}"] = files[path]
+        files = originals
     folder = tmp_path / "suites/original"
     manifest = []
-    for index, (relative, contents) in enumerate(files.items()):
-        path = f"{name}/{relative}"
-        manifest.append({"path": path, "sha256": hashes[index]})
+    for path, contents in files.items():
+        manifest.append({"path": path, "sha256": hashlib.sha256(contents).hexdigest()})
         dest = folder / "patches" / ("performance" if legacy else "candidates") / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(contents)
-    info = {"sets": [name], "files": manifest, "sha256": patches.fingerprint(manifest)}
-    if name == "matmul-tiles":
+    info = {"sets": names, "files": manifest, "sha256": patches.fingerprint(manifest)}
+    if names == ["matmul-tiles"]:
         assert info["sha256"] == "862d21f07e55a28754e0636b2aec87fe95ab04c0a52b47c9eb85a73380ea2652"
+    elif names == list(SHARD_FIXES):
+        assert info["sha256"] == "59f6e80b93560cce3488cad78faf7baeab33d221705326800595b79079f72084"
     provenance = {"performance_patches": info}
     if not legacy:
-        provenance["patch_categories"] = {name: "candidate"}
+        provenance["patch_categories"] = dict.fromkeys(names, "candidate")
     save(folder / "suite.json", {"suite_id": folder.name, "provenance": provenance})
     ref = {"suite": folder.name, "sha256": info["sha256"]}
     kinds = {}
-    saved, data = read_series({"patches": [name], "patch_snapshot": ref}, tmp_path, kinds=kinds)
-    assert saved == info and kinds == {name: "candidate"}
-    assert list(data.values()) == list(files.values())
-    assert saved["sha256"] != current["sha256"]
+    saved, data = read_series({"patches": names, "patch_snapshot": ref}, tmp_path, kinds=kinds)
+    assert saved == info and kinds == dict.fromkeys(names, "candidate")
+    assert data == files

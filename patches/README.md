@@ -53,7 +53,8 @@ and `bf16-roundtrip`. They are [TT-MLIR fixes 04–06](fixes/tt-mlir/README.md).
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.
 
-`layout-safety` and `matmul-tiles` are reserved for saved snapshots. The
-matmul guard is [TT-Metal 06](fixes/tt-metal/06-matmul-tiles/README.md). For new
-[combined layout runs](candidates/layout-safety.md), select
-`--candidate sharded-readback --candidate shard-grid` in that order.
+The former `layout-safety` set is standard on reference TT-XLA. Omit
+`matmul-tiles` and `reduction-shards` ([TT-Metal 06–07](fixes/tt-metal/README.md)),
+`sharded-readback` and `shard-grid` ([TT-MLIR 07–08](fixes/tt-mlir/README.md)).
+Their names remain reserved for saved snapshots. The [combined validation](../docs/optimisations.md#combined-shard-promotion-evidence)
+used TT-MLIR `3ef204e5` and TT-Metal `b651e026` before promotion.

@@ -1,7 +1,7 @@
 # Large filter gradient candidate
 
 This TT-MLIR candidate targets the first AlexNet weight gradient on
-Blackhole. In [the combined layout run](../layout-safety.md#validation)
+Blackhole. In [the combined layout run](../../fixes/layout-safety.md#validation)
 `82a1aaeb:alexnet--train`, native backward failed before the first backward
 dispatch. Buffer 1 needed 98,528 pages. TT-Metal checks the 65,535-page
 limit because its local circular buffer counters are 16-bit.
@@ -58,7 +58,8 @@ The first layer dispatched one matmul, two concatenations and seven slices.
 All 16 parameter gradients returned, but aggregate cosine was 0.81678 and
 norm ratio 0.81737. First-layer weight and input gradient relative L2 were
 22.04% and 22.07%. The worst tensor `classifier.5.bias.grad` (98.10%)
-comes from a [singleton batch reduction](../reduction-shards/README.md).
+comes from a [singleton batch reduction](../../fixes/tt-metal/07-reduction-shards/README.md).
+The standard build now includes that correction; the filter rewrite remains opt-in.
 
 The completed runs recorded no XLA fallbacks. Both completed ResNet-18
 backward passes timed 1,726/1,727 dispatches and AlexNet timed 337/338;

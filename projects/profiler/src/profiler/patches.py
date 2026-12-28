@@ -21,9 +21,20 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SECTIONS = {"performance": "performance", "candidate": "candidates", "precision": "precision"}
 # Keep historical suite names unambiguous after promotion, even on other stacks.
 PROMOTED = frozenset(
-    map(patch_id, ("sdpa-config", "residual-guard", "bf16-roundtrip", "matmul-tiles"))
+    map(
+        patch_id,
+        (
+            "sdpa-config",
+            "residual-guard",
+            "bf16-roundtrip",
+            "matmul-tiles",
+            "layout-safety",
+            "sharded-readback",
+            "shard-grid",
+            "reduction-shards",
+        ),
+    )
 )
-SPLIT = {"layout-safety": ("sharded-readback", "shard-grid")}
 
 
 def libraries():
@@ -49,12 +60,6 @@ def retired_ids():
 
 
 def check_active(names):
-    for name in map(patch_id, names):
-        if name in SPLIT:
-            raise ValueError(
-                f"{name} was split; select its candidates explicitly in order: "
-                f"{', '.join(SPLIT[name])}, or use a saved suite snapshot"
-            )
     if promoted := PROMOTED.intersection(map(patch_id, names)):
         raise ValueError(
             f"{patch_name(min(promoted))} is now a standard reference fix; omit the optional set"
@@ -70,7 +75,7 @@ def available(kind="performance"):
     root = libraries()[kind]
     if not root.is_dir() or root.is_symlink():
         return []
-    reserved = retired_ids() | PROMOTED | SPLIT.keys()
+    reserved = retired_ids() | PROMOTED
     return sorted(
         p.name
         for p in root.iterdir()

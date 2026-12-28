@@ -8,3 +8,5 @@ Reference pin `c282803f8`. [Regression and removal rules](../README.md#reproduci
 - [04 · Fused attention precision](04-sdpa-config/README.md)
 - [05 · Dynamic residual additions](05-residual-guard/README.md)
 - [06 · Explicit BF16 rounding](06-bf16-roundtrip/README.md)
+- [07 · Unaligned gradient readback](07-sharded-readback/README.md)
+- [08 · Reject overflowing shard grids](08-shard-grid/README.md)

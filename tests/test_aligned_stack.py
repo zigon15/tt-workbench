@@ -155,7 +155,7 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
 )
 @pytest.mark.parametrize(
     "sets",
-    [("aligned-cnn", "sharded-readback", "shard-grid"), ("aligned-batchnorm",)],
+    [("aligned-cnn",), ("aligned-batchnorm",)],
 )
 def test_port_against_actual_sources(tmp_path, sets):
     for repo in ("tt-metal", "tt-mlir"):

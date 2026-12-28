@@ -642,7 +642,7 @@ ratio was 1.00017 with zero fallbacks and 9,605/9,970 fully timed dispatches.
 Peak host RSS exceeded reservations in 64 and 224 inference (6.10/6 and
 11.01/9 GiB) and 224 training (32.63/32.59 GiB).
 
-[Layout safety `134a4dda`](../patches/candidates/layout-safety.md#validation)
+[Layout safety `134a4dda`](../patches/fixes/layout-safety.md#validation)
 had three passes, three mismatches and one compile failure. [ReLU probes](../benchmarks/campaigns/relu-diagnostics.json)
 (`75d9a73b`) reproduced the gradient metrics. One cold BF16 step, seed 7,
 zero fallbacks, timing disabled. Every backward gate matched its own device mask.
@@ -694,10 +694,10 @@ cycles. Both builds failed strict checks (parameter cosine 0.89458, norm
 ratio 0.98901, input gradient relative L2 49.04%). No fallbacks. Peak RSS
 was 12.96/31.58 and 12.64/31.37 GiB. Four captures were skipped on pause.
 
-**[Reduction ownership](../patches/candidates/reduction-shards/README.md#alexnet-output-layer).**
+**[Reduction ownership](../patches/fixes/tt-metal/07-reduction-shards/README.md#alexnet-output-layer).**
 The routing fix restored the isolated AlexNet classifier bias gradient.
 Four multi-core reshape cases failed on both original builds. The additional
-[rank-one padding fix](../patches/candidates/reduction-shards/README.md#operator-validation)
+[rank-one padding fix](../patches/fixes/tt-metal/07-reduction-shards/README.md#operator-validation)
 and expanded grid tests passed 27 reductions and six reshape checks on
 TT-Metal `b651e026`.
 
@@ -731,7 +731,7 @@ memory savings can be inferred. Both candidates passed without fallbacks.
 | Candidate · build | Workload · control → candidate | Strict CPU checks | Peak RSS / reserved GiB |
 |---|---|---|---|
 | [matmul-tiles](../patches/fixes/tt-metal/06-matmul-tiles/README.md) · `35e7da76` | AlexNet 224×224 inference `7171440e` → `0dd96781` | SIGFPE before dispatch → output relative L2 0.312%, max absolute error 0.0001221 | 1.16 → 1.51 / 9 |
-| [sharded-readback](../patches/candidates/sharded-readback/README.md) · `9661560a` | Residual CNN 16×16 native training `998a34bc` → `bb60dd6c` | 32×16 shard error → 4/4 tensors passed, parameter cosine 0.999993, norm ratio 0.999614 | 0.80 → 0.78 / 5 |
+| [sharded-readback](../patches/fixes/tt-mlir/07-sharded-readback/README.md) · `9661560a` | Residual CNN 16×16 native training `998a34bc` → `bb60dd6c` | 32×16 shard error → 4/4 tensors passed, parameter cosine 0.999993, norm ratio 0.999614 | 0.80 → 0.78 / 5 |
 
 AlexNet retained five convolutions and three linear operations. All eight
 reported HiFi4 and FP32 accumulation. The crashed control's fallback count
@@ -740,11 +740,11 @@ from height-sharded L1 to interleaved DRAM before `to_layout` and `from_device`.
 Both weight gradients passed (relative L2 0.507% and 0.215%); input gradient
 relative L2 was 0.243%. All four backward compute calls reported HiFi4/FP32.
 
-With only [shard-grid](../patches/candidates/shard-grid/README.md), 22/22
+With only [shard-grid](../patches/fixes/tt-mlir/08-shard-grid/README.md), 22/22
 `TestOpModelLibMockDevice` tests passed. The test-only control threw on nine
 rows over eight. The patched compiler rejected that request and accepted the
 next legal layout. This mock has no workload memory or timing measurements.
-The [combined training failures](../patches/candidates/layout-safety.md#validation)
+The [combined training failures](../patches/fixes/layout-safety.md#validation)
 remain unresolved.
 
 **Standard TT-Metal 06:** Workbench `8184904`, TT-Metal `b651e026`, reference
@@ -768,7 +768,7 @@ all 13 available forward tensors matched the level 2 controls exactly.
 | Encoder-decoder 32×32 | 32×16 readback → `4b7fba5f` · `6f843fd2` | 0.999875 / 0.999515 | 0.92 → 0.94 / 5 |
 | ResNet-18 `layer3.0` 8×8 | Nine rows over eight → `810078db` · `3ed5eb83` | 0.998696 / 0.999839 | 1.46 → 2.06 / 8 |
 
-**[Readback](../patches/candidates/sharded-readback/README.md).** The guard
+**[Readback](../patches/fixes/tt-mlir/07-sharded-readback/README.md).** The guard
 moved the affected operands to interleaved DRAM before untilizing. Standard
 level 1 `9ba2e663` already used interleaved DRAM. All 24 saved tensors
 matched exactly across levels, including every probe and gradient. Tiny CNN
@@ -777,7 +777,7 @@ Both encoder weight gradients failed elementwise checks. The same ReLU
 mask differences were present before the level 2 control crashed, with the
 [previously observed amplification](#native-backward-diagnostics).
 
-**[Grid](../patches/candidates/shard-grid/README.md).** The isolated
+**[Grid](../patches/fixes/tt-mlir/08-shard-grid/README.md).** The isolated
 `resnet18_transition` block reproduced the full graph's overflow. Its
 projection used an 8×8 grid and the main branch 9×8. The final ReLU's
 incoming gradient matched CPU exactly. Ten of 8,192 forward mask positions
@@ -812,17 +812,20 @@ and ReLU. Its 1152×256 weight-gradient result used a 9×8 grid. Weight
 and input gradient relative L2 were 0.228% and 0.286%. This leaves the
 [full block mismatch](#layout-guards-and-gradient-mismatches) open.
 Tiny MLP 128 passed level 2 on all four builds (0.77–0.79/3 GiB).
-Failed control peaks are partial. The [timing campaign](../benchmarks/campaigns/shard-costs.json)
-uses the same implementations with additional regression tests.
+Failed control peaks are partial. The original timing campaign used the
+same implementations with additional regression tests.
 
 ### Shard fix device costs
 
-[Campaign `d8bc51ea`](../benchmarks/campaigns/shard-costs.json), Workbench
+Campaign `d8bc51ea`, Workbench
 `7c6dac3`, same stack and settings as the [correctness checks](#shard-fix-timing-controls).
 One worker, one warm-up, three measured native training steps with device
 timing and no NoC. All ten captures passed strict CPU BF16 and gradient checks
 with no fallbacks, complete timing and verified HiFi4/FP32 dispatches. Model
-and fixture hashes matched within each pair. No source changes.
+and fixture hashes matched within each pair. No source changes. The
+[current campaign](../benchmarks/campaigns/shard-costs.json) compares standard
+levels 1 and 2; use [saved selections](../patches/README.md#saved-selections)
+on the original revisions to reproduce the individual candidate builds.
 
 **Affected paths:** standard level 1 `159b1f09` → level 2 with one candidate.
 Standard level 2 crashed or returned incorrect values on these workloads.
@@ -861,6 +864,13 @@ step ranges (173,052–173,083), parameter cosine 0.99999946 and norm ratio
 3.29 GiB respectively). This control checks for collateral changes only.
 
 ### Combined shard promotion evidence
+
+The reference build includes [TT-MLIR 07](../patches/fixes/tt-mlir/07-sharded-readback/README.md),
+[TT-MLIR 08](../patches/fixes/tt-mlir/08-shard-grid/README.md) and
+[TT-Metal 07](../patches/fixes/tt-metal/07-reduction-shards/README.md).
+[Promotion](../AGENTS.md#correctness-fix-promotion) covers readback, grid
+validation and reduction ownership with vector padding. The wider training
+limitations below remain open.
 
 Reference TT-XLA Diagnostics level 2, `sharded-readback` → `shard-grid` →
 `reduction-shards`, series `59f6e80b9356`, build `898de1c40430`. Both

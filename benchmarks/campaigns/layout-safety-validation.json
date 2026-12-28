@@ -4,7 +4,7 @@
   "stages": [
     {
       "id": "resnet18",
-      "patches": ["sharded-readback", "shard-grid"],
+      "patches": [],
       "config": {
         "version": 1,
         "workers": 1,
@@ -23,7 +23,7 @@
     },
     {
       "id": "affected",
-      "patches": ["sharded-readback", "shard-grid"],
+      "patches": [],
       "config": {
         "version": 1,
         "workers": 4,

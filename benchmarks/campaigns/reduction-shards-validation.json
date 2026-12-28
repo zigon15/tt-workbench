@@ -1,22 +1,13 @@
 {
   "version": 1,
-  "name": "Height reduction shard ownership",
-  "adaptive_workers": true, "workers": 1, "ram_target": 80,
+  "name": "Standard height reduction shard ownership",
+  "workers": 1,
   "stages": [
     {
-      "id": "standard", "config": "../presets/large-filter-workloads.json",
+      "id": "standard", "config": "../presets/shard-costs.json",
+      "where": {"experiment": "alexnet_classifier"},
       "patches": [],
-      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
-    },
-    {
-      "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["sharded-readback", "shard-grid", "large-filter-gradient"],
-      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
-    },
-    {
-      "id": "shards", "config": "../presets/large-filter-workloads.json",
-      "patches": ["sharded-readback", "shard-grid", "large-filter-gradient", "reduction-shards"],
-      "set": {"noc": false, "device_timing": true, "profiler_program_support_count": 8000}
+      "set": {"warmup": 0, "steps": 1, "device_timing": false}
     }
   ]
 }

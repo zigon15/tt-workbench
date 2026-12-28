@@ -8,3 +8,4 @@ Reference pin `d04395ed8`. [Regression and removal rules](../README.md#reproduci
 - [04 · Max-pool ties](04-pool-ties/README.md)
 - [05 · BatchNorm mean rounding](05-batch-mean/README.md)
 - [06 · Empty matmul tiles](06-matmul-tiles/README.md)
+- [07 · Height reductions across width shards](07-reduction-shards/README.md)

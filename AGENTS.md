@@ -296,16 +296,30 @@ visible and excluded from performance rankings regardless of attribution.
   an unaffected workload at matched settings. Identify configuration
   differences explicitly. Never attribute a cross-configuration delta to
   the patch alone or claim a speedup against a failed control.
-- Keep candidate fixes opt-in. Recommend promotion only after reproducing
-  and fixing the defect, passing regression tests, checking affected workloads
-  and reporting performance and memory costs. A correctness fix need not
-  improve speed. Only **Pass** and demonstrated **Pre-existing mismatch**
-  outcomes under [numerical validation](#numerical-validation) are eligible
-  for correctness-fix promotion. A regression or inconclusive result blocks
-  the recommendation.
+- Keep candidate fixes opt-in. Report performance and memory costs; a
+  correctness fix need not improve speed. Follow the
+  [promotion criteria](#correctness-fix-promotion) before recommending a fix.
 - After [approval](#patch-decisions), promote the tested fix and its tests
   together into `patches/fixes/`. Remove the candidate copy, preserve
   snapshots and baselines, and verify the new standard build.
+
+### Correctness fix promotion
+
+- Define the defect and scope before testing. Reproduce the failure on the
+  control, demonstrate the correction and pass operator regressions covering
+  representative inputs, boundary cases and unaffected paths.
+- For a narrow, model-independent fix, require strict checks on the smallest
+  affected layer, including gradients for training. Verify that it exercises
+  the failing path. Require full-model confirmation when the defect or its
+  effects depend on the wider graph.
+- Apply [numerical validation](#numerical-validation) to each workload.
+  **Pass** and demonstrated **Pre-existing mismatch** are eligible within
+  the validated scope. A regression or inconclusive attribution within that
+  scope blocks promotion.
+- An independent whole-model failure need not block a narrow fix. Document
+  the separate cause, the evidence that the fix introduces no new or worse
+  errors, and any missing comparisons. Keep strict failures and inconclusive
+  results visible. Limit the promotion claim to the verified behaviour.
 
 ## Run retention
 

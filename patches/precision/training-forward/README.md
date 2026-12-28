@@ -17,7 +17,7 @@ prefix sums can each use 80 MB before padding. The BatchNorm path requires
 BF16 parameters and buffers, power-of-two sample counts above one and at
 most one million activations. [CPU tests](../../../tests/test_training_forward.py)
 use a sequential FP32 reference because CPU `cumsum` accumulates in double.
-Compare `layout` and `precise` in the [diagnostic campaign](../../../benchmarks/campaigns/training-forward-validation.json).
+Compare `standard` and `precise` in the [diagnostic campaign](../../../benchmarks/campaigns/training-forward-validation.json).
 
 ## Results
 

@@ -19,15 +19,14 @@ ROOT = WORKSPACE / "patches/precision"
 
 
 def test_combined_controls(tmp_path):
-    _, control = validate(
-        WORKSPACE / "benchmarks/campaigns/reduction-shards-validation.json", tmp_path
-    )
     _, stages = validate(
         WORKSPACE / "benchmarks/campaigns/native-gradient-validation.json", tmp_path
     )
-    assert list(stages) == [*control, "forward", "ordered"]
-    assert all(stages[k] == v for k, v in control.items())
-    base = stages["shards"]["performance_patches"]
+    assert list(stages) == ["standard", "filter", "forward", "ordered"]
+    assert not stages["standard"].get("performance_patches")
+    base = stages["filter"]["performance_patches"]
+    assert base == ["large-filter-gradient"]
+    assert stages["filter"]["profiles"] == stages["standard"]["profiles"]
     assert stages["forward"]["performance_patches"] == [*base, "training-forward"]
     assert stages["ordered"]["performance_patches"] == [
         *base,
@@ -37,9 +36,13 @@ def test_combined_controls(tmp_path):
     ]
     assert stages["ordered"]["profiles"] == stages["standard"]["profiles"]
     assert stages["forward"]["profiles"] == stages["standard"]["profiles"][:2]
-    for key in ("forward", "ordered"):
+    for key in stages:
         assert stages[key]["workers"] == 1 and stages[key]["adaptive_workers"]
         assert stages[key]["ram_target"] == 80
+        for p in stages[key]["profiles"]:
+            assert not p["noc"] and p["device_timing"]
+            assert p["profiler_program_support_count"] == 8000
+            assert p["backward"] == ("native" if p["variant"] == "train" else "none")
     for extension in ("wide-forward", "ordered-gradients"):
         with pytest.raises(ValueError, match="training-forward before"):
             resolve_job(

@@ -13,23 +13,8 @@
       }
     },
     {
-      "id": "layout", "config": "../presets/cnn-correctness.json",
-      "patches": ["sharded-readback", "shard-grid"],
-      "set": {
-        "tt_mode": "metadata", "precision": "bfloat16", "seed": 7, "steps": 1, "warmup": 0,
-        "math_fidelity": "hifi4", "fp32_acc": true, "fx_fusion": true, "composite_ops": true,
-        "const_eval": true, "const_eval_cpu": true, "permute_matmul_fusion": true, "d2m_fusion": false,
-        "dram_saving": false, "noc": false, "device_timing": true, "profiler_program_support_count": 8000
-      }
-    },
-    {
       "id": "filter", "config": "../presets/large-filter-workloads.json",
-      "patches": ["sharded-readback", "shard-grid", "large-filter-gradient"],
-      "set": {"tt_mode": "metadata", "noc": false, "device_timing": true, "profiler_program_support_count": 8000}
-    },
-    {
-      "id": "shards", "config": "../presets/large-filter-workloads.json",
-      "patches": ["sharded-readback", "shard-grid", "large-filter-gradient", "reduction-shards"],
+      "patches": ["large-filter-gradient"],
       "set": {"tt_mode": "metadata", "noc": false, "device_timing": true, "profiler_program_support_count": 8000}
     }
   ]

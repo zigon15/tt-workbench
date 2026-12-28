@@ -28,7 +28,15 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     fields = dialog.fields
     assert dialog.value("stack") == "reference"
-    assert "tt-metal/06-matmul-tiles.patch" in dialog.patches.standard.toolTip().splitlines()
+    standard = dialog.patches.standard.toolTip().splitlines()
+    assert "tt-metal/06-matmul-tiles.patch" in standard
+    for repo, number, name in (
+        ("tt-mlir", "07", "sharded-readback"),
+        ("tt-mlir", "08", "shard-grid"),
+        ("tt-metal", "07", "reduction-shards"),
+    ):
+        assert f"{repo}/{number}-{name}.patch" in standard
+        assert name not in dialog.patches.available
     select(fields["stack"], "aligned")
     for multi in (True, False):
         dialog.multi.setChecked(multi)

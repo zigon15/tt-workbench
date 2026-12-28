@@ -10,27 +10,22 @@ from profiler.patches import read_series
 from tt_trace.artifacts import WORKSPACE
 from tt_trace.ranking import TOLERANCES
 
-LAYOUT = ["sharded-readback", "shard-grid"]
-
 
 def test_cnn_correctness_isolates_each_candidate(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/cnn-correctness.json", tmp_path)
     expected = {
         "standard": [],
-        "layout": LAYOUT,
-        "filter": [*LAYOUT, "large-filter-gradient"],
-        "shards": [*LAYOUT, "large-filter-gradient", "reduction-shards"],
+        "filter": ["large-filter-gradient"],
     }
     assert list(stages) == list(expected)
     controls = stages["standard"]["profiles"]
     assert len(controls) == 6
-    assert stages["filter"]["profiles"] == stages["shards"]["profiles"]
     for key, suite in stages.items():
         assert suite.get("performance_patches", []) == expected[key]
         assert suite["workers"] == 1 and suite["adaptive_workers"] and suite["ram_target"] == 80
         assert not suite["fail_fast"]
         profiles = suite["profiles"]
-        if key in ("filter", "shards"):
+        if key == "filter":
             assert [p for p in profiles if p["backward"] == "native"] == [controls[1], controls[-1]]
         else:
             assert profiles == controls
@@ -46,10 +41,9 @@ def test_cnn_correctness_isolates_each_candidate(tmp_path):
 
 def test_large_filter_campaign_preserves_controls(tmp_path):
     _, stages = validate(WORKSPACE / "benchmarks/campaigns/large-filter-validation.json", tmp_path)
-    assert list(stages) == ["standard", "layout", "filter"]
+    assert list(stages) == ["standard", "filter"]
     assert not stages["standard"].get("performance_patches")
-    assert stages["layout"]["performance_patches"] == LAYOUT
-    assert stages["filter"]["performance_patches"] == [*LAYOUT, "large-filter-gradient"]
+    assert stages["filter"]["performance_patches"] == ["large-filter-gradient"]
     for suite in stages.values():
         assert suite["workers"] == 1 and not suite["fail_fast"]
         assert suite["profiles"] == stages["standard"]["profiles"]
@@ -101,34 +95,15 @@ def test_large_filter_window_order_and_contraction():
     torch.testing.assert_close(result.permute(3, 2, 0, 1), expected, atol=1e-11, rtol=1e-11)
 
 
-def test_reduction_shard_controls(tmp_path):
+def test_reduction_shard_regression_uses_standard_classifier(tmp_path):
     _, stages = validate(
         WORKSPACE / "benchmarks/campaigns/reduction-shards-validation.json", tmp_path
     )
-    assert list(stages) == ["standard", "filter", "shards"]
-    assert not stages["standard"].get("performance_patches")
-    base = [*LAYOUT, "large-filter-gradient"]
-    assert stages["filter"]["performance_patches"] == base
-    assert stages["shards"]["performance_patches"] == [*base, "reduction-shards"]
-    for suite in stages.values():
-        assert suite["workers"] == 1 and suite["adaptive_workers"] and suite["ram_target"] == 80
-        assert suite["profiles"] == stages["standard"]["profiles"]
-        for p in suite["profiles"]:
-            assert not p["noc"] and p["device_timing"]
-            assert p["profiler_program_support_count"] == 8000
-            assert p["backward"] == ("native" if p["variant"] == "train" else "none")
-    _, files = read_series(stages["shards"], tmp_path)
-    prefix = "reduction-shards/tt-metal/"
-    paths = [p for p in files if p.startswith(prefix)]
-    assert paths == [
-        prefix + "01-reduce-height-shards.patch",
-        prefix + "02-preserve-vector-padding.patch",
-        prefix + "03-test-small-grids.patch",
-    ]
-    for path in paths:
-        assert b"+++ b/tests/ttnn/" in files[path]
-        subprocess.run(
-            ["git", "apply", "--numstat", WORKSPACE / "patches/candidates" / path],
-            cwd=tmp_path,
-            check=True,
-        )
+    assert list(stages) == ["standard"]
+    suite = stages["standard"]
+    assert not suite.get("performance_patches") and suite["workers"] == 1
+    (p,) = suite["profiles"]
+    assert p["experiment"] == "alexnet_classifier" and p["size"] == 4096
+    assert p["backward"] == "native" and p["optimization_level"] == 2
+    assert p["steps"] == 1 and not p["warmup"] and not p["noc"] and not p["device_timing"]
+    assert all(p[key] == value for key, value in TOLERANCES["bfloat16"].items())

@@ -1,6 +1,6 @@
-# Height reductions across different width shards
+# TT-Metal 07 · Height reductions across different width shards
 
-In [AlexNet training](../large-filter-gradient/README.md#validation-results)
+In [AlexNet training](../../../candidates/large-filter-gradient/README.md#validation-results)
 `8a493567:alexnet--train`, `classifier.5.bias.grad` had relative L2 98.10%
 and norm ratio 0.19443. AOT `sum_1` reduces a 1×1000 tensor over a singleton
 batch and should preserve every value.
@@ -9,13 +9,14 @@ TT-MLIR emitted a 32-core input and single-core output (`%200` → `%201`
 in `ttnn_alexnet_g1_1798387280650.mlir`). Dispatch 42267648 wrote locally
 on the input grid. The other cores' tiles cannot reach that output shard.
 
-The [TT-NN candidate](tt-metal/01-reduce-height-shards.patch) keeps local
+The [standard TT-NN fix and tests](07-reduction-shards.patch) were tested as
+`reduction-shards`. The original first patch (01) keeps local
 transfers for matching, fully covering grids, widths and orientations.
 Otherwise `TensorAccessor` routes input and output separately, potentially
 increasing NoC traffic. Tests cover matching, consolidated and reoriented
 grids at heights 1 and 33 with a partial tile.
 
-The [rank-one view fix](tt-metal/02-preserve-vector-padding.patch) keeps
+The rank-one view fix (02) keeps
 the physical width when removing leading singleton dimensions from tiled,
 width-sharded tensors. `PerformView` passed logical width 1,000 as the
 padded width instead of 1,024. That looked like a redistribution of
@@ -44,15 +45,16 @@ afterwards; width 128 passed on both. The test verifies exact values, shape,
 buffer address and shard placement. Four existing tiled and row-major
 height/width reshape controls also passed with both changes.
 
-The [small-grid regression](tt-metal/03-test-small-grids.patch) adds nine
+The small-grid regression (03) adds nine
 exact sums. A column-major 2×2 source feeds row-major 2×2, 2×1 and 1×1
 destinations at 2×97, 35×119 and 64×128. Standard `b651e026` passed 9/33;
-the candidate passed **27 reductions and six reshape checks**. The tests check shard placement after TT-NN
+the combined fix passed **27 reductions and six reshape checks**.
+The tests check shard placement after TT-NN
 materialises the memory configuration. Only tests changed in 03.
 
 ## AlexNet output layer
 
-With patch 01 alone, the [isolated classifier](../../../models/README.md#layer-diagnostics)
+With patch 01 alone, the [isolated classifier](../../../../models/README.md#layer-diagnostics)
 reproduced the original 32-core → one-core sum in `g1` without the layout
 or large-filter patches. The matched `g2` reduction retained its local
 writer. `g1` changed from `writer_unary_sharded` to
@@ -69,16 +71,15 @@ model and fixture hashes (`aab52709`, `b3b81bf3`), zero fallbacks.
 
 The patched run passed all checks. The weight gradient matched exactly
 on both builds. Output and input-gradient relative L2 stayed at 0.148%
-and 0.103%. Only the bias gradient changed. Reuse `configuration.json`
-from suite `2026-12-28_07-31-03Z_classifier-layout-control_78210906`
-with `--candidate reduction-shards` for the patched comparison.
+and 0.103%. Only the bias gradient changed. The [standard regression](../../../../benchmarks/campaigns/reduction-shards-validation.json)
+uses the isolated classifier with both fixes.
 
-The [combined build](../../../docs/optimisations.md#combined-shard-promotion-evidence)
-matched the current reduction-only classifier on the output, input gradient
+The [combined build](../../../../docs/optimisations.md#combined-shard-promotion-evidence)
+matched the reduction-only classifier on the output, input gradient
 and both parameter gradients. Whole-network backward remains unverified.
 
 **Performance:** Both original captures recorded 33 calls without device
-timing. With the full set, the [timed classifier](../../../docs/optimisations.md#shard-fix-device-costs)
+timing. With the full set, the [timed classifier](../../../../docs/optimisations.md#shard-fix-device-costs)
 kept all 32 output shards and used the local writer. Both parameter
 gradients matched CPU exactly. Native training took 191,223 median step
 cycles at level 2 versus 176,306 at standard level 1 (+8.46%). Standard

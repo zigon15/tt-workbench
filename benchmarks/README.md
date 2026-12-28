@@ -29,8 +29,9 @@ uv run tt-profile suite --models resnet18_projection --backend ttsim --workers 1
 ```
 
 Choose the smallest [layer diagnostic](../models/README.md#layer-diagnostics)
-that reproduces the issue. Confirm passing fixes on the affected full model
-before promotion. Add timing only once the numerical comparison is valid.
+that reproduces the issue. Follow the [correctness fix promotion criteria](../AGENTS.md#correctness-fix-promotion)
+for operator, layer and whole-model coverage. Add timing only once the
+numerical comparison is valid.
 
 ## Benchmark tiers
 
@@ -95,14 +96,14 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | [JIT cache](campaigns/jit-cache-validation.json) | Temporary vs stable paths, cold vs warm caches and concurrency. Compare JIT hits, RSS, capture time and device cycles separately. |
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine standard-build ResNet-18 inference cases. Check the 32×32 level 2 shard regression and both final residual adds. |
 | [Residual guard coverage](campaigns/residual-guard-coverage.json) | Additional standard-build CNN inference and native backward cases. Count the shared 64×64 inference case once. |
-| [Layout safety](campaigns/layout-safety-validation.json) | Readback and grid guards on top of the [standard fixes](../patches/fixes/README.md); [combined results](../patches/candidates/layout-safety.md). |
-| [Shard costs](campaigns/shard-costs.json) | After strict checks, compare the [affected workloads](presets/shard-costs.json) on passing standard level 1 and each repaired level 2 configuration. Only Tiny MLP has a passing same-level control. One worker, native backward, device cycles without NoC. |
-| [CNN correctness](campaigns/cnn-correctness.json) | `standard` → `layout` → `filter` → `shards` on shared workloads. Use [quick checks](#quick-correctness-checks) for iteration. The original `af62136e` also isolated the two guards now in the reference build. |
-| [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. Isolate the grid guard on ResNet-18 and readback on the small CNNs. |
-| [Large filter](campaigns/large-filter-validation.json) | Standard, layout and AlexNet filter-gradient builds; check lost timing markers. |
-| [Reduction shards](campaigns/reduction-shards-validation.json) | Isolate the AlexNet bias reduction with timing and no detailed NoC. |
-| [Training forward](campaigns/training-forward-validation.json) | `layout` → `precise` adds optional arithmetic with BF16 rounding preserved in both builds. Probes only. |
-| [Native gradients](campaigns/native-gradient-validation.json) | Includes all three reduction-shard stages. Adds ResNet-18 `forward` and combined `ordered` with timing and no probes. |
+| [Layout safety](campaigns/layout-safety-validation.json) | Standard-build CNN checks; [historical comparisons](../patches/fixes/layout-safety.md). |
+| [Shard costs](campaigns/shard-costs.json) | Compare standard levels 1 and 2 on the [affected workloads](presets/shard-costs.json), with one Tiny MLP level 2 control. See [historical isolated costs](../docs/optimisations.md#shard-fix-device-costs). |
+| [CNN correctness](campaigns/cnn-correctness.json) | `standard` → `filter` on shared workloads. Use [quick checks](#quick-correctness-checks) for iteration. |
+| [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare standard-build [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
+| [Large filter](campaigns/large-filter-validation.json) | Standard and AlexNet filter-gradient builds; check lost timing markers. |
+| [Reduction shards](campaigns/reduction-shards-validation.json) | One untimed native step on the isolated AlexNet classifier with standard TT-Metal 07. |
+| [Training forward](campaigns/training-forward-validation.json) | `standard` → `precise` adds optional arithmetic with BF16 rounding preserved in both builds. Probes only. |
+| [Native gradients](campaigns/native-gradient-validation.json) | `standard` → `filter` → ResNet-18 `forward` and combined `ordered` with timing and no probes. |
 
 ## Suite presets
 
@@ -114,11 +115,9 @@ Campaigns reference these paths relative to the campaign file.
   [cache peers](presets/resnet18-cache-peers.json).
 - CNN validation: [residual guard](presets/residual-guard-workloads.json),
   [filter gradients](presets/large-filter-workloads.json), [training forward](presets/training-forward-workloads.json).
-- Isolated layout checks: [AlexNet inference](presets/matmul-tiles.json)
-  verifies standard TT-Metal 06 with `--no-patches`. For
-  [Residual CNN backward](presets/sharded-readback.json), compare
-  `--no-patches` with `--candidate sharded-readback`. The
-  [grid check](../patches/candidates/shard-grid/README.md) covers mock grids
-  and the isolated stride-2 convolution.
+- Standard layout checks: [AlexNet inference](presets/matmul-tiles.json)
+  and [Residual CNN backward](presets/sharded-readback.json) use `--no-patches`.
+  The [grid check](../patches/fixes/tt-mlir/08-shard-grid/README.md) covers
+  mock grids and the isolated stride-2 convolution.
 
 The [archive](archive/README.md) preserves the original scripts and estimates.

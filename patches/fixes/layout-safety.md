@@ -1,8 +1,9 @@
-# Combined layout safety checks
+# Historical layout safety checks
 
 The [combined reproducers](../../benchmarks/campaigns/layout-safety-validation.json)
-select [sharded-readback](sharded-readback/README.md) and [shard-grid](shard-grid/README.md)
-on top of [TT-Metal 06](../fixes/tt-metal/06-matmul-tiles/README.md).
+now use standard [TT-MLIR 07](tt-mlir/07-sharded-readback/README.md),
+[TT-MLIR 08](tt-mlir/08-shard-grid/README.md) and
+[TT-Metal 06](tt-metal/06-matmul-tiles/README.md).
 Historical runs used `layout-safety` and the residual guard.
 Use [saved snapshots](../README.md#saved-selections) to reproduce those builds.
 
@@ -35,7 +36,7 @@ failed elementwise checks for `encoder.0.weight.grad` and `encoder.2.weight.grad
 ResNet-18 input gradient relative L2 was 49.04%. All three small CNN training
 captures exceeded their 3 GiB reservations.
 
-AlexNet hit a [separate filter limit](large-filter-gradient/README.md).
+AlexNet hit a [separate filter limit](../candidates/large-filter-gradient/README.md).
 Its failed capture gives a partial RAM peak. Retire each guard when upstream
 passes its regressions and the corresponding matched workloads without it.
 
