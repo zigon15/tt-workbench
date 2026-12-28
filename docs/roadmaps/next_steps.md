@@ -1,9 +1,9 @@
 # Next steps
 
 Phases 1–2 established the [baselines and initial P1–P6 results](../optimisations.md).
-The next priority is to integrate TT-Crank and aligned TT-XLA, then make
-custom PyTorch training work end to end. The ResNet-18 inference campaign
-in Phase 4 needs separate approval.
+Prioritise reference TT-XLA training and inference on [Focus](../../benchmarks/README.md#benchmark-tiers).
+Use the [verified shared level 1 settings](../optimisations.md#shared-tt-xla-verification)
+as the working baseline. Keep level 0 as the original reference.
 
 ## Integration
 
@@ -14,24 +14,14 @@ Keep reference TT-XLA as the default and precision patches opt-in.
 
 Both [BatchNorm captures](../optimisations.md#aligned-batchnorm) are complete.
 Keep `aligned-batchnorm` opt-in pending the StableHLO device regression and
-matched validation on an affected training workload. Defer further simulator runs,
-batch-size sweeps and performance confirmation.
-
-Merge `feat/tt-crank` into `main` without rewriting history. Repeat host
-tests, lint and [campaign validation](../../benchmarks/README.md#campaigns)
-on `main`. Verify that Workbench and Trace Explorer still select all three
-configurations and distinguish results by frontend and stack revision.
+matched validation on an affected training workload. Keep aligned TT-XLA
+and TT-Crank as separate compatibility checks.
 
 ## Phase 3: native training correctness
 
 Use [Focus](../../benchmarks/README.md#benchmark-tiers) for routine training
 experiments and Tune to check promising combinations. Review gradient failures
 before comparing timings. Reserve Full for milestones across both frontends.
-
-For the three Focus models, target 95% lower median step span than reference
-TT-XLA Performance level 0, independently for training and inference. Screen
-applicable native compiler controls, then combine and verify promising changes.
-Keep BF16, HiFi4, FP32 accumulation, native gradients and strict checks.
 
 ### TT-Crank: custom PyTorch training
 
@@ -54,7 +44,32 @@ and [BF16 rounding](../../patches/candidates/bf16-roundtrip/README.md) with
 native backward. Keep optional precision experiments deferred. Promote fixes
 only after their regressions and affected workloads pass.
 
-## Phase 4: ResNet-18 inference tuning
+## Phase 4: shared TT-XLA optimisation
+
+Target 95% lower median step span than reference TT-XLA Performance level 0
+for each Focus workload, separately for training and inference. Apply one
+configuration across models. Keep BF16, HiFi4, FP32 accumulation, native
+gradients and strict checks. The [native option searches](../optimisations.md#focus-native-option-searches)
+and [single-worker verification](../optimisations.md#shared-tt-xla-verification)
+leave substantial gaps to the target.
+
+1. **Layout conversions.** Trace the [remaining costs](../optimisations.md#level-1-fusion-and-layout)
+   to producers and consumers. Prioritise redundant permutations, padded
+   tilization and reshapes. Preserve rounding and saved backward values.
+2. **Fusion.** Test whether an explicit grid lets TT-NN fuse GELU without
+   new transfers. Check the combined key permutation against the native
+   attention matcher. Training must retain the intermediates needed by
+   backward. Test binary activation fusion only on eligible chains. Verify
+   actual dispatches, numerical checks and end-to-end step span.
+3. **Layout search reliability.** Isolate the level 2 shard error and
+   Transformer gradient mismatch, then recover timing coverage. Keep D2M
+   disabled until its fusion assertion has regression coverage.
+4. **Generalisation.** Screen shared candidates against level 1. Report
+   individual regressions and the sum of model medians. Verify finalists
+   with matched single-worker traces before Tune. Keep the [approval rules](../../AGENTS.md#correctness-performance-and-precision-patches)
+   for optional patches and Full.
+
+### Separate ResNet-18 inference study
 
 Check new patches on ResNet-18 first. Use the multi-resolution campaign for
 the targets below and request inference explicitly for tiered comparisons.
@@ -73,13 +88,11 @@ D2M and precision patches off. Use existing kernels and [controls](../optimisati
 | 4D · Placement (P10, P13) | Compare default, block, height, width and `auto-grid` ranking (P10). Test skipping halo reallocation (P13). Inspect actual grids, moves, resharding and memory. |
 | 4E · Layout search (P11) | Vary optimiser beam width, layout count, L1 budget, row-major candidates and DRAM saving. Combine promising settings with the winning grid policy. |
 | 4F · Executor | Compare metadata and default execution separately. Test disabling AOTAutograd, metadata lazy execution and constant input placement. Separate host latency from device span. |
-| 4G · Combinations | Combine passing changes per resolution. Verify effects in IR and dispatches; check L1 pressure and accuracy again. |
+| 4G · Combinations | Apply each combination across resolutions. Verify effects in IR and dispatches; check L1 pressure and accuracy again. |
 | 4H · Verification | [Confirm](../campaigns.md#screening-and-confirmation) with full traces, then verify controls and winners with one worker. Report cycles, gains over each reference, remaining gap, checks, fallbacks, timing coverage and RSS against reservations. |
 
 Stop when the target is verified or the applicable settings are exhausted.
-With separate approval, compare Simple Transformer and ViT inference and
-native training. Check native attention fusion, saved backward inputs,
-layout conversions and dispatch gaps before proposing new fusion work.
+Keep resolution-specific findings separate from shared benchmark settings.
 
 ## Later phases
 

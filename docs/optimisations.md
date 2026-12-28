@@ -225,6 +225,85 @@ and one measured step without NoC. Compare within each mode.
   CNN inference screens (3.27 GiB each). CNN training stayed within 5 GiB;
   CNN inference confirmations and Transformer captures stayed within 4 GiB.
 
+### Shared TT-XLA verification
+
+[Campaign `5f1a0051`](../benchmarks/campaigns/focus-xla-verification.json)
+on Workbench `a231b37`, reference TT-XLA standard build `106d12b8`. Performance
+executor, batch 1, seed 7, BF16, HiFi4, FP32 accumulation, one worker, one
+warm-up and three measured steps with NoC. Inputs and CPU references matched
+within each model and mode. Median device spans in cycles. **Device inputs**
+changes only `const_eval_inputs_to_system_memory` to false at level 1;
+constant evaluation still runs on CPU.
+
+| Model · input | Mode | Level 0 | Level 1 | Device inputs | Level 1 saving vs 0 | Max RSS / reserved GiB |
+|---|---|---:|---:|---:|---:|---:|
+| Tiny MLP · 128 | Inference | 18,687 | 18,687 | 18,693 | 0% | **3.27 / 3** |
+| Residual CNN · 16×16 | Inference | 107,414 | 65,703 | 65,703 | 38.8% | 3.34 / 4 |
+| Simple Transformer · 32×64 | Inference | 82,195 | 63,111 | 63,111 | 23.2% | 3.76 / 4 |
+| Tiny MLP · 128 | Training | 90,266 | 90,266 | 90,296 | 0% | **3.29 / 3** |
+| Residual CNN · 16×16 | Training | 1,269,076 | 416,557 | 401,468 | 67.2% | 3.96 / 5 |
+| Simple Transformer · 32×64 | Training | 885,735 | 807,438 | 805,414 | 8.8% | 3.99 / 4 |
+
+Level 1 reduced the sum of the three model medians by 29.2% in inference
+and 41.5% in training. All 18 captures passed strict CPU checks with complete
+timing and zero fallbacks. Both level 1 settings produced identical outputs
+and gradients at every step. Training parameter cosine / norm ratio:
+MLP 0.99999946 / 1.000008, CNN 0.99999264 / 0.999614, Transformer
+0.99996477 / 0.998459. MLP exceeded its reservation in every capture.
+
+Keep system-memory inputs as the shared default. Device inputs removed
+two CNN and one Transformer backward layout calls, saving 3.62% and 0.25%
+of training span respectively. They added 30 training cycles and six inference
+cycles on MLP and provided no inference gain. The alternate placement stays
+available via `--no-const-eval-inputs-to-system-memory`.
+
+### Level 1 fusion and layout
+
+`tt-profile analyse SUITE:MODEL --step 1` for suites `18788a14` (inference)
+and `91bc796b` (training). Counts below cover one forward pass per model.
+Training includes the extra dispatches required to save backward inputs.
+
+| Pattern across Focus | Inference | Training forward | Evidence |
+|---|---:|---:|---|
+| Bias expressed as a single `ttnn.linear` in IR | 7/7 | 6/7 | The first Transformer MLP projection has a separate bias add during training. |
+| ReLU or GELU executed within the preceding device operation | 1/3 | 1/3 | Only the first CNN convolution includes ReLU. MLP casts to BF16 before ReLU. |
+| Transformer LayerNorm | 3/3 | 3/3 | Three native LayerNorm dispatches. Backward is decomposed. |
+| Fused scaled dot-product attention | 0/1 | 0/1 | Score matmul, scaling, softmax and value matmul remain separate. |
+
+These counts cannot establish an overall fusion percentage. On the pinned stack:
+
+- `TTNNFusing.cpp` registers ReLU for convolution. Its linear and matmul
+  patterns require a direct, single-use input to GELU, SiLU or sigmoid.
+  Tiny MLP has both a different activation and an intervening rounding cast.
+- Transformer inference IR requests GELU on a linear op, but the selected
+  matmul has `fused_activation=std::nullopt` and no user grid. TT-NN runs a
+  separate `unary_chain` (`operations/matmul/matmul.cpp`, lines 355–360).
+- The training graph returns the pre-bias matmul result and softmax
+  probabilities for backward. Both have additional consumers, violating
+  single-use checks in `TTIRFusing.cpp` and `TTIR/Transforms/Fusing/SDPAFusingPattern.cpp`.
+  In inference the key permutation `[0,2,3,1]` also falls outside the
+  latter's last-two-axis transpose pattern. The later TT-NN attention
+  fusion pass defaults off.
+- Binary activation fusion defaults off. None of the four inference adds
+  or 16 training adds across Focus had post-activations. Only adjacent,
+  eligible operations can benefit from the optional switch.
+
+First measured step, full tracing. Layout and gap cycles are disjoint;
+[gaps](campaigns.md#measurement-limits) do not establish idle time.
+
+| Model | Inference layout / gaps / span | Training layout / gaps / span |
+|---|---:|---:|
+| Tiny MLP | 6,601 / 7,599 / 18,699 | 38,513 / 25,955 / 90,272 |
+| Residual CNN | 38,571 / 16,506 / 65,703 | 268,711 / 77,165 / 416,557 |
+| Simple Transformer | 19,845 / 26,276 / 63,096 | 326,586 / 288,595 / 807,438 |
+
+The CNN spent 148,915 cycles on six backward permutations. Transformer
+backward had 51 binary calls and 35 reductions. A separate native TT-NN
+`moreh_layer_norm_backward` exists, but expects tiled BF16 statistics;
+these graphs save FP32 statistics. The reference PJRT options do not expose
+a switch to select it. Metal trace replay requires fast dispatch; this
+TT-Sim setup uses slow dispatch.
+
 ### Focus backward costs
 
 On the [Focus baseline](#focus-training-baseline), `tt-profile analyse` with
