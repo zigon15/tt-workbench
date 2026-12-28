@@ -191,9 +191,12 @@ that phase. These gaps cannot establish device idleness.
 The [worker](../projects/profiler/src/profiler/worker.py) calls `backward`
 once. TT-XLA's metadata executor synchronises output tensors before the
 worker's phase sync. Tiny MLP and Simple Transformer export a second backward
-graph (`g2`) repeating gradient work from `g1`. The default executor uses
-`extract_compiled_graph` and emits only `g1` for backward. The precise
-cause of rematerialisation within XLA is unverified.
+graph (`g2`) repeating gradient work from `g1`. Its four MLP and 17 Transformer
+outputs correspond to the views and permutations returned by `tt_backward.py`.
+The CNN returns no such views and has no `g2`. The default executor uses
+`extract_compiled_graph` and emits only `g1` for backward. The experiment
+changes the executor and tagging together; it does not isolate the internal
+trigger for repeated execution.
 
 Isolated executor change: standard suite `a2d11e0b` used the Focus preset
 with `--tt-mode default --optimization-level 0 --math-fidelity hifi4 --fp32-acc
@@ -203,6 +206,27 @@ Transformer. Residual CNN retained 50. Step spans were 83,219, 627,134 and
 475,502 cycles respectively. All passed with complete timing, zero fallbacks
 and identical saved tensors across executors. Peak RSS was 3.28/3, 3.84/4
 and 3.32/5 GiB respectively. Default execution lost dispatch source attribution.
+
+### Focus executor confirmation
+
+[Campaign `8e191d63`](../benchmarks/campaigns/focus-training-executors.json)
+on Workbench `a252c40`, same standard build, models, seeds and precision as
+the [Focus baseline](#focus-training-baseline). One worker, one warm-up and
+three measured training steps with NoC. Median device spans in cycles,
+metadata (`f4bb8197`) → default (`e0d171f3`):
+
+| Model | Backward calls | Backward span | Step span | Step reduction | Peak RSS GiB (reserved) |
+|---|---:|---:|---:|---:|---:|
+| Tiny MLP | 31 → 17 | 135,870 → 70,618 | 155,591 → 90,266 | 42.0% | **3.30 → 3.29 (3)** |
+| Residual CNN | 50 → 50 | 1,143,964 → 1,143,956 | 1,269,072 → 1,269,076 | None (+4 cycles) | 3.96 → 3.96 (5) |
+| Simple Transformer | 348 → 195 | 1,172,070 → 655,560 | 1,402,676 → 885,735 | 36.9% | 3.98 → 3.98 (4) |
+
+All six captures passed strict CPU BF16 and gradient checks with complete
+timing and zero fallbacks. `tt-profile compare` found zero absolute error
+between executors for every saved output and gradient, including warm-up.
+Forward dispatch counts were unchanged. Default execution lost source links;
+keep executor results separate. The default stage reused a warmer JIT cache,
+so elapsed host times cannot isolate executor overhead.
 
 ### Aligned BatchNorm
 
