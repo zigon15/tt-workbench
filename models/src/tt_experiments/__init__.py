@@ -184,6 +184,18 @@ MODELS = {
         training_help="Isolate two convolutions, BatchNorm, ReLU and the shortcut in layer1.0.",
         policy=CapturePolicy(6),
     ),
+    "resnet18_transition": ModelSpec(
+        "ResNet-18 · 128 to 256 channel block",
+        "resnet18",
+        "ResNet18",
+        (8,),
+        channels=128,
+        training_batch_size=2,
+        benchmark=False,
+        submodule="layer3.0",
+        training_help="Check the shared input to the stride-2 convolution and projection in layer3.0.",
+        policy=CapturePolicy(8),
+    ),
     "resnet18_projection": ModelSpec(
         "ResNet-18 · stride-2 projection",
         "resnet18",

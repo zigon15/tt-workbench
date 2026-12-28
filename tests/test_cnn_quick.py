@@ -15,6 +15,7 @@ from tt_trace.ranking import TOLERANCES
     "name, parent, path, x_shape, y_shape",
     [
         ("resnet18_block", "resnet18", "layer1.0", (2, 64, 8, 8), (2, 64, 8, 8)),
+        ("resnet18_transition", "resnet18", "layer3.0", (2, 128, 8, 8), (2, 256, 4, 4)),
         (
             "resnet18_projection",
             "resnet18",
