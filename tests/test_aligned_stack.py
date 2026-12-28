@@ -11,7 +11,7 @@ from profiler.campaign import validate
 from profiler.capture import manifest
 from profiler.cli import parser, request_from_args
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
-from tt_trace.artifacts import OUTPUT, WORKSPACE, save, saved_profile
+from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
 from tt_trace.patches import ALIGNED_CANDIDATES
 from tt_trace.ranking import workload
@@ -112,6 +112,35 @@ def test_aligned_layer_isolation(tmp_path):
         assert job.suite["workers"] == 1
 
 
+def test_aligned_costs_match_passing_layers(tmp_path):
+    root = WORKSPACE / "benchmarks/campaigns"
+    _, cold = validate(root / "alignment-layers.json", tmp_path)
+    _, timed = validate(root / "alignment-costs.json", tmp_path)
+    assert set(timed) == {"bn-control", "batchnorm", "pool", "scatter", "reader-control", "reader"}
+    for key, data in timed.items():
+        (profile,) = data["profiles"]
+        assert data["workers"] == 1
+        if key.endswith("-control"):
+            assert not data.get("performance_patches")
+            paired = timed["batchnorm" if key == "bn-control" else "reader"]
+            assert profile == paired["profiles"][0]
+        else:
+            assert data["performance_patches"] == cold[key]["performance_patches"]
+            assert profile == dict(cold[key]["profiles"][0], warmup=1, steps=2, device_timing=True)
+
+
+def test_combined_block_uses_one_copy_of_each_fix(tmp_path):
+    preset = load(WORKSPACE / "benchmarks/presets/alignment-block.json")
+    job = resolve_job(preset, tmp_path)
+    assert job.profiles == resolve_job({**preset, "patches": []}, tmp_path).profiles
+    (profile,) = job.profiles
+    assert profile.stack == "aligned" and profile.experiment == "resnet18_block"
+    assert profile.size == 8 and profile.backward == "native" and not profile.device_timing
+    assert set(preset["patches"]) == ALIGNED_CANDIDATES - {"aligned-cnn", "aligned-bn-buffers"}
+    _, files = patches.read_series(job.suite, tmp_path)
+    assert sum(path.endswith("/03-batch-norm.patch") for path in files) == 1
+
+
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
@@ -208,16 +237,7 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
     "sets",
     [
         ("aligned-batchnorm",),
-        (
-            "aligned-conv-reader",
-            "aligned-conv-blocks",
-            "aligned-conv-partials",
-            "aligned-batchnorm",
-            "aligned-batch-mean",
-            "aligned-pool-ties",
-            "aligned-scatter",
-            "aligned-conv-fp32",
-        ),
+        tuple(load(WORKSPACE / "benchmarks/presets/alignment-block.json")["patches"]),
     ],
 )
 def test_port_against_actual_sources(tmp_path, sets):
