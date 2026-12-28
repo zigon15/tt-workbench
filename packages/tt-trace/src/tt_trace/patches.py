@@ -10,13 +10,18 @@ _IDS = {label: key for key, label in _DISPLAY.items()}
 _OLD_CANDIDATES = {"p2-residual-guard", "layout-safety"}
 LABELS = {"candidate": "Candidate fix", "performance": "Performance", "precision": "Precision"}
 ALIGNED_PROMOTED = frozenset(
-    {"aligned-batchnorm", "aligned-bn-buffers", "aligned-scatter", "aligned-pool-ties"}
+    {
+        "aligned-batchnorm",
+        "aligned-bn-buffers",
+        "aligned-scatter",
+        "aligned-pool-ties",
+        "aligned-conv-reader",
+    }
 )
 ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
     {
         "aligned-cnn",  # Saved pre-split suites.
         "aligned-conv-fp32",
-        "aligned-conv-reader",
         "aligned-conv-blocks",
         "aligned-conv-partials",
         "aligned-batch-mean",

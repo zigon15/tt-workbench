@@ -4,21 +4,15 @@
   "workers": 1,
   "stages": [
     {
-      "id": "reader", "config": "../presets/alignment-convolution.json",
+      "id": "standard", "config": "../presets/alignment-convolution.json",
       "where": {"experiment": "resnet18_projection"},
-      "patches": ["aligned-conv-reader"],
+      "patches": [],
       "set": {"warmup": 1, "steps": 2, "device_timing": true}
     },
     {
       "id": "blocks", "config": "../presets/alignment-convolution.json",
       "where": {"experiment": "resnet18_projection"},
-      "patches": ["aligned-conv-reader", "aligned-conv-blocks"],
-      "set": {"warmup": 1, "steps": 2, "device_timing": true}
-    },
-    {
-      "id": "partials", "config": "../presets/alignment-convolution.json",
-      "where": {"experiment": "resnet18_projection"},
-      "patches": ["aligned-conv-reader", "aligned-conv-blocks", "aligned-conv-partials"],
+      "patches": ["aligned-conv-blocks"],
       "set": {"warmup": 1, "steps": 2, "device_timing": true}
     }
   ]

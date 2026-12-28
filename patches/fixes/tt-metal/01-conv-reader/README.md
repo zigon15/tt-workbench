@@ -11,6 +11,11 @@ row boundaries in both program creation and L1 estimation.
 Both passed with this fix alone in the [aligned audit](../../../../docs/stack-alignment.md#fix-audit).
 Related: [TT-Metal #63941](https://github.com/tenstorrent/tt-metal/issues/63941).
 
-**Performance:** Unmeasured. The larger bound can affect shard selection.
+**Performance:** Standard on reference and aligned TT-XLA. Reference cost
+unmeasured. On aligned TT-XLA, [2×2 projection training](../../../../docs/optimisations.md#aligned-cnn-layers)
+was unchanged at 2,022,332.5 median cycles. The [4×4 case](../../../../docs/optimisations.md#recovered-projection-timing)
+recovered at 2,101,372.5 cycles. The control exceeded a 256-byte allocation
+with a 264-byte page, so no speed comparison is possible. The larger bound
+can affect shard selection.
 Retire when upstream reserves enough space for discontinuous segments and
 passes both cases and affected CNNs without this fix.

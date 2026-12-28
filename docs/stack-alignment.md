@@ -106,7 +106,7 @@ path, environment and simulator descriptor local to each stack.
 | TT-MLIR 07–08 | Reference only. The original readback and grid guards applied alongside `aligned-cnn`; aligned device validation is outstanding. |
 | TT-Metal 01 | Unpatched reader pages needed 132 and 68 bytes with 64 reserved. Both tests passed with 01 alone. |
 | TT-Metal 02 | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
-| TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. The [live L1 check](../patches/candidates/aligned-conv-partials/README.md) also passed. |
+| TT-Metal 03 | With 01+02 all three cancellation cases failed, including width sharding. Adding 03 passed all three and the asymmetric case. BF16 depthwise with FP32 accumulation passed before and after. The [archived port](../patches/archive/candidates/aligned-conv-partials/README.md) also passed the live L1 check. |
 | TT-Metal 04 | `test_maxpool_first_maximum` went from 0/3 to 3/3 with 04 alone. Values and indices matched exactly for widths 3, 5 and 7. |
 | TT-Metal 05 | With 05 alone, `test_batch_norm_spatial_singleton_midpoints` corrected the failing BF16 mean. The FP32 `test_batch_norm_running_var_bessel_correction` control passed. |
 | TT-Metal 06 | Reference only. The former matmul candidate applied on aligned pins; device behaviour remains unverified. |
@@ -174,9 +174,9 @@ host peaks stayed within reservations. Operator-only costs are unmeasured.
 | `aligned-bn-buffers` | **Pass** on shared-buffer lowering; included in `aligned-batchnorm`. | Four private buffers on the block; separate cost unknown. | Standard within BatchNorm. |
 | `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Standard for Blackhole indexed pooling. |
 | `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Standard for scatter ordering. |
-| `aligned-conv-reader` | **Pass** on reader widths 1 and 2 and the recovered 4×4 projection. | 2,101,372.5 cycles; failed control. Larger L1 bound can affect sharding. | Promote for reader sizing. |
+| `aligned-conv-reader` | **Pass** on reader widths 1 and 2 and the recovered 4×4 projection. | 2,101,372.5 cycles; failed control. Larger L1 bound can affect sharding. | Standard for reader sizing. |
 | `aligned-conv-blocks` | **Pass** on asymmetric operator after reader sizing. Identical block and projection with packing off. | Unchanged projection span and tracked peak. | Check an affected layer with packing enabled. |
-| `aligned-conv-partials` | **Pass** on projection, cancellation, depthwise and L1 tests. **Regression** on block: five new mask errors. | +0.074% projection cycles; FP32 spill storage can increase L1. | Hold for investigation. |
-| `aligned-conv-fp32` | **Regression**: alone reproduces the two new mask errors. | Unchanged dispatch count and tracked peak; untimed. | Hold for investigation. |
+| `aligned-conv-partials` | **Pass** on projection, cancellation, depthwise and L1 tests. **Regression** on block: five new mask errors. | +0.074% projection cycles; FP32 spill storage can increase L1. | Archived. |
+| `aligned-conv-fp32` | **Regression**: alone reproduces the two new mask errors. | Unchanged dispatch count and tracked peak; untimed. | Archived. |
 | `aligned-batch-mean` | **Inconclusive** on [singleton backward](optimisations.md#aligned-singleton-batchnorm). Input gradient fails elementwise. | Untimed; tracked peak unchanged. | Investigate the remaining gradient error. |
 | Combined preset | **Regression**: two new final ReLU mask errors despite lower overall errors. | Six more dispatches, tracked peak unchanged, untimed. | Hold the combination. |

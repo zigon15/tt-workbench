@@ -6,6 +6,8 @@ for revisiting it. Results are Blackhole TT-Sim device step cycles.
 
 | Set | Decision | Evidence |
 |---|---|---|
+| [aligned-conv-fp32](candidates/aligned-conv-fp32/README.md) | Regression | Two new ResNet-18 block mask errors. Untimed. |
+| [aligned-conv-partials](candidates/aligned-conv-partials/README.md) | Regression | Five new mask errors. Projection training +0.074% cycles. |
 | [p2-bn-fold](performance/p2-bn-fold/README.md) | Superseded | Native folding matched ResNet-18 inference at 64×64 and 224×224. |
 | [p3-activation-fusion](performance/p3-activation-fusion/README.md) | Superseded | `compiler-controls` exposes the same pass as a switch. |
 | [p4-l1-residency](performance/p4-l1-residency/README.md) | Ineffective on tested workload | ResNet-18 64×64 inference unchanged at 378,086 cycles. |

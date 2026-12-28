@@ -4,5 +4,6 @@
   "tt-mlir/03-batch-norm.patch": "cebcf7a1a62e6169d28f660cd1da1b653b67a09264a68a3626a1731c9efdce8e",
   "aligned/tt-mlir/04-save-population-variance.patch": "47f6fea8e097e8fedadcfeac3f221b189b79962ef54836d0573dbf4c7e7e69f2",
   "aligned/tt-metal/01-save-population-variance.patch": "0f7ac2f706de86ebb24cdb4ade81a95b9bbf5446e9a76820a23f148c8c3e9138",
+  "tt-metal/01-conv-reader.patch": "2582e45b9147aaddf74977cc10207ec1ed9880026a0bb09db52fcd3e3dd128a4",
   "tt-metal/04-pool-ties.patch": "ba6bf2f49e6ab6e5b18f7ec6916a2591e592fa14b893fc61f0bb249d4e790f24"
 }

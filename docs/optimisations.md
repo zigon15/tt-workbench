@@ -613,7 +613,7 @@ scatter costs are absolute: the failed controls were left untimed.
 
 The [block preset](../benchmarks/presets/alignment-block.json) isolates
 `layer1.0` at 2×64×8×8 with the cold settings above. `--no-patches`
-selected the aligned control; the preset selected the eight sets in order
+selected the aligned control; the historical `f8bfc6a` preset selected eight sets
 (`3b964e5808a4`, build `84ab7a9a0b27`). The [ReLU probes](campaigns.md#relu-probes)
 added `--probe-relu '*'` to both and to the original BatchNorm-only build.
 Fixture `bf25721901ef` and base pins matched. No fallbacks.
@@ -667,7 +667,7 @@ each recommendation to the paths tested.
 
 ### Aligned standard verification
 
-`e77e89f` promoted the [six-file series](../patches/fixes/aligned/README.md)
+`e77e89f` promoted the first six files of the [aligned series](../patches/fixes/aligned/README.md)
 on aligned TT-XLA only. Build `d72190393a9d` uses TT-MLIR `ed855b9814c7`
 and TT-Metal `4dd50472774d`. With no optional patches, the four strict
 checks below passed on the same fixtures and all 28 tensors matched their
@@ -754,7 +754,8 @@ model, fixture and CPU reference hashes per layer. No timing or fallbacks.
 #### Recovered projection timing
 
 [Campaign `c04be612`](../benchmarks/campaigns/alignment-projection-costs.json)
-used the same 4×4 projection, builds and settings as the cold checks with
+at `10c4d76` predates reader promotion and the [FP32 retirements](../patches/archive/README.md).
+It used the same 4×4 projection, builds and settings as the cold checks with
 one warm-up and two measured native training steps. All strict CPU checks
 passed, all 36 dispatches per measured step were timed and no fallbacks
 occurred. Tracked peak was 548,551,076 bytes on every measured step;

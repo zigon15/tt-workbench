@@ -1,11 +1,8 @@
 {
   "version": 1,
-  "name": "Aligned TT-XLA · combined CNN and BatchNorm block",
+  "name": "Aligned TT-XLA · standard residual block",
   "workers": 1,
-  "patches": [
-    "aligned-conv-reader", "aligned-conv-blocks", "aligned-conv-partials",
-    "aligned-batch-mean", "aligned-conv-fp32"
-  ],
+  "patches": [],
   "profiles": [
     {
       "version": 1, "experiment": "resnet18_block", "size": 8,
