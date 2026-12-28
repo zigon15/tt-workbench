@@ -61,9 +61,9 @@ target against Performance level 0.
 - Resolve weight type propagation and shard compatibility on the
   [isolated projection](../optimisations.md#resnet-18-projection) before
   full ResNet-18 confirmation.
-- Check [reduction ownership](../../patches/candidates/reduction-shards/README.md)
-  separately from the sharded reshape failure. Reassess AlexNet filter
-  gradients and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
+- Resolve the [four sharded reshape failures](../../patches/candidates/reduction-shards/README.md#operator-validation)
+  before confirming the full AlexNet backward pass. Reassess filter gradients
+  and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
 - Validate [aligned CNN and BatchNorm fixes](../stack-alignment.md#fix-audit)
   on affected workloads. Resolve the [binary activation mismatch](../optimisations.md#fusion-experiments)
   and level 2 Transformer gradient failure before using those settings for training.

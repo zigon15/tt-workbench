@@ -84,3 +84,14 @@ same model and fixture hashes, the guards cleared all five training crashes.
 Residual CNN passed. ResNet-18, Tiny CNN and encoder-decoder still failed
 strict checks with the gradient metrics above. AlexNet reached the same
 98,528-page filter failure. No measured peak exceeded its reservation.
+
+## Assessment by guard
+
+| Guard | Evidence and limitation |
+|---|---|
+| Empty matmul tiles | Both TT-NN regressions and AlexNet inference passed. Strongest case for separate promotion. The full workload used the combined build, and later backward failed on a different operation. |
+| Readback | Widths 8 and 16 passed FileCheck, and aligned transfers stayed unchanged. Residual CNN passed all four tensor checks. Tiny CNN and encoder-decoder still fail gradients. The extra DRAM copy has no isolated timing. |
+| Grid overflow | The isolated mock demonstrates safe rejection and recovery. ResNet-18 now completes backward but misses strict gradient limits. The failed control has no usable gradient comparison. |
+
+Keep the combined set opt-in. These operator checks establish the failure
+mechanisms; they cannot attribute the remaining numerical errors to any one guard.

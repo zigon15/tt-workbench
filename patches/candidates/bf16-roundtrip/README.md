@@ -16,7 +16,7 @@ and 12.64/31.37 GiB respectively. Four other captures were skipped on pause.
 
 The regression failed on the standard compiler and passed with existing
 typecast tests on the [combined build](../../precision/training-forward/README.md#results).
-The isolated compiler also passed the regression. Retire the guard
+The compiler with only this guard passed the regression. Retire the guard
 once both upstream canonicalisers preserve narrowing and matched checks pass.
 
 ## Focused check
@@ -32,3 +32,21 @@ uv run tt-profile suite --models bf16_roundtrip --backend ttsim --workers 1 \
   --tt-mode default --optimization-level 1 --precision bfloat16 --math-fidelity hifi4 \
   --fp32-acc --steps 1 --backward native --capture-mode minimal --no-patches
 ```
+
+For inference replace `--backward native` with `--forward-only`. Workbench
+`eb640f3`, seed 7, reference build `6c3c4335` → `8f39d6bb` (only this
+candidate, series `4bfd7d09`). Model and fixture hashes matched within
+each pair. Both builds emitted the explicit casts in TTIR. Only the guarded
+build retained them between add and subtract in TTNN. The standard compiler
+failed both narrowing FileChecks; the candidate also preserved folding of
+the lossless reverse sequence.
+
+| Mode · suites | Output relative L2 | Gain gradient relative L2 | Calls | Peak / reserved GiB |
+|---|---|---|---|---|
+| Inference `ea5b751f` → `55045d00` | 46.59% → 0 | — | 9 → 11 | 0.73 → 0.72 / 3 |
+| Native training `3c0e87e8` → `32a818e4` | 46.59% → 0 | 53.38% → 0 | 18 → 22 | 0.74 → 0.73 / 3 |
+
+Input gradients matched exactly on both builds. Gain gradient cosine
+improved from 0.89318 to 1 and norm ratio from 1.18086 to 1. All guarded
+checks passed with no fallbacks. This diagnostic deliberately amplifies
+rounding errors. Extra calls are observable; device cost was not timed.

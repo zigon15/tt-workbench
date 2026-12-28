@@ -36,7 +36,31 @@ For a 32-wide output shard, `adjust_shape` requests `[1000]` from padded
 dimension or using a full tile removes this separate failure. The four
 original failing assertions remain enabled.
 
-**Performance:** Unmeasured. Operator tests have no device timing or
-Workbench memory reservations. The [AlexNet comparison](../../../benchmarks/campaigns/reduction-shards-validation.json)
-is unverified. Keep opt-in pending the reshape cases and native gradient checks.
-Retire when upstream passes the same cases without the guard.
+## AlexNet output layer
+
+The [isolated classifier](../../../models/README.md#layer-diagnostics)
+reproduced the original 32-core → one-core sum in `g1` without the layout
+or large-filter patches. The matched `g2` reduction retained its local
+writer. `g1` changed from `writer_unary_sharded` to
+`writer_unary_interleaved_start_id` with the universal reader.
+
+Workbench `eb640f3`, reference TT-XLA Diagnostics level 2, BF16, HiFi4,
+FP32 accumulation, seed 7, one cold native step, one worker. Identical
+model and fixture hashes (`aab52709`, `b3b81bf3`), zero fallbacks.
+
+| Suite · build | Bias gradient relative L2 | Bias cosine | Peak / reserved GiB |
+|---|---|---|---|
+| Standard `78210906` · `6c3c4335` | 123.83% | 0.06844 | 0.91 / 29.87 |
+| Only `reduction-shards` `05fe6030` · `349b9a69` | 0 | 1 | 0.90 / 30.28 |
+
+The patched run passed all checks. The weight gradient matched exactly
+on both builds. Output and input-gradient relative L2 stayed at 0.148%
+and 0.103%. Only the bias gradient changed. Reuse `configuration.json`
+from suite `2026-12-28_07-31-03Z_classifier-layout-control_78210906`
+with `--candidate reduction-shards` for the patched comparison.
+
+**Performance:** Both captures recorded 33 calls without device timing.
+Operator tests have no Workbench memory reservations. No speedup or
+whole-model gradient result is established. Keep opt-in while the four
+reshape cases fail. Retire when upstream passes the same cases without
+the guard.

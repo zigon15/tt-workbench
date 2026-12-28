@@ -658,7 +658,18 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
   outputs. Parameter cosine rose from 0.89458 to 0.999892, but nine tensors
   failed strict checks. All three small CNNs passed. No fallbacks or device timings.
 
-[BF16 rounding alone](../patches/candidates/bf16-roundtrip/README.md)
-left ResNet-18 gradients unchanged. The [reduction guard](../patches/candidates/reduction-shards/README.md)
-still lacks independent workload validation. Device cost and convergence remain unknown for the
+### Focused correctness checks
+
+Workbench `eb640f3`, one untimed BF16 step, HiFi4 with FP32 accumulation,
+strict CPU checks and no fallbacks. These isolate individual fixes:
+
+- [BF16 rounding](../patches/candidates/bf16-roundtrip/README.md#focused-check)
+  restored exact outputs in inference and training and an exact gain gradient.
+  The same guard left the failing ResNet-18 gradients unchanged.
+- [Reduction ownership](../patches/candidates/reduction-shards/README.md#alexnet-output-layer)
+  restored the isolated AlexNet classifier bias gradient. Four separate
+  multi-core reshape cases still fail on both builds.
+
+Neither diagnostic establishes whole-model correctness or a speedup.
+Device cost and convergence remain unknown for the
 [training precision patches](../patches/precision/README.md).
