@@ -5,6 +5,68 @@ TT-Sim. Start with [native settings](#compiler-settings), then
 compare [optional patches](../patches/README.md#isolated-builds) against
 a matched standard build. Simulator cycles exclude host preparation.
 
+## Full TT-XLA inference baseline
+
+Workbench `ce5b7d7`, reference Performance executor, batch 1, seed 7, BF16,
+HiFi4, FP32 accumulation, six-worker cap, one warm-up and three measured
+steps with NoC. Median device-step cycles. `567c3f3c` measured standard
+build `fd72f991da84` at levels 1 and 2 (`751defa6`, `253fc48c`).
+`ef10f069` repeated level 2 (`202d2c27`) then applied all six
+[performance sets](../patches/performance/README.md) in order:
+`compiler-controls`, `phase4-controls`, `matmul-activation`, `attention-permute`,
+`p1-nhwc`, `fp32-reload` (`586168e7`, build `af43a265d769`, patch hash
+`890c42290994`). Only the combined build requested `--conv-tuning both-buffers
+--conv-shards auto-grid`. Binary activation fusion stayed off.
+
+| Model · input | Standard L1 | Standard L2 | Combined L2 | Saved vs L2 | Calls L2 → combined | Peak host GiB / reserved¹ |
+|---|---:|---:|---:|---:|---:|---:|
+| Tiny CNN · 8×8 | 46,552 | 47,348 | 47,348 | 0% | 9 → 9 | **3.26 / 3** |
+| Tiny MLP · 128 | 18,687 | 23,926 | 22,533 | 5.82% | 10 → 9 | **3.26 / 3** |
+| AlexNet · 224×224 | 668,214 | 823,405 | 630,302 | 23.45% | 46 → 45 | 5.10 / 9 |
+| ResNet-18 · 64×64 | 1,461,937 | 1,299,104 | 357,556 | 72.48% | 235 → 131 | 5.77 / 6 |
+| Residual CNN · 16×16 | 65,703 | 64,604 | 64,422 | 0.28% | 15 → 15 | 3.29 / 4 |
+| Encoder-decoder CNN · 32×32 | 54,903 | 58,098 | 57,735 | 0.62% | 24 → 24 | 3.31 / 4 |
+| Simple Transformer · 32×64 | 63,111 | 2/3 timed | 54,740 | Inconclusive | 32 → 28 | 3.69 / 4 |
+| ViT · 32×32 | 188,863 | 186,029 | 154,221 | 17.10% | 65 → 55 | 3.87 / 4 |
+
+¹ Maximum host RSS across both campaigns. Overruns affected standard Tiny
+CNN at L1 and Tiny MLP at both levels. All patched captures fit. Tracked
+peak live bytes fell from 66,217,916 to 25,009,180 on ResNet-18, rose from
+210,944 to 270,336 on Transformer and were unchanged or lower elsewhere.
+
+The seven fully timed L2 pairs totalled 2,502,514 → 1,334,117 cycles
+(46.69% fewer, sum of medians). Both controls missed one
+`BinaryNgDeviceOperation` timing on Transformer step 2. Across all eight,
+standard L1 → combined L2 totalled 2,567,970 → 1,388,857 (45.92% fewer).
+That comparison includes the level change: Tiny MLP, Tiny CNN and
+Encoder-decoder CNN used 20.58%, 1.71% and 5.16% more cycles respectively.
+The three [historical Focus](#shared-tt-xla-verification) L1 outputs and
+cycle medians matched exactly, although worker counts differed.
+
+All 32 captures passed strict CPU checks with zero fallbacks. Matched model,
+fixture and CPU hashes; all eight `tt-profile compare` checks passed.
+ResNet-18 had the largest CPU relative L2 error (0.782% → 0.922% at L2).
+Inference only; no gradient or training cost evidence.
+
+`tt-profile analyse` showed ResNet-18 TTNN permutations falling from 37 to
+one and reshapes from 37 to two. Both buffers were enabled on 20/20 ResNet-18
+and 5/5 AlexNet convolutions. ViT gained two SDPA operations and Transformer
+one, at HiFi4/FP32. Tiny MLP lost one standalone ReLU. These are combined
+effects; individual gains, grid selection costs and eligible reloads remain
+unisolated.
+
+**Decision: investigate further; keep all six opt-in.** All workloads passed
+inference checks. Cycle and memory changes above apply to the combination.
+
+| Set | Evidence and limitation |
+|---|---|
+| `compiler-controls` | Both buffers active; incremental gain and L1 cost unknown. |
+| `phase4-controls` | ResNet-18 used block and width shards; automatic ranking benefit unknown. |
+| `matmul-activation` | Tiny MLP output exact, but combined L2 still trails standard L1. |
+| `attention-permute` | ViT improved; incomplete Transformer control and higher tracked peak. |
+| `p1-nhwc` | Fewer ResNet-18 permutations and lower tracked peak; several changes affect convolutions. |
+| `fp32-reload` | Bias-free ResNet-18 convolutions present; actual reloads and isolated accuracy impact unverified. |
+
 ## Measured ResNet-18 inference
 
 Best measured combination: native Conv + BatchNorm folding, both convolution
@@ -121,7 +183,7 @@ details, replacements and reasons for retirement.
 | Control or experiment | Measured effect or limitation |
 |---|---|
 | `compiler-controls` | At 64×64 (`f7211dfa`), TT-NN double buffering saved 34.2% vs native folding, TT-MLIR binary activation fusion 2.9%, both together 36.8% (`2a061289`). Buffers consume additional L1. Native folding and these controls supersede the standalone P2/P3 experiments. |
-| P1 NHWC | CPU checks only. Host input packing is a separate experiment. |
+| P1 NHWC | [Combined L2 inference](#full-tt-xla-inference-baseline) reduced ResNet-18 permutations. Host input packing is separate. |
 | P4 L1 residency | 64×64 inference unchanged at 378,086 cycles. |
 | [P5 compact gradients](../patches/archive/performance/p5-compact-gradients/README.md) | 64×64 native BF16 training failed strict checks on both builds (cosine 0.878, norm ratio 1.015, zero fallbacks). Missing backward timings: control 2, P5 69. Retired as inconclusive. |
 | P6 split-K | 32×32 inference passed but took 1.4% more cycles than control. |

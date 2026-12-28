@@ -3,7 +3,9 @@
 ## Current priority: inference only
 
 Use `--inference-only` for routine [Focus and Tune benchmarks](../../benchmarks/README.md#benchmark-tiers).
-Keep Full and training sweeps on hold. For training bugs, use
+Keep training sweeps on hold. Reserve further Full runs for milestones
+against the [TT-XLA inference baseline](../optimisations.md#full-tt-xla-inference-baseline).
+For training bugs, use
 [operator and layer checks](../../benchmarks/README.md#quick-correctness-checks).
 Leave campaigns `73db3593` and `af62136e` paused.
 
@@ -17,7 +19,8 @@ strict CPU checks. Keep D2M and optional precision changes off.
    share layouts and eliminate permutations, padding or copies.
 2. Isolate attention and GELU fusion against the [combined result](../optimisations.md#sdpa-config-validation).
    Check precision in compiler IR and device dispatches. Recover missing
-   level 2 Transformer timings before comparing that configuration.
+   level 2 Transformer timings before comparing that configuration. Both
+   Full controls missed one `BinaryNgDeviceOperation` on measured step 2.
 3. [Confirm](../campaigns.md#screening-and-confirmation) passing candidates
    with matched single-worker traces before Tune. Report each regression
    and the sum of model medians. Follow the [approval rules](../../AGENTS.md#performance-changes-require-approval).

@@ -10,6 +10,9 @@ fell from 63,111 to 42,215 median cycles (33.1%) vs standard level 1 at
 HiFi4/FP32, with 25 → 21 calls. This includes [fused GELU](../matmul-activation/README.md);
 the SDPA-only gain is unknown. Native training kept softmax probabilities
 for backward and saw no change.
+The [combined Full run](../../../docs/optimisations.md#full-tt-xla-inference-baseline)
+verified HiFi4/FP32 SDPA on ViT and Transformer at level 2. The Transformer
+control lacked complete timing.
 
 **Validation:** [FileCheck](tt-mlir/02-test-sdpa-key.patch) covers the key
 permutation. [Focus trials](../README.md#activation-and-attention-fusion)

@@ -11,6 +11,8 @@ against level 2 native folding saved 34.2% of device cycles with double
 buffering, 2.9% with binary activation fusion and 36.8% with both.
 Buffers require more L1. At 224×224 activation reuse stayed off and the
 trial used 19.6% more cycles.
+The [combined Full run](../../../docs/optimisations.md#full-tt-xla-inference-baseline)
+verified both buffers on ResNet-18 and AlexNet with binary fusion off.
 
 **Validation:** [Host tests](../../../tests/test_compiler_search.py) cover
 option routing. Binary activation fusion [failed a Transformer gradient check](../../../docs/optimisations.md#fusion-experiments).

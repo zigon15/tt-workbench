@@ -7,5 +7,7 @@ adds a beam width and `auto-grid` ranking by estimated tile work and reshard
 cost. Ties preserve compiler order. [TT-Metal](tt-metal/01-guard-width-divisor.patch)
 guards the width divisor.
 
-**Performance:** Unmeasured. [Host tests](../../../tests/test_compiler_search.py)
+**Performance:** The [combined Full run](../../../docs/optimisations.md#full-tt-xla-inference-baseline)
+requested `auto-grid`. Its isolated cost is unknown.
+[Host tests](../../../tests/test_compiler_search.py)
 cover routing. Automatic grid scoring requires [BF16 and explicit HiFi4](../../../docs/optimisations.md#workbench-overrides).

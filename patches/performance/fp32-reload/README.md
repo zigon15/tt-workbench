@@ -4,4 +4,5 @@
 full precision for eligible multi-block Blackhole convolutions, including
 L1 accumulation. This extends the [standard partial-sum fix](../../fixes/tt-metal/03-conv-partials/README.md).
 
-**Performance:** No isolated timing or accuracy result recorded.
+**Performance:** Included in the [combined Full run](../../../docs/optimisations.md#full-tt-xla-inference-baseline).
+No isolated timing, accuracy or reload-path confirmation.

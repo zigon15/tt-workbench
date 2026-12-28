@@ -10,6 +10,8 @@ programs and later bias additions keep activation separate. GELU can change roun
 forward ReLU dispatch. Inference fell 18,687 → 17,309 median cycles (7.37%)
 and native training 90,266 → 88,956 (1.45%). Outputs and gradients matched
 exactly. Residual CNN 16×16 was unchanged.
+The [combined Full run](../../../docs/optimisations.md#full-tt-xla-inference-baseline)
+also eliminated the Tiny MLP ReLU dispatch at level 2.
 
 **Validation:** [FileCheck](tt-mlir/02-test-linear-relu.patch) covers the
 rounding boundary. The [Transformer result](../attention-permute/README.md)
