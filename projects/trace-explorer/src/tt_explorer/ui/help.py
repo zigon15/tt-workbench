@@ -86,7 +86,7 @@ MAP_METRICS = {
     "off": "Hide the heat overlay to see the underlying routes and tiles.",
 }
 HEAT_MODES = {
-    "combined": "Show traffic on one colour scale. Hover for the original values.",
+    "combined": "Show traffic on one colour scale. Enable map tooltips for the original values.",
     "dual": (
         "Compare NoC 0 (cyan) and NoC 1 (purple) on the same scale. "
         "White marks high values on both networks."
@@ -155,10 +155,17 @@ TOPICS = {
         (
             f"{TILE_KEY}<br><br>{ROUTE_KEY}<br><br>Follow the coloured circle at the source to the arrowhead "
             "at each receiver. A read returns data to the issuing core. Pulses show direction."
-            "<br><br>Hover a tile for incoming and outgoing paths. Click to pin them. "
+            "<br><br>Hover a tile for direct inputs and outputs. Map settings controls direction, "
+            "depth, expansion delay and tooltips. Each level follows one payload transfer, "
+            "regardless of router hops. Faded paths are possible connections, not proven dependencies. "
+            "Click a tile to pin its commands. "
             "<b>Source only</b> isolates outgoing data. Hover a lane for its largest flow, "
             "then click an arrow to choose a flow in the inspector. "
             "<b>Reset</b> or <b>Esc</b> clears the pin."
+            "<br><br><b>Transfer</b> steps through commands. <b>Flow</b> groups each source, "
+            "receiver set and NoC. <b>Time</b> plays equal windows of recorded issue ticks, "
+            "including gaps. Auto uses up to 100 windows. Rates use the full dispatch span. "
+            "<b>Show all</b> restores the filtered selection."
             "<br><br>Wheel: zoom · Middle drag: pan · <b>F</b>: fit"
         ),
     ),

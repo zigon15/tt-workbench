@@ -184,13 +184,20 @@ def test_chip_metrics_export_full_and_filtered(trace, viewer, tmp_path):
             def selected(table, event=event):
                 return [r for r in report[table] if r["event_id"] == event]
 
-            for f, row in zip(chip.overview.flows, selected("flows"), strict=True):
+            for index, (f, row) in enumerate(
+                zip(chip.overview.flows, selected("flows"), strict=True)
+            ):
+                assert row["flow_index"] == index
+                assert row["first_tick"] == f.commands[0].timestamp
+                assert row["last_tick"] == f.commands[-1].timestamp
                 assert row["source"] == list(f.source)
                 assert row["destinations"] == list(map(list, f.targets))
                 assert row["noc"] == f.noc and row["direction"] == f.direction
                 assert row["commands"] == len(f.commands) and row["bytes"] == f.size
                 assert row["route_hops"] == f.route_hops
             for t, row in zip(chip.transfers, selected("transfers"), strict=True):
+                assert t in chip.overview.flows[row["flow_index"]].commands
+                assert row["timestamp"] == t.timestamp
                 hops, tree = distance(chip.chip, t)
                 assert (row["distance_hops"], row["route_hops"], row["byte_hops"]) == (
                     hops,
@@ -270,6 +277,11 @@ def test_map_control_migration(app):
         "heat": "pressure_pct",
         "heat_mode": "dual",
         "show_arrows": True,
+        "tooltips": False,
+        "direction": "both",
+        "depth": 1,
+        "progressive": True,
+        "delay": 2.0,
     }
     assert tuple(controls.arrow.itemData(i) for i in range(controls.arrow.count())) == (
         "bytes",

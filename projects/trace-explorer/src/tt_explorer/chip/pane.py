@@ -5,7 +5,6 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QHBoxLayout,
     QPushButton,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -13,6 +12,7 @@ from PySide6.QtWidgets import (
 from tt_explorer.analysis.operations import short_op, size_text
 from tt_explorer.chip.controls import MapControls
 from tt_explorer.chip.map import ChipMap
+from tt_explorer.chip.navigation import TrafficNavigation
 from tt_explorer.ui.controls import MetricLabel, box, button, combo, label
 from tt_explorer.ui.formatting import link_name, rate_text
 from tt_explorer.ui.help import (
@@ -39,7 +39,9 @@ class ChipPane(QWidget):
         layout.setSpacing(0)
         layout.setContentsMargins(0, 0, 0, 0)
         self.link_history = {}
-        self.commands = []
+        self.commands = self.all_commands = []
+        self.selection_data = MapMetrics()
+        self.selection_count = 0
         self.capture_path = ""
         filters, row = box(spacing=4)
         self.map_mode = combo("Map view")
@@ -97,24 +99,15 @@ class ChipPane(QWidget):
         self.chip_map.preview_changed.connect(self.display_flow)
         layout.addWidget(self.flow)
         layout.addWidget(self.map_controls.peaks)
-        bar, row = box(margin=4, spacing=5)
-        self.tx_prev = button(
-            "prev", "Previous transfer", lambda: self.transfer.setValue(self.transfer.value() - 1)
+        self.navigation = nav = TrafficNavigation(
+            self.config.get("navigation", {}), self.source_only, self.clear_core
         )
-        self.tx_next = button(
-            "next", "Next transfer", lambda: self.transfer.setValue(self.transfer.value() + 1)
-        )
-        self.transfer = QSlider(Qt.Orientation.Horizontal)
-        self.transfer.setToolTip("Transfer index")
-        self.transfer.valueChanged.connect(self.select_transfer)
-        self.tx_position = label("All")
-        self.tx_all = QPushButton("Show all")
-        self.tx_all.clicked.connect(lambda: self.transfer.setValue(0))
-        for item in (self.tx_prev, self.tx_next, self.transfer, self.tx_position, self.tx_all):
-            row.addWidget(item)
-        row.addWidget(self.source_only)
-        row.addWidget(self.clear_core)
-        layout.addWidget(bar)
+        self.transfer = nav.slider
+        self.tx_prev, self.tx_next, self.tx_all = nav.prev, nav.next, nav.show_all
+        nav.changed.connect(self.select_transfer)
+        nav.mode.currentIndexChanged.connect(self.change_navigation)
+        nav.play.clicked.connect(self.activate_chip)
+        layout.addWidget(nav)
 
     def save_controls(self):
         chip = self.chip_map
@@ -123,6 +116,7 @@ class ChipPane(QWidget):
         self.config.update(
             map=self.map_mode.currentIndex(),
             metrics=self.map_controls.settings(),
+            navigation=self.navigation.settings(),
             network=self.network.currentIndex(),
             zoom=chip.zoom,
             offset=chip.offset,
@@ -178,8 +172,13 @@ class ChipPane(QWidget):
     def activate_chip(self):
         self.activated.emit(self)
 
-    def select_transfer(self, pos):
+    def change_navigation(self):
+        self.select_flow(self.chip_map.flow_index)
         self.activate_chip()
+
+    def select_transfer(self, pos):
+        if not self.navigation.timer.isActive():
+            self.activate_chip()
         self.show_transfer(pos)
 
     def pick_core(self, point, source=False):
@@ -280,7 +279,7 @@ class ChipPane(QWidget):
         if preview:
             flow = preview.flows[0]
             for i, choice in enumerate(chip.choices):
-                if (choice.source, choice.targets) == (flow.source, flow.targets):
+                if flow.commands[0].flow_key == choice.commands[0].flow_key:
                     index = i
                     break
         self.select_flow(index)
@@ -289,11 +288,18 @@ class ChipPane(QWidget):
         """Keep the pinned link's history while isolating all commands of a flow."""
         chip = self.chip_map
         chip.flow_index = index
-        self.commands = self.all_commands if index is None else chip.choices[index].commands
-        with QSignalBlocker(self.transfer):
-            self.transfer.setRange(0, len(self.commands))
-            self.transfer.setValue(0)
-        self.show_transfer(0)
+        by_flow = self.navigation.mode.currentData() == "flow"
+        self.commands = (
+            self.all_commands if index is None or by_flow else chip.choices[index].commands
+        )
+        # Pinned choices use the inspector's size order. Otherwise keep the
+        # dispatch's first-issue order, including any fabric and tile filters.
+        flows = (
+            chip.choices if chip.selected_link or chip.selected_pair else self.selection_data.flows
+        )
+        pos = index + 1 if by_flow and index is not None else 0
+        self.navigation.reset(self.commands, flows, pos)
+        self.show_transfer(pos)
 
     def change_metrics(self):
         """Style changes preserve the selected transfer, pin, camera and call filters."""
@@ -311,17 +317,17 @@ class ChipPane(QWidget):
 
     def show_transfer(self, pos):
         chip = self.chip_map
-        count = len(self.commands)
-        self.tx_position.setText(f"{pos or 'All'} / {count}")
-        self.tx_prev.setEnabled(pos > 0)
-        self.tx_next.setEnabled(pos < count)
-        self.transfer.setEnabled(count > 0)
-        self.tx_all.setEnabled(pos > 0)
-        transfers = self.commands[pos - 1 : pos] if pos else self.commands
+        mode = self.navigation.mode.currentData()
+        if mode == "flow" and chip.choices:
+            chip.flow_index = pos - 1 if pos else None
+        transfers = self.navigation.selection()
         data = self.selection_data
         if len(transfers) != self.selection_count:
             data = self.selection.run.stats.chip_metrics(self.selection.index, transfers)
-        chip.set_transfers(transfers, data, single=bool(pos))
+        kind = {"transfer": "TRANSFER", "flow": "FLOW", "time": "TIME WINDOW"}[mode]
+        chip.set_transfers(transfers, data, selection=kind if pos else None)
+        if mode == "time" and pos:
+            chip.issue_window = self.navigation.windows.bounds(pos)
         self.clear_core.setVisible(chip.pinned or bool(pos))
         self.apply_metrics(data)
         self.details_changed.emit(self, False)
@@ -376,7 +382,11 @@ class ChipPane(QWidget):
 
     def display_flow(self):
         summary = self.chip_map.flow_summary()
-        self.flow.setText((summary or self.flow_detail) + self.flow_rates)
+        count = ""
+        if self.chip_map.selection in ("FLOW", "TIME WINDOW"):
+            n = len(self.chip_map.transfers)
+            count = f"{n:,} command{'s' if n != 1 else ''} · "
+        self.flow.setText(count + (summary or self.flow_detail) + self.flow_rates)
 
 
 class ChipControls(QWidget):
@@ -394,5 +404,5 @@ class ChipControls(QWidget):
         super().resizeEvent(event)
         direction = QBoxLayout.Direction
         self.layout().setDirection(
-            direction.TopToBottom if self.width() < 700 else direction.LeftToRight
+            direction.TopToBottom if self.width() < 620 else direction.LeftToRight
         )

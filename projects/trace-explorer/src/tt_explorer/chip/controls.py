@@ -4,6 +4,7 @@ from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -225,7 +226,7 @@ class MapControls(QWidget):
         self.options.setIconSize(QSize(18, 18))
         self.options.setFixedSize(30, 30)
         self.options.setAccessibleName("Map settings")
-        self.options.setToolTip("Map settings · Compare NoCs or hide arrows")
+        self.options.setToolTip("Map settings · Heat, arrows and hover behaviour")
         self.options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.options)
         panel = QWidget()
@@ -248,6 +249,36 @@ class MapControls(QWidget):
         self.show_arrows.setChecked(config.get("show_arrows", True))
         form.addRow("", self.show_arrows)
         form.addRow("Link capacity", QLabel(f"{capacity:g} B/tick (assumed)"))
+        heading = QLabel("HOVER PREVIEW")
+        heading.setObjectName("caption")
+        form.addRow(heading)
+        self.direction = combo("Hover direction")
+        for title, key in (("Both", "both"), ("Incoming", "incoming"), ("Outgoing", "outgoing")):
+            self.direction.addItem(title, key)
+        self.direction.setCurrentIndex(max(0, self.direction.findData(config.get("direction"))))
+        self.direction.setMinimumWidth(145)
+        form.addRow("Direction", self.direction)
+        self.depth = combo("Maximum hover depth")
+        for depth in (1, 2, 3, 4, 0):
+            self.depth.addItem(str(depth) if depth else "All", depth)
+        self.depth.setCurrentIndex(max(0, self.depth.findData(config.get("depth", 1))))
+        self.depth.setToolTip("Count transfers between endpoints. Router hops do not add depth.")
+        form.addRow("Maximum depth", self.depth)
+        self.progressive = QCheckBox("Expand progressively")
+        self.progressive.setChecked(config.get("progressive", True))
+        form.addRow("", self.progressive)
+        self.delay = QDoubleSpinBox()
+        self.delay.setAccessibleName("Delay per hover level")
+        self.delay.setRange(0.5, 5.0)
+        self.delay.setDecimals(1)
+        self.delay.setSingleStep(0.5)
+        self.delay.setSuffix(" s")
+        self.delay.setValue(config.get("delay", 2.0))
+        form.addRow("Delay per level", self.delay)
+        self.tooltips = QCheckBox("Show map tooltips")
+        self.tooltips.setToolTip("Show details over tiles, physical links and direct arrows.")
+        self.tooltips.setChecked(config.get("tooltips", False))
+        form.addRow("", self.tooltips)
         action = QWidgetAction(menu)
         action.setDefaultWidget(panel)
         menu.addAction(action)
@@ -261,6 +292,11 @@ class MapControls(QWidget):
         self.heat.currentIndexChanged.connect(self.choose_heat)
         self.heat.activated.connect(self.choose_heat)
         self.show_arrows.toggled.connect(self.sync)
+        self.tooltips.toggled.connect(self.sync)
+        self.direction.currentIndexChanged.connect(self.sync)
+        self.depth.currentIndexChanged.connect(self.sync)
+        self.progressive.toggled.connect(self.sync)
+        self.delay.valueChanged.connect(self.sync)
         self.sync()
 
     def choose_heat(self):
@@ -270,6 +306,8 @@ class MapControls(QWidget):
 
     def sync(self):
         self.arrow.setEnabled(self.show_arrows.isChecked())
+        self.progressive.setEnabled(self.depth.currentData() != 1)
+        self.delay.setEnabled(self.progressive.isEnabled() and self.progressive.isChecked())
         self.changed.emit()
 
     def effective_mode(self, network, timed):
@@ -298,4 +336,9 @@ class MapControls(QWidget):
             "arrow": self.arrow.currentData(),
             "heat": self.preferred_heat,
             "show_arrows": self.show_arrows.isChecked(),
+            "tooltips": self.tooltips.isChecked(),
+            "direction": self.direction.currentData(),
+            "depth": self.depth.currentData(),
+            "progressive": self.progressive.isChecked(),
+            "delay": self.delay.value(),
         }

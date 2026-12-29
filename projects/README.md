@@ -20,6 +20,13 @@ uv run tt-profile run tiny_cnn --backend cpu
 models network routes from full simulator traces. New captures require the
 profiler in the same environment.
 
+**Chip / NoC** steps through individual transfers, groups commands by flow
+or plays windows of recorded issue ticks. Map settings control hover
+direction, depth, progressive expansion and optional tooltips per pane.
+Hovering a multicast receiver highlights its branch. Following connections
+across several transfers suggests possible paths; it cannot prove data
+dependencies. See [NoC measurement limits](../docs/campaigns.md#measurement-limits).
+
 TT-Sim supports [reference and aligned TT-XLA](../docs/stack-alignment.md)
 and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)

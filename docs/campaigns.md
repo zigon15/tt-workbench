@@ -305,6 +305,20 @@ from dispatch cycles. Routes and link pressure are modelled. Shared hops
 alone cannot establish stalls. Clock-scaled bandwidth (B/tick × MHz / 1000
 in GB/s) requires separate hardware validation.
 
+Chip **Time** windows start at the first filtered command's issue tick.
+Each includes its start and excludes the next window's start. Equal ticks
+stay together and gaps may contain no commands. Playback speed and hover
+delay are display settings. Pulses illustrate direction, not packet latency.
+Rates and pressure for a subset still use the whole dispatch tick span;
+incomplete kernel markers leave those metrics unavailable.
+
+JSON and CSV export all commands for each selected dispatch, independent of
+the map's pin or slider. `flow_index` joins transfers to flows within an
+event, numbered from zero in first-issue order by NoC, payload source and
+destinations. `first_tick` and `last_tick` are inclusive issue timestamps.
+Hover depth counts endpoint transfers, including a multicast branch as one
+transfer regardless of intermediate routers.
+
 ## Worker memory
 
 Static scheduling budgets available RAM at startup minus 1 GiB, using

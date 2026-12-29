@@ -95,7 +95,7 @@ def group_flows(chip, commands):
     """Group commands by physical flow, including every multicast receiver."""
     groups = defaultdict(list)
     for t in commands:
-        groups[t.noc, t.source, t.destinations].append(t)
+        groups[t.flow_key].append(t)
     flows = []
     for (noc, source, targets), items in groups.items():
         routes = paths(chip.width, chip.height, noc, source, targets)

@@ -35,6 +35,14 @@ def test_pane_switching_and_persistence(trace, app, tmp_path):
     opts.arrow.setCurrentIndex(opts.arrow.findData("byte_hops"))
     opts.heat.setCurrentIndex(opts.heat.findData("dram_bytes"))
     opts.show_arrows.setChecked(False)
+    opts.depth.setCurrentIndex(opts.depth.findData(0))
+    opts.direction.setCurrentIndex(opts.direction.findData("incoming"))
+    opts.delay.setValue(3.5)
+    opts.tooltips.setChecked(True)
+    left.navigation.mode.setCurrentIndex(left.navigation.mode.findData("time"))
+    left.navigation.window_ticks.setValue(25)
+    left.navigation.speed.setCurrentIndex(left.navigation.speed.findData(2.0))
+    navigation = left.navigation.settings()
     saved = opts.settings()
     assert left.chip_map.heat_max == 32 and right.chip_map.heat_key == "pressure_pct"
     assert not left.chip_map.show_arrows and right.chip_map.show_arrows
@@ -60,6 +68,9 @@ def test_pane_switching_and_persistence(trace, app, tmp_path):
         assert left.chip_map.zoom == 1 and right.chip_map.zoom == 2
         assert left.network.currentData() == 0 and right.network.currentData() == 1
         assert left.map_controls.settings() == saved
+        assert left.navigation.settings() == navigation
+        assert right.navigation.mode.currentData() == "transfer"
+        assert not right.chip_map.tooltips and right.chip_map.max_depth == 1
         assert left.chip_map.heat_mode == "combined"
         left.network.setCurrentIndex(0)
         assert left.chip_map.heat_mode == "dual" and right.chip_map.heat_mode == "combined"

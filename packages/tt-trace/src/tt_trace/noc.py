@@ -53,6 +53,10 @@ class Transfer:
     def destinations(self):
         return (self.issuer,) if self.read else self.peers
 
+    @property
+    def flow_key(self):
+        return self.noc, self.source, self.destinations
+
     def edges(self):
         # sx/sy is the RISC issuing the command. Read data returns to that RISC.
         for point in self.peers:

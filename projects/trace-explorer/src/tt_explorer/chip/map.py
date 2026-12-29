@@ -3,7 +3,7 @@
 import math
 from html import escape
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPathStroker, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
@@ -76,6 +76,13 @@ class ChipMap(QWidget):
         self.arrow_max = self.heat_max = None
         self.heat_opacity = 55
         self.show_arrows = True
+        self.tooltips = False
+        self.hover_direction = "both"
+        self.max_depth = 1
+        self.progressive = True
+        self.expand_timer = QTimer(self)
+        self.expand_timer.setInterval(2000)
+        self.expand_timer.timeout.connect(self.expand_hover)
         self.palette_name = "Thermal"
         self.field = None
         self.field_key = None
@@ -167,7 +174,7 @@ class ChipMap(QWidget):
 
     @property
     def inspecting(self):
-        return self.preview is not None or self.pinned or self.single_command
+        return self.preview is not None or self.pinned or self.selection is not None
 
     def pair_at(self, pos):
         if self.mode != "endpoints" or not self.show_arrows or not self.chip:
@@ -186,14 +193,45 @@ class ChipMap(QWidget):
     def set_hover(self, *, tile=None, link=None, pair=None):
         if (tile, link, pair) == (self.hover, self.hover_link, self.hover_pair):
             return
+        self.reset_preview()
         self.hover, self.hover_link, self.hover_pair = tile, link, pair
-        matches = self.overview.matching(link=link, pair=pair, tile=tile)
-        if (link or pair) and len(matches) > 1:
-            # A busy link can have hundreds of users. Preview the first inspector choice.
-            matches = [max(matches, key=lambda f: f.size)]
-        self.preview = Routes(matches) if matches else None
+        if tile is not None:
+            self.connections = self.overview.connections(tile, self.hover_direction, self.max_depth)
+            self.reachable_depth = max(self.connections.values(), default=0)
+            self.hover_depth = (
+                min(1, self.reachable_depth) if self.progressive else self.reachable_depth
+            )
+            self.preview = self.overview.project(self.chip, self.connections, self.hover_depth)
+            if self.hover_depth < self.reachable_depth:
+                self.expand_timer.start()
+        elif link or pair:
+            self.preview = self.overview.preview_edge(self.chip, link, pair)
         self.preview_changed.emit()
         self.update()
+
+    def reset_preview(self):
+        self.expand_timer.stop()
+        self.connections = {}
+        self.hover_depth = self.reachable_depth = 0
+        self.preview = None
+        self.hover = self.hover_link = self.hover_pair = None
+        if self.tooltips:
+            QToolTip.hideText()
+
+    def expand_hover(self):
+        if self.hover_depth >= self.reachable_depth:
+            self.expand_timer.stop()
+            return
+        self.hover_depth += 1
+        self.preview = self.overview.project(self.chip, self.connections, self.hover_depth)
+        if self.hover_depth == self.reachable_depth:
+            self.expand_timer.stop()
+        self.preview_changed.emit()
+        self.update()
+
+    def hideEvent(self, event):
+        self.set_hover()
+        super().hideEvent(event)
 
     def load_commands(self, transfers, data):
         self.loads = data.links
@@ -224,15 +262,15 @@ class ChipMap(QWidget):
         row = self.map_data.tiles[point]
         return row["injected_bytes"], row["received_bytes"]
 
-    def set_transfers(self, transfers, data, single=False):
+    def set_transfers(self, transfers, data, selection=None):
         self.transfers = transfers
-        self.single_command = single
+        self.selection = selection
+        self.issue_window = None
         self.routes = data.links
         self.overview = Routes(data.flows)
-        self.preview = None
+        self.reset_preview()
         self.geometry_by_link = {}
         self.last_grid = None
-        self.hover = self.hover_link = self.hover_pair = None
         self.update()
 
     @property
@@ -245,11 +283,32 @@ class ChipMap(QWidget):
         self.heat_mode = controls.effective_mode(self.network, data.timed)
         self.heat_key = controls.heat.currentData()
         self.show_arrows = controls.show_arrows.isChecked()
+        if self.tooltips and not controls.tooltips.isChecked():
+            QToolTip.hideText()
+        self.tooltips = controls.tooltips.isChecked()
+        hover = (
+            controls.direction.currentData(),
+            controls.depth.currentData(),
+            controls.progressive.isChecked(),
+            round(controls.delay.value() * 1000),
+        )
+        if hover != (
+            self.hover_direction,
+            self.max_depth,
+            self.progressive,
+            self.expand_timer.interval(),
+        ):
+            self.hover_direction, self.max_depth, self.progressive, delay = hover
+            self.expand_timer.setInterval(delay)
+            if self.hover is not None:
+                point = self.hover
+                self.reset_preview()
+                self.set_hover(tile=point)
         if not self.show_arrows and self.hover_pair:
             self.set_hover()
         domain = "pairs" if self.mode == "endpoints" else "links"
         rows = getattr(data, domain)
-        shared = self.mode == "shared" and not self.pinned and not self.single_command
+        shared = self.mode == "shared" and not self.pinned and not self.selection
         visible = {hop for hop in self.routes if self.loads[hop]["shared"]} if shared else None
         self.arrow_values = {
             edge: row[self.arrow_key]
@@ -370,9 +429,11 @@ class ChipMap(QWidget):
             self.drag = event.position()
             return
         link = self.link_at(event.position())
-        if link != self.hover_link:
-            if link:
+        if link:
+            if link != self.hover_link:
                 self.set_hover(link=link)
+                if not self.tooltips:
+                    return
                 use = self.routes[link]
                 rate = use["bytes_per_tick"]
                 text = (
@@ -402,14 +463,13 @@ class ChipMap(QWidget):
                 QToolTip.showText(
                     event.globalPosition().toPoint(), self.network_tooltip(link.start, text), self
                 )
-            else:
-                QToolTip.hideText()
-        if link:
             return
         pair = self.pair_at(event.position())
         if pair:
             if pair != self.hover_pair:
                 self.set_hover(pair=pair)
+                if not self.tooltips:
+                    return
                 src, dst, noc = pair
                 text = f"NoC {noc} · {self.endpoint(src)} → {self.endpoint(dst)}"
                 text += f"\n{OPTIONS[self.arrow_key][0]}: {metric_text(self.arrow_key, self.arrow_values[pair])}"
@@ -418,7 +478,7 @@ class ChipMap(QWidget):
         point = self.point_at(event)
         if point != self.hover or self.hover_link or self.hover_pair:
             self.set_hover(tile=point)
-            if point:
+            if point and self.tooltips:
                 text = self.endpoint(point)
                 if self.heat_key != "off" and self.heat_mode == "combined":
                     prefix = "Peak outgoing " if self.heat_key in METRICS else ""
@@ -438,8 +498,6 @@ class ChipMap(QWidget):
                 QToolTip.showText(
                     event.globalPosition().toPoint(), self.network_tooltip(point, text), self
                 )
-            else:
-                QToolTip.hideText()
 
     def leaveEvent(self, event):
         self.set_hover()
@@ -500,10 +558,20 @@ class ChipMap(QWidget):
         # Restore labels and selection marks above the heat.
         p.setFont(font(10, mono=True))
         p.setPen(QColor(MUTED))
-        for n in range(self.chip.width):
-            p.drawText(QRectF(x + n * s, y - 19, s, 18), center, str(n))
-        for n in range(self.chip.height):
-            p.drawText(QRectF(x - 24, y + n * s, 22, s), center, str(n))
+        # The time controls can leave less vertical space in a split pane.
+        # Keep coordinates legible when fitting the whole chip at a small pitch.
+        step_x = max(
+            1, math.ceil((p.fontMetrics().horizontalAdvance(str(self.chip.width - 1)) + 3) / s)
+        )
+        step_y = max(1, math.ceil(p.fontMetrics().height() / s))
+        for n in range(0, self.chip.width, step_x):
+            p.drawText(
+                QRectF(x + (n + (1 - step_x) / 2) * s, y - 19, step_x * s, 18), center, str(n)
+            )
+        for n in range(0, self.chip.height, step_y):
+            p.drawText(
+                QRectF(x - 24, y + (n + (1 - step_y) / 2) * s, 22, step_y * s), center, str(n)
+            )
         p.setFont(font(max(9, min(13, int(s * 0.36))), True))
         for point, kind, rect, shade, alpha, focus, io_bytes in tiles:
             if focus:
@@ -530,7 +598,7 @@ class ChipMap(QWidget):
                     ):
                         p.setPen(QPen(QColor(NETWORKS[network]), 2.6))
                         p.drawLine(rect.topLeft(), rect.topRight())
-            if tag:
+            if tag and rect.width() >= p.fontMetrics().horizontalAdvance(tag):
                 p.setPen(QColor(ink if io_bytes or overlay else SUB if kind == "Router" else shade))
                 p.drawText(rect, center, tag)
             if (
@@ -572,6 +640,7 @@ class ChipMap(QWidget):
 
     def paint_endpoints(self, p, grid, routes):
         for edge in self.visible_pairs():
+            p.setOpacity(routes.opacity(edge))
             curve = self.curves[edge]
             color = NETWORKS[edge[2]]
             active = edge in routes.pairs
@@ -581,10 +650,11 @@ class ChipMap(QWidget):
             p.drawPath(curve)
             if active:
                 draw_head(p, curve.pointAtPercent(0.6), curve.pointAtPercent(1), grid[2], color)
-                if len(routes.pairs) <= 32:
+                if len(routes.pairs) <= 32 or (routes.depths and routes.depths[edge] == 1):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor(TEXT))
                     p.drawEllipse(curve.pointAtPercent(self.progress), 2.5, 2.5)
+        p.setOpacity(1)
 
     def update_geometry(self, grid):
         if self.mode == "endpoints":
@@ -610,7 +680,7 @@ class ChipMap(QWidget):
                 for link in self.routes
                 if self.mode != "shared"
                 or self.pinned
-                or self.single_command
+                or self.selection
                 or self.loads[link]["shared"]
             }
 
@@ -622,6 +692,7 @@ class ChipMap(QWidget):
             for link in self.geometry_by_link.keys() - active:
                 draw_lane(p, self.lanes[link], NETWORKS[link.noc], 1, 38)
         for link in active:
+            p.setOpacity(routes.opacity(link))
             width = (2.4 if self.inspecting else 1) + max(
                 0, min(5, pitch * 0.145 - 1)
             ) * self.arrow_fraction(link)
@@ -635,14 +706,18 @@ class ChipMap(QWidget):
             draw_lane(p, self.lanes[link], color, width, 245 if self.inspecting else 205)
         compact = self.dense and not self.inspecting
         for link in routes.last_hops & active:
+            p.setOpacity(routes.opacity(link))
             draw_head(p, *self.lanes[link][-1], pitch, NETWORKS[link.noc], compact=compact)
+        p.setOpacity(1)
         if compact:
             return
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(BRIGHT))
         for hop, fraction in routes.moving(self.progress):
             if hop in active:
+                p.setOpacity(routes.opacity(hop))
                 p.drawEllipse(pulse_position(self.lanes[hop], fraction), 2.5, 2.5)
+        p.setOpacity(1)
 
     def paint_markers(self, p, grid, routes):
         x, y, pitch = grid
@@ -654,15 +729,18 @@ class ChipMap(QWidget):
             return
         radius = min(6, pitch * 0.2)
         for point, noc in routes.receivers:
+            p.setOpacity(routes.opacity((point, noc)))
             inset = pitch * (0.12 if self.mode == "endpoints" else 0.16)
             rect = QRectF(x + point[0] * pitch, y + point[1] * pitch, pitch, pitch)
             p.setPen(QPen(QColor(NETWORKS[noc]), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(rect.adjusted(inset, inset, -inset, -inset), 4, 4)
         for point, noc in routes.sources:
+            p.setOpacity(routes.opacity((point, noc)))
             p.setPen(QPen(QColor(BRIGHT), 1.3))
             p.setBrush(QColor(NETWORKS[noc]))
             p.drawEllipse(junction(point, noc, grid), radius, radius)
+        p.setOpacity(1)
         if not self.inspecting or len(routes.flows) != 1:
             return
         # Label a single flow without covering adjacent receivers or wrapping off screen.
@@ -726,10 +804,14 @@ class ChipMap(QWidget):
         if not self.inspecting:
             return ""
         flows = (self.preview or self.overview).flows
+        if not flows and self.hover is not None and self.overview.flows:
+            direction = "" if self.hover_direction == "both" else self.hover_direction + " "
+            return f"No {direction}connections at {coord(self.hover)}"
         if not flows:
             return ""
         if len(flows) > 1:
-            return f"{len(flows)} flows · {size_text(sum(f.size for f in flows))}"
+            depth = f" · Depth {self.hover_depth}" if self.hover_depth > 1 else ""
+            return f"{len(flows)} flows · {size_text(sum(f.size for f in flows))}{depth}"
         flow = flows[0]
         dst = (
             self.endpoint(flow.targets[0])
@@ -786,11 +868,7 @@ class ChipMap(QWidget):
             metrics = self.map_data.links.get(link)
             if metrics:
                 if metrics["commands"] != use["commands"]:
-                    html += (
-                        "<h4>SELECTED TRANSFER</h4>"
-                        if self.single_command
-                        else "<h4>SELECTED FLOW</h4>"
-                    )
+                    html += f"<h4>SELECTED {self.selection or 'FLOW'}</h4>"
                 html += table([(METRICS[k][0], metric_text(k, metrics[k])) for k in METRICS])
             html += self.flow_choices()
         else:
@@ -844,6 +922,9 @@ class ChipMap(QWidget):
                 )
         html += "<h4>TRANSFERS</h4>"
         rows = self.transfers
+        if self.issue_window is not None:
+            start, end = self.issue_window
+            html += f"<p>Issue ticks {start:,}–{end - 1:,} · rates use the dispatch span</p>"
         if self.group:
             summary = self.group.summary(rows)
             span = self.group.ticks

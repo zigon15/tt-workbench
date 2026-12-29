@@ -20,6 +20,7 @@ NOTES = [
     "Gaps use the previous dispatch on the same device before filtering. A gap does not prove idle time.",
     "MOp estimates logical work (two ops per multiply-add). Ratios use calls with both measurements.",
     "NoC payload counts multicast once. Rates use BRISC/NCRISC ticks. Modeled shared hops do not prove contention.",
+    "Command and flow_index start at zero per dispatch. Timestamps and flow bounds are issue ticks.",
     "Link pressure compares modeled demand with link_capacity_bpt. It cannot establish stalls.",
     "Tile noc_link, noc_pair and noc_tile metrics contain [NoC 0, NoC 1, NoC 0 minus NoC 1].",
     "For total transport cost, sum byte_hops over transfers. A command can span many links and receivers.",
@@ -83,6 +84,7 @@ def transfers(run, indices):
         row = run.stats.rows[i]
         group = run.traffic.get((row["device"], row["dispatch_id"]))
         if group:
+            indices_by_flow = {}
             for n, t in enumerate(group.transfers):
                 mean, hops = distance(run.chip, t)
                 yield {
@@ -90,6 +92,7 @@ def transfers(run, indices):
                     "device": row["device"],
                     "dispatch_id": row["dispatch_id"],
                     "command": n,
+                    "flow_index": indices_by_flow.setdefault(t.flow_key, len(indices_by_flow)),
                     "timestamp": t.timestamp,
                     "noc": t.noc,
                     "kind": t.kind,
@@ -113,11 +116,14 @@ def flows(run, indices):
         group = run.traffic.get((row["device"], row["dispatch_id"]))
         if not group:
             continue
-        for flow in run.stats.chip_metrics(i).flows:
+        for index, flow in enumerate(run.stats.chip_metrics(i).flows):
             yield {
                 "event_id": row["event_id"],
                 "device": row["device"],
                 "dispatch_id": row["dispatch_id"],
+                "flow_index": index,
+                "first_tick": flow.commands[0].timestamp,
+                "last_tick": flow.commands[-1].timestamp,
                 "noc": flow.noc,
                 "source": flow.source,
                 "destinations": flow.targets,
@@ -372,11 +378,11 @@ def write_report(archive, run, indices, clock):
         ),
         "transfers": (
             lambda: transfers(run, indices),
-            "event_id device dispatch_id command timestamp noc kind bytes issuer proc source destinations vc src_addr dst_addr distance_hops route_hops byte_hops",
+            "event_id device dispatch_id command flow_index timestamp noc kind bytes issuer proc source destinations vc src_addr dst_addr distance_hops route_hops byte_hops",
         ),
         "flows": (
             lambda: flows(run, indices),
-            "event_id device dispatch_id noc source destinations direction commands bytes route_hops",
+            "event_id device dispatch_id flow_index first_tick last_tick noc source destinations direction commands bytes route_hops",
         ),
         "links": (
             lambda: (link for i in indices for link in run.stats.links(i)),
