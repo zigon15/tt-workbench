@@ -27,9 +27,10 @@ keep their historical defaults.
 ## Reproduce
 
 Use the [Ubuntu/Podman prerequisites](setup.md#ubuntu-2404-source-build).
-In [grouped worktrees](setup.md#grouped-worktrees) replace the two bootstrap
+From [grouped `main`](setup.md#grouped-worktrees) replace the two bootstrap
 commands with `uv run tt-profile workspace init --stack aligned` so the
-sources and build use the same managed checkout.
+sources and build use the same managed checkout. On `candidate` use the
+local commands below.
 
 ```sh
 uv sync --locked
@@ -50,7 +51,7 @@ Sources, virtual environments, compiler builds, Tracy tools and optional
 patch copies live under `output/stacks/aligned/`. Crank uses
 `output/stacks/crank/`. The reference continues to use `output/upstream/`
 and `output/toolchains/`. These paths are relative to the active compiler
-installation. Grouped worktrees share the run store. Use separate writable builds even
+installation. Use separate writable builds even
 with common pins: XLA needs StableHLO and PJRT, while Crank builds a PyTorch
 extension. Their CMake options, Python packages and entry points differ.
 When consolidating an XLA build from a sibling checkout, the launcher detects

@@ -1,12 +1,23 @@
 # TT-MLIR 06 · Explicit BF16 rounding
 
-The [cast guard](06-bf16-roundtrip.patch) (formerly `bf16-roundtrip`)
+**Standard · reference TT-XLA.** Preserve explicit narrowing in compiled graphs.
+
+## Problem
+
+Consider `257` in FP32. Casting to BF16 rounds it to 256 under ties-to-even.
+Widening to FP32 still gives 256. Deleting both casts restores 257, which
+changes the result of a later subtraction and can change gradients.
+
+## Solution
+
+The [cast guard](06-bf16-roundtrip.patch)
 prevents TTIR and TTNN from folding FP32 → BF16 → FP32 to the original
 FP32 value. Widening cannot recover discarded bits. The lossless
-BF16 → FP32 → BF16 sequence can still fold. Remove when both upstream
-canonicalisers preserve narrowing and affected workloads pass.
+BF16 → FP32 → BF16 sequence can still fold.
 
-**Regression:** `preserve_bf16_roundtrip.mlir` checks both dialects and
+## Validation
+
+`preserve_bf16_roundtrip.mlir` checks both dialects and
 the reverse sequence. The [diagnostic](../../../../models/src/tt_experiments/roundtrip.py)
 and [CPU tests](../../../../tests/test_bf16_roundtrip.py) expose the rounding
 boundary in outputs and gradients. For inference use `--forward-only`
@@ -18,7 +29,17 @@ uv run tt-profile suite --models bf16_roundtrip --backend ttsim --workers 1 \
   --fp32-acc --steps 1 --backward native --capture-mode minimal --no-patches
 ```
 
-**Performance:** [Isolated validation](../../../../docs/optimisations.md#focused-correctness-checks)
-showed unchanged ResNet-18 cycles and gradients, including the existing
-training mismatch. The rounding diagnostic required extra casts; its device
-cost was untimed. This fix does not enable optional arithmetic changes.
+## Performance
+
+[Adding the guard to the residual and layout fixes](../../../../docs/optimisations.md#focused-correctness-checks)
+left ResNet-18 32×32 inference at 308,457 cycles. Native 64×64 training
+returned identical tensors at 55,366,579 cycles with the same strict failure.
+
+**Diagnostic timing unmeasured · moderate risk.** Retaining casts increased
+calls from 9 to 11 in inference and 18 to 22 in training. Output relative
+L2 fell from 46.59% to zero; gain-gradient error fell from 53.38% to zero.
+This fix does not enable optional arithmetic changes.
+
+## Upstream status
+
+Remove when both upstream canonicalisers preserve narrowing and affected workloads pass.

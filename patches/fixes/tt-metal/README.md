@@ -1,6 +1,7 @@
 # TT-Metal standard fixes
 
 Reference pin `d04395ed8`. [Regression and removal rules](../README.md#reproducing-and-retiring-fixes).
+See [aligned TT-Metal](../aligned/tt-metal/README.md) for its separate series.
 
 - [01 · Convolution reader sizing](01-conv-reader/README.md)
 - [02 · Convolution reduction block count](02-conv-blocks/README.md)

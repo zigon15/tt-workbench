@@ -1,6 +1,7 @@
 # TT-MLIR standard fixes
 
 Reference pin `c282803f8`. [Regression and removal rules](../README.md#reproducing-and-retiring-fixes).
+See [aligned TT-MLIR](../aligned/tt-mlir/README.md) for its separate series.
 
 - [01 · Scatter update ordering](01-scatter/README.md)
 - [02 · Convolution accumulation](02-conv-fp32/README.md)

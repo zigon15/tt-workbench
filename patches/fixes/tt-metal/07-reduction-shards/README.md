@@ -1,5 +1,10 @@
 # TT-Metal 07 · Height reductions across different width shards
 
+**Standard · reference TT-XLA.** Route reduced tiles to the cores that own
+the output, even if the input spans a different grid.
+
+## Problem
+
 In [AlexNet training](../../../archive/candidates/large-filter-gradient/README.md#validation-results)
 `8a493567:alexnet--train`, `classifier.5.bias.grad` had relative L2 98.10%
 and norm ratio 0.19443. AOT `sum_1` reduces a 1×1000 tensor over a singleton
@@ -9,20 +14,36 @@ TT-MLIR emitted a 32-core input and single-core output (`%200` → `%201`
 in `ttnn_alexnet_g1_1798387280650.mlir`). Dispatch 42267648 wrote locally
 on the input grid. The other cores' tiles cannot reach that output shard.
 
-The [standard TT-NN fix and tests](07-reduction-shards.patch) were tested as
-`reduction-shards`. The original first patch (01) keeps local
+## Solution
+
+The [TT-NN fix](07-reduction-shards.patch) combines two changes. The numbers
+below identify the stages in the saved regression evidence.
+
+1. **Routing (01).** A 1,000-element vector occupies 32 tiles. When those
+   tiles move from 32 cores to one core, each writer must compute a destination
+   address on that core. When both layouts agree, it can still write locally.
+2. **Shape (02).** Squeezing a singleton dimension must preserve the padding
+   of the last tile. Otherwise the runtime mistakes a view for a redistribution.
+
+### Routing
+
+The kernel keeps local
 transfers for matching, fully covering grids, widths and orientations.
 Otherwise `TensorAccessor` routes input and output separately, potentially
 increasing NoC traffic. Tests cover matching, consolidated and reoriented
 grids at heights 1 and 33 with a partial tile.
 
-The rank-one view fix (02) keeps
+### Shape
+
+The rank-one view fix keeps
 the physical width when removing leading singleton dimensions from tiled,
 width-sharded tensors. `PerformView` passed logical width 1,000 as the
 padded width instead of 1,024. That looked like a redistribution of
 32-wide shards. Actual width changes still go through the original checks.
 
-## Operator validation
+## Validation
+
+### Operator validation
 
 On Blackhole TT-Sim, the reference TT-Metal build `3cb68579` and a copy
 with only patch 01 ran the same `test_reduce_height_shards.py` cases.
@@ -52,7 +73,7 @@ the combined fix passed **27 reductions and six reshape checks**.
 The tests check shard placement after TT-NN
 materialises the memory configuration. Only tests changed in 03.
 
-## AlexNet output layer
+### AlexNet output layer
 
 With patch 01 alone, the [isolated classifier](../../../../models/README.md#layer-diagnostics)
 reproduced the original 32-core → one-core sum in `g1` without the layout
@@ -78,12 +99,19 @@ The [combined build](../../../../docs/optimisations.md#combined-shard-promotion-
 matched the reduction-only classifier on the output, input gradient
 and both parameter gradients. Whole-network backward remains unverified.
 
-**Performance:** Both original captures recorded 33 calls without device
+## Performance
+
+**Cross-grid cost unmeasured · moderate risk.** Routing tiles across cores
+adds address generation and can increase network traffic.
+Both original captures recorded 33 calls without device
 timing. With the full set, the [timed classifier](../../../../docs/optimisations.md#shard-fix-device-costs)
 kept all 32 output shards and used the local writer. Both parameter
 gradients matched CPU exactly. Native training took 191,223 median step
 cycles at level 2 versus 176,306 at standard level 1 (+8.46%). Standard
 level 2 failed accuracy. Neither the cross-grid writer cost nor whole-model
 accuracy is established. Operator tests have no Workbench RAM reservations.
+
+## Upstream status
+
 Retire when upstream passes the same cases without the fixes. Use the saved
 snapshot for 01 alone.

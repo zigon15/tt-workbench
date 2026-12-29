@@ -7,7 +7,8 @@ Start with the [workspace setup](../README.md#quick-start) on Linux x86-64.
 [tt-profile](profiler/) runs a [PyTorch model](../models/README.md) on CPU or
 [Blackhole TT-Sim](../docs/setup.md).
 It records calls, [checks tensors](../docs/campaigns.md#numerical-checks)
-against eager CPU execution and saves traces under `output/runs/`.
+against eager CPU execution and saves traces in the
+[checkout's run store](../docs/setup.md#grouped-worktrees).
 
 ```bash
 uv run tt-profile run tiny_cnn --backend cpu

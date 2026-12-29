@@ -59,19 +59,32 @@
 - Keep category and standard repository READMEs as short linked indexes.
   Put the details in `<set>/README.md` for each optional set and
   `fixes/<repo>/NN-description/README.md` beside `NN-description.patch`
-  for each standard fix. Preserve `repo/filename.patch` manifest IDs. Identify
-  the component, problem, change, status, dependencies and limitations.
-  Link the source, regression checks and detailed evidence. Keep native
+  for each standard fix. Preserve `repo/filename.patch` manifest IDs. Keep
+  historical aliases needed for replay in the central index. Omit former
+  names from individual guides.
+- Start with purpose, status, component and stack. Use **Problem** to explain
+  the trigger, cause and symptom; **Solution** for the mechanism, dependencies
+  and unaffected paths. Explain complex changes with a worked example,
+  table or diagram for readers new to the investigation.
+- Separate **Performance** from **Validation**. Link source, tests, controls,
+  strict numerical results, gradient checks and capture IDs. Include
+  **Limitations** and **Upstream status** where applicable, with removal
+  criteria for standard fixes. Keep native
   options and overall comparisons in the [optimisation overview](docs/optimisations.md).
 - State the performance impact of each patch. Give the workload, mode,
-  metric and matched baseline for measured gains, unchanged results and
-  regressions. Label combined results and name the other changes. Mark
-  unmeasured or invalid comparisons explicitly. A correctness improvement
-  alone does not establish a speedup.
+  input, precision, metric and matched baseline for measured gains, unchanged
+  results and regressions. Prefer before/after tables with cycles, dispatches,
+  timing coverage and memory. Label combinations and identify the other changes.
+  Mark invalid comparisons explicitly. For unmeasured costs estimate risk
+  (negligible, low, moderate, high or unknown) and explain the likely impact
+  on compute, L1, bandwidth, NoC, dispatches, parallelism or compilation.
+  Never invent percentages or infer a speedup from correctness.
 - After [approval](#patch-decisions), move the whole retired set to the
   [archive](patches/archive/README.md) at `patches/archive/<category>/<set>/`
-  with its original name and unchanged patch bytes. Record the rationale,
-  evidence, replacement and conditions for revisiting it in its README.
+  with its original name and unchanged patch bytes. Keep tests, reproducers
+  and capture references. Include a **Retirement decision** explaining the
+  outcome, replacement and conditions for revisiting it. Capture retention
+  is a separate decision.
   Update indexes, campaigns, tests and links. Reserve retired names and
   aliases. Preserve saved snapshots, hashes, application order and pinned reruns.
 

@@ -10,7 +10,7 @@ the available regression and performance evidence.
 |---|---|
 | [TT-MLIR](tt-mlir/README.md) | Lowering, fusion, precision, saved statistics, shard layouts and Conv2d padding |
 | [TT-Metal](tt-metal/README.md) | Convolution, pooling, BatchNorm, matmul validation and sharded reductions |
-| [PyTorch/XLA](pytorch-xla/README.md) | 01 Running variance in source builds |
+| [PyTorch/XLA](pytorch-xla/README.md) | Running variance in source builds |
 | [TT-XLA](tt-xla/README.md) | Running variance with the pinned wheel and Tracy startup ordering |
 
 See [startup and padding checks](../../docs/optimisations.md#startup-and-convolution-candidate-checks),

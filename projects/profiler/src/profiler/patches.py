@@ -166,8 +166,16 @@ def import_patch(name, repo, path, *, kind="performance"):
     (directory / repo).mkdir()
     (directory / repo / "01-imported.patch").write_bytes(data)
     (directory / "README.md").write_text(
-        f"# {name}\n\nImported [{repo} patch]({repo}/01-imported.patch).\n\n"
-        "**Validation:** No results recorded.\n\n**Performance:** Unmeasured.\n"
+        f"# {name}\n\n**Imported · {kind} · {repo}.** Unvalidated.\n\n"
+        "## Problem\n\n<!-- Explain the trigger, cause and observed behaviour. -->\n\n"
+        f"## Solution\n\n[Source patch]({repo}/01-imported.patch)\n\n"
+        "<!-- Explain the mechanism, dependencies and unaffected paths. -->\n\n"
+        "## Performance\n\n**Unmeasured · unknown risk.** No cost assessment recorded.\n\n"
+        "<!-- Explain likely resource costs or give matched measurements. -->\n\n"
+        "## Validation\n\nNo results recorded.\n\n"
+        "<!-- Link the reproducer, regressions, strict checks and capture IDs. -->\n\n"
+        "## Limitations\n\n<!-- Document supported stacks, layouts and unresolved cases. -->\n\n"
+        "## Upstream status\n\n<!-- Link known reports and state removal criteria. -->\n"
     )
 
 

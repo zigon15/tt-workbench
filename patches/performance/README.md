@@ -12,7 +12,7 @@ unresolved.
 |---|---|---|
 | [compiler-controls](compiler-controls/README.md) | Expose native tuning options | ResNet-18 inference: 36.8% fewer cycles with two options |
 | [phase4-controls](phase4-controls/README.md) | Extend convolution and layout search | Combined only |
-| [matmul-activation](matmul-activation/README.md) | Fuse ReLU or GELU into matmul | Tiny MLP: 7.37% fewer inference cycles, 1.45% fewer training cycles |
+| [matmul-activation](matmul-activation/README.md) | Fuse ReLU or GELU into matmul | Combined Tiny MLP trial: 7.37% fewer inference cycles, 1.45% fewer training cycles |
 | [attention-permute](attention-permute/README.md) | Recognise a combined key permutation | Transformer inference: 33.1% fewer cycles with GELU fusion and corrected precision |
 | [p1-nhwc](p1-nhwc/README.md) | Keep channels last | Combined only |
 | [fp32-reload](fp32-reload/README.md) | Reload convolution partials at full precision | Combined only |

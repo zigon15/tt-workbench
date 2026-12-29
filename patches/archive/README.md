@@ -2,7 +2,8 @@
 
 These sets are excluded from new CLI and Trace Explorer selections. Each
 linked README records the original idea, outcome, replacement and conditions
-for revisiting it. Results are Blackhole TT-Sim device step cycles.
+for revisiting it. Timed results use Blackhole TT-Sim device-step cycles.
+See the [patch lifecycle](../README.md#lifecycle) for the decision process.
 
 | Set | Decision | Evidence |
 |---|---|---|

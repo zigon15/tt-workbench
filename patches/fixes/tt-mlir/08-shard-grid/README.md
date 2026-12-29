@@ -1,13 +1,25 @@
 # TT-MLIR 08 · Reject overflowing shard grids
 
-The [standard op-model guard and mock tests](08-shard-grid.patch)
-were tested as `shard-grid`. ResNet-18 64×64 native backward reused an
-eight-row layout for nine rows during `validateReshard`. `convertToTensorSpec`
-threw before the op-model query could return an error. The guard calls
-Metal's `can_shape_fits_shard_grid` before constructing `TensorSpec`.
-No optional patch is required.
+**Standard · reference TT-XLA.** Reject a layout that needs more core
+rows or columns than the device provides.
 
-**Validation:** `OpModelLibMockDeviceBase.RejectReshardWithTooFewRows`
+## Problem
+
+ResNet-18 64×64 native backward reused an
+eight-row layout for nine rows during `validateReshard`. `convertToTensorSpec`
+threw before the op-model query could return an error. That stopped
+the entire search, even when a larger legal grid was available.
+
+## Solution
+
+The [op-model guard](08-shard-grid.patch) calls Metal's
+`can_shape_fits_shard_grid` before constructing `TensorSpec`. A failed
+fit rejects only that choice. Checking both axes matters: spare columns
+cannot compensate for a missing row when shard dimensions are fixed.
+
+## Validation
+
+`OpModelLibMockDeviceBase.RejectReshardWithTooFewRows`
 checks that a 288×64 request is rejected and the next 256×64 request
 succeeds on the same device. The control threw. All 22 mock tests passed
 [with only this guard](../../../../docs/optimisations.md#isolated-layout-guards).
@@ -19,6 +31,8 @@ convolution used only the grid guard.
 The [combined run](../../layout-safety.md#validation)
 completed backward but missed strict gradient limits. The failed control
 provides no gradient comparison.
+
+### Why the transition block needs two grids
 
 The [transition block](../../../../models/README.md#layer-diagnostics) isolates
 `layer3.0` at the spatial size used by the 64×64 network. In the saved
@@ -34,9 +48,16 @@ The [combined build](../../../../docs/optimisations.md#combined-shard-promotion-
 matched the isolated guard on all 19 block tensors. The unpatched block
 returned no gradients, leaving attribution of the full mismatch inconclusive.
 
-**Performance:** [Native backward](../../../../docs/optimisations.md#shard-fix-device-costs)
+## Performance
+
+[Native backward](../../../../docs/optimisations.md#shard-fix-device-costs)
 on the isolated convolution took 736,448 median step cycles at level 2
 versus 709,391 at standard level 1 (+3.81%). The unpatched level 2 crash
-prevents an isolated cost comparison. Retire when
+prevents an isolated cost comparison. **Low risk for valid grids:** the
+new check runs during compilation. Alternative grids can change device cost.
+
+## Upstream status
+
+Retire when
 upstream rejects the illegal layout, recovers on the mock and passes
 the affected workload without the guard.

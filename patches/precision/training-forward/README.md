@@ -1,27 +1,49 @@
 # Optional BF16 training forward precision
 
-This [TT-XLA patch](tt-xla/01-training-forward.patch) targets
-[ReLU mask differences](../../../docs/optimisations.md#native-backward-diagnostics).
-It changes the AOT training forward callback while preserving native backward.
+**Opt-in · reference TT-XLA.** Match the pinned CPU's forward rounding
+more closely while preserving native backward.
+
+## Problem
+
+Changing the order of addition can flip a [ReLU mask](../../../docs/optimisations.md#native-backward-diagnostics).
+A positive activation passes its upstream gradient, whereas an activation
+rounded to zero blocks it. Small forward differences can therefore produce
+large gradient errors.
+
+## Solution
+
+The [training callback](tt-xla/01-training-forward.patch) runs after
+AOTAutograd separates forward and backward.
 For selected BF16 convolutions feeding BatchNorm or ReLU, TT-NN `cumsum`
 reproduces the four interleaved FP32 sums and tail of PyTorch's CPU
-`gemm_notrans_`. It also computes BatchNorm statistics in FP32 with explicit
-BF16 boundaries and rounds residual additions before ReLU.
+`gemm_notrans_`. For eight products these sums are `p0+p4`, `p1+p5`,
+`p2+p6` and `p3+p7`. Any remainder goes into the first sum before combining
+the four in order. BatchNorm centres with the FP32 mean and rounds saved
+statistics at the CPU's BF16 boundaries. Residual additions round before ReLU.
 
-## Limits and verification
+## Performance
+
+**Untimed · high risk.** Products and prefix sums can each use 80 MB
+before padding. Multiple scans increase traffic and serial work.
+The historical comparison below measured numerical agreement only.
+
+## Limitations
 
 Other CPU kernels and oneDNN can differ. The patch handles ungrouped
 static convolutions with stride 1 or 2, unit dilation, kernels up to
-7×7 and at most 20 million logical products per operation. Products and
-prefix sums can each use 80 MB before padding. The BatchNorm path requires
+7×7 and at most 20 million logical products per operation. The BatchNorm path requires
 BF16 parameters and buffers, power-of-two sample counts above one and at
-most one million activations. [CPU tests](../../../tests/test_training_forward.py)
+most one million activations.
+
+## Validation
+
+[CPU tests](../../../tests/test_training_forward.py)
 use a sequential FP32 reference because CPU `cumsum` accumulates in double.
 Compare `standard` and `precise` in the [diagnostic campaign](../../../benchmarks/campaigns/training-forward-validation.json).
 
-## Results
+### Results
 
-**Performance:** Untimed. With cast preservation, ResNet-18 64×64 training
+With cast preservation, ResNet-18 64×64 training
 parameter cosine rose from 0.89458 to 0.999892. Nine tensors still failed
 strict checks. See [historical selections](../../README.md#saved-selections).
 
@@ -48,6 +70,8 @@ every gradient; elementwise failures remained in the stem BatchNorm
 parameters, stem convolution and six convolution weights in layers 1–2.
 The largest absolute error was 2.75 in `conv1.weight.grad`. The training
 rating passed but the overall numerical comparison still failed.
+
+### Host memory
 
 ResNet-18 training peak RSS/reserved GiB was 5.77/30.38 (failed standard),
 8.83/16.64 (layout), and 10.44/20.55 (precise). All other peaks were

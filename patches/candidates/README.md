@@ -1,6 +1,7 @@
 # Candidate correctness fixes
 
-Reference-stack candidates are opt-in. See each set for verification and limitations.
+Develop opt-in fixes on the `candidate` worktree. See the
+[lifecycle](../README.md#lifecycle) and [targeted checks](../../benchmarks/README.md#quick-correctness-checks).
 
 | Set | Change | Verification |
 |---|---|---|

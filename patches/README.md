@@ -1,9 +1,17 @@
 # Workbench patches
 
-Each category links to the README beside each patch set or standard fix
-series. These describe the change, validation and measured performance.
+Each patch guide explains the problem, solution, validation and performance.
+For untimed paths the risk describes a plausible cost based on the code.
 See [native compiler settings and comparisons](../docs/optimisations.md)
 for the standard stack.
+
+| Performance risk | Basis for the estimate |
+|---|---|
+| Negligible | No expected change to device execution |
+| Low | Limited additional work on a narrow path |
+| Moderate | Extra traffic, dispatches or local memory pressure |
+| High | Substantial extra computation, storage or loss of parallelism |
+| Unknown | Insufficient evidence to assess cost |
 
 | Category | Path under `patches/` | Selection |
 |---|---|---|
@@ -18,8 +26,6 @@ for the standard stack.
 The [aligned TT-XLA series](fixes/aligned/README.md) includes BatchNorm
 buffer isolation, saved statistics and singleton rounding, pooling ties,
 scatter ordering, convolution reader sizing and reduction block counting.
-The former aligned set names remain reserved for snapshots on their
-original bases.
 The [archived aligned experiments](archive/README.md) leave reference
 TT-XLA's FP32 fixes and optional `fp32-reload` unchanged.
 
@@ -31,10 +37,20 @@ order per repository. Keep `README.md` at the set root, outside the target
 repository directories. It is excluded from patch hashes and suite snapshots.
 Trace Explorer creates a starter README on import.
 
+## Lifecycle
+
+Develop one change at a time on [candidate](../docs/setup.md#grouped-worktrees).
+Keep tests and evidence with the patch. After [review](../AGENTS.md#patch-decisions),
+merge the approved standard fix, opt-in set or archived experiment into
+`main`. A failed test during development can still warrant investigation.
+Concluded unsuccessful experiments retain their original bytes and a
+retirement decision. Benchmark accepted changes through `bench`.
+
 ## Isolated builds
 
 All trials in a patched suite share one isolated build. The first build
-copies sources and objects into `output/cache/performance/` using copy-on-write
+copies sources and objects into `cache/performance/` under the
+[private build root](../docs/setup.md#grouped-worktrees) using copy-on-write
 where supported. Allow space for a full stack per build.
 Use trusted patches: build scripts and workers can execute their code.
 Invalid diffs and dirty upstream trees block the build even with
@@ -55,19 +71,20 @@ pins the original bytes and hashes for retries and reruns, including the
 `p2-residual-guard` ID. Reproduce saved comparisons on their recorded base.
 The current reference build rejects double application of promoted fixes.
 
-For new runs omit `sdpa-config`, `residual-guard` (also `p2-residual-guard`)
-and `bf16-roundtrip`. They are [TT-MLIR fixes 04–06](fixes/tt-mlir/README.md).
+Saved names remain reserved. Omit the following sets from new runs:
+
+| Snapshot IDs | Standard implementation |
+|---|---|
+| `sdpa-config`, `residual-guard` / `p2-residual-guard`, `bf16-roundtrip` | [TT-MLIR 04–06](fixes/tt-mlir/README.md) |
+| `layout-safety`, `matmul-tiles`, `reduction-shards`, `sharded-readback`, `shard-grid` | [TT-Metal 06–07](fixes/tt-metal/README.md) and [TT-MLIR 07–08](fixes/tt-mlir/README.md) |
+| `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](fixes/tt-xla/02-tracy-env-init/README.md) and [TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md) |
+| Aligned CNN selections | [Aligned manifest](fixes/aligned/README.md) and [historical snapshot](candidates/aligned-cnn/README.md) |
+
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.
 
-The former `layout-safety` set is standard on reference TT-XLA. Omit
-`matmul-tiles` and `reduction-shards` ([TT-Metal 06–07](fixes/tt-metal/README.md)),
-`sharded-readback` and `shard-grid` ([TT-MLIR 07–08](fixes/tt-mlir/README.md)).
-Their names remain reserved for saved snapshots. The [combined validation](../docs/optimisations.md#combined-shard-promotion-evidence)
+The [combined shard validation](../docs/optimisations.md#combined-shard-promotion-evidence)
 used TT-MLIR `3ef204e5` and TT-Metal `b651e026` before promotion.
 
-`tracy-env-init` and `conv-padding-order` are now standard reference fixes
-[TT-XLA 02](fixes/tt-xla/02-tracy-env-init/README.md) and
-[TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md).
-Their names remain reserved. The [individual trials](../docs/optimisations.md#startup-and-convolution-candidate-checks)
+The [startup and padding trials](../docs/optimisations.md#startup-and-convolution-candidate-checks)
 used TT-XLA `450c5159` and TT-MLIR `b6dd78e0`.
