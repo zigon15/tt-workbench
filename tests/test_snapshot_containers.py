@@ -34,7 +34,7 @@ def test_snapshot_worker_mounts(tmp_path, stack):
         "scripts/blackhole-env.sh",
         "packages/tt-trace/src/tt_trace/__init__.py",
         "packages/tt-trace/src/tt_trace/layout.py",
-        "revisions.crank.lock",
+        "revisions.aligned.lock",
     ):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(WORKSPACE / name, source / name)

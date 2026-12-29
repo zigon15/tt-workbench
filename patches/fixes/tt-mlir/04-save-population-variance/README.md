@@ -1,6 +1,6 @@
-# Aligned TT-MLIR 04 · Saved BatchNorm statistics
+# TT-MLIR 04 · Saved BatchNorm statistics
 
-**Standard · aligned TT-XLA FlatBuffer runtime.** Distinguish a request
+**Standard · aligned TT-XLA and TT-Crank FlatBuffer runtime.** Distinguish a request
 to save training statistics from a running-average update.
 
 ## Problem
@@ -21,24 +21,24 @@ statistics. Unmarked training graphs retain ordinary running updates.
 
 Rebuild compiler and runtime together and recompile graphs.
 
-Apply after [03](../../../tt-mlir/03-batch-norm/README.md) with
-[Metal 01](../../tt-metal/01-save-population-variance/README.md) and the
-[wheel correction](../../../tt-xla/01-batch-norm-wheel/README.md).
+Apply after [03](../03-batch-norm/README.md) with
+[Metal 01](../../tt-metal/01-save-population-variance/README.md). Only XLA needs the
+[wheel correction](../../tt-xla/01-batch-norm-wheel/README.md).
 
 ## Validation
 
 The patch tests marked StableHLO, unmarked unit momentum and absolute
-variance error. The [two-layer diagnostic](../../../../../docs/optimisations.md#aligned-batchnorm)
+variance error. The [two-layer diagnostic](../../../../docs/optimisations.md#aligned-batchnorm)
 went from 7/20 to 20/20 strict checks.
 
 ## Performance
 
 With Metal 01 and private buffers, isolated 8×8 ResNet-18
-BatchNorm training took [274,827 vs 277,824 median cycles](../../../../../docs/optimisations.md#aligned-cnn-layers)
+BatchNorm training took [274,827 vs 277,824 median cycles](../../../../docs/optimisations.md#aligned-cnn-layers)
 on the aligned control. Calls fell from 87 to 86 and tracked peak live
 memory stayed at 3,246,336 bytes. **Shared copies untimed · low risk**
 for a single layer because it needs no private copy. The
-[block](../../../../../docs/optimisations.md#aligned-resnet-18-block) still
+[block](../../../../docs/optimisations.md#aligned-resnet-18-block) still
 fails strict gradients.
 
 ## Upstream status

@@ -16,7 +16,13 @@ from profiler.cli import parser, request_from_args
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
 from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
-from tt_trace.patches import ALIGNED_CANDIDATES, ALIGNED_PROMOTED, aligned_fixes
+from tt_trace.patches import (
+    ALIGNED_CANDIDATES,
+    ALIGNED_PORTS,
+    ALIGNED_PROMOTED,
+    aligned_fixes,
+    fix_library,
+)
 from tt_trace.ranking import workload
 
 
@@ -153,28 +159,63 @@ def test_block_uses_aligned_standard_only(tmp_path):
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
 
-@pytest.mark.parametrize("fault", ["path", "duplicate", "checksum", "linked", "missing"])
-def test_aligned_manifest_rejects_invalid_inputs(tmp_path, fault):
+def test_component_library_keeps_the_original_series(tmp_path):
+    root = WORKSPACE / "patches/fixes"
+    library = fix_library(root)
+    reference, aligned = library["reference"], library["aligned"]
+    assert len(reference) == 21 and len(aligned) == 10
+    assert list(reference) == patches.patch_catalog()["standard_fixes"]
+    assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
+    assert len(set(reference.values()) & set(aligned.values())) == 6
+    assert patches.patch_catalog()["crank_fixes"] == [
+        key for key in aligned if key.startswith(("tt-mlir/", "tt-metal/"))
+    ]
+    for series in library.values():
+        for name, path in series.items():
+            repo, filename = name.split("/")
+            assert path.parent == root / repo / filename.removesuffix(".patch")
+
+    # Same implementation and regression; the saved-statistics helper changes include context.
+    key = "tt-metal/05-batch-mean.patch"
+    assert reference[key] != aligned[key]
+
+    def edits(path):
+        return [line for line in path.read_bytes().splitlines() if line.startswith((b"+", b"-"))]
+
+    assert edits(reference[key]) == edits(aligned[key])
+    for series in (reference, aligned):
+        path = tmp_path / "fixes.json"
+        save(path, {key: digest(series[key])})
+        assert dict(patches.referenced_fixes(path)) == {key: series[key].read_bytes()}
+
+
+@pytest.mark.parametrize("stack", ["reference", "aligned"])
+@pytest.mark.parametrize("fault", ["path", "duplicate", "checksum", "linked", "missing", "extra"])
+def test_fix_manifest_rejects_invalid_inputs(tmp_path, stack, fault):
     root = tmp_path / "fixes"
     shutil.copytree(WORKSPACE / "patches/fixes", root)
-    path = root / "aligned/series.json"
+    path = root / "series.json"
     data = json.loads(path.read_text())
-    key = "tt-mlir/03-batch-norm.patch"
-    file = aligned_fixes(root)[key]
+    key = "tt-metal/05-batch-mean.patch"
+    file = fix_library(root)[stack][key]
     if fault == "path":
-        data["../" + key] = data.pop(key)
-    if fault == "duplicate":
-        data["aligned/" + key] = data[key]
+        data[stack]["../" + key] = data[stack][key]
     if fault == "checksum":
         file.write_text("changed")
+    if fault == "extra":
+        file.with_name("unlisted.patch").write_text("extra")
     if fault in ("linked", "missing"):
         other = tmp_path / "moved"
         file.rename(other)
         if fault == "linked":
             file.symlink_to(other)
-    path.write_text(json.dumps(data))
-    with pytest.raises(ValueError, match="aligned fix"):
-        aligned_fixes(root)
+    text = json.dumps(data)
+    if fault == "duplicate":
+        entry = f'"{key}": "{data[stack][key]}"'
+        text = text.replace(entry, f"{entry}, {entry}")
+    path.write_text(text)
+    with pytest.raises(ValueError, match="fix|registered patches"):
+        fix_library(root)
 
 
 def test_projection_and_block_share_aligned_settings(tmp_path):
@@ -207,13 +248,13 @@ def test_projection_timing_uses_passing_dependencies_only(tmp_path):
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
-    assert not active.intersection(ALIGNED_CANDIDATES)
+    assert active.intersection(ALIGNED_CANDIDATES) == ALIGNED_PORTS
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
-    root = WORKSPACE / "patches/candidates"
+    root = WORKSPACE / "patches/archive/candidates"
     original = dict(patches.referenced_fixes(root / name / "fixes.json"))
     path = "tt-metal/03-conv-partials.patch"
-    original[path] = (root.parent / "archive/candidates/aligned-conv-partials" / path).read_bytes()
+    original[path] = (root / "aligned-conv-partials" / path).read_bytes()
     folder = tmp_path / "suites/original"
     files = []
     for path, data in sorted(original.items()):
@@ -391,11 +432,15 @@ def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
     file = tmp_path / "fixes/tt-metal/01-example/01-example.patch"
     file.parent.mkdir(parents=True)
     file.write_text("original")
+    file.with_name("README.md").write_text("guide")
+    ids = {"tt-metal/01-example.patch": digest(file)}
+    save(tmp_path / "fixes/series.json", {"reference": ids, "aligned": ids})
     path = tmp_path / "fixes.json"
     save(path, {"tt-metal/01-example.patch": digest(file)})
     file.write_text("edited")
     with pytest.raises(ValueError, match="changed"):
         list(patches.referenced_fixes(path))
+    file.write_text("original")
     save(path, {"tt-metal/../01-example.patch": digest(file)})
     with pytest.raises(ValueError, match="Invalid"):
         list(patches.referenced_fixes(path))
@@ -411,19 +456,22 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
     file.write_text("guard")
     (other / "README.md").write_text("test guard")
     (repo / "01-guard").symlink_to(other)
-    assert patches.patch_catalog()["standard_fixes"] == []
+    ids = {"tt-metal/01-guard.patch": digest(file)}
+    save(tmp_path / "fixes/series.json", {"reference": ids, "aligned": ids})
+    with pytest.raises(ValueError, match="linked"):
+        patches.patch_catalog()
     path = tmp_path / "fixes.json"
     save(path, {"tt-metal/01-guard.patch": digest(file)})
-    with pytest.raises(ValueError, match="linked reference fix"):
+    with pytest.raises(ValueError, match="linked"):
         list(patches.referenced_fixes(path))
 
 
-@pytest.mark.skipif(
-    not (ALIGNED_ROOT / "upstream/tt-metal/.git").exists(), reason="requires aligned bootstrap"
-)
-def test_promoted_series_against_actual_sources():
+@pytest.mark.parametrize("stack,root", [("reference", OUTPUT), ("aligned", ALIGNED_ROOT)])
+def test_promoted_series_against_actual_sources(stack, root):
+    if not (root / "upstream/tt-metal/.git").exists():
+        pytest.skip(f"requires {stack} bootstrap")
     subprocess.run(
-        [sys.executable, "-B", "scripts/bootstrap.py", "--stack", "aligned", "--check"],
+        [sys.executable, "-B", "scripts/bootstrap.py", "--stack", stack, "--check"],
         cwd=WORKSPACE,
         check=True,
     )

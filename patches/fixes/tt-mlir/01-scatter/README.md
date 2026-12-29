@@ -1,7 +1,7 @@
 # TT-MLIR 01 · Scatter update ordering
 
-**Standard · reference and aligned TT-XLA.** Keep each scatter update
-paired with its destination during StableHLO conversion.
+**Standard · all builds.** Keep each scatter update paired with its
+destination during StableHLO conversion. Crank enters at TTIR and skips this pass.
 
 ## Problem
 

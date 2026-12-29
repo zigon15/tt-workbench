@@ -8,27 +8,15 @@ stack="$tree_output/stacks/crank"
 if [[ $1 == --inside ]]; then stack=${TT_CRANK_STACK_ROOT:-$stack}; fi
 mlir="$stack/upstream/tt-mlir"
 metal="$stack/upstream/tt-metal"
-sim=$(awk '$1=="ttsim" {print $3}' revisions.crank.lock)
+sim=$(awk '$1=="ttsim" {print $4}' revisions.aligned.lock)
 if [[ $1 == build ]]; then
-    mkdir -p "$stack/upstream" "$stack/home"
-    while read -r name repo sha; do
-        [[ $name == tt-mlir || $name == tt-metal ]] || continue
-        dir="$stack/upstream/$name"
-        if [[ ! -d $dir/.git ]]; then
-            git init -q "$dir"
-            git -C "$dir" remote add origin "https://github.com/$repo.git"
-            git -C "$dir" fetch --depth=1 origin "$sha"
-            git -C "$dir" checkout -q --detach "$sha"
-        fi
-        if [[ $(git -C "$dir" rev-parse HEAD) != "$sha" || -n $(git -C "$dir" status --porcelain) ]]; then
-            echo "Expected a clean $name checkout at $sha in $dir" >&2
-            exit 1
-        fi
-    done < revisions.crank.lock
+    python3 -B scripts/bootstrap.py --stack crank
+    mkdir -p "$stack/home"
     if [[ $(git -C "$mlir" rev-parse --is-shallow-repository) == true ]]; then
-        git -C "$mlir" fetch --unshallow --tags origin "$(git -C "$mlir" rev-parse HEAD)"
+        # The local Workbench patch commit does not exist on the remote.
+        base=$(awk '$1=="tt-mlir" {print $3}' revisions.aligned.lock)
+        git -C "$mlir" fetch --unshallow --tags origin "$base"
     fi
-    git -C "$metal" submodule update --init --recursive --depth 1
 fi
 if [[ $1 != --inside ]]; then
     image="ghcr.io/tenstorrent/tt-mlir/tt-mlir-ci-ubuntu-24-04:$(cd "$mlir" && bash .github/get-docker-tag.sh)"
@@ -102,6 +90,8 @@ if [[ $1 == build ]]; then
         -DTT_RUNTIME_ENABLE_PERF_TRACE=ON -DTT_CRANK_BUILD_TESTS=OFF \
         -DTTMLIR_TTMETAL_SOURCE_DIR="$metal" -DTT_CRANK_SIM_ARCH=bh \
         -DTT_CRANK_TTSIM_VERSION="$sim"
+    # A completed ExternalProject stamp can hide newly applied TT-Metal fixes.
+    rm -f third_party/tt-metal/src/tt-metal-stamp/tt-metal-build
     cmake --build build --target tt_crank_python
     cmake --install build --component tt_crank_python
     python -m pip freeze > "$stack/requirements.lock"

@@ -1,10 +1,12 @@
 # Standard bug fixes
 
-Both standard and patched reference builds include the series below.
-[Aligned TT-XLA](aligned/README.md) uses its own pinned subset and
-variance corrections. TT-Crank uses neither series.
-[Candidate fixes](../candidates/README.md) are opt-in. Each series records
-the available regression and performance evidence.
+One component library supplies both TT-XLA builds. The [manifest](series.json)
+pins the exact order and SHA-256 of each selection: 21 reference entries
+and 10 aligned. [TT-Crank](../../docs/crank.md#build-and-run) consumes all
+nine aligned backend entries in the same order, excluding the XLA wheel adapter.
+See the [compatibility audit](../../docs/stack-alignment.md#fix-audit)
+and [aligned verification](../../docs/optimisations.md#aligned-standard-verification).
+[Candidate fixes](../candidates/README.md) are opt-in.
 
 | Repository | Coverage |
 |---|---|
@@ -20,16 +22,21 @@ and [historical layout results](layout-safety.md).
 
 ## Reproducing and retiring fixes
 
-[Bootstrap](../../docs/setup.md#bootstrap) starts from [revisions.lock](../../revisions.lock)
-and applies fixes in order from `01`, without gaps or repeated numbers.
-Each `patches/fixes/<repo>/NN-description/` contains only `NN-description.patch`
-and `README.md`. Use the GitHub repository name: for example, `pytorch-xla/`
-targets `output/upstream/pytorch/xla/`. It checks the complete series in a
-temporary Git index before updating that checkout.
+[Bootstrap](../../docs/setup.md#bootstrap) reads the same manifest as the CLI
+and Trace Explorer. It checks each repository's selected series against the
+[reference](../../revisions.lock) or [aligned](../../revisions.aligned.lock)
+pin in a temporary Git index before updating that checkout. Reference entries
+are contiguous from `01` per repository. Aligned entries retain their original
+IDs and dependency order, including repeated numbers with different names.
 
-The catalogue and `fixes.json` use `<repo>/NN-description.patch` as the
-stable identifier. Candidate snapshots retain these paths and the original
-patch bytes. README edits do not change patch hashes or compiler builds.
+Store `NN-description.patch` and `README.md` together under
+`patches/fixes/<repo>/NN-description/`. Use the GitHub repository name:
+`pytorch-xla/` targets `output/upstream/pytorch/xla/`. Keep standalone
+regressions in `<repo>/tests/`. The catalogue and `fixes.json` use
+`<repo>/NN-description.patch` as the stable ID. Shared entries use the same
+file. When hashes differ, the aligned series reads `NN-description.aligned.patch`
+beside it. Only [mean rounding](tt-metal/05-batch-mean/README.md) needs this
+context change. Candidate snapshots retain their own bytes and order.
 
 Each guide links its regression, embedded in the patch or supplied here
 for standalone checks. Run it on the locked and corrected
@@ -39,8 +46,8 @@ Related upstream reports can use different reproducers.
 
 On a pin change, recommend removal only when the replacement passes its
 regression and affected workloads without the patch. After
-[user approval](../../AGENTS.md#patch-decisions), remove the fix and renumber
-the series in dependency order. Verify offline and rerun bootstrap. Retain previous
+[user approval](../../AGENTS.md#patch-decisions), update the affected selections
+in dependency order. Verify offline and rerun bootstrap. Retain previous
 [capture records](../../docs/optimisations.md).
 
 ## BatchNorm and upgrades
@@ -52,5 +59,5 @@ standard deviation for backward must use population variance.
 Check the StableHLO contract after [TT-Metal #55440](https://github.com/tenstorrent/tt-metal/pull/55440)
 and [TT-MLIR #9395](https://github.com/tenstorrent/tt-mlir/issues/9395).
 Recommend removing the [wheel workaround](tt-xla/01-batch-norm-wheel/README.md) once the installed wheel
-returns the correct running variance. See the [aligned BatchNorm reproducer](aligned/tt-mlir/04-save-population-variance/README.md)
+returns the correct running variance. See the [aligned BatchNorm reproducer](tt-mlir/04-save-population-variance/README.md)
 for double correction and shared buffers on newer revisions.

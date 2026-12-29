@@ -40,7 +40,7 @@ On `450c5159`, all three flag cases (absent, `0`, `1`)
 failed both ordering checks before the fix and passed after it. Run the
 included `tests/pjrt/test_tt_plugin_startup.py` with `pytest -p torch_xla`
 to load the plugin through Torch/XLA first. This covers repeated setup.
-The [fresh import check](../../check_tracy_startup.py) with `PJRT_DEVICE=TT`
+The [fresh import check](../tests/check_tracy_startup.py) with `PJRT_DEVICE=TT`
 observed one late StableHLO write in each control and no late Python
 environment writes after the fix. It does not initialise a device.
 

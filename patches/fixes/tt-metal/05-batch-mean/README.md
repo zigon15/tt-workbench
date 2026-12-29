@@ -1,7 +1,7 @@
 # TT-Metal 05 · BatchNorm mean rounding
 
-**Standard · reference TT-XLA.** The [aligned version](../../aligned/tt-metal/05-batch-mean/README.md)
-has separate validation.
+**Standard · all builds.** Round Blackhole BF16 training
+means correctly when each image contributes one value per channel.
 
 ## Problem
 
@@ -15,6 +15,9 @@ both the running mean and every centred input in that channel.
 The [training fix](05-batch-mean.patch) reduces 1×1 spatial inputs across
 the batch in FP32, then casts the mean to BF16 with ties to even before
 centering. Other spatial sizes keep the existing reduction.
+The [aligned diff](05-batch-mean.aligned.patch) has the same implementation
+and regression with shorter include context so it applies after the
+[saved variance helper](../01-save-population-variance/README.md).
 Related: [TT-Metal #70123](https://github.com/tenstorrent/tt-metal/issues/70123).
 
 ## Validation
@@ -25,12 +28,22 @@ The [unpatched aligned pin](../../../../docs/stack-alignment.md#fix-audit)
 failed the running-mean check. The [running variance correction](../../README.md#batchnorm-and-upgrades)
 is separate.
 
+On aligned TT-XLA the midpoint, running-variance, aliasing and inference
+tests passed. [ResNet-18 final BatchNorm](../../../../docs/optimisations.md#aligned-singleton-batchnorm)
+passed output and parameter-gradient checks on two seeds. Six input-gradient
+positions per seed still failed on both builds; none worsened. The 2×2
+control stayed exact between builds.
+
 ## Performance
 
-**Unmeasured · moderate risk.** The FP32 reduction and explicit rounding
+**Reference unmeasured · moderate risk.** The FP32 reduction and explicit rounding
 need extra storage and cast work on the singleton training path.
+
+On aligned TT-XLA, one cold BF16 2×32×1×1 two-layer training step took
+449,935 device cycles against 472,925 before this fix (−4.86%). Tracked
+peak was unchanged. The failing 512-channel layer was untimed.
 
 ## Upstream status
 
-Retire when
-the native mean rounds midpoints correctly and the affected training checks pass.
+Retire when the native mean rounds midpoints correctly and saved-statistics
+and training checks pass with equivalent or better gradient agreement.

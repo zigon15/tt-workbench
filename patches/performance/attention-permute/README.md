@@ -1,6 +1,6 @@
 # Attention key permutation
 
-**Opt-in · reference TT-MLIR.** Recognise attention when the graph combines
+**Opt-in · reference and aligned TT-MLIR.** Recognise attention when the graph combines
 two changes of key layout into one operation.
 
 ## Problem
@@ -24,6 +24,9 @@ by the original matmul from the one expected by SDPA. Here `B` is batch,
 The pass validates the proposed key type before rewriting the graph.
 Shape, mask and single-use checks still apply. The reference build
 includes [TT-MLIR 04](../../fixes/tt-mlir/04-sdpa-config/README.md) for precision.
+On aligned TT-XLA the matcher alone dispatched HiFi2 without FP32. The
+[precision candidate](../../candidates/sdpa-precision-config/README.md#fused-transformer-inference)
+restored HiFi4/FP32 in the Transformer check.
 
 ## Performance
 

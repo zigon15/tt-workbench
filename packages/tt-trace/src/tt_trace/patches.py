@@ -1,4 +1,4 @@
-"""Stable build identities and display names for optional compiler changes."""
+"""Standard fix manifests and stable identities for optional compiler changes."""
 
 import hashlib
 import json
@@ -20,48 +20,87 @@ ALIGNED_PROMOTED = frozenset(
         "aligned-batch-mean",
     }
 )
-ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
-    {
-        "aligned-cnn",  # Saved pre-split suites.
-        "aligned-conv-fp32",
-        "aligned-conv-partials",
-    }
+ALIGNED_PORTS = frozenset(
+    {"sdpa-precision-config", "conv-padding-queries", "reduce-height-ownership"}
+)
+ALIGNED_CANDIDATES = (
+    ALIGNED_PROMOTED
+    | ALIGNED_PORTS
+    | frozenset(
+        {
+            "aligned-cnn",  # Saved pre-split suites.
+            "aligned-conv-fp32",
+            "aligned-conv-partials",
+        }
+    )
 )
 
 
-def aligned_fixes(root):
-    """Read the same ordered, hash-pinned series for bootstrap and the UI."""
-    manifest = root / "aligned/series.json"
+def _unique_entries(pairs):
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError("Duplicate standard fix or series")
+    return entries
+
+
+def fix_library(root):
+    """Resolve ordered IDs to verified files for bootstrap, the CLI and Explorer."""
+    manifest = root / "series.json"
     if manifest.resolve() != manifest or not manifest.is_file():
-        raise ValueError(f"Missing or linked aligned fix manifest: {manifest}")
-    entries = json.loads(manifest.read_text(), object_pairs_hook=tuple)
-    if not isinstance(entries, tuple) or not entries:
-        raise ValueError(f"Expected an ordered object of aligned fixes in {manifest}")
-    fixes = {}
-    for key, expected in entries:
-        match = re.fullmatch(
-            r"(aligned/)?(tt-xla|tt-metal|tt-mlir)/(\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*)\.patch",
-            key,
-        )
-        if not match:
-            raise ValueError(f"Invalid aligned fix: {key}")
-        prefix, repo, stem = match.groups()
-        name = f"{repo}/{stem}.patch"
-        if name in fixes:
-            raise ValueError(f"Duplicate aligned fix: {name}")
-        folder = root / (prefix or "") / repo / stem
-        patch = folder / f"{stem}.patch"
-        readme = folder / "README.md"
-        if (
-            folder.resolve() != folder
-            or not folder.is_dir()
-            or set(folder.iterdir()) != {patch, readme}
-            or any(p.is_symlink() or not p.is_file() for p in (patch, readme))
-            or hashlib.sha256(patch.read_bytes()).hexdigest() != expected
-        ):
-            raise ValueError(f"Missing, linked or changed aligned fix: {key}")
-        fixes[name] = patch
-    return fixes
+        raise ValueError(f"Missing or linked standard fix manifest: {manifest}")
+    series = json.loads(manifest.read_text(), object_pairs_hook=_unique_entries)
+    if not isinstance(series, dict) or series.keys() != {"reference", "aligned"}:
+        raise ValueError(f"Expected reference and aligned fix series in {manifest}")
+
+    library = {}
+    files = {}
+    for stack in ("reference", "aligned"):
+        entries = series[stack]
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError(f"Expected an ordered object of {stack} fixes in {manifest}")
+        fixes = library[stack] = {}
+        counts = {}
+        for key, expected in entries.items():
+            match = re.fullmatch(
+                r"(pytorch-xla|tt-xla|tt-metal|tt-mlir)/(\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*)\.patch",
+                key,
+            )
+            if not match or (stack == "aligned" and key.startswith("pytorch-xla/")):
+                raise ValueError(f"Invalid {stack} fix: {key}")
+            repo, stem = match.groups()
+            counts[repo] = counts.get(repo, 0) + 1
+            if stack == "reference" and int(stem[:2]) != counts[repo]:
+                raise ValueError(f"Expected a regular {counts[repo]:02d}-description in {repo}")
+            folder = root / repo / stem
+            # A context-only port can have the same historical ID but different bytes.
+            original = series["reference"].get(key, expected)
+            suffix = ".aligned.patch" if original != expected else ".patch"
+            patch = folder / (stem + suffix)
+            readme = folder / "README.md"
+            if (
+                folder.resolve() != folder
+                or any(p.is_symlink() or not p.is_file() for p in (patch, readme))
+                or hashlib.sha256(patch.read_bytes()).hexdigest() != expected
+            ):
+                raise ValueError(f"Missing, linked or changed {stack} fix: {key}")
+            files.setdefault(folder, {readme}).add(patch)
+            fixes[key] = patch
+    for folder, expected in files.items():
+        if set(folder.iterdir()) != expected:
+            raise ValueError(f"Expected only registered patches and README.md in {folder}")
+    return library
+
+
+def aligned_fixes(root):
+    return fix_library(root)["aligned"]
+
+
+CRANK_REPOS = ("tt-mlir", "tt-metal")
+
+
+def backend_fixes(aligned):
+    """Share the aligned backend in manifest order, excluding frontend adapters."""
+    return {key: path for key, path in aligned.items() if key.split("/")[0] in CRANK_REPOS}
 
 
 def patch_id(name):

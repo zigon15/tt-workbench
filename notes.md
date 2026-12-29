@@ -8,8 +8,11 @@ independently against matched controls and strict CPU outputs and gradients.
 
 ### Correctness
 
-- [ ] Isolate the [remaining AlexNet gradient errors](docs/optimisations.md#sliced-convolution-verification) upstream of the input
-  filter, starting with the intermediate classifier layers.
+- [ ] Investigate [AlexNet backward errors](docs/optimisations.md#alexnet-backward-errors)
+  (`5284537d`): 15 of 17 gradients failed strict CPU checks. Start at
+  `classifier.3`, the first failing layer in backward order. Compare the
+  matmul output, ReLU mask and gradients on both sides of the gate, then
+  the bias reduction, against CPU to locate the first divergence.
 - [ ] [Transformer gradients](#level-2-transformer-training-failure):
   isolate the block-sharded matmul reader.
 - [ ] ResNet-18: resolve projection weight types and shard compatibility.
@@ -31,7 +34,7 @@ See the [roadmap](docs/roadmaps/next_steps.md).
 Check the [saved dispatches](docs/optimisations.md#level-2-transformer-gradients)
 against the smallest reproducer:
 
-1. Run the [direct TT-NN cases](patches/candidates/README.md#transposed-matmul-diagnostic) on
+1. Run the [direct TT-NN cases](tests/test_matmul_transpose_shards.py) on
    the standard build. Compare `dW = dYᵀ @ X` with interleaved, explicitly
    transposed and untransposed controls. Confirm input readback first.
 2. Run the [MLP checks](benchmarks/README.md#quick-correctness-checks)
@@ -50,17 +53,13 @@ against the smallest reproducer:
 
 See [training prerequisites](docs/roadmaps/next_steps.md#future-opportunity-reduce-training-layout-costs).
 
-## Future task: share one backend across TT-XLA and TT-Crank
+## Backend verification and migration
 
-TT-XLA still defaults to reference. [Aligned TT-XLA](docs/stack-alignment.md)
-and TT-Crank already pin the same TT-MLIR, TT-Metal and TT-Sim versions,
-but only TT-XLA applies the aligned standard fixes.
-
-- [ ] Define shared backend revisions in one place. Keep separate frontend
-  builds, Python environments and caches.
-- [ ] Complete the [reference fix audit](docs/stack-alignment.md#fix-audit).
-  Validate applicable backend fixes on both frontends and organise standard
-  fixes by component under `patches/fixes/`.
+- [ ] Review [backend ports](docs/stack-alignment.md#backend-ports) individually
+  before changing either standard build. Keep the rejected FP32 changes
+  out of the aligned series.
+- [ ] Validate the applicable [shared fixes](patches/fixes/README.md) on
+  both frontends, including affected training paths as Crank supports them.
 - [ ] Verify matched inference and investigate outstanding CNN gradient
   discrepancies before switching defaults.
 - [ ] After approval, make aligned the default for both frontends, retire

@@ -1,6 +1,7 @@
 # TT-Metal 04 · Max-pool ties
 
-**Standard · reference and aligned TT-XLA.** Match PyTorch's max-pool indices.
+**Standard · all builds.** Match PyTorch's max-pool indices. Crank's
+inference lowering discards indices, so it cannot verify tie routing.
 
 ## Problem
 

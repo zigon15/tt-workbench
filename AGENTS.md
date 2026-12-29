@@ -30,6 +30,11 @@
 - Verify the snapshot ID and destination. Once frozen, development may continue
   in `main`. Never edit snapshots, installed upstream sources or managed environments.
   Preserve capture and campaign pins. Use Workbench's stack locks and private patched builds.
+- For compilation, use all available logical CPUs minus two, with a minimum
+  of one job (`JOBS=$(nproc --ignore=2)`). Set `JOBS` on builds and on
+  commands that may rebuild a stack. Keep benchmark worker counts and RAM
+  reservations separate. To change parallelism mid-build, stop Ninja cleanly
+  and resume the same snapshot and build directory without cleaning.
 
 # Documentation
 

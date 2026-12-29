@@ -19,17 +19,27 @@ uv run tt-profile run tiny_mlp --backend ttsim --frontend crank --steps 1
 uv run tt-explorer-ui
 ```
 
-`build crank` reads [revisions.crank.lock](../revisions.crank.lock) and
-builds under `output/stacks/crank/`. The build container defaults to two CPUs
-and 10 GiB (`JOBS` and `CRANK_BUILD_MEMORY`). Existing source trees must be
-clean and match their pins. The worker uses the recorded image ID and its
-own Python environment. Crank uses PyTorch 2.10 and TT-Sim v1.10.8; the host
+`build crank` uses the [shared lock](../revisions.aligned.lock) and the
+TT-MLIR and TT-Metal entries of the [aligned series](../patches/fixes/series.json).
+The TT-XLA wheel adapter stays with XLA. Bootstrap checks the upstream pins,
+submodules and patch hashes before compiling in `output/stacks/crank/`.
+The build container defaults to two CPUs and 10 GiB (`JOBS` and
+`CRANK_BUILD_MEMORY`). Crank uses PyTorch 2.10 and TT-Sim v1.10.8; the host
 CPU reference uses the workspace's PyTorch 2.11. The run records both versions.
+
+Each successful build records the ordered patch hashes, deterministic commits,
+trees, image, requirements and library hashes. Before launching a worker,
+Workbench reconstructs the expected trees offline and checks the build record.
+Dirty checkouts, local replacement commits and stale artifacts block execution.
+Rebuild after updating the shared series. Older snapshots retain their own
+source locks and require the corresponding installation for exact replay.
 
 Smoke checks the simulator mapping, Blackhole architecture and a BF16
 addition with strict CPU fallback detection. The first check also builds
 matching Tracy 0.14.1 host tools. The standard TT-XLA checkout, Python
 environment, firmware overlays and Tracy tools stay separate.
+See [shared backend verification](stack-alignment.md#shared-backend-verification)
+for the strict output and gradient comparisons.
 
 ## Choose execution
 

@@ -34,7 +34,7 @@ pooling, transposed convolution and runtime arithmetic are unchanged.
 
 On TT-MLIR `b6dd78e0`, `OpModelTest.Conv2dPaddingOrder`
 failed before the change (64 output tile rows instead of 62) and passed
-afterwards. The [TT-NN runtime check](../../test_conv_padding.cpp) confirmed
+afterwards. The [TT-NN runtime check](../tests/test_conv_padding.cpp) confirmed
 31×64 vs 33×62 and both symmetric controls. The padding-only Blackhole
 mock still rejected the three-image gradient at 98,960 pages.
 

@@ -1,6 +1,6 @@
 # TT-Metal 01 · Convolution reader sizing
 
-**Standard · reference and aligned TT-XLA.** Size the on-core index buffer
+**Standard · all builds.** Size the on-core index buffer
 for the ranges that the convolution reader actually consumes.
 
 ## Problem

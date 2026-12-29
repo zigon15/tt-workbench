@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 
 from workspace import OUTPUT, ROOT, RUNS
 
+from tt_trace.patches import CRANK_REPOS, backend_fixes, fix_library
+
 
 def git(path, *args, env=None):
     return subprocess.check_output(
@@ -40,42 +42,40 @@ def submodule_status(path):
     return modules
 
 
-def fix_series(repository):
-    """Only numbered, reviewed fixes belong in the standard build."""
+def fix_series(rows, stack):
+    """Check the whole library before changing any checkout."""
     root = ROOT / "patches" / "fixes"
-    directory = root / repository
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"Missing or linked correctness fix directory: {root}")
-    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-        raise ValueError(f"Invalid correctness fix directory: {directory}")
-    legacy = root.parent / repository
-    if any(legacy.glob("*.patch")) or any(legacy.glob("*/*.patch")):
-        raise ValueError(f"Move the legacy fixes from {legacy} to {directory}")
-    if not directory.exists():
-        return []
-    patches = []
-    for folder in sorted(directory.iterdir()):
-        if folder.name == "README.md" and folder.is_file() and not folder.is_symlink():
+    repos = {repo.split("/")[-1] for _, repo, *_ in rows}
+    for repo in repos:
+        legacy = root.parent / repo
+        if any(legacy.glob("*.patch")) or any(legacy.glob("*/*.patch")):
+            raise ValueError(f"Move the legacy fixes from {legacy} to {root / repo}")
+    library = fix_library(root)
+    registered = {p.parent for series in library.values() for p in series.values()}
+    for repo in repos:
+        directory = root / repo
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise ValueError(f"Invalid correctness fix directory: {directory}")
+        if not directory.exists():
             continue
-        number = len(patches) + 1
-        if folder.suffix == ".patch":
-            raise ValueError(f"Move the legacy fix {folder} into its numbered folder")
-        if (
-            folder.is_symlink()
-            or not folder.is_dir()
-            or not re.fullmatch(rf"{number:02d}-[A-Za-z0-9][A-Za-z0-9._-]*", folder.name)
-        ):
-            raise ValueError(
-                f"Expected a regular {number:02d}-description directory, found {folder}"
-            )
-        patch = folder / f"{folder.name}.patch"
-        readme = folder / "README.md"
-        if set(folder.iterdir()) != {patch, readme} or any(
-            p.is_symlink() or not p.is_file() for p in (patch, readme)
-        ):
-            raise ValueError(f"Expected only regular files {patch.name} and README.md in {folder}")
-        patches.append(patch)
-    return patches
+        for folder in directory.iterdir():
+            if folder in registered:
+                continue
+            if folder.name == "README.md" and folder.is_file() and not folder.is_symlink():
+                continue
+            if folder.name == "tests" and folder.is_dir() and not folder.is_symlink():
+                continue
+            raise ValueError(f"Expected a regular registered fix directory, found {folder}")
+    selected = {}
+    fixes = backend_fixes(library["aligned"]) if stack == "crank" else library[stack]
+    for name, patch in fixes.items():
+        repo = name.split("/")[0]
+        if repo not in repos:
+            raise ValueError(f"Missing source pin for {name}")
+        selected.setdefault(repo, []).append(patch)
+    return selected
 
 
 def patched_tree(path, commit, patches, check_only):
@@ -99,7 +99,7 @@ def patched_tree(path, commit, patches, check_only):
         return git(path, "write-tree", env=env)
 
 
-def patch_commit(path, commit, tree):
+def patch_commit(path, commit, tree, *, check_only=False):
     # The same pin and patched tree must give the same profiler build identity
     # across machines, without requiring a configured Git author or signing key.
     date = git(path, "show", "-s", "--format=%ct", commit) + " +0000"
@@ -108,9 +108,15 @@ def patch_commit(path, commit, tree):
         env[f"GIT_{role}_NAME"] = "TT Workbench"
         env[f"GIT_{role}_EMAIL"] = "bootstrap@workbench.invalid"
         env[f"GIT_{role}_DATE"] = date
-    return git(
-        path, "commit-tree", tree, "-p", commit, "-m", "build: apply workbench patches", env=env
-    )
+    args = ("commit-tree", tree, "-p", commit, "-m", "build: apply workbench patches")
+    if not check_only:
+        return git(path, *args, env=env)
+    with TemporaryDirectory(prefix="workbench-commit-") as tmp:
+        env["GIT_OBJECT_DIRECTORY"] = tmp
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = git(
+            path, "rev-parse", "--path-format=absolute", "--git-path", "objects"
+        )
+        return git(path, *args, env=env)
 
 
 def ensure_patches(path, commit, patches, check_only):
@@ -136,7 +142,7 @@ def ensure_patches(path, commit, patches, check_only):
     git(path, "checkout", "-q", "--detach", "--no-overwrite-ignore", target)
 
 
-def check_repo(path, url, commit, tag, check_only, patches=()):
+def check_repo(path, url, commit, tag, check_only, patches=(), *, strict=False):
     if not path.exists() and not check_only:
         clone(path, url, commit, tag)
     if not (path / ".git").exists():
@@ -144,10 +150,21 @@ def check_repo(path, url, commit, tag, check_only, patches=()):
     if git(path, "config", "--get", "remote.origin.url") != url:
         raise ValueError(f"{path}: expected origin {url}")
     # Preserve local work, including commits made directly in submodules.
-    if git(path, "status", "--porcelain", "-uno", "--ignore-submodules=untracked"):
+    status = (
+        ("-uall", "--ignore-submodules=none")
+        if strict
+        else ("-uno", "--ignore-submodules=untracked")
+    )
+    if git(path, "status", "--porcelain", *status):
+        if strict:
+            raise ValueError(f"{path}: expected clean TT-Crank sources, including submodules")
         raise ValueError(f"{path}: tracked changes or a changed submodule; inspect git status")
     modules = submodule_status(path) if (path / ".gitmodules").is_file() else []
     ensure_patches(path, commit, patches, check_only)
+    if strict and patches:
+        tree = git(path, "rev-parse", "HEAD^{tree}")
+        if git(path, "rev-parse", "HEAD") != patch_commit(path, commit, tree, check_only=True):
+            raise ValueError(f"{path}: expected the deterministic TT-Crank patch commit")
     if not check_only and any(line.startswith("-") for line in modules):
         git(
             path,
@@ -174,43 +191,33 @@ def entries(lock):
 
 def aligned_entries():
     rows = list(entries(ROOT / "revisions.aligned.lock"))
-    target = {name: (repo, rev) for name, repo, rev in entries(ROOT / "revisions.crank.lock")}
     original = {row[0]: row[1:3] for row in entries(ROOT / "revisions.lock")}
     if sorted(row[0] for row in rows) != sorted(["tt-xla", "tt-mlir", "tt-metal", "ttsim", "sfpi"]):
         raise ValueError("Incomplete or duplicate aligned source pins")
     for name, repo, sha, *tags in rows:
         if name == "tt-xla" and [repo, sha] != original[name]:
             raise ValueError("Aligned TT-XLA must match the reference frontend")
-        if (
-            name in ("tt-mlir", "tt-metal", "ttsim")
-            and (repo, tags[0] if tags else sha) != target[name]
-        ):
-            raise ValueError(f"Aligned {name} does not match revisions.crank.lock")
+        if repo != f"tenstorrent/{name}" or not re.fullmatch("[0-9a-f]{40}", sha):
+            raise ValueError(f"Invalid aligned source: {name}")
+        if name == "ttsim" and tags != ["v1.10.8"]:
+            raise ValueError("Unexpected aligned simulator version")
     return rows
-
-
-def aligned_series():
-    # Bootstrap runs before uv sync. The manifest reader is stdlib-only.
-    from tt_trace.patches import aligned_fixes
-
-    series = {}
-    for name, patch in aligned_fixes(ROOT / "patches/fixes").items():
-        series.setdefault(name.split("/")[0], []).append(patch)
-    return series
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stack", choices=("reference", "aligned"), default="reference")
+    parser.add_argument("--stack", choices=("reference", "aligned", "crank"), default="reference")
     parser.add_argument(
         "--check", action="store_true", help="verify pins and correctness fixes offline"
     )
     args = parser.parse_args()
-    aligned = args.stack == "aligned"
-    output = OUTPUT / "stacks/aligned" if aligned else OUTPUT
+    aligned = args.stack != "reference"
+    output = OUTPUT / "stacks" / args.stack if aligned else OUTPUT
     upstream = output / "upstream"
-    rows = aligned_entries() if aligned else entries(ROOT / "revisions.lock")
-    series = aligned_series() if aligned else {}
+    rows = aligned_entries() if aligned else list(entries(ROOT / "revisions.lock"))
+    if args.stack == "crank":
+        rows = [row for row in rows if row[0] in CRANK_REPOS]
+    series = fix_series(rows, args.stack)
     if not args.check:
         for path in (
             upstream,
@@ -231,8 +238,16 @@ def main():
             raise ValueError(f"Invalid lock entry: {name} {commit}")
         print(f"{name:12} {commit[:12]}", end="  ", flush=True)
         url = f"https://github.com/{repo}.git"
-        patches = series.get(name, []) if aligned else fix_series(repo.split("/")[-1])
-        count = check_repo(path, url, commit, tags[0] if tags else None, args.check, patches)
+        patches = series.get(repo.split("/")[-1], [])
+        count = check_repo(
+            path,
+            url,
+            commit,
+            tags[0] if tags else None,
+            args.check,
+            patches,
+            strict=args.stack == "crank",
+        )
         if patches:
             print(f"-> {git(path, 'rev-parse', 'HEAD')[:12]}", end="  ")
         print(f"OK (fixes: {len(patches)}, submodules: {count})")

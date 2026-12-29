@@ -1,5 +1,5 @@
-# XLA worker sources. Python wheels come from TT-XLA's pinned requirements.
-# Keep TT-MLIR, TT-Metal and the TT-Sim release in sync with revisions.crank.lock.
+# Shared backend for aligned TT-XLA and TT-Crank. Only XLA checks out tt-xla.
+# Crank uses Metal's SFPI dependency and the pinned TT-Sim release binary.
 tt-xla   tenstorrent/tt-xla   9570c9b72d9f8d06409140cb079c57b53ccf88d9
 tt-mlir  tenstorrent/tt-mlir  7dfb85863cb481b0ff32476ad47ee984f671acff
 tt-metal tenstorrent/tt-metal cffd17520cdfc45dc85c1c47cc2aa49f6bff15c0

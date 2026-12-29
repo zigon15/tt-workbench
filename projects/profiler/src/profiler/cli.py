@@ -946,6 +946,7 @@ def main(argv=None):
                 print(
                     "Standard fixes (aligned TT-XLA):", ", ".join(sets["aligned_fixes"]) or "none"
                 )
+                print("Standard fixes (TT-Crank):", ", ".join(sets["crank_fixes"]) or "none")
                 print("Candidate fixes:", ", ".join(sets["candidate_patches"]) or "none")
                 print("Performance experiments:", ", ".join(sets["performance_patches"]) or "none")
                 print("Precision patches:", ", ".join(sets["precision_patches"]) or "none")
@@ -977,6 +978,10 @@ def main(argv=None):
                     "Use --stack with build stack, or --stack aligned with tracy or simulator"
                 )
             with build_lock(target in ("stack", "crank", "llvm", "simulator", "tracy")):
+                if target == "crank":
+                    from .crank_stack import install_crank
+
+                    return install_crank(command)
                 return subprocess.run(command, cwd=WORKSPACE, check=False).returncode
         if args.command == "smoke":
             from .build import smoke_test

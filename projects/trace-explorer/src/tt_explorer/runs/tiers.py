@@ -129,6 +129,7 @@ class BenchmarkDialog(QDialog):
             fields.addRow(option.label, box)
             self.options[key] = box
         catalog = patch_catalog()
+        self.execution.setToolTip("TT-Crank standard fixes:\n" + "\n".join(catalog["crank_fixes"]))
         self.patches = PatchPicker(
             self.output,
             catalog["performance_patches"],

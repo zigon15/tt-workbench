@@ -23,9 +23,9 @@ for the standard stack.
 
 [Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes.
 `--no-patches` keeps the selected stack's standard fixes and clears optional sets.
-The [aligned TT-XLA series](fixes/aligned/README.md) includes BatchNorm
-buffer isolation, saved statistics and singleton rounding, pooling ties,
-scatter ordering, convolution reader sizing and reduction block counting.
+Both frontends use the [component library](fixes/README.md) and
+[ordered selections](fixes/series.json). TT-Crank uses the backend portion
+of the aligned selection. Optional sets require TT-XLA.
 The [archived aligned experiments](archive/README.md) leave reference
 TT-XLA's FP32 fixes and optional `fp32-reload` unchanged.
 
@@ -79,7 +79,7 @@ Saved names remain reserved. Omit the following sets from new runs:
 | `layout-safety`, `matmul-tiles`, `reduction-shards`, `sharded-readback`, `shard-grid` | [TT-Metal 06–07](fixes/tt-metal/README.md) and [TT-MLIR 07–08](fixes/tt-mlir/README.md) |
 | `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](fixes/tt-xla/02-tracy-env-init/README.md) and [TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md) |
 | `conv-halo-capacity`, `conv-sliced-weight-packing` | [Reference TT-MLIR 10](fixes/tt-mlir/10-conv-halo-capacity/README.md) and [TT-Metal 08](fixes/tt-metal/08-conv-sliced-weight-packing/README.md) |
-| Aligned CNN selections | [Aligned manifest](fixes/aligned/README.md) and [historical snapshot](candidates/aligned-cnn/README.md) |
+| Aligned CNN selections | [Standard series](fixes/series.json) and [historical snapshot](archive/candidates/aligned-cnn/README.md) |
 
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.

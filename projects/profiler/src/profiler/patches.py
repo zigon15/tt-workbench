@@ -9,7 +9,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tt_trace.artifacts import OUTPUT, WORKSPACE, load, saved_suite
-from tt_trace.patches import ALIGNED_PROMOTED, aligned_fixes, categories, patch_id, patch_name
+from tt_trace.patches import (
+    ALIGNED_PROMOTED,
+    backend_fixes,
+    categories,
+    fix_library,
+    patch_id,
+    patch_name,
+)
 
 from .events import Progress
 from .process import run_stage
@@ -106,18 +113,13 @@ def standard_fix(repo, name):
 
 
 def patch_catalog():
-    fixes = PATCHES.with_name("fixes")
+    root = PATCHES.with_name("fixes")
+    # Offline patch editors can have an optional library only.
+    library = fix_library(root) if root.exists() or root.is_symlink() else {}
     return {
-        "aligned_fixes": list(aligned_fixes(fixes)) if (fixes / "aligned").exists() else [],
-        "standard_fixes": sorted(
-            f"{p.parent.parent.name}/{p.name}"
-            for p in fixes.glob("*/*/*.patch")
-            if p.parent.name == p.stem
-            and p.is_file()
-            and p.resolve() == p
-            and p.with_name("README.md").is_file()
-            and not p.with_name("README.md").is_symlink()
-        ),
+        "aligned_fixes": list(library.get("aligned", ())),
+        "crank_fixes": list(backend_fixes(library.get("aligned", {}))),
+        "standard_fixes": list(library.get("reference", ())),
         "candidate_patches": available("candidate"),
         "performance_patches": available(),
         "precision_patches": available("precision"),
@@ -231,17 +233,21 @@ def referenced_fixes(path):
     fixes = load(path)
     if not isinstance(fixes, dict) or not fixes:
         raise ValueError(f"Expected pinned reference fixes in {path}")
+    library = fix_library(PATCHES.with_name("fixes"))
     for relative, expected in fixes.items():
         repo, _, name = relative.partition("/")
         if repo not in STACK or not NAME.fullmatch(name) or not name.endswith(".patch"):
             raise ValueError(f"Invalid reference fix: {relative}")
-        file = standard_fix(repo, name)
-        if file.resolve() != file or not file.is_file():
-            raise ValueError(f"Missing or linked reference fix: {file}")
-        data = file.read_bytes()
-        if hashlib.sha256(data).hexdigest() != expected:
-            raise ValueError(f"Reference fix changed: {file}")
-        yield relative, data
+        sources = [series[relative] for series in library.values() if relative in series]
+        if not sources:
+            raise ValueError(f"Missing reference fix: {relative}")
+        for file in dict.fromkeys(sources):
+            data = file.read_bytes()
+            if hashlib.sha256(data).hexdigest() == expected:
+                yield relative, data
+                break
+        else:
+            raise ValueError(f"Reference fix changed: {relative}")
 
 
 def read_series(suite, output, *, kinds=None):

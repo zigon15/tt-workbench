@@ -1,6 +1,6 @@
 # TT-Metal 02 · Convolution reduction block count
 
-**Standard · reference and aligned TT-XLA.** Keep the partial-sum buffer
+**Standard · all builds.** Keep the partial-sum buffer
 format consistent with the convolution kernel.
 
 ## Problem
@@ -15,7 +15,7 @@ each output still has two contributions. Counting eight can make
 The [TT-NN program factory](02-conv-blocks.patch) derives the reduction
 count from weight height, which already covers the input channels.
 Apply before [reference 03](../03-conv-partials/README.md).
-Aligned TT-XLA uses [projection regressions](../../aligned/tt-metal/03-test-projection-gradient/README.md)
+Both aligned builds include [projection regressions](../03-test-projection-gradient/README.md)
 and native partial storage.
 
 ## Validation

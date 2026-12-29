@@ -30,7 +30,7 @@ No device kernel, input conversion or compiler default changes.
 
 ### Host packing
 
-The [host regression](../../test_conv_sliced_weight_packing.cpp) compiled the
+The [host regression](../tests/test_conv_sliced_weight_packing.cpp) compiled the
 preparation code with and without the patch on TT-Metal `7abf5547`, using
 the Blackhole P150 mock, BF16, HiFi4 and FP32 accumulation. It checks
 height-sharded block dimensions and replays the 55×55 one-hot filters from
@@ -53,7 +53,7 @@ single-slice, row-major and tile-aligned cases.
 
 ### Single-image TT-Sim
 
-With this fix alone, the [one-hot test](../../test_conv_halo_single.py)
+With this fix alone, the [one-hot test](../tests/test_conv_halo_single.py)
 passed both CPU autograd checks and both native TT-NN checks on Blackhole
 TT-Sim `8cad2b0c`. The 55×55 case went from 6,493 mismatches to **0/7,744**;
 the 3×3 control and input readbacks remained exact. Both use BF16, HiFi4,

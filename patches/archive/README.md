@@ -7,6 +7,7 @@ See the [patch lifecycle](../README.md#lifecycle) for the decision process.
 
 | Set | Decision | Evidence |
 |---|---|---|
+| [aligned-cnn](candidates/aligned-cnn/README.md) | Split into individual fixes | Historical eight-file selection; the combined block introduced two new mask errors. |
 | [aligned-conv-fp32](candidates/aligned-conv-fp32/README.md) | Regression | Two new ResNet-18 block mask errors. Untimed. |
 | [aligned-conv-partials](candidates/aligned-conv-partials/README.md) | Regression | Five new mask errors. Projection training +0.074% cycles. |
 | [large-filter-gradient](candidates/large-filter-gradient/README.md) | Shape-specific; accuracy inconclusive | Avoided the page limit for one exact geometry. AlexNet training failed strict checks; inference unchanged. |

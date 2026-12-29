@@ -177,7 +177,9 @@ with zero fallbacks. The campaign stopped after the executor/fidelity screen.
 ## Workbench optimisations
 
 [TT-Crank](crank.md) supports eager dispatch and regional or full-graph
-compilation at level 0. Blackhole BF16 checks passed Tiny MLP 1×32 inference
+compilation at level 0. [Shared backend verification](stack-alignment.md#shared-backend-verification)
+covers compiled ResNet-18 projection inference and Tiny MLP native backward
+on both frontends. Before consolidation, Blackhole BF16 checks passed Tiny MLP 1×32 inference
 in eager and compiled modes and native backward in eager mode. Dynamic MLP
 regional training (`f461f466`) crossed a Python `.item()` graph break and
 passed gradient checks with zero fallbacks. All 27 dispatches had timing and
@@ -469,10 +471,16 @@ For `blocks.1.mlp.0.weight.grad`, ViT dispatch `10223616` placed 32×64
 shards of the 64×128 gradient on physical x=1–2, y=2–3. Matmul `10224640`
 multicast 4,096 bytes each from (1,2), (1,3), (1,4) and (1,5) on NoC 1.
 Two senders lie outside the input grid. The trace cannot establish tile
-values. The [operator test](../patches/candidates/test_matmul_transpose_shards.py)
+values. The [operator test](../tests/test_matmul_transpose_shards.py)
 predicts tile starts **1, 129** for tiles (0,0) and (1,0), versus **1, 33**
 if the first sender reads local tiles (0,0) and (0,1). Attribution is
 unconfirmed.
+
+Host pytest checks the exact BF16 oracle. For device checks, mount the
+test in the reference TT-Metal `tests/ttnn/unit_tests/operations/matmul/`
+directory in a disposable Blackhole TT-Sim container. Use the standard
+build and `TEST_TTNN_TRANSPOSE=1 pytest -k mcast_left_operand` on the
+mounted file so pytest loads TT-Metal's `device` fixture.
 
 ### Focus native option searches
 
@@ -815,7 +823,7 @@ the four parameter gradients.
 |---|---:|---:|---:|---:|
 | Standard `5ed32399` · `5d8e3fd0` | 7/20 | 0.940126 | 1.090551 | 0.80 / 3 |
 | Original candidate `ca8f8528` · `6f37f1f2` | 20/20 | 1 | 1 | 0.77 / 3 |
-| [Explicit saved statistics](../patches/fixes/aligned/tt-mlir/04-save-population-variance/README.md) `2692352a` · `b1972f07` | 20/20 | 1 | 1 | 0.78 / 3 |
+| [Explicit saved statistics](../patches/fixes/tt-mlir/04-save-population-variance/README.md) `2692352a` · `b1972f07` | 20/20 | 1 | 1 | 0.78 / 3 |
 
 Both standard training outputs matched, but both `ttnn.batch_norm_training`
 calls wrote `%1` and `%0`. The first running variance was 4 instead of 2;
@@ -840,7 +848,7 @@ compiler and kernel checks. Operator timing and peak RSS were unmeasured.
 
 The following isolated comparisons and original combined block used
 pre-promotion bases. Reproduce them with their saved snapshots at `f8bfc6a`
-or `93f3e90` as recorded. New campaigns use the [aligned standard series](../patches/fixes/aligned/README.md).
+or `93f3e90` as recorded. New campaigns use the [aligned standard series](../patches/fixes/series.json).
 
 Blackhole TT-Sim 1.10.8, [aligned TT-XLA](stack-alignment.md#configurations)
 Diagnostics level 0, native training, BF16, HiFi4, FP32 accumulation, D2M off,
@@ -944,7 +952,11 @@ each recommendation to the paths tested.
 
 ### Aligned standard verification
 
-`e77e89f` promoted the first six files of the [aligned series](../patches/fixes/aligned/README.md)
+See [shared backend verification](stack-alignment.md#shared-backend-verification)
+for the subsequent Crank integration and [backend ports](stack-alignment.md#backend-ports)
+for the separate opt-in correctness checks. The measurements below predate both.
+
+`e77e89f` promoted the first six files of the [aligned series](../patches/fixes/series.json)
 on aligned TT-XLA only. Build `d72190393a9d` uses TT-MLIR `ed855b9814c7`
 and TT-Metal `4dd50472774d`. With no optional patches, the four strict
 checks below passed on the same fixtures and all 28 tensors matched their
@@ -1093,7 +1105,7 @@ The failing block remains excluded from timing and rankings.
 
 #### Packed projection gradients
 
-The [TT-NN regression](../patches/fixes/aligned/tt-metal/03-test-projection-gradient/03-test-projection-gradient.patch)
+The [TT-NN regression](../patches/fixes/tt-metal/03-test-projection-gradient/03-test-projection-gradient.patch)
 checks both sides of the packing decision without the archived compiler
 override. It reproduces the stride-2, 1×1 projection and its input and
 weight gradient lowerings. It uses CPU autograd, two 4×4 images, BF16

@@ -368,6 +368,8 @@ def prepare_crank(folder, repos, notify, cancelled):
         "runtime": "crank",
         "build_id": identity,
         "image": record["image"],
+        "standard_fixes": record["standard_fixes"],
+        "patched_trees": {name: source["tree"] for name, source in record["sources"].items()},
         "artifacts": record["artifacts"],
     }, tracy
 

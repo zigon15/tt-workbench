@@ -1,5 +1,7 @@
 """Exercise the bootstrap CLI against small local checkouts, without a network."""
 
+import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -12,8 +14,9 @@ def git(repo, *args):
     return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
 
 
-def bootstrap(root, *, check=False, error=None):
+def bootstrap(root, *, check=False, error=None, stack="reference"):
     args = [sys.executable, "-B", "scripts/bootstrap.py"]
+    args.extend(["--stack", stack])
     if check:
         args.append("--check")
     result = subprocess.run(args, cwd=root, text=True, capture_output=True, check=False)
@@ -36,15 +39,29 @@ def add_fix(patches, name, data):
     (folder / f"{name}.patch").write_text(data)
 
 
+def pin_fixes(patches):
+    def entries(repo):
+        return {
+            f"{repo.name}/{path.name}": hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(repo.glob("*/*.patch"))
+        }
+
+    manifest = {"reference": entries(patches), "aligned": entries(patches.parent / "tt-xla")}
+    (patches.parent / "series.json").write_text(json.dumps(manifest))
+
+
 @pytest.fixture
 def workspace(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     for name in ("bootstrap.py", "workspace.py"):
         shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / name, scripts / name)
-    layout = Path("packages/tt-trace/src/tt_trace/layout.py")
-    (tmp_path / layout.parent).mkdir(parents=True)
-    shutil.copyfile(Path(__file__).resolve().parents[1] / layout, tmp_path / layout)
+    package = Path("packages/tt-trace/src/tt_trace")
+    (tmp_path / package).mkdir(parents=True)
+    for module in ("layout.py", "patches.py"):
+        shutil.copyfile(
+            Path(__file__).resolve().parents[1] / package / module, tmp_path / package / module
+        )
     repo = tmp_path / "output/upstream/pytorch/xla"
     repo.mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")
@@ -61,6 +78,10 @@ def workspace(tmp_path):
     (patches / "README.md").write_text("# Fixes\n")
     add_fix(patches, "02-second", edit("middle", "final"))
     add_fix(patches, "01-first", edit("base", "middle"))
+    frontend = patches.parent / "tt-xla"
+    frontend.mkdir()
+    add_fix(frontend, "01-wheel", edit("base", "wheel"))
+    pin_fixes(patches)
     return tmp_path, repo, patches, pin
 
 
@@ -100,12 +121,15 @@ def test_patches_are_ordered_clean_and_repeatable(workspace):
     bootstrap(root, check=True)
     assert git(repo, "rev-parse", "HEAD") == patched
     (patches / "02-second/02-second.patch").write_text(edit("middle", "new"))
+    bootstrap(root, check=True, error="changed reference fix")
+    pin_fixes(patches)
     bootstrap(root, check=True, error="out of date")
     assert (repo / "input").read_text() == "final\n"
     bootstrap(root)
     assert (repo / "input").read_text() == "new\n"
     assert git(repo, "rev-parse", "HEAD^") == pin
     (patches / "02-second/02-second.patch").write_text(edit("middle", "final"))
+    pin_fixes(patches)
     bootstrap(root)
     assert git(repo, "rev-parse", "HEAD") == patched
 
@@ -113,6 +137,7 @@ def test_patches_are_ordered_clean_and_repeatable(workspace):
 def test_failure_leaves_no_partial_series(workspace):
     root, repo, patches, pin = workspace
     (patches / "02-second/02-second.patch").write_text(edit("wrong", "bad"))
+    pin_fixes(patches)
     bootstrap(root, error="02-second.patch")
     assert git(repo, "rev-parse", "HEAD") == pin
     assert (repo / "input").read_text() == "base\n"
@@ -148,7 +173,9 @@ def test_migration_preserves_existing_patched_tree_and_commit(workspace):
 def test_reject_misnumbered_fixes(workspace, name):
     root, repo, patches, pin = workspace
     add_fix(patches, name, edit("final", "third"))
-    bootstrap(root, error="Expected a regular")
+    bootstrap(root, error="registered fix directory")
+    pin_fixes(patches)
+    bootstrap(root, error="Invalid reference fix" if name == "oops" else "Expected a regular")
     assert git(repo, "rev-parse", "HEAD") == pin
 
 
@@ -170,7 +197,7 @@ def test_reject_malformed_fix_before_application(workspace, invalid):
         target = folder if invalid == "linked_dir" else patch
         target.rename(root / "external")
         target.symlink_to(root / "external")
-    bootstrap(root, error="legacy fix" if invalid == "flat" else "Expected")
+    bootstrap(root, error="registered patches" if invalid == "extra" else "reference fix")
     assert git(repo, "rev-parse", "HEAD") == pin
 
 
@@ -178,7 +205,7 @@ def test_missing_directory_and_legacy_paths_are_not_silently_skipped(workspace):
     root, repo, patches, pin = workspace
     patches.rename(root / "patches/pytorch-xla")
     bootstrap(root, error="legacy fixes")
-    patches.parent.rmdir()
+    shutil.rmtree(patches.parent)
     bootstrap(root, check=True, error="correctness fix directory")
     assert git(repo, "rev-parse", "HEAD") == pin
 
@@ -198,6 +225,7 @@ def test_preserve_local_edits_and_branches(workspace):
     assert git(repo, "branch", "--show-current") == "main"
     assert git(repo, "rev-parse", "HEAD") == head
     (patches / "02-second/02-second.patch").write_text(edit("middle", "new"))
+    pin_fixes(patches)
     bootstrap(root, error="local commits differ")
     assert git(repo, "rev-parse", "HEAD") == head
 
@@ -207,6 +235,7 @@ def test_patches_do_not_overwrite_untracked_files(workspace):
     (repo / ".git/info/exclude").write_text("local\n")
     (repo / "local").write_text("keep\n")
     add_fix(patches, "03-add", "--- /dev/null\n+++ b/local\n@@ -0,0 +1 @@\n+new\n")
+    pin_fixes(patches)
     bootstrap(root, error="local")
     assert git(repo, "rev-parse", "HEAD") == pin
     assert (repo / "local").read_text() == "keep\n"
@@ -216,8 +245,72 @@ def test_patches_do_not_overwrite_untracked_files(workspace):
 def test_unpatched_repositories_still_require_the_pin(workspace):
     root, repo, patches, pin = workspace
     shutil.rmtree(patches)
+    frontend = root / "output/upstream/tt-xla"
+    shutil.copytree(repo, frontend)
+    git(frontend, "remote", "set-url", "origin", "https://github.com/example/tt-xla.git")
+    with (root / "revisions.lock").open("a") as lock:
+        lock.write(f"tt-xla example/tt-xla {pin}\n")
+    pin_fixes(patches.parent / "tt-xla")
     bootstrap(root)
     bootstrap(root, check=True)
     assert git(repo, "rev-parse", "HEAD") == pin
     git(repo, "commit", "--allow-empty", "-qm", "different commit")
     bootstrap(root, error=f"expected {pin}")
+
+
+def test_crank_shares_backend_commits_and_rejects_noncanonical_sources(workspace):
+    root, repo, patches, pin = workspace
+    lock = root / "revisions.lock"
+    with lock.open("a") as stream:
+        stream.write(f"tt-xla tenstorrent/tt-xla {pin}\n")
+    manifest = patches.parent / "series.json"
+    data = json.loads(manifest.read_text())
+    pins = {"tt-xla": pin, "ttsim": pin, "sfpi": pin}
+    for name in ("tt-mlir", "tt-metal"):
+        src = root / "output/stacks/crank/upstream" / name
+        shutil.copytree(repo, src)
+        git(src, "remote", "set-url", "origin", f"https://github.com/tenstorrent/{name}.git")
+        if name == "tt-metal":
+            tracy = "9c3ca7e5fe48cecf90aa518c82552aae706cf110"
+            (src / "tt_metal/third_party/tracy").mkdir(parents=True)
+            (src / "tt_metal/sfpi-version").write_text("sfpi_version='7.79.0'\n")
+            git(src, "add", "tt_metal/sfpi-version")
+            git(
+                src,
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                f"160000,{tracy},tt_metal/third_party/tracy",
+            )
+            git(src, "commit", "-qm", "dependencies")
+        pins[name] = git(src, "rev-parse", "HEAD")
+        directory = patches.parent / name
+        directory.mkdir()
+        for label, before, after in (
+            ("03-first", "base", "middle"),
+            ("01-last", "middle", "final"),
+        ):
+            patch = edit(before, after)
+            add_fix(directory, label, patch)
+            data["aligned"][f"{name}/{label}.patch"] = hashlib.sha256(patch.encode()).hexdigest()
+    manifest.write_text(json.dumps(data))
+    (root / "revisions.aligned.lock").write_text(
+        "".join(
+            f"{name} tenstorrent/{name} {sha}" + (" v1.10.8" if name == "ttsim" else "") + "\n"
+            for name, sha in pins.items()
+        )
+    )
+    bootstrap(root, stack="crank")
+    bootstrap(root, stack="crank", check=True)
+    upstream = root / "output/stacks/crank/upstream"
+    assert sorted(p.name for p in upstream.iterdir()) == ["tt-metal", "tt-mlir"]
+    for name in ("tt-metal", "tt-mlir"):
+        assert (upstream / name / "input").read_text() == "final\n"
+        assert git(upstream / name, "rev-parse", "HEAD^") == pins[name]
+    assert (repo / "input").read_text() == "base\n"
+    mlir = upstream / "tt-mlir"
+    (mlir / "untracked").touch()
+    bootstrap(root, stack="crank", check=True, error="expected clean TT-Crank")
+    (mlir / "untracked").unlink()
+    git(mlir, "commit", "-qm", "same tree, different commit", "--allow-empty")
+    bootstrap(root, stack="crank", check=True, error="deterministic TT-Crank")

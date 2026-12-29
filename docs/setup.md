@@ -6,7 +6,8 @@ Ninja, pkg-config, FreeType development headers and rootless Podman.
 Run setup from the repository root. The workspace uses Python 3.12 and
 [uv.lock](../uv.lock); [revisions.lock](../revisions.lock) pins the default
 TT-XLA stack. [Aligned TT-XLA](stack-alignment.md) and [TT-Crank](crank.md)
-share compiler revisions but use isolated builds and Python environments.
+share [backend revisions and fixes](stack-alignment.md#configurations)
+with separate builds and Python environments.
 
 **Keep `output/` intact when cleaning builds.** It contains source checkouts,
 local changes, toolchains, patched builds and saved runs. Review

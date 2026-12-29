@@ -17,6 +17,7 @@ from tt_explorer.ui.style import AMBER, ERROR, TEAL
 from tt_explorer.views.compare_dialog import CompareDialog
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import saved_profile
+from tt_trace.patches import ALIGNED_PORTS
 
 
 @pytest.fixture(scope="module")
@@ -28,6 +29,13 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     fields = dialog.fields
     assert dialog.value("stack") == "reference"
+    items = dialog.patches.sets
+    ports = [
+        items.item(row)
+        for row in range(items.count())
+        if items.item(row).data(Qt.ItemDataRole.UserRole) in ALIGNED_PORTS
+    ]
+    assert len(ports) == len(ALIGNED_PORTS) and all(item.isHidden() for item in ports)
     standard = dialog.patches.standard.toolTip().splitlines()
     assert "tt-metal/06-matmul-tiles.patch" in standard
     for repo, number, name in (
@@ -42,6 +50,7 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert f"{repo}/{number}-{name}.patch" in standard
         assert name not in dialog.patches.available
     select(fields["stack"], "aligned")
+    assert all(not item.isHidden() for item in ports)
     for multi in (True, False):
         dialog.multi.setChecked(multi)
         data = dialog.validated()
@@ -60,9 +69,12 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert "tt-metal/08-conv-sliced-weight-packing.patch" not in fixes
     select(fields["frontend"], "crank")
     assert not dialog.patches.standard.toolTip()
+    assert dialog.warning.toolTip().splitlines() == catalog()["crank_fixes"]
+    assert "9 shared backend fixes" in dialog.warning.text()
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
     select(fields["backend"], "cpu")
+    assert not dialog.warning.toolTip()
     assert "stack" not in dialog.configuration()
     dialog.close()
 

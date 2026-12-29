@@ -560,13 +560,18 @@ class ProfileDialog(QDialog):
                 else ""
             )
         if crank:
-            warning = "Experimental TT-Crank · BF16 · level 0 · one worker. CPU fallbacks stop the run. Host timing includes output readback."
+            fixes = self.catalog.get("crank_fixes", ())
+            warning = (
+                f"Experimental TT-Crank · {len(fixes)} shared backend fixes · BF16 · level 0 · "
+                "one worker. CPU fallbacks stop the run. Host timing includes output readback."
+            )
         elif xla and aligned:
             warning = (
                 "Experimental TT-XLA · aligned compiler. Uses the aligned standard fixes. "
                 + warning
             )
         self.warning.setText(warning)
+        self.warning.setToolTip("\n".join(fixes) if crank else "")
         self.warning.setVisible(bool(warning))
         self.compiler_notice.setText(
             "TT-Crank uses level 0 on TT-Sim."

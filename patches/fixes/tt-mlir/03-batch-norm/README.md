@@ -1,7 +1,7 @@
 # TT-MLIR 03 · BatchNorm buffer isolation
 
-**Standard · reference and aligned TT-XLA.** Give each training layer
-its own saved mean and variance.
+**Standard · all builds.** Give each training layer its own saved mean
+and variance. Training evidence is from TT-XLA.
 
 ## Problem
 

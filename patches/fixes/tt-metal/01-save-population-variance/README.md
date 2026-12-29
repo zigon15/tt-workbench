@@ -1,6 +1,6 @@
-# Aligned TT-Metal 01 · Saved population variance
+# TT-Metal 01 · Saved population variance
 
-**Standard · aligned TT-XLA.** Save the exact type of variance needed
+**Standard · aligned TT-XLA and TT-Crank.** Save the exact type of variance needed
 by BatchNorm backward.
 
 ## Problem
@@ -17,13 +17,13 @@ Requires the matching [TT-MLIR runtime](../../tt-mlir/04-save-population-varianc
 
 ## Validation
 
-[Public API regressions](../../../../../docs/optimisations.md#aligned-batchnorm)
+[Public API regressions](../../../../docs/optimisations.md#aligned-batchnorm)
 covered training, inference and aliasing. The two-layer diagnostic passed
 20/20 checks with the matching runtime and private statistics buffers.
 
 ## Performance
 
-[ResNet-18 BatchNorm, 8×8 training](../../../../../docs/optimisations.md#aligned-cnn-layers):
+[ResNet-18 BatchNorm, 8×8 training](../../../../docs/optimisations.md#aligned-cnn-layers):
 277,824 → 274,827 median cycles (−1.08%) with the compiler changes.
 **Independent cost unmeasured · low risk.** The helper reuses the existing
 unit-momentum write and skips the sample correction on the saved path.

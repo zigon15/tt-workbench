@@ -84,15 +84,15 @@ the overhead of splitting cannot be isolated from this trace.
 Both `halo_batch.mlir` FileCheck modes passed
 on `b6dd78e0` with the patch. Standard TTNN missed both required splits;
 the CPU control was unchanged. Cases cover the gradient, 65,535/65,536
-boundary, aligned output tiles and oversized images. The [host test](../../test_conv_halo.cpp)
+boundary, aligned output tiles and oversized images. The [host test](../tests/test_conv_halo.cpp)
 verified all five page counts against TT-NN `7abf5547`.
 
-The [Blackhole mock](../../conv_halo.mlir) reproduced 98,528 pages before
+The [Blackhole mock](../tests/conv_halo.mlir) reproduced 98,528 pages before
 TT-MLIR 09. The candidate emitted three single-image convolutions
 and a concat. The one-image control produced identical IR. All 390 initial
 layout evaluations for that convolution exceeded L1. Final validation
 selected automatic DRAM height slicing with block height 1024.
-The [single-image constraint test](../../test_conv_halo_l1.cpp) checked that
+The [single-image constraint test](../tests/test_conv_halo_l1.cpp) checked that
 configuration with **only** the corrected padding model: peak 1,035,152 B
 per core against 1,395,712 B available on the P150 mock, before other live
 allocations. The padding-only and standard single-image IR matched.
@@ -114,7 +114,7 @@ slices, three convolutions, concat and permute.
 
 ### Independent reproducer
 
-Run [the one-hot test](../../test_conv_halo_single.py)
+Run [the one-hot test](../../tt-metal/tests/test_conv_halo_single.py)
 with `TEST_TTNN_HALO=1` on Blackhole TT-Sim in the TT-NN Python
 environment. On TT-Metal `7abf5547` before 08, the two host cases
 matched autograd exactly. Both device
