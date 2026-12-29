@@ -1,0 +1,76 @@
+diff --git a/tests/ttnn/unit_tests/operations/matmul/test_reuse_transpose_a.py b/tests/ttnn/unit_tests/operations/matmul/test_reuse_transpose_a.py
+new file mode 100644
+index 00000000..100cb138
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/matmul/test_reuse_transpose_a.py
+@@ -0,0 +1,53 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize("size,rows", [(32, 32), (64, 32), (64, 64), (96, 32)])
++@pytest.mark.parametrize("transpose_a", [False, True])
++def test_reuse_transpose_a(device, expect_error, size, rows, transpose_a):
++    # Select a column from every tile row, as in attention backward with two heads.
++    x = (torch.arange(2 * size**2).reshape(1, 2, size, size) % 127).bfloat16()
++    y = torch.eye(size)[..., torch.arange(32) * (size // 32)].repeat(1, 2, 1, 1).bfloat16()
++    cores = 2 * size // rows
++    grid = ttnn.CoreRangeSet({ttnn.CoreRange(ttnn.CoreCoord(0, 0), ttnn.CoreCoord(cores - 1, 0))})
++    memory = ttnn.MemoryConfig(
++        ttnn.TensorMemoryLayout.HEIGHT_SHARDED,
++        ttnn.BufferType.L1,
++        ttnn.ShardSpec(grid, [rows, size], ttnn.ShardOrientation.ROW_MAJOR),
++    )
++    a = ttnn.from_torch(x, device=device, layout=ttnn.TILE_LAYOUT, memory_config=memory)
++    b = ttnn.from_torch(y, device=device, layout=ttnn.TILE_LAYOUT)
++    interleaved = ttnn.to_memory_config(a, ttnn.DRAM_MEMORY_CONFIG)
++    torch.testing.assert_close(ttnn.to_torch(interleaved), x, atol=0, rtol=0)
++    config = ttnn.MatmulMultiCoreReuseProgramConfig(
++        compute_with_storage_grid_size=(cores, 1),
++        in0_block_w=size // 32,
++        out_subblock_h=1,
++        out_subblock_w=1,
++        per_core_M=rows // 32,
++        per_core_N=1,
++    )
++    compute = ttnn.init_device_compute_kernel_config(
++        device.arch(),
++        math_fidelity=ttnn.MathFidelity.HiFi4,
++        fp32_dest_acc_en=True,
++        packer_l1_acc=False,
++    )
++    opts = dict(program_config=config, compute_kernel_config=compute)
++    expected = (x.transpose(-1, -2) if transpose_a else x).float() @ y.float()
++    if transpose_a:
++        explicit = ttnn.from_torch(
++            x.transpose(-1, -2).contiguous(), device=device, layout=ttnn.TILE_LAYOUT, memory_config=memory
++        )
++        torch.testing.assert_close(ttnn.to_torch(ttnn.matmul(explicit, b, **opts)).float(), expected, atol=0, rtol=0)
++        torch.testing.assert_close(
++            ttnn.to_torch(ttnn.matmul(interleaved, b, transpose_a=True, **opts)).float(), expected, atol=0, rtol=0
++        )
++    if transpose_a and size > 32:
++        with expect_error(RuntimeError, "transpose_a with a sharded 2D tile grid"):
++            ttnn.matmul(a, b, transpose_a=True, **opts)
++        return
++    result = ttnn.matmul(a, b, transpose_a=transpose_a, **opts)
++    torch.testing.assert_close(ttnn.to_torch(result).float(), expected, atol=0, rtol=0)
+diff --git a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+index 250268a3..68c025c9 100644
+--- a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
++++ b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+@@ -1691,6 +1691,12 @@ void validate_matmul_reuse_config(
+     }
+     TT_FATAL(N == per_core_N, "{}: N ({}) must equal per_core_N ({})", config_name, N, per_core_N);
+     if (input_tensor_a.is_sharded()) {
++        // The reuse reader publishes local A tiles in storage order. Transposing
++        // each tile cannot swap off-diagonal tiles, even within a single shard.
++        TT_FATAL(
++            !attributes.transpose_a || M == 1 || K == in0_tile.get_width(),
++            "{}: transpose_a with a sharded 2D tile grid requires interleaved A or an explicit transpose",
++            config_name);
+         TT_FATAL(
+             input_tensor_a.memory_config().memory_layout() != TensorMemoryLayout::WIDTH_SHARDED,
+             "{}: input A memory layout must not be WIDTH_SHARDED, got: {}",

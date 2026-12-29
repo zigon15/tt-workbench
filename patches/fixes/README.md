@@ -2,9 +2,9 @@
 
 Each directory contains one fix, its repository patches and a shared guide.
 The [manifest](series.json) pins the order and SHA-256 of each file.
-Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 14 (18 entries)
+Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 17 (21 entries)
 and [TT-Crank](../../docs/crank.md#build-and-run) the same aligned backend
-without the XLA wheel adapter, 13 sets (17 entries).
+without the XLA wheel adapter, 16 sets (20 entries).
 See the [compatibility audit](../../docs/stack-alignment.md#fix-audit)
 and [aligned verification](../../docs/optimisations.md#aligned-standard-verification).
 [Candidate fixes](../candidates/README.md) are opt-in.
@@ -28,8 +28,12 @@ and [historical layout results](layout-safety.md).
 1. [Matmul shard ownership](matmul-transpose-shards/README.md) · TT-Metal
 2. [Transpose-convolution weight dtype](conv-transpose-weight-dtype/README.md) · TT-Metal
 3. [Transpose-convolution shard consistency](conv-transpose-shard-consistency/README.md) · TT-Metal and TT-MLIR
+4. [Reuse transpose A](matmul-reuse-transpose-a/README.md) · TT-Metal
+5. [Reuse transpose B](matmul-reuse-transpose-b/README.md) · TT-Metal
+6. [Multicast transpose B](matmul-mcast-transpose-b/README.md) · TT-Metal
 
-See the [shared operator and training results](../../docs/optimisations.md#transpose-layout-checks).
+See the [layer checks](../../docs/optimisations.md#transpose-layout-checks)
+and [reader regressions and training results](../../docs/optimisations.md#sharded-matmul-readers).
 
 ## Reproducing and retiring fixes
 

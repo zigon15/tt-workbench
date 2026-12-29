@@ -1250,6 +1250,61 @@ projection IR, all four shard cases passed exact CPU checks on the same
 binaries. Only the test fixture changed. Logs: `output/diagnostics/transpose-regressions.pn0dHJa9/{device,fixture}.log`.
 All three fixes are standard on the aligned backend.
 
+### Sharded matmul readers
+
+Aligned TT-XLA `382ae2e`, snapshot `8e6e06fd1db4`, build `4077b8c340cc`,
+TT-Metal `551474b75e15`, Blackhole TT-Sim 1.10.8. Whole-model control
+`b66af114` ran level 2, Performance mode, BF16, HiFi4/FP32, seed 7, one
+worker and one cold native training step without timing or NoC. The
+[multicast A fix](../patches/fixes/matmul-transpose-shards/README.md) was
+standard. Both forward and input gradients passed, with no fallbacks.
+Simple Transformer passed 18/18 parameter gradients. ViT passed 31/37;
+both `value.weight` and `norm1.weight` gradients, embedding weight and
+position failed strict relative L2. Dispatches `9554944` and `9736192`
+used transposed height-sharded A for the two attention value gradients.
+
+Direct TT-NN checks on this build used tile-distinguishing BF16 values
+and one-hot inputs. All nine multi-tile failures occurred after exact
+input readback and passing interleaved and explicit-transpose controls.
+Each of the [three reader guards](../patches/fixes/README.md#aligned-transpose-fixes) targets
+one reader path. The two right-operand defects were found at operator
+level; all 2,249 transposed right operands in the 308 earlier traces
+reviewed were interleaved.
+
+Combined experiment `4ebff851` (`2b2632a`, snapshot `903f22b4919d`,
+build `720d53966db2`, patch selection `71104856f048`) used identical
+profiles, base revisions, simulator, model, fixture and CPU hashes.
+`tt-profile analyse` confirmed HiFi4 and FP32 accumulation on 24/24
+and 53/53 applicable calls. Both models passed strict output and input
+gradient checks with no fallbacks. No timing or NoC; cycle cost unknown.
+
+| Native training · control → combined | Strict parameters | Parameter cosine | Norm ratio | Calls | Peak live bytes | Host RSS GiB / reserved |
+|---|---:|---:|---:|---:|---:|---:|
+| Simple Transformer 32×64 | 18/18 → 18/18 | 0.999965 → 0.999965 | 0.998683 → 0.998683 | 365 → 365 | 653,440 → 653,440 | 0.86 → 0.88 / 4 |
+| ViT 32×32 | 31/37 → 37/37 | 0.999814 → 0.999982 | 0.996467 → 0.996650 | 698 → 698 | 1,845,248 → 1,845,248 | 1.06 → 1.08 / 4 |
+
+`tt-profile compare` found all 20 Simple Transformer tensors identical.
+Its single-tile height-sharded A remained legal (`4350976`). ViT logits
+were identical. The six failing gradients changed from 4.16–5.30% to
+0.75–1.10% relative L2 against CPU. Minimum parameter cosine was 0.999551.
+TTNN IR `%146` and `%317` use interleaved DRAM A. Dispatches `9549824`
+and `9731072` explicitly transpose A before ordinary matmuls `9550848`
+and `9732096`. Transposes rose 50 → 52, interleaved-to-sharded calls
+fell 41 → 39. All 19 transposed right operands remained interleaved.
+
+**Promotion decision.** All 38 direct TT-NN tests passed on that private
+build, including 12 existing multicast A tests. Logs:
+`output/diagnostics/matmul-readers.GCwBeoTw/{control,operators}.log`.
+The guards are standard on aligned XLA and Crank only. No device timing
+or independent operator memory measurements. Additional layout changes
+can cost bandwidth and temporary storage.
+
+| Guard | Control → combined | Scope and limitation | Decision |
+|---|---|---|---|
+| [Reuse A](../patches/fixes/matmul-reuse-transpose-a/README.md) | 5/8 → 8/8 | Split and local matrices; ViT recovers, tracked peak unchanged | Promote: rejects incorrect tile order, retains one-tile control |
+| [Reuse B](../patches/fixes/matmul-reuse-transpose-b/README.md) | 5/8 → 8/8 | One or two batches; operator exposure only | Promote: rejects incorrect local tile order |
+| [Multicast B](../patches/fixes/matmul-mcast-transpose-b/README.md) | 5/8 → 10/10 including two new single-tile cases | L1 1D/2D and DRAM 2D; operator exposure only | Promote: rejects unsafe width shards, keeps DRAM height shards |
+
 ### ResNet-18 projection
 
 After TT-MLIR 04, campaign `f7aa8c36` repeated the 32×32 level 1 check.
@@ -1279,6 +1334,20 @@ and the input gradient exceeded the 4% relative L2 limit. Both captures
 had zero fallbacks. Times are host capture durations for different scopes.
 
 ### Native backward diagnostics
+
+Aligned TT-XLA `702d8467` (`382ae2e`, same standard build as `b66af114`),
+Performance level 1, 32×32, batch two, seed 7, one cold native BF16 step,
+one worker. All 63 applicable dispatches used HiFi4/FP32. Forward and
+backward completed without fallbacks, 2,410 calls, peak RSS 7.65/30.91 GiB,
+untimed. Only `fc.bias.grad` passed out of 64 tensors. Forward cosine was
+0.821778 (59.84% relative L2); parameter cosine 0.129481, norm ratio 0.986673,
+sign disagreement 41.91%, worst `bn1.bias.grad` −0.208293. Input gradient
+cosine was 0.119112. The forward linear uses interleaved B; neither backward
+matmul exercises the three additional readers. Five final BatchNorm calls
+reduce just two samples each (`2×512×1×1`). Sensitivity to BF16 rounding
+and subsequent ReLU mask changes is plausible; the one-step trace does
+not isolate the first divergence. Earlier `d3449027` lacks all gradients,
+so attribution is inconclusive.
 
 Reference TT-XLA campaign `73db3593` passed ResNet-18 BF16 inference at
 32, 64 and 224 pixels. Native training failed at all three sizes (parameter

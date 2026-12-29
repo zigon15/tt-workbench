@@ -40,6 +40,9 @@
     "tt-metal/01-resolve-weight-dtype.patch": "a438ac25506bf37c80afceb68439ee1668e8f3ad6ff5cdaf1d37f35ec3cdd5dd",
     "tt-metal/01-use-original-matmul-eligibility.patch": "0b660fe61da4fe59f62688139a4ed4a781b8b371ebe7e1a7586aa4e32362527d",
     "tt-mlir/01-query-transpose-slice.patch": "4e32d4fa86aa24567a55404ebb2bb8a7b4a304fa0a75ac5bcf868ade6fdf4807",
-    "tt-metal/02-test-dram-config.patch": "d03e96910cb484b76a22bb1030558c2bb67a23c7f8e52a3c7a482c9ac586cf73"
+    "tt-metal/02-test-dram-config.patch": "d03e96910cb484b76a22bb1030558c2bb67a23c7f8e52a3c7a482c9ac586cf73",
+    "tt-metal/01-check-reuse-transpose-a.patch": "670ca77954c7aab553017f81c315fc752e4b75b140ad865e4e5219fbf8f337a6",
+    "tt-metal/01-check-reuse-transpose-b.patch": "097eb9866dc3fb1ebd29e8749de1708ad61cc7860c9e6d312efb63d921b8695f",
+    "tt-metal/01-check-mcast-transpose-b.patch": "bed77c0b96ab452a5ea6b1645a932ca4c761e6f4e85570621a9a1400e2788d88"
   }
 }

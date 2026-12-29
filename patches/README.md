@@ -85,6 +85,7 @@ Saved names remain reserved. Omit the following sets from new runs:
 | Aligned CNN selections | [Standard series](fixes/series.json) and [historical snapshot](archive/candidates/aligned-cnn/README.md) |
 | `sdpa-precision-config`, `conv-padding-queries`, `reduce-height-ownership` | Aligned [TT-MLIR 04](fixes/sdpa-config/README.md), [TT-MLIR 09](fixes/conv-padding-order/README.md) and [TT-Metal 07](fixes/reduction-shards/README.md) |
 | `matmul-transpose-shards`, `conv-transpose-weight-dtype`, `conv-transpose-shard-consistency` | [Aligned transpose fixes](fixes/README.md#aligned-transpose-fixes) |
+| `matmul-reuse-transpose-a`, `matmul-reuse-transpose-b`, `matmul-mcast-transpose-b` | [Aligned matmul readers](fixes/README.md#aligned-transpose-fixes) |
 
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.

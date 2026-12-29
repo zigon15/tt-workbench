@@ -1,0 +1,73 @@
+diff --git a/tests/ttnn/unit_tests/operations/matmul/test_reuse_transpose_b.py b/tests/ttnn/unit_tests/operations/matmul/test_reuse_transpose_b.py
+new file mode 100644
+index 00000000..ff33282c
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/matmul/test_reuse_transpose_b.py
+@@ -0,0 +1,50 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize("batch,size", [(2, 32), (1, 64), (2, 64), (2, 96)])
++@pytest.mark.parametrize("transpose_b", [False, True])
++def test_reuse_transpose_b(device, expect_error, batch, size, transpose_b):
++    # A whole matrix per core: transposing just the tiles still leaves them in the wrong order.
++    x = torch.eye(size).repeat(1, batch, 1, 1).bfloat16()
++    y = (torch.arange(batch * size**2).reshape(1, batch, size, size) % 127).bfloat16()
++    grid = ttnn.CoreRangeSet({ttnn.CoreRange(ttnn.CoreCoord(0, 0), ttnn.CoreCoord(batch - 1, 0))})
++    memory = ttnn.MemoryConfig(
++        ttnn.TensorMemoryLayout.HEIGHT_SHARDED,
++        ttnn.BufferType.L1,
++        ttnn.ShardSpec(grid, [size, size], ttnn.ShardOrientation.ROW_MAJOR),
++    )
++    a = ttnn.from_torch(x, device=device, layout=ttnn.TILE_LAYOUT)
++    b = ttnn.from_torch(y, device=device, layout=ttnn.TILE_LAYOUT, memory_config=memory)
++    interleaved = ttnn.to_memory_config(b, ttnn.DRAM_MEMORY_CONFIG)
++    torch.testing.assert_close(ttnn.to_torch(interleaved), y, atol=0, rtol=0)
++    config = ttnn.MatmulMultiCoreReuseProgramConfig(
++        compute_with_storage_grid_size=(batch, 1),
++        in0_block_w=size // 32,
++        out_subblock_h=1,
++        out_subblock_w=1,
++        per_core_M=size // 32,
++        per_core_N=size // 32,
++    )
++    compute = ttnn.init_device_compute_kernel_config(
++        device.arch(),
++        math_fidelity=ttnn.MathFidelity.HiFi4,
++        fp32_dest_acc_en=True,
++        packer_l1_acc=False,
++    )
++    opts = dict(program_config=config, compute_kernel_config=compute)
++    expected = y.transpose(-1, -2) if transpose_b else y
++    if transpose_b:
++        explicit = ttnn.from_torch(expected.contiguous(), device=device, layout=ttnn.TILE_LAYOUT, memory_config=memory)
++        torch.testing.assert_close(ttnn.to_torch(ttnn.matmul(a, explicit, **opts)), expected, atol=0, rtol=0)
++        torch.testing.assert_close(
++            ttnn.to_torch(ttnn.matmul(a, interleaved, transpose_b=True, **opts)), expected, atol=0, rtol=0
++        )
++    if transpose_b and size > 32:
++        with expect_error(RuntimeError, "transpose_b with a sharded 2D tile grid"):
++            ttnn.matmul(a, b, transpose_b=True, **opts)
++        return
++    result = ttnn.matmul(a, b, transpose_b=transpose_b, **opts)
++    torch.testing.assert_close(ttnn.to_torch(result), expected, atol=0, rtol=0)
+diff --git a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+index 68c025c9..53eb2ce0 100644
+--- a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
++++ b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+@@ -1771,6 +1771,12 @@ void validate_matmul_reuse_config(
+     }
+ 
+     if (input_tensor_b.is_sharded()) {
++        // IN1_SHARDED publishes complete matrices without applying the B
++        // transpose strides. A single tile row or column needs no permutation.
++        TT_FATAL(
++            !attributes.transpose_b || N == 1 || b_shape_padded[-2] == in1_tile.get_height(),
++            "{}: transpose_b with a sharded 2D tile grid requires interleaved B or an explicit transpose",
++            config_name);
+         TT_FATAL(
+             per_core_M % M == 0,
+             "{}: per_core_M ({}) must be a multiple of M ({}) when input B is sharded",

@@ -162,6 +162,9 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-metal/01-use-original-matmul-eligibility.patch",
         "tt-mlir/01-query-transpose-slice.patch",
         "tt-metal/02-test-dram-config.patch",
+        "tt-metal/01-check-reuse-transpose-a.patch",
+        "tt-metal/01-check-reuse-transpose-b.patch",
+        "tt-metal/01-check-mcast-transpose-b.patch",
     ]
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
@@ -170,7 +173,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
     library = fix_library(root)
     reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 18
+    assert len(reference) == 21 and len(aligned) == 21
     assert list(reference) == patches.patch_catalog()["standard_fixes"]
     assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
     assert len(set(reference.values()) & set(aligned.values())) == 6
@@ -184,7 +187,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
             assert path.name in (filename, filename.replace(".patch", ".aligned.patch"))
 
     groups = patches.patch_catalog()["fix_sets"]
-    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 14, "crank": 13}
+    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 17, "crank": 16}
     assert groups["reference"]["batch-norm-running-var"] == [
         "pytorch-xla/01-batch-norm-running-var.patch",
         "tt-xla/01-batch-norm-wheel.patch",
@@ -283,13 +286,27 @@ TRANSPOSE_FIXES = {
 }
 
 
-def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch):
-    # 085c8084 predates the test-only L1_SMALL fixture correction.
+READER_FIXES = {
+    "matmul-reuse-transpose-a": ["tt-metal/01-check-reuse-transpose-a.patch"],
+    "matmul-reuse-transpose-b": ["tt-metal/01-check-reuse-transpose-b.patch"],
+    "matmul-mcast-transpose-b": ["tt-metal/01-check-mcast-transpose-b.patch"],
+}
+
+
+@pytest.mark.parametrize(
+    "selection,sha",
+    [
+        # 085c8084 predates the test-only L1_SMALL fixture correction.
+        (TRANSPOSE_FIXES, "3c87af5f468153e69a794644bd3097404f530119fc550f17721c1dc321b53274"),
+        (READER_FIXES, "71104856f0483f0f2281f3e4c8bc75392baf1e1b98908c8e615d8c863ec6fcad"),
+    ],
+)
+def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch, selection, sha):
     library = fix_library(WORKSPACE / "patches/fixes")
     files = {}
     folder = tmp_path / "suites/original"
     manifest = []
-    for name, ids in TRANSPOSE_FIXES.items():
+    for name, ids in selection.items():
         assert name in ALIGNED_PROMOTED
         assert not (WORKSPACE / "patches/candidates" / name).exists()
         with pytest.raises(ValueError, match="standard aligned"):
@@ -304,8 +321,8 @@ def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(files[relative])
             manifest.append({"path": relative, "sha256": digest(dest)})
-    names = list(TRANSPOSE_FIXES)
-    sha = "3c87af5f468153e69a794644bd3097404f530119fc550f17721c1dc321b53274"
+    names = list(selection)
+    assert patches.fingerprint(manifest) == sha
     info = {"sets": names, "files": manifest, "sha256": sha}
     provenance = {
         "performance_patches": info,

@@ -11,10 +11,13 @@ failures and poor gradient direction or magnitude, including individual
 tensors. Track unsupported frontend levels as coverage gaps.
 
 Use the [transpose layer checks](../optimisations.md#transpose-layout-checks)
-for Transformer, ViT and the ResNet-18 projection as controls. Check remaining
-[whole-model gradients](../optimisations.md#level-2-transformer-gradients)
-and track the [binary activation mismatch](../optimisations.md#fusion-experiments)
-separately.
+and [level 2 Transformer and ViT checks](../optimisations.md#sharded-matmul-readers)
+as controls. Track the optional [binary activation mismatch](../optimisations.md#fusion-experiments)
+separately. Compare ResNet-18 direction at 32, 64 and 224 pixels; distinguish
+changed forward activations from errors first appearing in backward.
+
+The [kernel improvement backlog](kernel_improvements.md) tracks possible
+replacements for correctness workarounds.
 
 ## Deferred numerical issues
 

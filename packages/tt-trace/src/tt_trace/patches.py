@@ -24,6 +24,9 @@ ALIGNED_PROMOTED = frozenset(
         "matmul-transpose-shards",
         "conv-transpose-weight-dtype",
         "conv-transpose-shard-consistency",
+        "matmul-reuse-transpose-a",
+        "matmul-reuse-transpose-b",
+        "matmul-mcast-transpose-b",
     }
 )
 ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(

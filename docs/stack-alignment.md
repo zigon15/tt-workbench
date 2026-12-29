@@ -196,7 +196,13 @@ the Metal tree `a9df4c997bc0` differs from `ff8dfa782967` only by the
 [tested fixture correction](../patches/fixes/conv-transpose-shard-consistency/tt-metal/02-test-dram-config.patch).
 The four original patch hashes and order are unchanged. See the
 [operator and XLA results](optimisations.md#transpose-layout-checks).
-Crank shares the source changes; its execution was not retested.
+Crank shared the source changes without a separate execution check at
+that milestone.
+
+The [three additional reader guards](optimisations.md#sharded-matmul-readers)
+append the ordered `71104856f048` selection from `4ebff851`. The expected
+TT-Metal tree is `a363ddba4f99` for both aligned frontends. The TT-MLIR
+tree and reference stack are unchanged.
 
 ## Shared backend verification
 

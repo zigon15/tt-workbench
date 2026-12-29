@@ -1,0 +1,94 @@
+diff --git a/tests/ttnn/unit_tests/operations/matmul/test_mcast_transpose_b.py b/tests/ttnn/unit_tests/operations/matmul/test_mcast_transpose_b.py
+new file mode 100644
+index 00000000..cd2322b8
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/matmul/test_mcast_transpose_b.py
+@@ -0,0 +1,66 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize("reader", ["one_tile", "l1_1d", "l1_2d", "dram_width", "dram_height"])
++@pytest.mark.parametrize("transpose_b", [False, True])
++def test_mcast_transpose_b(device, expect_error, reader, transpose_b):
++    # One tile column per sender, or one complete matrix per bank for the height control.
++    dram = reader.startswith("dram")
++    height = reader == "dram_height"
++    one_d = reader in ("one_tile", "l1_1d")
++    cores = device.dram_grid_size().x if dram else (1 if reader == "one_tile" else 2)
++    batch = cores if height else 1
++    size = 64 if height else 32 * cores
++    rows = 32 if one_d else 64
++    x = torch.eye(size)[torch.arange(rows) * (size // rows)].repeat(1, batch, 1, 1).bfloat16()
++    y = (torch.arange(batch * size**2).reshape(1, batch, size, size) % 127).bfloat16()
++    grid = ttnn.CoreRangeSet({ttnn.CoreRange(ttnn.CoreCoord(0, 0), ttnn.CoreCoord(cores - 1, 0))})
++    memory = ttnn.MemoryConfig(
++        ttnn.TensorMemoryLayout.HEIGHT_SHARDED if height else ttnn.TensorMemoryLayout.WIDTH_SHARDED,
++        ttnn.BufferType.DRAM if dram else ttnn.BufferType.L1,
++        ttnn.ShardSpec(grid, [size, size if height else 32], ttnn.ShardOrientation.ROW_MAJOR),
++    )
++    a = ttnn.from_torch(x, device=device, layout=ttnn.TILE_LAYOUT)
++    b = ttnn.from_torch(y, device=device, layout=ttnn.TILE_LAYOUT, memory_config=memory)
++    interleaved = ttnn.to_memory_config(b, ttnn.DRAM_MEMORY_CONFIG)
++    torch.testing.assert_close(ttnn.to_torch(interleaved), y, atol=0, rtol=0)
++    fields = dict(
++        compute_with_storage_grid_size=(size // 32, rows // 32),
++        in0_block_w=min(2, size // 32),
++        out_subblock_h=1,
++        out_subblock_w=1,
++        out_block_h=1,
++        out_block_w=1,
++        per_core_M=1,
++        per_core_N=1,
++        fuse_batch=not height,
++    )
++    if one_d:
++        config = ttnn.MatmulMultiCoreReuseMultiCast1DProgramConfig(**fields, mcast_in0=True)
++    else:
++        config = ttnn.MatmulMultiCoreReuseMultiCastProgramConfig(**fields, transpose_mcast=False, fused_activation=None)
++    compute = ttnn.init_device_compute_kernel_config(
++        device.arch(),
++        math_fidelity=ttnn.MathFidelity.HiFi4,
++        fp32_dest_acc_en=True,
++        packer_l1_acc=False,
++    )
++    opts = dict(program_config=config, compute_kernel_config=compute)
++    expected = x.float() @ (y.transpose(-1, -2) if transpose_b else y).float()
++    if transpose_b:
++        explicit = ttnn.from_torch(
++            y.transpose(-1, -2).contiguous(), device=device, layout=ttnn.TILE_LAYOUT, memory_config=memory
++        )
++        torch.testing.assert_close(ttnn.to_torch(ttnn.matmul(a, explicit, **opts)).float(), expected, atol=0, rtol=0)
++        torch.testing.assert_close(
++            ttnn.to_torch(ttnn.matmul(a, interleaved, transpose_b=True, **opts)).float(), expected, atol=0, rtol=0
++        )
++    if transpose_b and not height and size > 32:
++        with expect_error(RuntimeError, "transpose_b with width-sharded input B"):
++            ttnn.matmul(a, b, transpose_b=True, **opts)
++        return
++    result = ttnn.matmul(a, b, transpose_b=transpose_b, **opts)
++    torch.testing.assert_close(ttnn.to_torch(result).float(), expected, atol=0, rtol=0)
+diff --git a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+index 53eb2ce0..5134b91a 100644
+--- a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
++++ b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+@@ -2347,6 +2347,17 @@ void MatmulDeviceOperation::validate_on_program_cache_miss(
+                         "interleaved input or an explicit transpose",
+                         ttsl::get_type_name(program_config));
+                 }
++                // Width-sharded senders consume local L1 tiles or contiguous
++                // DRAM stripes. Neither applies the transpose strides. The
++                // height-sharded DRAM reader does apply them within each batch.
++                if (attributes.transpose_b &&
++                    input_tensor_b.memory_config().memory_layout() == TensorMemoryLayout::WIDTH_SHARDED) {
++                    TT_FATAL(
++                        b_shape_padded[-2] == in1_tile.get_height() && b_shape_padded[-1] == in1_tile.get_width(),
++                        "{}: transpose_b with width-sharded input B requires a single tile per matrix, "
++                        "interleaved B or an explicit transpose",
++                        ttsl::get_type_name(program_config));
++                }
+                 validate_matmul_mcast_fuse_batch_preamble(
+                     ttsl::get_type_name(program_config),
+                     program_config.fuse_batch,
