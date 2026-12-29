@@ -47,6 +47,12 @@
     "tt-metal/06-matmul-tiles.patch": "0904e50447fdf355f23b159f90a06613b22cfc19eb4ab619978ad73d9e930f2b",
     "tt-mlir/07-sharded-readback.patch": "b6be2b54e309d2d4088842ec088432a00653f5aeb49b2eb3ad90a45ec6dc3e8e",
     "tt-mlir/10-conv-halo-capacity.patch": "19526c607d2626312694893c3fc0ce61c9a1aa842f2bb9e86c26c7319aba817c",
-    "tt-metal/08-conv-sliced-weight-packing.patch": "e6e8247780727da212326db2369609fd25624e7469b3c12dc69c2ce02a0cf470"
+    "tt-metal/08-conv-sliced-weight-packing.patch": "e6e8247780727da212326db2369609fd25624e7469b3c12dc69c2ce02a0cf470",
+    "tt-mlir/01-truncate.patch": "f0acb5917caca6eddcfe855fac4d5f2e553eb45f92a64c16624298e0e54abfe9",
+    "tt-mlir/01-scalar.patch": "2d922cbed0fb25f4185c2b3ca05e4571895d852e21a09e02bf3a74c9fdf9751d",
+    "tt-mlir/01-index.patch": "0cf3353982e3e1953077c30904a2e54dde409fe3344291d9b7ab2a57d9af5a66",
+    "tt-mlir/01-indexed-pool.patch": "4a090823f6afb0d3c5f61f0685dd5441278fc9dd9a60bfd755dc661f6b78b6a3",
+    "tt-mlir/01-conv-backward.patch": "aebc105f6d759e4e7129ab14d1ed30efb1410ac48d3d378ad9e328a0da663e40",
+    "tt-mlir/01-erf.patch": "69de8a0429144c96b14e0d3ec7083c9992ea37009b66a004919743c8604e091d"
   }
 }

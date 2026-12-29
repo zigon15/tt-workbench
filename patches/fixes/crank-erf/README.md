@@ -1,6 +1,6 @@
 # Error function in compiled Crank graphs
 
-**Candidate · TT-Crank / TT-MLIR · aligned level 0.** Support GELU backward.
+**Standard · TT-Crank / TT-MLIR · aligned level 0.** Support GELU backward.
 
 ## Problem
 
@@ -12,7 +12,7 @@ backward graphs stop before returning gradients.
 
 [Lower erf](tt-mlir/01-erf.patch) through the native builder to `ttir.erf`
 with the existing shape and element type. Forward GELU and eager dispatch
-are unchanged. No other candidate is required.
+are unchanged. No other fix is required.
 
 ## Validation
 
@@ -31,3 +31,8 @@ backward graph. The control has no completed backward timing.
 ## Limitations
 
 Compiled graphs only. Does not enable other special functions.
+
+## Upstream status
+
+The aligned pin lacks compiled `erf`. Remove when the native lowering
+passes both direct derivatives and both Transformer training checks.

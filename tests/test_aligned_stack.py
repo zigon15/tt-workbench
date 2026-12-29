@@ -169,6 +169,12 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-mlir/07-sharded-readback.patch",
         "tt-mlir/10-conv-halo-capacity.patch",
         "tt-metal/08-conv-sliced-weight-packing.patch",
+        "tt-mlir/01-truncate.patch",
+        "tt-mlir/01-scalar.patch",
+        "tt-mlir/01-index.patch",
+        "tt-mlir/01-indexed-pool.patch",
+        "tt-mlir/01-conv-backward.patch",
+        "tt-mlir/01-erf.patch",
     ]
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
@@ -177,7 +183,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
     library = fix_library(root)
     reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 25
+    assert len(reference) == 21 and len(aligned) == 31
     assert list(reference) == patches.patch_catalog()["standard_fixes"]
     assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
     assert len(set(reference.values()) & set(aligned.values())) == 10
@@ -191,7 +197,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
             assert path.name in (filename, filename.replace(".patch", ".aligned.patch"))
 
     groups = patches.patch_catalog()["fix_sets"]
-    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 21, "crank": 20}
+    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 27, "crank": 26}
     assert groups["reference"]["batch-norm-running-var"] == [
         "pytorch-xla/01-batch-norm-running-var.patch",
         "tt-xla/01-batch-norm-wheel.patch",

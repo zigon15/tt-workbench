@@ -185,8 +185,9 @@ regional training (`f461f466`) crossed a Python `.item()` graph break and
 passed gradient checks with zero fallbacks. All 27 dispatches had timing and
 NoC data but lacked verified source links. Fusion remains unverified.
 
-The [Crank correctness candidates](crank.md#compiled-operator-checks)
-extend graph lowering at level 0. [Native training checks](crank.md#native-training-integration)
+Six [Crank correctness fixes](crank.md#candidate-decisions) are standard
+on the aligned series. Training BatchNorm and explicit BF16 rounding
+remain opt-in on Crank. [Native training checks](crank.md#native-training-integration)
 recovered all seven previously blocked training models on the initial
 combined build. These untimed checks establish execution and record
 strict numerical failures. They provide no speed comparison.

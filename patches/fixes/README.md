@@ -2,9 +2,9 @@
 
 Each directory contains one fix, its repository patches and a shared guide.
 The [manifest](series.json) pins the order and SHA-256 of each file.
-Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 21 (25 entries)
+Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 27 (31 entries)
 and [TT-Crank](../../docs/crank.md#build-and-run) the same aligned backend
-without the XLA wheel adapter, 20 sets (24 entries).
+without the XLA wheel adapter, 26 sets (30 entries).
 See the [compatibility audit](../../docs/stack-alignment.md#fix-audit)
 and [aligned verification](../../docs/optimisations.md#aligned-standard-verification).
 [Candidate fixes](../candidates/README.md) are opt-in.
@@ -17,6 +17,8 @@ and [aligned verification](../../docs/optimisations.md#aligned-standard-verifica
 | All stacks · layout and slicing | [Empty matmul tiles](matmul-tiles/README.md), [readback](sharded-readback/README.md), [halo capacity](conv-halo-capacity/README.md), [sliced weight packing](conv-sliced-weight-packing/README.md) |
 | Reference | [Tracy startup](tracy-env-init/README.md), [residual guard](residual-guard/README.md), [BF16 rounding](bf16-roundtrip/README.md), [shard grid](shard-grid/README.md), [FP32 convolution accumulation and partial sums](conv-fp32/README.md) |
 | Aligned TT-XLA and TT-Crank | [Saved BatchNorm statistics](save-population-variance/README.md), [transpose fixes](#aligned-transpose-fixes) |
+| Aligned TT-MLIR | [Cast truncation](crank-cast-truncation/README.md) |
+| Crank frontend in aligned TT-MLIR | [Scalar results](crank-scalar-results/README.md), [spatial indexing](crank-spatial-index/README.md), [pool indices](crank-pool-indices/README.md), [Conv2d backward](crank-conv-backward/README.md), [erf](crank-erf/README.md) |
 
 See [sliced convolution verification](../../docs/optimisations.md#sliced-convolution-verification),
 [startup and padding checks](../../docs/optimisations.md#startup-and-convolution-candidate-checks),

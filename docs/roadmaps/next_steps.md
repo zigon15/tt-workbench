@@ -19,9 +19,8 @@ separately.
 The [kernel improvement backlog](kernel_improvements.md) tracks possible
 replacements for correctness workarounds.
 
-The [compiled TT-Crank candidates](../crank.md#compiled-operator-checks)
-recover the original level 0 execution failures. Review the
-[candidate decisions](../crank.md#candidate-decisions). Isolate the
+Six [compiled TT-Crank fixes](../crank.md#candidate-decisions) are
+standard. Isolate the
 ResNet-18 gradient regression before promoting the BatchNorm combination.
 
 ### TT-Crank levels 1 and 2

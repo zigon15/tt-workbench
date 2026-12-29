@@ -84,7 +84,9 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     assert {listing.item(i).text() for i in range(listing.count())} == set(groups["crank"])
     assert "conv-transpose-shard-consistency · tt-metal, tt-mlir" in dialog.warning.toolTip()
     assert "batch-norm-running-var" not in dialog.warning.toolTip()
-    assert "20 shared backend fixes" in dialog.warning.text()
+    assert "26 shared backend fixes" in dialog.warning.text()
+    assert groups["crank"]["crank-spatial-index"] == ["tt-mlir/01-index.patch"]
+    assert "crank-batch-norm" not in groups["crank"]
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
     select(fields["backend"], "cpu")

@@ -114,7 +114,7 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
         and "crank-spatial-index" not in patches[: patches.index("crank-pool-indices")]
     ):
         raise ValueError(
-            "Choose crank-spatial-index before crank-pool-indices for scatter accumulation"
+            "Historical snapshots require crank-spatial-index before crank-pool-indices"
         )
     if (
         "sdpa-precision" in patches

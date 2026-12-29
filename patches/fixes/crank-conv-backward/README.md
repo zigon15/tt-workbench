@@ -1,6 +1,6 @@
 # Conv2d gradients in compiled Crank graphs
 
-**Candidate · TT-Crank / TT-MLIR · aligned level 0.** Lower native Conv2d backward.
+**Standard · TT-Crank / TT-MLIR · aligned level 0.** Lower native Conv2d backward.
 
 ## Problem
 
@@ -33,3 +33,8 @@ intermediate storage can be expensive for large spatial dimensions.
 
 Ordinary ungrouped 2D convolutions with unit dilation. Grouped, transposed
 and dilated forward operations remain outside scope.
+
+## Upstream status
+
+The aligned pin lacks this lowering. Remove when native Crank passes the
+four gradient cases and matches the verified small CNN tensors.

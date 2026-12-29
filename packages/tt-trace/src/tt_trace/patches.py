@@ -31,6 +31,12 @@ ALIGNED_PROMOTED = frozenset(
         "aligned-sharded-readback",
         "aligned-conv-halo",
         "aligned-sliced-packing",
+        "crank-cast-truncation",
+        "crank-scalar-results",
+        "crank-spatial-index",
+        "crank-pool-indices",
+        "crank-conv-backward",
+        "crank-erf",
     }
 )
 ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(

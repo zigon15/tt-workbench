@@ -7,10 +7,6 @@ and check [known issues](docs/known_issues.md) before adding work.
 
 ### TT-Crank
 
-- [ ] **Compiled level 0:** review the [candidate decisions](docs/crank.md#candidate-decisions)
-  for the eight [standard failures](docs/model-correctness.md#tt-crank-results).
-  All eight execute with the candidates. Cast truncation and BF16 rounding
-  affect shared TT-MLIR code.
 - [ ] Isolate the [ResNet-18 gradient regression](docs/crank.md#native-training-integration)
   (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
   The BatchNorm revision and rounding guard pass layer checks but reduce

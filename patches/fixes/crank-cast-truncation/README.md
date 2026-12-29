@@ -1,6 +1,6 @@
 # Truncate floating-point indices during constant evaluation
 
-**Candidate · TT-MLIR · TT-Crank level 0.** Preserve integer conversion
+**Standard · aligned TT-MLIR · verified on TT-Crank level 0.** Preserve integer conversion
 when compiling nearest-neighbour coordinates.
 
 ## Problem
@@ -16,7 +16,7 @@ TTIR's own constant folder already requests `rmTowardZero`.
 [Remove the fractional part](tt-mlir/01-truncate.patch) with floor for
 positive values and ceil otherwise before TOSA casts float to non-boolean
 integers. Preserve existing saturation and boolean handling. The
-[indexing candidate](../crank-spatial-index/README.md) consumes the indices.
+[spatial indexing fix](../crank-spatial-index/README.md) consumes the indices.
 
 ## Validation
 
@@ -33,3 +33,8 @@ returned exact values and gradients after explicit truncation.
 
 Shared TTIR-to-Linalg code, tested here through Crank. Device-only casts
 and non-finite or out-of-range input semantics are outside this check.
+
+## Upstream status
+
+The aligned pin rounds fractional values in the TOSA path. Remove once
+upstream passes the signed cast, FileCheck and decoder gradient regressions.

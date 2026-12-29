@@ -88,14 +88,12 @@ read-only. Replay retains the archived patch bytes. Crank copies are
 outside automatic TT-XLA cache trimming.
 
 The [operator preset](../benchmarks/presets/crank-lowerings.json) exercises the
-five [compiled level 0 blockers](model-correctness.md#tt-crank-results).
+five [original blockers](model-correctness.md#tt-crank-results). Four paths
+now have standard fixes. Training BatchNorm still requires the two candidates.
 
 ```sh
 uv run tt-profile suite --experiment --config benchmarks/presets/crank-lowerings.json \
-  --candidate crank-cast-truncation --candidate crank-scalar-results \
-  --candidate crank-bf16-roundtrip \
-  --candidate crank-spatial-index --candidate crank-pool-indices \
-  --candidate crank-batch-norm --candidate crank-conv-backward --candidate crank-erf
+  --candidate crank-bf16-roundtrip --candidate crank-batch-norm
 ```
 
 ### Compiled operator checks
@@ -249,24 +247,25 @@ the no-worsening requirement for attributing the result to a known issue.
 
 ### Candidate decisions
 
-All sets remain opt-in. Recommendations cover compiled Crank level 0
-only. Calls and peak bytes above describe the combined builds. Risk
+Six sets are standard on the aligned series. Validation covers compiled
+Crank level 0. Calls and peak bytes above describe the combined builds. Risk
 estimates below cover unmeasured device cost; none of the failed standard
 controls supplies a timing baseline.
 
-Six sets touch only `tt-crank/`. Cast truncation and BF16 rounding
-change shared TT-MLIR code. Both aligned frontends have the same source
-tree (`949393734a9a`) and the patches apply to both. FileCheck covers
-the shared rewrites. No aligned XLA capture used these candidates.
+Five promoted sets touch only `tt-crank/`. Cast truncation changes
+shared TT-MLIR code. FileCheck covers the shared rewrite. No aligned
+XLA device capture used it. The [offline promotion test](../tests/test_crank_stack.py)
+reproduces the original selection hash and the exact TT-MLIR trees from
+`c30ebd48` and `8434e53a` with the remaining candidates reapplied.
 
-| Candidate | Evidence and scope | Cost and memory risk | Recommendation |
+| Fix | Evidence and scope | Cost and memory risk | Decision |
 |---|---|---|---|
-| [Spatial indexing](../patches/candidates/crank-spatial-index/README.md) | Exact gather and repeated-update gradients, including negative indices. Static suffix only. | Moderate: broadcast indices and scatter buffers | Promote |
-| [Cast truncation](../patches/candidates/crank-cast-truncation/README.md) | Signed halves and TTIR-to-Linalg FileCheck pass. Exact decoder with spatial indexing. | Low: host floor, ceil and select temporaries | Promote for tested constant evaluation |
-| [Pool indices](../patches/candidates/crank-pool-indices/README.md) | Ties, overlap, value-only controls and isolated layer pass. Requires spatial indexing. | Moderate: saved indices, permutations and scatter | Promote |
-| [Scalar results](../patches/candidates/crank-scalar-results/README.md) | Counter writeback and vector control pass. | Low: possible reshape | Promote |
-| [Convolution backward](../patches/candidates/crank-conv-backward/README.md) | Four exact gradient cases and three small CNN comparisons. Ungrouped, unit dilation. | Moderate: permutations and filter intermediates | Promote for ordinary Conv2d |
-| [erf](../patches/candidates/crank-erf/README.md) | Both direct derivatives and all 59 Transformer and ViT tensors pass. | Low: unary dispatch and output | Promote |
+| [Spatial indexing](../patches/fixes/crank-spatial-index/README.md) | Exact gather and repeated-update gradients, including negative indices. Static suffix only. | Moderate: broadcast indices and scatter buffers | Promoted |
+| [Cast truncation](../patches/fixes/crank-cast-truncation/README.md) | Signed halves and TTIR-to-Linalg FileCheck pass. Exact decoder with spatial indexing. | Low: host floor, ceil and select temporaries | Promoted |
+| [Pool indices](../patches/fixes/crank-pool-indices/README.md) | Ties, overlap, value-only controls and isolated layer pass. Requires spatial indexing. | Moderate: saved indices, permutations and scatter | Promoted |
+| [Scalar results](../patches/fixes/crank-scalar-results/README.md) | Counter writeback and vector control pass. | Low: possible reshape | Promoted |
+| [Convolution backward](../patches/fixes/crank-conv-backward/README.md) | Four exact gradient cases and three small CNN comparisons. Ungrouped, unit dilation. | Moderate: permutations and filter intermediates | Promoted |
+| [erf](../patches/fixes/crank-erf/README.md) | Both direct derivatives and all 59 Transformer and ViT tensors pass. | Low: unary dispatch and output | Promoted |
 | [BF16 rounding](../patches/candidates/crank-bf16-roundtrip/README.md) | TTIR and TTNN FileCheck and all three BatchNorm sizes pass. Full-model attribution inconclusive. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Investigate the combined regression |
 | [Training BatchNorm](../patches/candidates/crank-batch-norm/README.md) | Both updates and all 12 layer tensors pass with scalar results and BF16 rounding. ResNet-18 gradient direction regressed. | High: FP32 reductions and temporaries, 91–93 calls per layer | Investigate further |
 

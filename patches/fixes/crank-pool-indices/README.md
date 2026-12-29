@@ -1,6 +1,6 @@
 # Indexed max-pooling for Crank autograd
 
-**Candidate · TT-Crank / TT-MLIR · aligned level 0.** Retain pooling indices for backward.
+**Standard · TT-Crank / TT-MLIR · aligned level 0.** Retain pooling indices for backward.
 
 ## Problem
 
@@ -11,8 +11,8 @@ training reads the second result for backward, stopping compilation.
 
 [Emit indexed pooling](tt-mlir/01-indexed-pool.patch) when the second
 result is live. Return per-channel spatial offsets and sum gradients at
-the winners, including overlapping windows. Select [spatial indexing](../crank-spatial-index/README.md)
-first for the scatter builder. Value-only pooling keeps its original path.
+the winners, including overlapping windows. The earlier [spatial indexing](../crank-spatial-index/README.md)
+fix provides the scatter builder. Value-only pooling keeps its original path.
 
 ## Validation
 
@@ -29,4 +29,9 @@ Backward adds layout conversions and scatter.
 ## Limitations
 
 Indexed path requires NCHW, floor mode and unit dilation. Eager
-placeholder indices are outside this candidate.
+placeholder indices are unchanged.
+
+## Upstream status
+
+The aligned pin returns no indices. Remove when upstream passes the
+ties, overlap, gradient and value-only controls.

@@ -15,8 +15,8 @@ dtype and use ATen's BatchNorm backward decomposition. Match CPU centring:
 channels-last tensors (including 1×1) use the rounded mean for variance,
 while contiguous spatial tensors use the accumulator. Only running
 variance receives the sample correction. Inference is unchanged.
-For tracked statistics include [scalar results](../crank-scalar-results/README.md)
-so AOT can write back the batch counter.
+The standard [scalar fix](../../fixes/crank-scalar-results/README.md)
+lets AOT write back the batch counter.
 Use [BF16 rounding](../crank-bf16-roundtrip/README.md) to preserve the
 explicit casts when the saved statistics are consumed in FP32.
 
