@@ -1,14 +1,16 @@
 """Rebuild profiling artifacts and a short capture summary from a run directory."""
 
+import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from tt_memory import allocations, tensor_rows
-from tt_trace.artifacts import load, save, step_counts
+from tt_trace.artifacts import load, save, step_counts, suite_lock
 from tt_trace.benchmarks import measurements, xla_mode_label
 from tt_trace.effectiveness import evidence
-from tt_trace.noc import summarize
+from tt_trace.noc import iter_summaries
 from tt_trace.traces import lowering, read_trace
 
 from .activity import peak_rss, record_peak
@@ -174,6 +176,32 @@ def compiler_artifacts(out, options):
     }
 
 
+def write_traffic(run, events):
+    """Publish the full NoC report atomically, retaining only measurement inputs."""
+    out = run / "reports/noc.json"
+    totals = []
+    with NamedTemporaryFile(dir=out.parent, mode="w", delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write("[")
+            for row in iter_summaries(run, events):
+                if totals:
+                    stream.write(",\n")
+                stream.write(json.dumps(row, allow_nan=False))
+                totals.append(
+                    {
+                        k: row[k]
+                        for k in ("event_id", "networks", "ticks", "active_cores", "total_cores")
+                    }
+                )
+            stream.write("]\n")
+            stream.close()
+            temp.replace(out)
+        finally:
+            temp.unlink(missing_ok=True)
+    return totals
+
+
 def report(run):
     cfg = load(run / "manifest.json")
     if cfg.get("archive"):
@@ -191,6 +219,7 @@ def report(run):
     # The coordinator keeps the run active until this report is published.
     publishing = cfg.pop("stage", None) == "report"
     if publishing:
+        cfg.pop("execution_sha256", None)
         if (
             cfg.get("frontend") == "crank"
             and events
@@ -227,8 +256,7 @@ def report(run):
         save(out / "mock_dispatches.json", mock)
         save(out / "kernels.json", kernel_index(events, by_event))
         if cfg.get("noc") or (run / "traces/noc").is_dir():
-            traffic = summarize(run, events)
-            save(out / "noc.json", traffic)
+            traffic = write_traffic(run, events)
     pools = allocations(run / "traces/allocations.csv", cfg.get("mock_meshes", []))
     cfg["benchmark"] = measurements(run, cfg, events, traffic or [], pools, tensor_sizes)
     fallbacks = run / "traces/fallbacks.json"
@@ -253,4 +281,5 @@ def report(run):
 if __name__ == "__main__":
     import sys
 
-    report(Path(sys.argv[1]))
+    with suite_lock(Path(sys.argv[1])) as run:
+        report(run)

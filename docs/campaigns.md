@@ -42,8 +42,23 @@ local `refs/tt-workbench/campaigns/<ID>` pin, restores the recorded revision
 and checks the environment and sources again. Keep these refs for recovery.
 Changes in the development checkout do not affect execution. Changes inside
 the managed worktree can invalidate captures; Workbench refuses to overwrite
-local edits, a manually moved HEAD or an unregistered directory. An interrupted
-capture still follows the existing retry rules.
+local edits, a manually moved HEAD or an unregistered directory.
+
+## Report recovery
+
+When a campaign worker finishes successfully, Workbench verifies the phase
+sequence and required files, then records a SHA-256 checkpoint over the
+capture configuration, worker log, inputs, tensors, graphs and raw traces.
+Pausing can stop report generation once this checkpoint exists. Resume
+rechecks provenance and file contents before rebuilding the report in the
+same attempt. Changed inputs stop recovery. Interrupted simulations and
+older captures without a checkpoint still require a new attempt.
+
+Recovered reports retain the original execution measurements and use
+`report_recovered` in compilation data. Their interrupted wall time is
+excluded from runtime estimates. NoC report generation processes one
+dispatch at a time and atomically publishes the full set of link metrics.
+Interactive trace loading still retains all transfers.
 
 ## Tier comparisons
 

@@ -8,7 +8,7 @@ import yaml
 
 from tt_topology import Point, Topology
 
-from .artifacts import METAL, SIMULATOR
+from .artifacts import METAL, SIMULATOR, load
 from .compact import archive_path, read_header, traffic_files
 from .traffic import core_usage, measure
 
@@ -149,12 +149,15 @@ def clock_mhz(run):
     return None
 
 
-def read_traffic(run, topology):
+_DISPATCH = re.compile(r"noc_trace_dev(\d+).*_ID(\d+)\.json")
+
+
+def _read_groups(files, topology):
     records = defaultdict(Traffic)
     if topology is None:
         return records
-    for filename, rows in traffic_files(run):
-        identity = re.fullmatch(r"noc_trace_dev(\d+).*_ID(\d+)\.json", filename)
+    for filename, rows in files:
+        identity = _DISPATCH.fullmatch(filename)
         if not identity:
             continue
         device, dispatch = map(int, identity.groups())
@@ -177,14 +180,37 @@ def read_traffic(run, topology):
     return records
 
 
-def summarize(run, events):
-    chip = topology_for_run(run)
-    records = read_traffic(run, chip)
-    summaries = []
+def read_traffic(run, topology):
+    return _read_groups(traffic_files(run), topology)
+
+
+def _event_groups(run, events, chip):
+    if chip is None:
+        return
+    if archive_path(run):
+        records = read_traffic(run, chip)
+        for event in events:
+            if group := records.get((event.get("device"), event.get("dispatch_id"))):
+                yield event, group
+        return
+    # Only retain the files for one dispatch in memory. Several files may
+    # contribute to one dispatch; preserve file order and the trace event order.
+    files = defaultdict(list)
+    for file in sorted((run / "traces/noc").glob("noc_trace*.json")):
+        if match := _DISPATCH.fullmatch(file.name):
+            files[tuple(map(int, match.groups()))].append(file)
     for event in events:
-        group = records.get((event.get("device"), event.get("dispatch_id")))
-        if not group:
-            continue
+        key = event.get("device"), event.get("dispatch_id")
+        if paths := files.get(key):
+            groups = _read_groups(((p.name, load(p)) for p in paths), chip)
+            if key in groups:
+                yield event, groups[key]
+            del groups
+
+
+def iter_summaries(run, events):
+    chip = topology_for_run(run)
+    for event, group in _event_groups(run, events, chip):
         summary = group.summary()
         summary["active_cores"], summary["total_cores"] = core_usage(chip, group) or (None, None)
         data = measure(chip, group, group.transfers)
@@ -207,5 +233,9 @@ def summarize(run, events):
             dispatch_id=event["dispatch_id"],
             transfers=len(group.transfers),
         )
-        summaries.append(summary)
-    return summaries
+        yield summary
+        del data, group
+
+
+def summarize(run, events):
+    return list(iter_summaries(run, events))

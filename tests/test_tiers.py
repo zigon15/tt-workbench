@@ -268,7 +268,7 @@ def simulator(tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler, "memory_budget", lambda: 30)
 
     def run(*, cycles=100, failed=False, changed=False, tier="full", **kwargs):
-        def capture(p, notify, cancelled, *, run, provenance, tracy):
+        def capture(p, notify, cancelled, *, run, provenance, tracy, pause=None):
             meta = manifest(run, p, provenance)
             passing = not (failed and p.frontend == "xla" and p.backward == "native")
             meta.update(

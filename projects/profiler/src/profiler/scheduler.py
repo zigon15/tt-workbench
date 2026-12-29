@@ -175,6 +175,7 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
             run=run,
             provenance=info,
             tracy=tracy,
+            **({"pause": pause} if pause else {}),
         )
 
     def update(name, status, **data):
@@ -261,6 +262,8 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                         for key in ("compilation", "peak_host_rss_bytes", "error"):
                             if key in meta:
                                 data[key] = meta[key]
+                        if meta.get("execution_sha256") and meta.get("stage") == "report":
+                            jobs[p.key]["report_pending"] = True
                 except CAPTURE_ERRORS as exc:
                     code = 130 if isinstance(exc, KeyboardInterrupt) else 1
                     data["error"] = "Capture cancelled" if code == 130 else str(exc)

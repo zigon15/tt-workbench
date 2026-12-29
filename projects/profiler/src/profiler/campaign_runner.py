@@ -3,9 +3,10 @@
 import json
 import shutil
 import threading
+import time
 from collections import Counter
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from statistics import median
 
@@ -14,6 +15,7 @@ from tt_trace.artifacts import (
     load,
     model_path,
     profile_key,
+    run_id,
     save,
     suite_lock,
     validate_variant,
@@ -25,8 +27,9 @@ from tt_trace.ranking import candidates, fingerprint, winners
 from tt_trace.reports import bundle
 from tt_trace.retention import superseded
 
-from . import resources, scheduler, workspace
+from . import capture, resources, scheduler, workspace
 from .api import resolve_job
+from .build import build_lock
 from .campaign import checked_suite, identity, materialize
 from .events import Cancellation, ModelStatus, Resources, SuiteStarted
 from .jobs import now, publish_rerun, run_job
@@ -197,7 +200,7 @@ def estimates(output, profiles, workers, *, budget=None, durations=None, history
     }
 
 
-def recover(folder, stage):
+def recover(folder, stage, runner=None):
     """Close an abandoned batch under the suite lock, preserving finished attempts."""
     batch = folder
     if key := stage.get("batch"):
@@ -205,25 +208,38 @@ def recover(folder, stage):
 
         batch = store_path(folder, "reruns", key)
     data = load(batch / "suite.json")
-    if data["status"] == "running":
-        for name, job in data["models"].items():
-            if job["status"] not in ("running", "queued"):
-                continue
-            path = model_path(batch, name, job) / "manifest.json"
-            if path.resolve() != path:
-                raise ValueError("Linked capture in interrupted suite")
+    changed = data["status"] == "running"
+    for name, job in data["models"].items():
+        if job["status"] not in ("running", "queued", "cancelled", "failed"):
+            continue
+        path = model_path(batch, name, job) / "manifest.json"
+        if path.resolve() != path:
+            raise ValueError("Linked capture in interrupted suite")
+        meta = load(path) if path.exists() else {}
+        if runner and meta.get("execution_sha256") and meta.get("stage") == "report":
+            runner.recover_report(path.parent, meta, job)
+            save(batch / "suite.json", data)
+            changed = True
+        elif job.get("report_pending") and meta.get("status") != "completed":
+            raise Paused(f"Missing report checkpoint for {name}")
+        elif job["status"] in ("running", "queued") or job.get("report_pending"):
             job["status"] = "skipped"
-            if path.exists():
-                meta = load(path)
-                if meta["status"] == "completed":
-                    job["status"] = "passed" if meta.get("numeric_pass") else "mismatch"
-                else:
-                    save(
-                        path,
-                        {**meta, "status": "failed", "cancelled": True, "error": "Interrupted"},
-                    )
-                    job["status"] = "cancelled"
-        data.update(status="failed", ended_at=now())
+            if meta.get("status") == "completed":
+                job["status"] = "passed" if meta.get("numeric_pass") else "mismatch"
+                job.pop("report_pending", None)
+                job.pop("error", None)
+                changed = True
+            elif meta:
+                save(path, {**meta, "status": "failed", "cancelled": True, "error": "Interrupted"})
+                job["status"] = "cancelled"
+    if changed:
+        statuses = {j["status"] for j in data["models"].values()}
+        status = (
+            "failed"
+            if statuses - {"passed", "mismatch"}
+            else ("mismatch" if "mismatch" in statuses else "completed")
+        )
+        data.update(status=status, ended_at=now())
         save(batch / "suite.json", data)
     if batch != folder:
         prior = load(folder / "suite.json")["models"]
@@ -369,6 +385,65 @@ class Runner(Cancellation):
                 )
         estimate.update(seconds=remaining, as_of=now())
 
+    def recover_report(self, run, meta, job):
+        """Finish a verified worker attempt in place, before rerunning missing models."""
+        provenance = meta["provenance"]
+        stage = self.stage
+        if (
+            meta["run_id"] != run_id(run)
+            or meta.get("source_changed")
+            or meta.get("archive")
+            or provenance.get("campaign_id") != self.folder.name
+            or provenance.get("campaign_stage") != stage["id"]
+            or provenance.get("build_id") != stage.get("build_id")
+            or provenance.get("performance_patches", {}).get("sha256") != stage["patch"]
+        ):
+            raise Paused(f"Recovery identity changed for {run.name}")
+        self.check()
+        with build_lock(meta["backend"] == "ttsim", self.waiting):
+            self.before_start(provenance["repositories"])
+            if capture.execution_digest(run, meta) != meta["execution_sha256"]:
+                raise Paused(f"Report inputs changed for {run.name}; restore the recorded files")
+            meta.update(status="running")
+            meta.pop("cancelled", None)
+            meta.pop("error", None)
+            save(run / "manifest.json", meta)
+            self.event(ModelStatus(model=run.name, status="running", run_id=run_id(run)))
+            started = time.monotonic()
+            try:
+                capture.publish_report(
+                    run,
+                    lambda event: self.event(replace(event, model=run.name)),
+                    lambda: self() or self.pause(),
+                )
+            except KeyboardInterrupt:
+                self.check()
+                raise
+            result = load(run / "manifest.json")
+            if result["status"] != "completed":
+                raise Paused(f"Unable to recover report for {run.name}: {result.get('error')}")
+            result["compilation"].update(report_s=time.monotonic() - started, report_recovered=True)
+            save(run / "manifest.json", result)
+            job.pop("error", None)
+            job.pop("report_pending", None)
+            job.pop("elapsed_s", None)
+            job.update(
+                status="passed" if result["numeric_pass"] else "mismatch",
+                compilation=result["compilation"],
+                peak_host_rss_bytes=result.get("peak_host_rss_bytes"),
+                bytes=scheduler.disk_usage(run),
+            )
+            self.event(
+                ModelStatus(
+                    model=run.name,
+                    status=job["status"],
+                    run_id=run_id(run),
+                    compilation=job["compilation"],
+                    peak_host_rss_bytes=job["peak_host_rss_bytes"],
+                    reservation_gib=provenance.get("reservation_gib"),
+                )
+            )
+
     def capture(self, data, existing):
         stage = self.stage
         with suite_lock(existing) if existing else nullcontext():
@@ -379,10 +454,10 @@ class Runner(Cancellation):
                     or owner.get("campaign_stage") != stage["id"]
                 ):
                     raise Paused("Suite does not belong to this campaign stage")
-                state = recover(existing, stage)
                 saved = load(existing / "configuration.json")
                 if saved["profiles"] != data["profiles"]:
                     raise Paused("Saved profiles changed")
+                state = recover(existing, stage, self)
                 repeat = {"skipped", "cancelled"}
                 if self.retry:
                     repeat.update({"failed", "mismatch"})
@@ -418,6 +493,10 @@ class Runner(Cancellation):
             if result.code == 130:
                 raise KeyboardInterrupt
             self.check()
+            if any(
+                j.get("report_pending") for j in load(result.path / "suite.json")["models"].values()
+            ):
+                raise Paused("Report pending. Resume to verify saved inputs and finish reporting.")
             return result.path
 
     def execute(self):

@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from profiler import build, campaign, campaign_runner, jobs, scheduler
+from profiler import build, campaign, campaign_runner, capture, jobs, scheduler
 from profiler.api import resolve_job
 from profiler.campaign import create, validate
 from profiler.campaign_cli import launch, request
@@ -149,7 +149,7 @@ def test_search_previews_and_selection(tmp_path, monkeypatch):
         jobs, "prepare_stack", lambda *_: ({"build_id": "test", "runtime": "mock"}, None)
     )
 
-    def simulate(profile, notify, cancelled, *, run, provenance, tracy):
+    def simulate(profile, notify, cancelled, *, run, provenance, tracy, pause=None):
         meta = manifest(run, profile, provenance)
         span = {"default--native-o1": 10, "default--native": 20}.get(profile.variant, 100)
         if not profile.noc and profile.variant == "default--native":
@@ -189,7 +189,7 @@ def test_campaign_pause_resume_and_export_only(tmp_path, monkeypatch):
     folder = create(spec(tmp_path, {"id": "base", "config": data}), tmp_path, allow_dirty=True)
     starts = []
 
-    def fake(profile, notify, cancelled, *, run, provenance, tracy):
+    def fake(profile, notify, cancelled, *, run, provenance, tracy, pause=None):
         starts.append(profile.key)
         if len(starts) == 1:
             request(folder, "pause")
@@ -284,7 +284,7 @@ def test_adaptive_campaign_exports_decisions(tmp_path, monkeypatch):
     path = spec(tmp_path, {"id": "base", "config": data}, adaptive_workers=True, workers=2)
     folder = create(path, tmp_path, allow_dirty=True)
 
-    def fake(profile, notify, cancelled, *, run, provenance, tracy):
+    def fake(profile, notify, cancelled, *, run, provenance, tracy, pause=None):
         assert provenance["adaptive_workers"] and provenance["ram_target"] == 80
         save(
             run / "manifest.json",
@@ -353,3 +353,43 @@ def test_crash_recovery_preserves_complete_manifest(tmp_path):
     save(folder / "suite.json", state)
     jobs = campaign_runner.recover(folder, {})["models"]
     assert jobs["done"]["status"] == "passed" and jobs["partial"]["status"] == "cancelled"
+
+
+def test_resume_verified_report_without_repeating_worker(tmp_path, monkeypatch):
+    data = cpu()
+    data["profiles"][0]["backward"] = "native"
+    folder = create(spec(tmp_path, {"id": "training", "config": data}), tmp_path, allow_dirty=True)
+    publish = capture.publish_report
+
+    def interrupt(run, notify, cancelled):
+        request(folder, "pause")
+        assert cancelled()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(capture, "publish_report", interrupt)
+    assert launch(folder, allow_dirty=True, background=False) == 1
+    state = status(folder)
+    assert state["status"] == "paused"
+    suite = tmp_path / "suites" / state["stages"][0]["suite"]
+    run = suite / "models/tiny_mlp"
+    meta = load(run / "manifest.json")
+    assert meta["stage"] == "report" and meta["execution_sha256"]
+    assert load(suite / "suite.json")["models"]["tiny_mlp"]["report_pending"]
+    monkeypatch.setattr(capture, "publish_report", publish)
+    monkeypatch.setattr(capture, "execute", lambda *a: pytest.fail("repeated worker"))
+    tensor = run / "tensors/0_backward.pt"
+    original = tensor.read_bytes()
+    tensor.write_bytes(b"corrupt")
+    assert launch(folder, allow_dirty=True, background=False) == 1
+    assert "Report inputs changed" in status(folder)["reason"]
+    tensor.write_bytes(original)
+    assert launch(folder, allow_dirty=True, background=False) == 0
+    assert status(folder)["stages"][0]["counts"] == {"passed": 1}
+    result = load(run / "manifest.json")
+    assert result["status"] == "completed" and result["numeric_pass"]
+    assert "execution_sha256" not in result and "cancelled" not in result
+    assert result["run_id"] == meta["run_id"]
+    assert result["compilation"]["report_recovered"]
+    assert result["compilation"]["execution_s"] == meta["compilation"]["execution_s"]
+    assert result["training_quality"] == "pass"
+    assert not (suite / "reruns").exists()

@@ -75,6 +75,29 @@ def test_rate_is_payload_per_dispatch_window(trace):
     assert partial["networks"][1] == {"bytes": 32, "bytes_per_tick": None}
 
 
+def test_streamed_report_combines_files_and_preserves_event_order(trace):
+    from profiler.report import write_traffic
+
+    run = Run(trace)
+    events = run.events
+    expected = summarize(trace, events)
+    path = next((trace / "traces/noc").glob("noc_trace*.json"))
+    rows = json.loads(path.read_text())
+    other = path.with_name("noc_trace_dev0_second_ID11.json")
+    path.write_text(json.dumps(rows[:2]))
+    other.write_text(json.dumps(rows[2:]))
+    assert summarize(trace, events) == expected
+    duplicate = {**events[0], "id": "repeated"}
+    selected = [duplicate, *events]
+    summary = write_traffic(trace, selected)
+    saved = json.loads((trace / "reports/noc.json").read_text())
+    assert saved == json.loads(json.dumps(summarize(trace, selected)))
+    assert [r["event_id"] for r in summary] == ["repeated", events[0]["id"]]
+    for row, full in zip(summary, saved, strict=True):
+        assert "modeled_links" not in row and "sources" not in row
+        assert row == {k: full[k] for k in row}
+
+
 def test_torus_routes_and_wrap_picking():
     assert payload_route(4, 3, 0, (3, 2), ((1, 0),)) == (
         Link(0, (3, 2), (0, 2)),
