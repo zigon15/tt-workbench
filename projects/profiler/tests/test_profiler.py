@@ -228,8 +228,10 @@ def test_replay_corrects_failure_and_separates_mock_dispatches(tmp_path):
         '"output_tensors":[{"storage_type":{"device_id":5}}]}`;2\n'
         '`TT_DNN_DEVICE_OP: "Copy", 4, 0, false, 11`;3\n'
     )
+    (tmp_path / "traces/noc").mkdir()
     for _ in range(2):
         result = report(tmp_path)
+        assert load(manifest)["noc_coverage"] == {"dispatches": 0, "timed": 0, "transfers": 0}
         assert load(tmp_path / "reports/comparison.json")["reference"] == "eager_float32"
         assert result["events"] == result["mock_dispatches"] == 1
         assert load(manifest)["error"] == "TT_FATAL: invalid runtime shard"

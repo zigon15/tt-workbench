@@ -18,13 +18,14 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.ui.controls import label
+from tt_explorer.ui.formatting import value
 from tt_trace.artifacts import save
 from tt_trace.benchmarks import xla_mode_label
 from tt_trace.campaigns import campaigns
 from tt_trace.leaderboard import export, leaderboard, pin, preset
 from tt_trace.patches import selection_label
 
-from .dashboard import button, table, value
+from .dashboard import button, table
 
 
 class Leaderboard(QDialog):

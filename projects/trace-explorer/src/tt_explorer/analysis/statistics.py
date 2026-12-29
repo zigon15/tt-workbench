@@ -235,6 +235,12 @@ class Statistics:
                     "shared_links": sum(link["shared"] for link in links) if links else None,
                     "noc0_peak_pressure_pct": pressure[0],
                     "noc1_peak_pressure_pct": pressure[1],
+                    "noc0_peak_demand_ratio": pressure[0] / 100
+                    if pressure[0] is not None
+                    else None,
+                    "noc1_peak_demand_ratio": pressure[1] / 100
+                    if pressure[1] is not None
+                    else None,
                 }
             )
 

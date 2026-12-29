@@ -1,4 +1,10 @@
-"""Labels for network measurements."""
+"""Labels for history and network measurements."""
+
+
+def value(number):
+    if number is None:
+        return "—"
+    return f"{number:,.2f}".rstrip("0").rstrip(".")
 
 
 def coord(point):

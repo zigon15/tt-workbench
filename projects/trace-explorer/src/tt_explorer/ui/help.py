@@ -78,8 +78,9 @@ MAP_METRICS = {
     "bytes": "Payload bytes carried by each link or delivered to each receiver.",
     "byte_hops": "Payload bytes × distinct route hops. Highlights large transfers over long paths.",
     "pressure_pct": (
-        "Average payload rate as a percentage of assumed link capacity. "
-        "Requires complete timing. High demand alone cannot establish stalls."
+        "Routed bytes ÷ kernel ticks ÷ assumed link capacity. Requires complete kernel timing. A value above 100% means "
+        "demand exceeds the model's capacity. This estimate cannot measure utilisation "
+        "or prove stalls. Direct connections show the busiest link on their route."
     ),
     "shared_flows": "Count distinct flows on each shared link. Links with only one flow score zero.",
     "dram_bytes": "Bytes sent and received at each DRAM tile. Look for uneven memory traffic.",

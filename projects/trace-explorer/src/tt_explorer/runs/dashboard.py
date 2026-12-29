@@ -1,7 +1,7 @@
 """Runs, matched comparisons and history. Load full traces only on request."""
 
-from PySide6.QtCore import QItemSelectionModel, QPointF, Qt
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
@@ -25,17 +25,14 @@ from PySide6.QtWidgets import (
 from tt_explorer.analysis.history import catalogue, read_entry
 from tt_explorer.exports.history import export_history
 from tt_explorer.profiling.help import FIDELITIES
+from tt_explorer.runs.availability import CapturedData
 from tt_explorer.runs.menu import can_change, model_menu, remove_runs, run_menu
 from tt_explorer.runs.store import check_entry
-from tt_explorer.ui.style import AMBER, BG, BLUE, ERROR, SUB, TEAL, font
+from tt_explorer.runs.trend import Trend
+from tt_explorer.ui.formatting import value
+from tt_explorer.ui.style import AMBER, ERROR, SUB, TEAL, font
 from tt_trace.artifacts import SuiteRerun, suite_for_run, suite_profile
 from tt_trace.benchmarks import METRICS, compare_metric, metric, xla_mode_label
-
-
-def value(number):
-    if number is None:
-        return "—"
-    return f"{number:,.2f}".rstrip("0").rstrip(".")
 
 
 def button(layout, text, callback):
@@ -56,77 +53,6 @@ def table(headers):
         if i < len(headers):
             tree.setColumnWidth(i, width)
     return tree
-
-
-class Trend(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setMinimumHeight(104)
-        self.setMaximumHeight(155)
-        self.points = []
-
-    def plot(self, entries, model, phase, key):
-        self.model = model
-        self.points = []
-        for entry in reversed(entries):
-            if model in entry.models:
-                meta = entry.models[model][1]
-                sample = metric(meta, phase, key).get("median")
-                self.points.append(
-                    (
-                        entry,
-                        sample,
-                        meta.get("numeric_pass") is True
-                        and meta.get("status") == "completed"
-                        and not meta.get("source_changed"),
-                    )
-                )
-        self.setToolTip(
-            "\n".join(
-                f"{e.date} · {e.title} · {value(v)} {METRICS[key][1]}" for e, v, _ in self.points
-            )
-        )
-        self.update()
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.fillRect(self.rect(), QColor(BG))
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QColor(SUB))
-        known = [v for _, v, _ in self.points if v is not None]
-        if not known:
-            p.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, "No measured samples for this selection"
-            )
-            return
-        lo, hi = min(known), max(known)
-        p.drawText(12, 21, value(hi))
-        if hi != lo:
-            p.drawText(12, self.height() - 27, value(lo))
-        left = max(92, p.fontMetrics().horizontalAdvance(value(hi)) + 28)
-        last = None
-        space = (self.width() - left - 75) / max(len(self.points) - 1, 1)
-        for i, (entry, sample, ok) in enumerate(self.points):
-            if sample is None:
-                last = None
-                continue
-            fraction = (sample - lo) / (hi - lo) if hi != lo else 0.5
-            point = QPointF(left + i * space, 16 + (1 - fraction) * (self.height() - 50))
-            p.setPen(QPen(QColor(BLUE), 2))
-            if last and ok:
-                p.drawLine(last, point)
-            p.setPen(QPen(QColor(TEAL if ok else ERROR), 2))
-            p.drawEllipse(point, 3, 3)
-            if i % max(1, int(115 / max(space, 1)) + 1) == 0:
-                p.setPen(QColor(SUB))
-                repos = entry.provenance(self.model).get("repositories", {})
-                rev = repos.get("tt-metal", repos.get("workbench", {}))
-                p.drawText(
-                    int(point.x()) - 28,
-                    self.height() - 9,
-                    rev.get("commit", entry.date)[0:8] + ("*" if rev.get("dirty") else ""),
-                )
-            last = point if ok else None
 
 
 class RunsPage(QScrollArea):
@@ -269,6 +195,8 @@ class RunsPage(QScrollArea):
         self.results.setColumnWidth(1, 248)
         self.results.setColumnWidth(5, 193)
         details.addWidget(self.results, 1)
+        self.captured = CapturedData()
+        details.addWidget(self.captured)
         caption, nav = self.paired_row(details)
         self.trend_title = QLabel()
         self.trend_title.setMinimumWidth(0)
@@ -282,6 +210,7 @@ class RunsPage(QScrollArea):
         self.compare = button(nav, "Compare operations", lambda: self.open_trace(True))
         self.export = button(nav, "Export history…", self.save)
         self.trend = Trend()
+        self.trend.picked.connect(self.pick_run)
         details.addWidget(self.trend)
         split.setSizes([200, 440])
         self.entries = self.visible = []
@@ -394,6 +323,8 @@ class RunsPage(QScrollArea):
         self.filter(path=path)
 
     def filter(self, *_, path=None):
+        if path is None and self.selected:
+            path = self.selected.path
         self.visible = [
             e
             for e in self.entries
@@ -696,7 +627,8 @@ class RunsPage(QScrollArea):
         self.update_model_actions()
         name = self.current_model()
         base = self.baseline_entry()
-        path = self.selected.models[name][0] if name and self.selected else None
+        path, meta = self.selected.models[name] if name and self.selected else (None, None)
+        self.captured.display(path, meta)
         self.open.setEnabled(bool(path))
         self.compare.setEnabled(
             bool(path and base and base != self.selected and base.models.get(name, (None,))[0])
@@ -706,7 +638,19 @@ class RunsPage(QScrollArea):
             if name
             else ""
         )
-        self.trend.plot(self.visible, name, self.phase.currentData(), self.measure.currentData())
+        self.trend.plot(
+            self.visible, name, self.phase.currentData(), self.measure.currentData(), self.selected
+        )
+
+    def pick_run(self, path):
+        # The plot is oldest first and omits runs without the current model.
+        for row, entry in enumerate(self.visible):
+            if entry.path == path:
+                item = self.runs.topLevelItem(row)
+                flags = QItemSelectionModel.SelectionFlag
+                self.runs.setCurrentItem(item, 0, flags.ClearAndSelect | flags.Rows)
+                self.runs.scrollToItem(item)
+                return
 
     def open_run(self):
         if self.selected and not self.selected.suite:

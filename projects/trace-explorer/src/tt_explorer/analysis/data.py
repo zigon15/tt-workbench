@@ -218,6 +218,15 @@ class Run:
         self._lines = {}
 
     @cached_property
+    def matched_traffic(self):
+        """Only dispatches that the viewer can reach, excluding unrelated trace files."""
+        return [
+            group
+            for event in self.events
+            if (group := self.traffic.get((event.get("device"), event.get("dispatch_id"))))
+        ]
+
+    @cached_property
     def stats(self):
 
         return Statistics(self)

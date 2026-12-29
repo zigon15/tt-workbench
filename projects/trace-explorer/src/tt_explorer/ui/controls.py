@@ -136,7 +136,7 @@ class MetricSelector(Selector):
         self.changed.emit()
 
     def toggle(self, index):
-        if index.isValid():
+        if index.isValid() and index.flags() & Qt.ItemFlag.ItemIsEnabled:
             key = self.itemData(index.row())
             if key not in self.keys:
                 self.select([*self.keys, key])

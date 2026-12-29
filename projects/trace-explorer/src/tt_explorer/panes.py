@@ -166,17 +166,46 @@ class Workspace(QWidget):
         picker.currentIndexChanged.connect(lambda: self.arrange(picker.currentData()))
         self.bar.currentChanged.connect(lambda index: self.choose(0, list(VIEWS)[index]))
 
-    def configure(self, chip, default, mode):
+    def configure(self, run, default, mode):
         self.save()
         self.mode = None
-        # Visiting a CPU capture must not replace the user's Chip / NoC pane.
-        self.profile = "device" if chip else "host"
-        self.available = [key for key in VIEWS if chip or key != "chip"]
-        index = list(VIEWS).index("chip")
+        self.unavailable = {}
+        if not run or not run.chip:
+            self.unavailable["chip"] = "Chip view requires a TT-Sim run and a Blackhole descriptor."
+        elif not run.matched_traffic and not run.core_pools:
+            self.unavailable["chip"] = (
+                "No NoC or per-core memory records. Use Full capture for NoC traces."
+            )
+        if not run or not run.graph_files:
+            self.unavailable["graph"] = "No saved graph or compiler IR for this capture."
+        if run and not run.events:
+            for key in ("path", "graph", "source", "chip"):
+                self.unavailable[key] = (
+                    "No operations were recorded. See Checks for capture details."
+                )
+        elif run and not (
+            run.checks
+            or run.comparison.get("gradient_steps")
+            or run.meta.get("error")
+            or (run.path / "logs/worker.log").is_file()
+        ):
+            self.unavailable["checks"] = "No numerical checks or worker log were recorded."
+        self.available = [key for key in VIEWS if key not in self.unavailable]
+        # A fallback for a sparse trace must not replace the user's saved chip layout.
+        self.profile = "device" if run and run.chip else "host"
+        if not run or not run.events:
+            self.profile = "empty"
+        elif "chip" in self.unavailable and run.chip:
+            self.profile = "device-limited"
         with QSignalBlocker(self.bar):
-            self.bar.setTabEnabled(index, chip)
-        for pane in self.panes:
-            pane.selector.model().item(index).setEnabled(chip)
+            for index, key in enumerate(VIEWS):
+                reason = self.unavailable.get(key, "")
+                self.bar.setTabEnabled(index, not reason)
+                self.bar.setTabToolTip(index, reason)
+                for pane in self.panes:
+                    item = pane.selector.model().item(index)
+                    item.setEnabled(not reason)
+                    item.setToolTip(reason)
         self.default = default
         self.arrange(mode)
 
@@ -203,9 +232,10 @@ class Workspace(QWidget):
             pane.setVisible(i in self.slots)
             pane.selector.setVisible(mode != "single")
         fallback = [self.default] if mode == "single" else []
-        defaults = ("path", "chip", "graph", "source", "checks")
+        defaults = ("path", "chip", "graph", "source", "checks", "performance")
         candidates = [*saved.get("views", []), *fallback, *defaults]
-        self.views = [v for v in candidates if v in self.available][: rows * cols]
+        available = [v for v in candidates if v in self.available]
+        self.views = (available * len(self.slots))[: len(self.slots)]
         self.render()
         for i, splitter in enumerate([self.stack, *self.rows]):
             states = saved.get("dividers", [])
@@ -233,6 +263,8 @@ class Workspace(QWidget):
         return [pane.pages[key] for pane in self.panes if pane.view == key]
 
     def open_view(self, key, origin=None):
+        if key not in self.available:
+            return None
         if key in self.views:
             return self.visible(key)[0]
         slot = next((i for i in self.slots if self.panes[i].area.widget() is origin), 0)

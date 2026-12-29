@@ -249,6 +249,11 @@ def test_filtered_history_and_thresholds(tmp_path):
             for rows in (csv_rows, report["metrics"]):
                 measured = [r for r in rows if r["phase"] == "step" and r["metric"] == "cycles"]
                 assert [float(r["candidate"]) for r in reversed(measured)] == values
+                current = measured[::-1][page.trend.selected_index]
+                assert current["run"] == page.selected.path.name
+                assert (
+                    float(current["candidate"]) == page.trend.points[page.trend.selected_index][1]
+                )
                 assert float(measured[0]["change_pct"]) == 10
                 assert str(measured[0]["regression"]) == "True"
                 assert len(rows) == len(values) * len(METRICS) * 3

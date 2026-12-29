@@ -145,7 +145,7 @@ class Viewer(QMainWindow):
         if link is not None:
             if view and view != "chip":
                 raise ValueError("--link requires the chip view")
-            if not self.selection.indices or not self.selection.run.traffic:
+            if not self.selection.indices or not self.selection.run.matched_traffic:
                 raise ValueError("No NoC traffic recorded for this selection")
             view = "chip"
             self.active_chip.pick_link(link)
@@ -156,8 +156,8 @@ class Viewer(QMainWindow):
             if not self.active_chip.commands:
                 self.seek(self.active_chip.chip_map.history[0][0])
         if view:
-            if view == "chip" and (not self.selection.run or not self.selection.run.chip):
-                raise ValueError("Chip view requires a TT-Sim run and a Blackhole descriptor")
+            if view in self.tabs.unavailable:
+                raise ValueError(self.tabs.unavailable[view])
             self.tabs.open_view(view)
 
     def closeEvent(self, event):
@@ -711,20 +711,24 @@ class Viewer(QMainWindow):
                     raise ValueError(f"No {field.toolTip().lower()} {value!r} in {r.path.name}")
         self.active_chip = None
         self.history_panel.load_run(r)
-        default = "chip" if r.traffic else "path"
+        default = "chip" if r.matched_traffic else "path"
         self.configure_workspace(default if r.events else "checks")
         self.filter_events(initial=True)
         self.on_tab()
 
     def configure_workspace(self, default):
-        chip = bool(self.selection.run and self.selection.run.chip)
+        run = self.selection.run
+        chip = bool(run and run.chip and (run.matched_traffic or run.core_pools))
         mode = self.tabs.mode or self.workspace_state.get("layout")
         if self.initial_view:
             mode = "single"
         if not mode:
             mode = "columns" if chip and default != "checks" and self.width() >= 1200 else "single"
         with QSignalBlocker(self.tabs):
-            self.tabs.configure(chip, default, mode)
+            self.tabs.configure(run, default, mode)
+            if "checks" in self.tabs.unavailable:
+                self.check_button.setEnabled(False)
+                self.check_button.setToolTip(self.tabs.unavailable["checks"])
             if self.initial_view:
                 self.tabs.open_view(self.initial_view)
                 self.initial_view = None
@@ -835,7 +839,8 @@ class Viewer(QMainWindow):
         if docs:
             self.show_workspace()
             pane = self.tabs.open_view("source", origin)
-            pane.show_documents(docs)
+            if pane:
+                pane.show_documents(docs)
 
     def seek(self, row):
         if 0 <= row < len(self.indices):

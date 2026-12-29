@@ -191,7 +191,14 @@ def write_traffic(run, events):
                 totals.append(
                     {
                         k: row[k]
-                        for k in ("event_id", "networks", "ticks", "active_cores", "total_cores")
+                        for k in (
+                            "event_id",
+                            "networks",
+                            "ticks",
+                            "active_cores",
+                            "total_cores",
+                            "transfers",
+                        )
                     }
                 )
             stream.write("]\n")
@@ -257,6 +264,12 @@ def report(run):
         save(out / "kernels.json", kernel_index(events, by_event))
         if cfg.get("noc") or (run / "traces/noc").is_dir():
             traffic = write_traffic(run, events)
+            # The Runs catalogue must not need to load the full link report.
+            summary["noc_coverage"] = {
+                "dispatches": len(traffic),
+                "timed": sum(bool(row["ticks"]) for row in traffic),
+                "transfers": sum(row["transfers"] for row in traffic),
+            }
     pools = allocations(run / "traces/allocations.csv", cfg.get("mock_meshes", []))
     cfg["benchmark"] = measurements(run, cfg, events, traffic or [], pools, tensor_sizes)
     fallbacks = run / "traces/fallbacks.json"

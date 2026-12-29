@@ -232,6 +232,7 @@ QTabBar::tab {{ color:{SUB}; font-weight:550; padding:9px 11px; border-bottom:2p
 #inspectorTabs QTabBar::tab {{ padding:9px 6px; font-size:12px; }}
 QTabBar::tab:hover {{ background:{CONTROL}; }}
 QTabBar::tab:selected {{ color:{BRIGHT}; border-color:{TEXT}; }}
+QTabBar::tab:disabled {{ color:{DIM}; background:transparent; }}
 QTabBar {{ qproperty-drawBase:false; }}
 QListWidget, QGraphicsView, QTextBrowser, QPlainTextEdit, QTableWidget, QTreeWidget {{
     outline:none; border:none; selection-background-color:{SELECTED}; selection-color:{BRIGHT}; }}

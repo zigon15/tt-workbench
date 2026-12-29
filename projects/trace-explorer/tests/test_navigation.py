@@ -61,7 +61,7 @@ def test_empty_store_and_cli(tmp_path, app, trace, monkeypatch):
     assert "Cannot load run" in w.status.text() and not w.status.isHidden()
     w.select_run(trace)
     assert w.status.isHidden()
-    assert w.check_button.isEnabled()
+    assert not w.check_button.isEnabled() and "No numerical checks" in w.check_button.toolTip()
     w.close()
     selected = []
     monkeypatch.setattr(

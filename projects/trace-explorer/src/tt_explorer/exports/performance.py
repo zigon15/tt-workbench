@@ -21,7 +21,8 @@ NOTES = [
     "MOp estimates logical work (two ops per multiply-add). Ratios use calls with both measurements.",
     "NoC payload counts multicast once. Rates use BRISC/NCRISC ticks. Modeled shared hops do not prove contention.",
     "Command and flow_index start at zero per dispatch. Timestamps and flow bounds are issue ticks.",
-    "Link pressure compares modeled demand with link_capacity_bpt. It cannot establish stalls.",
+    "Estimated link demand (pressure_pct) = 100 × demand_ratio. Divide routed bytes by noc_ticks and link_capacity_bpt. Values can exceed 100% and cannot establish stalls.",
+    "Endpoint pairs use the highest demand of any directed link along the route.",
     "Tile noc_link, noc_pair and noc_tile metrics contain [NoC 0, NoC 1, NoC 0 minus NoC 1].",
     "For total transport cost, sum byte_hops over transfers. A command can span many links and receivers.",
     "Core percentage measures Tensix participation. Padding is extra bytes relative to logical I/O, including views.",
@@ -334,6 +335,8 @@ def write_report(archive, run, indices, clock):
                     "shared_links",
                     "noc0_peak_pressure_pct",
                     "noc1_peak_pressure_pct",
+                    "noc0_peak_demand_ratio",
+                    "noc1_peak_demand_ratio",
                     "estimated_gb_s",
                 ]
                 if run.events
@@ -368,8 +371,11 @@ def write_report(archive, run, indices, clock):
         ],
     )
     # Stream large command lists twice to avoid retaining a second copy of the trace.
-    metrics = "bytes bytes_per_tick commands flows shared uniform link_capacity_bpt " + " ".join(
-        key for key in METRICS if key not in ("bytes", "bytes_per_tick", "commands", "flows")
+    metrics = (
+        "bytes bytes_per_tick commands flows shared uniform link_capacity_bpt demand_ratio "
+        + " ".join(
+            key for key in METRICS if key not in ("bytes", "bytes_per_tick", "commands", "flows")
+        )
     )
     streams = {
         "op_path": (

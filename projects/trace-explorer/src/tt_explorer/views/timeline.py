@@ -588,6 +588,22 @@ class TimelinePanel(QSplitter):
 
     def load_run(self, r):
         self.timeline.link_history = {}
+        transfers = any(g.transfers for g in r.matched_traffic)
+        rates = any(g.transfers and g.ticks for g in r.matched_traffic)
+        cycles = any(span and span.duration is not None for span in r.cycles)
+        no_traffic = "No recorded NoC transfers. Use Full capture to collect traffic."
+        no_rate = (
+            "No complete NoC kernel timing for payload transfers." if transfers else no_traffic
+        )
+        no_cycles = "No complete device timings. Use Benchmark or Full capture."
+
+        def add(label, key, available, reason):
+            self.series.addItem(label, key)
+            if not available:
+                item = self.series.model().item(self.series.count() - 1)
+                item.setToolTip(reason)
+                item.setEnabled(False)
+
         with QSignalBlocker(self.series):
             self.series.clear()
             for name in r.pools:
@@ -596,22 +612,24 @@ class TimelinePanel(QSplitter):
             if not r.cpu:
                 self.series.addItem("Padded tensor bytes", "padded")
             self.series.addItem("Compute · MOp", "compute")
-            if r.traffic:
-                self.series.addItem("Data transfer · bytes", "transfer")
-                self.series.addItem("Core utilization · %", "utilization")
-                self.series.addItem("NoCs · payload rate", "noc")
-            if any(r.cycles):
-                self.series.addItem("Duration · cycles", "cycles")
-                self.series.addItem("Throughput · Op/cycle", "ops_per_cycle")
-                self.series.addItem("Dispatch gap · cycles", "gap_cycles")
-            if r.traffic:
-                self.series.addItem("Intensity · Op/byte", "ops_per_byte")
-                self.series.addItem("Busiest link · B/tick", "busiest_link_bpt")
             if not r.cpu:
+                add("Data transfer · bytes", "transfer", transfers, no_traffic)
+                add(
+                    "Core utilization · %",
+                    "utilization",
+                    r.matched_traffic,
+                    "No recorded core activity.",
+                )
+                add("NoCs · payload rate", "noc", rates, no_rate)
+                add("Duration · cycles", "cycles", cycles, no_cycles)
+                add("Throughput · Op/cycle", "ops_per_cycle", cycles, no_cycles)
+                add("Dispatch gap · cycles", "gap_cycles", cycles, no_cycles)
+                add("Intensity · Op/byte", "ops_per_byte", transfers, no_traffic)
+                add("Busiest link · B/tick", "busiest_link_bpt", rates, no_rate)
                 self.series.addItem("Padding overhead · %", "padding_pct")
-            if r.pools:
-                self.series.addItem("Tracked live bytes", "live_bytes")
-            self.series.select(["noc", "compute", "transfer"] if r.traffic else ["compute"])
+            add("Tracked live bytes", "live_bytes", r.pools, "No recorded memory allocations.")
+            defaults = ["compute", "transfer"] if transfers else ["compute"]
+            self.series.select(["noc", *defaults] if rates else defaults)
 
     def follow_link(self, link, history):
         self.timeline.link_history = history if link else {}
@@ -626,7 +644,7 @@ class TimelinePanel(QSplitter):
                     keys.clear()
                 keys.insert(0, "noc-link")
         if old >= 0 or link:
-            self.series.select(keys or ["noc"])
+            self.series.select(keys or ["compute"])
 
     def release_run(self):
         for chart, _ in self.charts:

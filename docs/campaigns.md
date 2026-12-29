@@ -300,16 +300,26 @@ Increasing profiler buffers to recover missing timings costs host RAM.
 | Padding overhead | 100 × (padded − logical bytes) / logical bytes over calls with known sizes and a nonzero total. |
 | Peak live memory | Largest sum of live bytes across tracked pools at any dispatch timestamp. Requires pools and timestamps; scratch and circular buffers can be absent. |
 
-NoC rates divide payload by the BRISC/NCRISC tick window, which can differ
-from dispatch cycles. Routes and link pressure are modelled. Shared hops
-alone cannot establish stalls. Clock-scaled bandwidth (B/tick × MHz / 1000
-in GB/s) requires separate hardware validation.
+NoC rates divide payload by the BRISC/NCRISC kernel tick window, which can
+differ from dispatch cycles. **Estimated link demand** divides the routed
+bytes per tick on one directed link by its assumed capacity. The default
+60.9 B/tick uses [TT-NPE's Blackhole model](https://github.com/tenstorrent/tt-npe/blob/main/tt_npe/data/device/models/blackhole.yaml).
+The [reference simulator](https://github.com/tenstorrent/ttsim/blob/8cad2b0c48340f5de6f6ab9b80be13a85ce16b2d/src/tile.cpp#L1395)
+handles transfers directly. Command timestamps cannot establish physical
+link utilisation or stalls. For example, 257% represents 2.57× the assumed
+capacity. Clock-scaled bandwidth (B/tick × MHz / 1000 in GB/s) also requires
+separate hardware validation.
+
+Direct connections show the busiest link on their route. Dual and imbalance
+colour scales and peak bars saturate at 100% (100 percentage points for
+imbalance). JSON and CSV retain uncapped `pressure_pct` and `demand_ratio`
+for links and endpoint pairs, plus each NoC's peak per operation.
 
 Chip **Time** windows start at the first filtered command's issue tick.
 Each includes its start and excludes the next window's start. Equal ticks
 stay together and gaps may contain no commands. Playback speed and hover
 delay are display settings. Pulses illustrate direction, not packet latency.
-Rates and pressure for a subset still use the whole dispatch tick span;
+Rates and demand for a subset still use the whole dispatch tick span;
 incomplete kernel markers leave those metrics unavailable.
 
 JSON and CSV export all commands for each selected dispatch, independent of

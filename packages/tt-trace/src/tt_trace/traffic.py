@@ -26,7 +26,7 @@ METRICS = {
     "destinations": ("Destination count", "destinations"),
     "distance_hops": ("Data distance", "hops"),
     "byte_hops": ("Transport cost", "B·hops"),
-    "pressure_pct": ("Link pressure", "%"),
+    "pressure_pct": ("Estimated link demand", "%"),
 }
 TILE_METRICS = {
     "injected_bytes": ("Data sent", "B"),
@@ -170,13 +170,19 @@ class MapMetrics:
     noc_tiles: dict = field(default_factory=dict)
     timed: bool = False
 
-    def peak_pressure(self):
-        """Peak directed-link pressure per fabric for the selected commands."""
-        peaks = [0, 0] if self.timed else [None, None]
+    def busiest_links(self):
+        """With a common tick window and capacity, most bytes means greatest demand."""
+        peaks = [None, None]
         for hop, row in self.links.items():
-            if row["pressure_pct"] is not None:
-                peaks[hop.noc] = max(peaks[hop.noc], row["pressure_pct"])
+            previous = peaks[hop.noc]
+            if previous is None or row["bytes"] > self.links[previous]["bytes"]:
+                peaks[hop.noc] = hop
         return tuple(peaks)
+
+    def peak_pressure(self):
+        if not self.timed:
+            return None, None
+        return tuple(self.links[hop]["pressure_pct"] if hop else 0 for hop in self.busiest_links())
 
     def compare(self, domain, key, visible=None):
         """Compare independent outgoing peaks at each physical coordinate."""
@@ -305,6 +311,10 @@ def measure(chip, group, transfers, capacity=DEFAULT_CAPACITY):
             row[key] = max((result.links[hop][key] for hop in route), default=None)
         row["shared"] = bool(row["shared_flows"])
         result.pairs[src, dst, noc] = row
+    for domain in (result.links, result.pairs):
+        for row in domain.values():
+            pct = row["pressure_pct"]
+            row["demand_ratio"] = pct / 100 if pct is not None else None
     for point, kind in chip.tiles.items():
         values = totals[point]
         sent = values["sent", 0], values["sent", 1]

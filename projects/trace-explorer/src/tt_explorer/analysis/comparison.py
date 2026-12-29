@@ -9,7 +9,7 @@ from tt_trace.patches import categories
 from tt_trace.ranking import workload
 
 PEAKS = {
-    "pressure_pct": ("Peak link pressure", "%", "links"),
+    "pressure_pct": ("Peak estimated link demand", "%", "links"),
     "shared_flows": ("Peak shared flows", "flows", "links"),
     "distance_hops": ("Longest endpoint route", "hops", "pairs"),
     "byte_hops": ("Peak endpoint transport cost", "B·hops", "pairs"),

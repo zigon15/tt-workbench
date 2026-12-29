@@ -23,12 +23,25 @@ profiler in the same environment.
 **Chip / NoC** steps through individual transfers, groups commands by flow
 or plays windows of recorded issue ticks. Map settings control hover
 direction, depth, progressive expansion and optional tooltips per pane.
-Hovering a multicast receiver highlights its branch. Following connections
-across several transfers suggests possible paths; it cannot prove data
+Pin a link to see the bytes, tick span and assumed capacity behind its
+estimated demand. Hovering a multicast receiver highlights its branch.
+Following connections across several transfers suggests possible paths; it cannot prove data
 dependencies. See [NoC measurement limits](../docs/campaigns.md#measurement-limits).
 
 TT-Sim supports [reference and aligned TT-XLA](../docs/stack-alignment.md)
 and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
+
+**Runs → Captured data** shows availability for the current model, including
+archived captures. ✓ means available, ◐ partial or uncertain, ✕ missing and
+— inapplicable. Hover for coverage. Device timing and core activity use
+measured calls; NoC and check summaries include warm-up when recorded.
+The Checks column reports numerical outcomes separately.
+
+The **Runs** history chart highlights the current run's median and revision.
+Hover a point for the run ID and checks, or click to select its table row.
+A missing median leaves a gap. History exports include all metrics for the
+filtered runs, independent of the highlighted point.
+
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)
 and custom campaigns. Full can run either frontend independently or both.
 **Isolated worktree** defaults on for [grouped worktrees](../docs/setup.md#grouped-worktrees).

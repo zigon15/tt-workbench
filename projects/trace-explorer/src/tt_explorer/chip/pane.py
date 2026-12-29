@@ -373,10 +373,10 @@ class ChipPane(QWidget):
                     f"<span style='color:{NETWORKS[1]}'>● NoC 1 &nbsp; {rates[1]}</span>"
                 )
             else:
-                peaks.display(chip.map_data.peak_pressure(), rates)
+                peaks.display(chip.map_data, chip.group.ticks, rates)
         else:
             source = "Saved" if chip.chip.captured else "Local reference"
-            detail = f"{source} topology · No matching traffic"
+            detail = f"{source} topology · No NoC records for this dispatch"
         self.flow_detail = detail
         self.display_flow()
 

@@ -8,7 +8,13 @@ from PySide6.QtGui import QColor, QPainter, QPainterPathStroker, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from tt_explorer.analysis.operations import size_text
-from tt_explorer.chip.controls import OPTIONS, difference_text, metric_text
+from tt_explorer.chip.controls import (
+    DEMAND_NOTE,
+    OPTIONS,
+    demand_details,
+    difference_text,
+    metric_text,
+)
 from tt_explorer.chip.flows import Routes
 from tt_explorer.chip.heatmap import BORDER, compare_field, heat_field, normalized
 from tt_explorer.chip.links import (
@@ -36,7 +42,7 @@ from tt_explorer.ui.style import (
     tile_ink,
     tint,
 )
-from tt_trace.traffic import METRICS, MapMetrics
+from tt_trace.traffic import METRICS, MapMetrics, paths
 
 LABELS = {"Ethernet": "E", "ARC": "A", "PCIe": "P", "Router": "·", "Harvested": "×"}
 
@@ -392,6 +398,15 @@ class ChipMap(QWidget):
             self.drag = None
             self.unsetCursor()
 
+    def pair_demand(self, pair):
+        src, dst, noc = pair
+        branches = paths(self.chip.width, self.chip.height, noc, src, (dst,))
+        if not branches or not branches[0]:
+            return "No directed link on this route."
+        links = self.map_data.links
+        hop = max(branches[0], key=lambda h: links[h]["bytes"])
+        return f"Busiest link: {link_name(hop)}\n{demand_details(links[hop], self.group.ticks)}"
+
     def network_tooltip(self, point, text):
         if self.heat_mode == "combined" or not self.group:
             return text
@@ -448,7 +463,6 @@ class ChipMap(QWidget):
                             self.heat_key,
                             "distance_hops",
                             "byte_hops",
-                            "pressure_pct",
                         )
                     ):
                         if key in METRICS and key not in (
@@ -456,8 +470,10 @@ class ChipMap(QWidget):
                             "bytes_per_tick",
                             "commands",
                             "flows",
+                            "pressure_pct",
                         ):
                             text += f"\n{METRICS[key][0]}: {metric_text(key, row[key])}"
+                    text += "\n" + demand_details(row, self.group.ticks) + "\n" + DEMAND_NOTE
                 if use["shared"]:
                     text += "\nPreviewing the largest flow · Click to choose a flow"
                 QToolTip.showText(
@@ -472,7 +488,10 @@ class ChipMap(QWidget):
                     return
                 src, dst, noc = pair
                 text = f"NoC {noc} · {self.endpoint(src)} → {self.endpoint(dst)}"
-                text += f"\n{OPTIONS[self.arrow_key][0]}: {metric_text(self.arrow_key, self.arrow_values[pair])}"
+                if self.arrow_key != "pressure_pct":
+                    text += f"\n{OPTIONS[self.arrow_key][0]}: {metric_text(self.arrow_key, self.arrow_values[pair])}"
+                if "pressure_pct" in (self.arrow_key, self.heat_key):
+                    text += "\n" + self.pair_demand(pair) + "\n" + DEMAND_NOTE
                 QToolTip.showText(event.globalPosition().toPoint(), text, self)
             return
         point = self.point_at(event)
@@ -869,7 +888,7 @@ class ChipMap(QWidget):
             if metrics:
                 if metrics["commands"] != use["commands"]:
                     html += f"<h4>SELECTED {self.selection or 'FLOW'}</h4>"
-                html += table([(METRICS[k][0], metric_text(k, metrics[k])) for k in METRICS])
+                html += self.metric_table(metrics, demand_details(metrics, self.group.ticks))
             html += self.flow_choices()
         else:
             html += "<p>No matching commands</p>"
@@ -878,6 +897,10 @@ class ChipMap(QWidget):
             for pos, title, size in self.history:
                 html += f'<p><a href="op:{pos}">{escape(title)}</a> · {size_text(size)}</p>'
         return html
+
+    def metric_table(self, metrics, demand):
+        rows = [(METRICS[k][0], metric_text(k, metrics[k])) for k in METRICS if k != "pressure_pct"]
+        return table(rows) + "<p>" + escape(demand).replace("\n", "<br>") + f"<br>{DEMAND_NOTE}</p>"
 
     def description(self):
         if not self.chip:
@@ -890,7 +913,7 @@ class ChipMap(QWidget):
             html += ' &nbsp; <a href="clear:pair">Clear</a>'
             metrics = self.map_data.pairs.get(self.selected_pair)
             if metrics:
-                html += table([(METRICS[k][0], metric_text(k, metrics[k])) for k in METRICS])
+                html += self.metric_table(metrics, self.pair_demand(self.selected_pair))
             html += self.flow_choices()
         if point:
             c = self.chip

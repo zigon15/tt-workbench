@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.analysis.operations import size_text
+from tt_explorer.ui.formatting import link_name
 from tt_explorer.ui.help import HEAT_MODES, MAP_METRICS, explain_options
 from tt_explorer.ui.style import (
     BG,
@@ -36,14 +37,35 @@ SHORT_NAMES = {
     "bytes": "Volume",
     "shared_flows": "Shared",
     "byte_hops": "Cost",
-    "pressure_pct": "Pressure",
+    "pressure_pct": "Est. demand",
     "dram_bytes": "DRAM",
 }
+
+
+def demand_text(pct):
+    if pct is None:
+        return "Unavailable"
+    return f"{pct:.3g}% ({pct / 100:.3g}× capacity)"
+
+
+DEMAND_NOTE = "Demand can exceed 100%. Physical utilisation and stalls are unknown."
+
+
+def demand_details(row, ticks):
+    if not ticks:
+        return "Estimated link demand unavailable: incomplete BRISC/NCRISC kernel markers."
+    return (
+        f"Estimated link demand: {demand_text(row['pressure_pct'])}\n"
+        f"{row['bytes']:,} B ÷ {ticks:,} ticks = {row['bytes_per_tick']:.4g} B/tick\n"
+        f"Assumed capacity: {row['link_capacity_bpt']:g} B/tick per directed link"
+    )
 
 
 def metric_text(key, value):
     if value is None:
         return "Unavailable"
+    if key == "pressure_pct" and value > 100:
+        return demand_text(value)
     unit = OPTIONS[key][1]
     if unit == "B":
         return size_text(value)
@@ -69,16 +91,21 @@ class NetworkPeaks(QWidget):
     def __init__(self):
         super().__init__()
         self.setFixedHeight(20)
-        self.setAccessibleName("Peak link pressure by NoC")
+        self.setAccessibleName("Peak estimated link demand by NoC")
         self.hide()
 
-    def display(self, peaks, rates):
-        self.peaks = peaks
+    def display(self, data, ticks, rates):
+        self.peaks = data.peak_pressure()
         self.rates = rates
-        self.labels = ["—" if value is None else f"{value:.3g}%" for value in peaks]
-        tip = ["Peak modeled link pressure for the selected commands · bars end at 100%"]
-        for noc in (0, 1):
-            tip.append(f"NoC {noc}: {self.labels[noc]} peak · total payload {rates[noc]}")
+        self.labels = ["—" if v is None else f"{v:.3g}%" for v in self.peaks]
+        tip = ["Peak estimated link demand · bars end at 100%"]
+        for noc, hop in enumerate(data.busiest_links()):
+            if hop:
+                tip.append(f"{link_name(hop)} · total NoC payload rate: {rates[noc]}")
+                tip.append(demand_details(data.links[hop], ticks))
+            else:
+                tip.append(f"NoC {noc}: no routed payload")
+        tip.append(DEMAND_NOTE)
         self.setToolTip("\n".join(tip))
         self.setAccessibleDescription(self.toolTip())
         self.show()
@@ -90,7 +117,13 @@ class NetworkPeaks(QWidget):
         half = min(310, self.width() / 2)
         fm = p.fontMetrics()
         labels = [f"{value} peak" for value in self.labels]
-        if half > 150 + max(fm.horizontalAdvance(rate) for rate in self.rates):
+        if any(v and v > 100 for v in self.peaks):
+            labels = [
+                demand_text(v) if v and v > 100 else text for v, text in zip(self.peaks, labels)
+            ]
+            if half < 75 + max(map(fm.horizontalAdvance, labels)):
+                labels = self.labels
+        elif half > 150 + max(fm.horizontalAdvance(rate) for rate in self.rates):
             labels = [f"{label}  ·  {rate}" for label, rate in zip(labels, self.rates)]
         width = max(
             12, half - 28 - fm.horizontalAdvance("NoC 0") - max(map(fm.horizontalAdvance, labels))
@@ -145,6 +178,8 @@ class MapLegend(QWidget):
                 else:
                     text = "0 – " + text
             self.entries.append((heat, key, text))
+        if any(key == "pressure_pct" for _, key, _ in self.entries):
+            hint += "\n" + MAP_METRICS["pressure_pct"]
         self.setToolTip(
             "\n".join(("Heat: " if heat else "Arrows: ") + text for heat, _, text in self.entries)
             + hint
@@ -216,7 +251,7 @@ class MapControls(QWidget):
             explain_options(field, MAP_METRICS)
             key = "arrow" if field is self.arrow else "heat"
             field.setCurrentIndex(max(0, field.findData(config.get(key, choices[0]))))
-            field.view().setMinimumWidth(174)
+            field.view().setMinimumWidth(206)
             row.addWidget(QLabel(label))
             row.addWidget(field, 1)
 
@@ -316,10 +351,11 @@ class MapControls(QWidget):
         heat = "shared_flows" if fallback else self.preferred_heat
         with QSignalBlocker(self.heat):
             self.heat.model().item(self.heat.findData("pressure_pct")).setEnabled(timed)
+            self.arrow.model().item(self.arrow.findData("pressure_pct")).setEnabled(timed)
             self.heat.setCurrentIndex(self.heat.findData(heat))
         tip = self.heat.currentData(Qt.ItemDataRole.ToolTipRole)
         if fallback:
-            tip += "<br>Showing shared flows because link pressure needs complete timing."
+            tip += "<br>Showing shared flows because estimated link demand needs complete kernel timing."
         self.heat.setToolTip(tip)
         available = network is None and heat != "off"
         self.heat_mode.setEnabled(available)

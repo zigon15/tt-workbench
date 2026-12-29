@@ -13,6 +13,7 @@ from tt_explorer.chip.controls import ARROWS, HEAT, MapControls
 from tt_explorer.chip.heatmap import BORDER, PITCH, compare_field, heat_field
 from tt_explorer.exports.performance import export_run
 from tt_explorer.ui.controls import combo
+from tt_explorer.window import Viewer
 from tt_topology import Link
 from tt_trace.traffic import (
     METRICS,
@@ -125,6 +126,34 @@ def test_comparison_controls_hover_and_filters(viewer, app):
     assert chip.field is None and opts.peaks.isHidden()
 
 
+def test_demand_above_capacity_uses_busiest_link(trace, app):
+    path = next((trace / "traces/noc").glob("noc_trace*.json"))
+    rows = json.loads(path.read_text())
+    # Two routes share (1, 0) → (1, 1). Their combined load is 514 B in 20 ticks.
+    rows.insert(1, dict(rows[2], dx=1, dy=0, num_bytes=482))
+    path.write_text(json.dumps(rows))
+    viewer = Viewer(trace.parents[1], trace, view="chip", link_capacity=10)
+    try:
+        pane = viewer.active_chip
+        opts = pane.map_controls
+        opts.heat_mode.setCurrentIndex(opts.heat_mode.findData("dual"))
+        assert opts.heat.currentText() == "Estimated link demand"
+        assert opts.peaks.peaks[0] == pytest.approx(257)
+        tip = opts.peaks.toolTip()
+        assert "257% (2.57× capacity)" in tip
+        assert "514 B ÷ 20 ticks = 25.7 B/tick" in tip and "10 B/tick per directed link" in tip
+        assert not opts.tooltips.isChecked()
+        pane.pick_link(Link(0, (1, 0), (1, 1)))
+        pane.select_flow(None)
+        assert "257% (2.57× capacity)" in pane.chip_map.description()
+        pane.pick_link(None)
+        pane.map_mode.setCurrentIndex(pane.map_mode.findData("endpoints"))
+        text = pane.chip_map.pair_demand(((0, 0), (1, 1), 0))
+        assert "Busiest link" in text and "514 B ÷ 20 ticks" in text
+    finally:
+        viewer.close()
+
+
 def test_chip_metrics_export_full_and_filtered(trace, viewer, tmp_path):
     # Make the second dispatch the busiest, with incomplete timing.
     folder = trace / "traces/noc"
@@ -180,6 +209,10 @@ def test_chip_metrics_export_full_and_filtered(trace, viewer, tmp_path):
                 key = f"noc{noc}_peak_pressure_pct"
                 assert report["operations"][pos][key] == value
                 assert operations[pos][key] == ("" if value is None else str(value))
+                key = f"noc{noc}_peak_demand_ratio"
+                ratio = value / 100 if value is not None else None
+                assert report["operations"][pos][key] == ratio
+                assert operations[pos][key] == ("" if ratio is None else str(ratio))
 
             def selected(table, event=event):
                 return [r for r in report[table] if r["event_id"] == event]
@@ -211,6 +244,8 @@ def test_chip_metrics_export_full_and_filtered(trace, viewer, tmp_path):
                 pane.map_mode.setCurrentIndex(pane.map_mode.findData(mode))
                 edges = {}
                 for row in selected(table):
+                    pct = row["pressure_pct"]
+                    assert row["demand_ratio"] == (pct / 100 if pct is not None else None)
                     src, dst, noc = tuple(row["from"]), tuple(row["to"]), row["noc"]
                     edges[Link(noc, src, dst) if mode == "links" else (src, dst, noc)] = row
                 data = chip.map_data

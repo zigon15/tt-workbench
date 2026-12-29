@@ -121,6 +121,11 @@ class TrafficNavigation(QWidget):
         self.time_bar.setVisible(mode == "time")
         self.windows = IssueWindows(commands if mode == "time" else [], self.window_ticks.value())
         count = {"transfer": len(commands), "flow": len(flows), "time": self.windows.count}[mode]
+        self.mode.setEnabled(bool(commands))
+        self.mode.setToolTip(
+            "Traffic navigation" if commands else "No NoC transfers in this selection."
+        )
+        self.speed.setEnabled(bool(self.windows.count))
         unit = "issue window" if mode == "time" else mode
         for widget, text in (
             (self.prev, f"Previous {unit}"),

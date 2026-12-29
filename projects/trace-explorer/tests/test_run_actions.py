@@ -15,11 +15,13 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QToolTip,
 )
 
 from tt_explorer.analysis.history import read_entry
 from tt_explorer.runs import menu as run_menu
 from tt_explorer.runs.store import delete_entries, disk_usage, editable
+from tt_explorer.ui.style import BG, ERROR, TEAL
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import load, save
 
@@ -101,6 +103,118 @@ def actions(tree, index):
 
 def row(page, name):
     return next(i for i, entry in enumerate(page.visible) if entry.path.name == name)
+
+
+def test_captured_data_follows_selected_model(page):
+    suite = page.host.output / "suites/suite-id"
+    run = suite / "models/tiny_mlp"
+    save(run / "reports/comparison.json", {"tensors": [{"step": 0, "tensor": "y", "pass": False}]})
+    page.reload(suite)
+    page.select_models(["tiny_cnn"])
+    features = page.captured.labels
+    assert "N/A" in features["Device timing"].toolTip()
+    assert "Missing" in features["Output checks"].toolTip()
+    page.select_models(["tiny_mlp"])
+    assert "Available" in features["Output checks"].toolTip()
+    assert "1/1" in features["Output checks"].accessibleDescription()
+    page.search.setText("no matching capture")
+    assert page.captured.isHidden()
+
+
+def test_trend_picks_run_by_path_and_preserves_filters(page, app, monkeypatch):
+    store = page.host.output / "single"
+    for name, cycles in (("trace-1", 12500), ("trace-3", 9000)):
+        sample = {"median": cycles, "min": cycles, "max": cycles, "covered": 1, "steps": 1}
+        capture(
+            store / name,
+            backend="ttsim",
+            numeric_pass=name == "trace-3",
+            benchmark={"summary": {"step": {"cycles": sample}, "forward": {"calls": sample}}},
+        )
+    # This table row is absent from the trend for tiny_cnn.
+    capture(store / "trace-2", name="tiny_mlp", backend="ttsim")
+    page.reload(store / "trace-1")
+    page.search.setText("trace-")
+    page.measure.setCurrentIndex(page.measure.findData("cycles"))
+    app.processEvents()
+    chart = page.trend
+    assert chart.selected_index == 0 and page.selected.path.name == "trace-1"
+    assert chart.revision(0) == chart.revision(1) == "aaaaaaaa"
+    assert chart.reading(0) == "12,500 cycles" and "Mismatch" in chart.details(0)
+    assert chart.points[0][1] == 12500
+
+    def selected_color():
+        image = chart.grab().toImage()
+        point = chart.locations[chart.selected_index] * image.devicePixelRatio()
+        assert image.pixelColor(round(point.x()), 1).name() != BG
+        return image.pixelColor(point.toPoint()).name()
+
+    assert selected_color() == ERROR
+    tips = []
+    monkeypatch.setattr(QToolTip, "showText", lambda pos, text, *_: tips.append(text))
+    target = chart.locations[1].toPoint()
+    QTest.mouseMove(chart, target)
+    assert chart.hover == 1 and chart.selected_index == 0
+    assert "trace-3" in tips[-1] and "9,000 cycles" in tips[-1] and "Passed" in tips[-1]
+    QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=target)
+    assert page.selected.path == store / "trace-3"
+    assert page.selected_entries() == [page.selected]
+    assert chart.selected_index == 1 and selected_color() == TEAL
+    assert page.search.text() == "trace-" and page.current_model() == "tiny_cnn"
+    QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=chart.locations[0].toPoint())
+    assert page.selected.path == store / "trace-1"
+    page.phase.setCurrentIndex(page.phase.findData("forward"))
+    assert chart.selected_index == 0 and not chart.locations
+    assert chart.reading(0) == "No measurement"
+    assert not chart.grab().isNull()
+    page.measure.setCurrentIndex(page.measure.findData("calls"))
+    assert chart.reading(0) == "12,500 calls"
+    page.search.setText("trace-3")
+    assert chart.selected_index == 0 and len(chart.locations) == 1
+    assert "trace-3" in chart.accessibleDescription()
+    page.search.setText("no match here")
+    assert chart.selected_index is None and not chart.locations and not chart.labels
+
+
+def test_trend_dense_labels_and_missing_sample(page, app):
+    folder = page.host.output / "single"
+    for i in range(40):
+        capture(
+            folder / f"dense-{i:02}",
+            backend="ttsim",
+            numeric_pass=True,
+            benchmark={
+                "summary": {
+                    "step": {
+                        "cycles": {
+                            "median": 42 if i != 17 else None,
+                            "min": 42,
+                            "max": 42,
+                            "covered": 1,
+                            "steps": 1,
+                        }
+                    }
+                }
+            },
+        )
+    page.reload(folder / "dense-17")
+    page.measure.setCurrentIndex(page.measure.findData("cycles"))
+    page.search.setText("dense-")
+    app.processEvents()
+    chart = page.trend
+    assert chart.selected_index == 17 and 17 in chart.labels and 17 not in chart.locations
+    assert chart.hit(chart.labels[17].center()) is None
+    assert "No measurement" in chart.accessibleDescription()
+    for index in (0, 16, 18, 39):
+        page.runs.setCurrentItem(page.runs.topLevelItem(row(page, f"dense-{index:02}")))
+        assert chart.selected_index == index and chart.hit(chart.locations[index]) == index
+        assert chart.labels[index].center().x() == pytest.approx(chart.locations[index].x())
+        assert len(chart.labels) < len(chart.locations)
+        assert all(
+            not rect.intersects(chart.labels[index])
+            for i, rect in chart.labels.items()
+            if i != index
+        )
 
 
 def test_actions_target_clicked_run(page, monkeypatch):
