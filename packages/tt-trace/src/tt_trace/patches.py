@@ -21,6 +21,9 @@ ALIGNED_PROMOTED = frozenset(
         "sdpa-precision-config",
         "conv-padding-queries",
         "reduce-height-ownership",
+        "matmul-transpose-shards",
+        "conv-transpose-weight-dtype",
+        "conv-transpose-shard-consistency",
     }
 )
 ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
@@ -39,6 +42,49 @@ def _unique_entries(pairs):
     return entries
 
 
+def _fix_files(root):
+    """Index physical files by repository and filename, independent of set order."""
+    files = {}
+    for folder in root.iterdir():
+        if folder.name == "__pycache__":
+            continue
+        if folder.is_file() and (folder.suffix == ".md" or folder.name == "series.json"):
+            continue
+        if (
+            folder.is_symlink()
+            or not folder.is_dir()
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", folder.name)
+        ):
+            raise ValueError(f"Invalid or linked standard fix directory: {folder}")
+        guide = folder / "README.md"
+        if guide.is_symlink() or not guide.is_file():
+            raise ValueError(f"Missing or linked standard fix guide: {guide}")
+        previous = len(files)
+        for repo in folder.iterdir():
+            if repo == guide:
+                continue
+            if (
+                repo.name not in {"tt-metal", "tt-mlir", "tt-xla", "pytorch-xla"}
+                or repo.is_symlink()
+                or not repo.is_dir()
+            ):
+                raise ValueError(f"Invalid or linked standard fix repository: {repo}")
+            for path in repo.iterdir():
+                if path.is_symlink():
+                    raise ValueError(f"Linked standard fix file: {path}")
+                if path.name == "tests" and path.is_dir():
+                    continue
+                key = f"{repo.name}/{path.name}"
+                if key in files:
+                    raise ValueError(f"Duplicate standard fix file: {key}")
+                if path.suffix != ".patch" or not path.is_file():
+                    raise ValueError(f"Expected only registered patches and tests in {repo}")
+                files[key] = path
+        if len(files) == previous:
+            raise ValueError(f"Empty standard fix directory: {folder}")
+    return files
+
+
 def fix_library(root):
     """Resolve ordered IDs to verified files for bootstrap, the CLI and Explorer."""
     manifest = root / "series.json"
@@ -49,7 +95,8 @@ def fix_library(root):
         raise ValueError(f"Expected reference and aligned fix series in {manifest}")
 
     library = {}
-    files = {}
+    files = _fix_files(root)
+    used = set()
     for stack in ("reference", "aligned"):
         entries = series[stack]
         if not isinstance(entries, dict) or not entries:
@@ -67,23 +114,18 @@ def fix_library(root):
             counts[repo] = counts.get(repo, 0) + 1
             if stack == "reference" and int(stem[:2]) != counts[repo]:
                 raise ValueError(f"Expected a regular {counts[repo]:02d}-description in {repo}")
-            folder = root / repo / stem
             # A backend port can have the same historical ID but different bytes.
             original = series["reference"].get(key, expected)
             suffix = ".aligned.patch" if original != expected else ".patch"
-            patch = folder / (stem + suffix)
-            readme = folder / "README.md"
-            if (
-                folder.resolve() != folder
-                or any(p.is_symlink() or not p.is_file() for p in (patch, readme))
-                or hashlib.sha256(patch.read_bytes()).hexdigest() != expected
-            ):
+            patch = files.get(f"{repo}/{stem}{suffix}")
+            if not patch or hashlib.sha256(patch.read_bytes()).hexdigest() != expected:
                 raise ValueError(f"Missing, linked or changed {stack} fix: {key}")
-            files.setdefault(folder, {readme}).add(patch)
+            if original != expected and patch.parent != library["reference"][key].parent:
+                raise ValueError(f"Keep both variants of {key} in the same fix set")
+            used.add(patch)
             fixes[key] = patch
-    for folder, expected in files.items():
-        if set(folder.iterdir()) != expected:
-            raise ValueError(f"Expected only registered patches and README.md in {folder}")
+    if unused := set(files.values()) - used:
+        raise ValueError(f"Expected only registered patches; unregistered fix: {min(unused)}")
     return library
 
 

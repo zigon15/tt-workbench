@@ -11,7 +11,7 @@ PATCHES = WORKSPACE / "patches"
 def test_patch_guides():
     for path in PATCHES.rglob("*.patch"):
         category = path.relative_to(PATCHES).parts[0]
-        folder = path.parent if category == "fixes" else path.parent.parent
+        folder = path.parent.parent
         guide = folder / "README.md"
         text = guide.read_text()
         sections = set(re.findall(r"^## (.+)$", text, re.MULTILINE))

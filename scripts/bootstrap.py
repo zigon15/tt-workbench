@@ -51,23 +51,8 @@ def fix_series(rows, stack):
     for repo in repos:
         legacy = root.parent / repo
         if any(legacy.glob("*.patch")) or any(legacy.glob("*/*.patch")):
-            raise ValueError(f"Move the legacy fixes from {legacy} to {root / repo}")
+            raise ValueError(f"Move the legacy fixes from {legacy} to {root}/<set>/{repo}")
     library = fix_library(root)
-    registered = {p.parent for series in library.values() for p in series.values()}
-    for repo in repos:
-        directory = root / repo
-        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-            raise ValueError(f"Invalid correctness fix directory: {directory}")
-        if not directory.exists():
-            continue
-        for folder in directory.iterdir():
-            if folder in registered:
-                continue
-            if folder.name == "README.md" and folder.is_file() and not folder.is_symlink():
-                continue
-            if folder.name == "tests" and folder.is_dir() and not folder.is_symlink():
-                continue
-            raise ValueError(f"Expected a regular registered fix directory, found {folder}")
     selected = {}
     fixes = backend_fixes(library["aligned"]) if stack == "crank" else library[stack]
     for name, patch in fixes.items():

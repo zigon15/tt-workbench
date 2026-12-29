@@ -32,22 +32,22 @@ def edit(before, after):
     return f"--- a/input\n+++ b/input\n@@ -1 +1 @@\n-{before}\n+{after}\n"
 
 
-def add_fix(patches, name, data):
+def add_fix(patches, name, data, repo="pytorch-xla"):
     folder = patches / name
-    folder.mkdir()
+    (folder / repo).mkdir(parents=True)
     (folder / "README.md").write_text(f"# {name}\n")
-    (folder / f"{name}.patch").write_text(data)
+    (folder / repo / f"{name}.patch").write_text(data)
 
 
-def pin_fixes(patches):
+def pin_fixes(patches, reference="pytorch-xla"):
     def entries(repo):
         return {
-            f"{repo.name}/{path.name}": hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(repo.glob("*/*.patch"))
+            f"{repo}/{path.name}": hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(patches.glob(f"*/{repo}/*.patch"))
         }
 
-    manifest = {"reference": entries(patches), "aligned": entries(patches.parent / "tt-xla")}
-    (patches.parent / "series.json").write_text(json.dumps(manifest))
+    manifest = {"reference": entries(reference), "aligned": entries("tt-xla")}
+    (patches / "series.json").write_text(json.dumps(manifest))
 
 
 @pytest.fixture
@@ -73,14 +73,12 @@ def workspace(tmp_path):
     git(repo, "commit", "-qm", "pin")
     pin = git(repo, "rev-parse", "HEAD")
     (tmp_path / "revisions.lock").write_text(f"pytorch/xla example/pytorch-xla {pin}\n")
-    patches = tmp_path / "patches/fixes/pytorch-xla"
+    patches = tmp_path / "patches/fixes"
     patches.mkdir(parents=True)
     (patches / "README.md").write_text("# Fixes\n")
     add_fix(patches, "02-second", edit("middle", "final"))
     add_fix(patches, "01-first", edit("base", "middle"))
-    frontend = patches.parent / "tt-xla"
-    frontend.mkdir()
-    add_fix(frontend, "01-wheel", edit("base", "wheel"))
+    add_fix(patches, "01-wheel", edit("base", "wheel"), "tt-xla")
     pin_fixes(patches)
     return tmp_path, repo, patches, pin
 
@@ -120,7 +118,7 @@ def test_patches_are_ordered_clean_and_repeatable(workspace):
     (patches / "02-second/README.md").write_text("# Updated evidence\n")
     bootstrap(root, check=True)
     assert git(repo, "rev-parse", "HEAD") == patched
-    (patches / "02-second/02-second.patch").write_text(edit("middle", "new"))
+    (patches / "02-second/pytorch-xla/02-second.patch").write_text(edit("middle", "new"))
     bootstrap(root, check=True, error="changed reference fix")
     pin_fixes(patches)
     bootstrap(root, check=True, error="out of date")
@@ -128,7 +126,7 @@ def test_patches_are_ordered_clean_and_repeatable(workspace):
     bootstrap(root)
     assert (repo / "input").read_text() == "new\n"
     assert git(repo, "rev-parse", "HEAD^") == pin
-    (patches / "02-second/02-second.patch").write_text(edit("middle", "final"))
+    (patches / "02-second/pytorch-xla/02-second.patch").write_text(edit("middle", "final"))
     pin_fixes(patches)
     bootstrap(root)
     assert git(repo, "rev-parse", "HEAD") == patched
@@ -136,7 +134,7 @@ def test_patches_are_ordered_clean_and_repeatable(workspace):
 
 def test_failure_leaves_no_partial_series(workspace):
     root, repo, patches, pin = workspace
-    (patches / "02-second/02-second.patch").write_text(edit("wrong", "bad"))
+    (patches / "02-second/pytorch-xla/02-second.patch").write_text(edit("wrong", "bad"))
     pin_fixes(patches)
     bootstrap(root, error="02-second.patch")
     assert git(repo, "rev-parse", "HEAD") == pin
@@ -159,7 +157,7 @@ def test_only_fixes_are_applied_even_when_optional_patch_matches(workspace, cate
 
 def test_migration_preserves_existing_patched_tree_and_commit(workspace):
     root, repo, patches, _ = workspace
-    for patch in sorted(patches.glob("*/*.patch")):
+    for patch in sorted(patches.glob("*/pytorch-xla/*.patch")):
         git(repo, "apply", str(patch))
     git(repo, "commit", "-qam", "previously installed fixes")
     before = git(repo, "rev-parse", "HEAD", "HEAD^{tree}")
@@ -173,7 +171,7 @@ def test_migration_preserves_existing_patched_tree_and_commit(workspace):
 def test_reject_misnumbered_fixes(workspace, name):
     root, repo, patches, pin = workspace
     add_fix(patches, name, edit("final", "third"))
-    bootstrap(root, error="registered fix directory")
+    bootstrap(root, error="unregistered fix")
     pin_fixes(patches)
     bootstrap(root, error="Invalid reference fix" if name == "oops" else "Expected a regular")
     assert git(repo, "rev-parse", "HEAD") == pin
@@ -182,7 +180,7 @@ def test_reject_misnumbered_fixes(workspace, name):
 @pytest.mark.parametrize("invalid", ["flat", "extra", "mismatch", "missing", "link", "linked_dir"])
 def test_reject_malformed_fix_before_application(workspace, invalid):
     root, repo, patches, pin = workspace
-    folder = patches / "02-second"
+    folder = patches / "02-second/pytorch-xla"
     patch = folder / "02-second.patch"
     if invalid == "flat":
         patch.rename(patches / patch.name)
@@ -192,20 +190,20 @@ def test_reject_malformed_fix_before_application(workspace, invalid):
     elif invalid == "mismatch":
         patch.rename(folder / "02-other.patch")
     elif invalid == "missing":
-        (folder / "README.md").unlink()
+        (folder.parent / "README.md").unlink()
     else:
         target = folder if invalid == "linked_dir" else patch
         target.rename(root / "external")
         target.symlink_to(root / "external")
-    bootstrap(root, error="registered patches" if invalid == "extra" else "reference fix")
+    bootstrap(root, error="registered patches" if invalid == "extra" else "fix")
     assert git(repo, "rev-parse", "HEAD") == pin
 
 
 def test_missing_directory_and_legacy_paths_are_not_silently_skipped(workspace):
     root, repo, patches, pin = workspace
-    patches.rename(root / "patches/pytorch-xla")
+    (patches / "01-first/pytorch-xla").rename(root / "patches/pytorch-xla")
     bootstrap(root, error="legacy fixes")
-    shutil.rmtree(patches.parent)
+    shutil.rmtree(root / "patches")
     bootstrap(root, check=True, error="correctness fix directory")
     assert git(repo, "rev-parse", "HEAD") == pin
 
@@ -224,7 +222,7 @@ def test_preserve_local_edits_and_branches(workspace):
     bootstrap(root, check=True)
     assert git(repo, "branch", "--show-current") == "main"
     assert git(repo, "rev-parse", "HEAD") == head
-    (patches / "02-second/02-second.patch").write_text(edit("middle", "new"))
+    (patches / "02-second/pytorch-xla/02-second.patch").write_text(edit("middle", "new"))
     pin_fixes(patches)
     bootstrap(root, error="local commits differ")
     assert git(repo, "rev-parse", "HEAD") == head
@@ -244,13 +242,14 @@ def test_patches_do_not_overwrite_untracked_files(workspace):
 
 def test_unpatched_repositories_still_require_the_pin(workspace):
     root, repo, patches, pin = workspace
-    shutil.rmtree(patches)
+    shutil.rmtree(patches / "01-first")
+    shutil.rmtree(patches / "02-second")
     frontend = root / "output/upstream/tt-xla"
     shutil.copytree(repo, frontend)
     git(frontend, "remote", "set-url", "origin", "https://github.com/example/tt-xla.git")
     with (root / "revisions.lock").open("a") as lock:
         lock.write(f"tt-xla example/tt-xla {pin}\n")
-    pin_fixes(patches.parent / "tt-xla")
+    pin_fixes(patches, "tt-xla")
     bootstrap(root)
     bootstrap(root, check=True)
     assert git(repo, "rev-parse", "HEAD") == pin
@@ -263,7 +262,7 @@ def test_crank_shares_backend_commits_and_rejects_noncanonical_sources(workspace
     lock = root / "revisions.lock"
     with lock.open("a") as stream:
         stream.write(f"tt-xla tenstorrent/tt-xla {pin}\n")
-    manifest = patches.parent / "series.json"
+    manifest = patches / "series.json"
     data = json.loads(manifest.read_text())
     pins = {"tt-xla": pin, "ttsim": pin, "sfpi": pin}
     for name in ("tt-mlir", "tt-metal"):
@@ -284,14 +283,12 @@ def test_crank_shares_backend_commits_and_rejects_noncanonical_sources(workspace
             )
             git(src, "commit", "-qm", "dependencies")
         pins[name] = git(src, "rev-parse", "HEAD")
-        directory = patches.parent / name
-        directory.mkdir()
         for label, before, after in (
             ("03-first", "base", "middle"),
             ("01-last", "middle", "final"),
         ):
             patch = edit(before, after)
-            add_fix(directory, label, patch)
+            add_fix(patches, label, patch, name)
             data["aligned"][f"{name}/{label}.patch"] = hashlib.sha256(patch.encode()).hexdigest()
     manifest.write_text(json.dumps(data))
     (root / "revisions.aligned.lock").write_text(

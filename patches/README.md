@@ -16,14 +16,14 @@ for the standard stack.
 | Category | Path under `patches/` | Selection |
 |---|---|---|
 | [Custom performance patches](performance/README.md) | `performance/<set>/<repo>/` | `--patch SET` |
-| [Standard bug fixes](fixes/README.md) | `fixes/<repo>/NN-description/` | Standard build |
+| [Standard bug fixes](fixes/README.md) | `fixes/<set>/<repo>/` | Standard build |
 | [Candidate fixes](candidates/README.md) | `candidates/<set>/<repo>/` | `--candidate SET` |
 | [Precision patches](precision/README.md) | `precision/<set>/<repo>/` | `--precision-patch SET` |
 | [Retired experiments](archive/README.md) | `archive/<category>/<set>/` | Saved suite snapshots only |
 
 [Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes.
 `--no-patches` keeps the selected stack's standard fixes and clears optional sets.
-Both frontends use the [component library](fixes/README.md) and
+Both frontends use the [named fix sets](fixes/README.md) and
 [ordered selections](fixes/series.json). TT-Crank uses the backend portion
 of the aligned selection. Optional sets require TT-XLA.
 The [archived aligned experiments](archive/README.md) leave reference
@@ -39,9 +39,12 @@ Trace Explorer creates a starter README on import.
 
 ## Lifecycle
 
-Develop one change at a time in the [primary checkout](../docs/setup.md#grouped-worktrees).
-Keep tests and evidence with the patch. After [review](../AGENTS.md#patch-decisions),
-promote, retain or archive the set as approved.
+Keep independently reversible changes in separate sets in the
+[primary checkout](../docs/setup.md#grouped-worktrees). Follow the
+[grouped testing rules](../AGENTS.md#patch-combination-approval) and keep
+each regression with its patch. After [review](../AGENTS.md#patch-decisions),
+promote, retain or archive the sets as approved. For promotion move the
+whole set, then register its files in the [ordered series](fixes/series.json).
 A failed test during development can still warrant investigation.
 Concluded unsuccessful experiments retain their original bytes and a
 retirement decision. Benchmark accepted changes from a committed snapshot.
@@ -75,12 +78,13 @@ Saved names remain reserved. Omit the following sets from new runs:
 
 | Snapshot IDs | Standard implementation |
 |---|---|
-| `sdpa-config`, `residual-guard` / `p2-residual-guard`, `bf16-roundtrip` | [TT-MLIR 04–06](fixes/tt-mlir/README.md) |
-| `layout-safety`, `matmul-tiles`, `reduction-shards`, `sharded-readback`, `shard-grid` | [TT-Metal 06–07](fixes/tt-metal/README.md) and [TT-MLIR 07–08](fixes/tt-mlir/README.md) |
-| `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](fixes/tt-xla/02-tracy-env-init/README.md) and [TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md) |
-| `conv-halo-capacity`, `conv-sliced-weight-packing` | [Reference TT-MLIR 10](fixes/tt-mlir/10-conv-halo-capacity/README.md) and [TT-Metal 08](fixes/tt-metal/08-conv-sliced-weight-packing/README.md) |
+| `sdpa-config`, `residual-guard` / `p2-residual-guard`, `bf16-roundtrip` | [Attention](fixes/sdpa-config/README.md), [residuals](fixes/residual-guard/README.md), [rounding](fixes/bf16-roundtrip/README.md) |
+| `layout-safety`, `matmul-tiles`, `reduction-shards`, `sharded-readback`, `shard-grid` | [Layout safety](fixes/layout-safety.md) and [reduction routing](fixes/reduction-shards/README.md) |
+| `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](fixes/tracy-env-init/README.md) and [TT-MLIR 09](fixes/conv-padding-order/README.md) |
+| `conv-halo-capacity`, `conv-sliced-weight-packing` | [Reference TT-MLIR 10](fixes/conv-halo-capacity/README.md) and [TT-Metal 08](fixes/conv-sliced-weight-packing/README.md) |
 | Aligned CNN selections | [Standard series](fixes/series.json) and [historical snapshot](archive/candidates/aligned-cnn/README.md) |
-| `sdpa-precision-config`, `conv-padding-queries`, `reduce-height-ownership` | Aligned [TT-MLIR 04](fixes/tt-mlir/04-sdpa-config/README.md), [TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md) and [TT-Metal 07](fixes/tt-metal/07-reduction-shards/README.md) |
+| `sdpa-precision-config`, `conv-padding-queries`, `reduce-height-ownership` | Aligned [TT-MLIR 04](fixes/sdpa-config/README.md), [TT-MLIR 09](fixes/conv-padding-order/README.md) and [TT-Metal 07](fixes/reduction-shards/README.md) |
+| `matmul-transpose-shards`, `conv-transpose-weight-dtype`, `conv-transpose-shard-consistency` | [Aligned transpose fixes](fixes/README.md#aligned-transpose-fixes) |
 
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.

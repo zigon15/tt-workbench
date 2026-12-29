@@ -1,0 +1,102 @@
+diff --git a/tests/ttnn/unit_tests/operations/matmul/test_block_sharded_transpose_a.py b/tests/ttnn/unit_tests/operations/matmul/test_block_sharded_transpose_a.py
+new file mode 100644
+index 00000000..e401de9a
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/matmul/test_block_sharded_transpose_a.py
+@@ -0,0 +1,73 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize("rows,cols", [(32, 32), (32, 64), (64, 32), (64, 64)])
++@pytest.mark.parametrize("transpose_a", [True, False])
++def test_block_sharded_transpose_a(device, expect_error, rows, cols, transpose_a):
++    grid = ttnn.CoreRangeSet({ttnn.CoreRange(ttnn.CoreCoord(0, 0), ttnn.CoreCoord(cols // 32 - 1, rows // 32 - 1))})
++    shards = ttnn.MemoryConfig(
++        ttnn.TensorMemoryLayout.BLOCK_SHARDED,
++        ttnn.BufferType.L1,
++        ttnn.ShardSpec(grid, [32, 32], ttnn.ShardOrientation.ROW_MAJOR),
++    )
++    x = (torch.arange(rows * cols).reshape(rows, cols) % 127).bfloat16()
++    a = ttnn.from_torch(x, layout=ttnn.TILE_LAYOUT, device=device, memory_config=shards)
++    k = rows if transpose_a else cols
++    b = ttnn.from_torch(torch.eye(k, 64, dtype=torch.bfloat16), layout=ttnn.TILE_LAYOUT, device=device)
++    config = ttnn.MatmulMultiCoreReuseMultiCastProgramConfig(
++        compute_with_storage_grid_size=(2, 2),
++        in0_block_w=1,
++        out_subblock_h=1,
++        out_subblock_w=1,
++        out_block_h=1,
++        out_block_w=1,
++        per_core_M=1,
++        per_core_N=1,
++        transpose_mcast=False,
++        fuse_batch=True,
++        fused_activation=None,
++    )
++    if transpose_a and rows * cols > 32 * 32:
++        with expect_error(RuntimeError, "transpose_a with multi-tile sharded input A"):
++            ttnn.matmul(a, b, transpose_a=True, program_config=config)
++        a = ttnn.to_memory_config(a, ttnn.DRAM_MEMORY_CONFIG)
++    result = ttnn.matmul(a, b, transpose_a=transpose_a, program_config=config)
++    expected = (x.T if transpose_a else x).float() @ torch.eye(k, 64)
++    torch.testing.assert_close(ttnn.to_torch(result).float(), expected, atol=0, rtol=0)
++
++
++@pytest.mark.parametrize("mcast_in0", [True, False])
++@pytest.mark.parametrize("transpose_a", [True, False])
++def test_single_shard_multicast(device, expect_error, mcast_in0, transpose_a):
++    # A single core still stores the four tiles in untransposed order.
++    layout = ttnn.TensorMemoryLayout.WIDTH_SHARDED if mcast_in0 else ttnn.TensorMemoryLayout.HEIGHT_SHARDED
++    origin = ttnn.CoreCoord(0, 0)
++    grid = ttnn.CoreRangeSet({ttnn.CoreRange(origin, origin)})
++    memory = ttnn.MemoryConfig(
++        layout, ttnn.BufferType.L1, ttnn.ShardSpec(grid, [64, 64], ttnn.ShardOrientation.ROW_MAJOR)
++    )
++    x = (torch.arange(64 * 64).reshape(64, 64) % 127).bfloat16()
++    a = ttnn.from_torch(x, layout=ttnn.TILE_LAYOUT, device=device, memory_config=memory)
++    b = ttnn.from_torch(torch.eye(64, dtype=torch.bfloat16), layout=ttnn.TILE_LAYOUT, device=device)
++    width = 1 if mcast_in0 else 2
++    config = ttnn.MatmulMultiCoreReuseMultiCast1DProgramConfig(
++        compute_with_storage_grid_size=(2, 1),
++        in0_block_w=2,
++        out_subblock_h=1,
++        out_subblock_w=1,
++        out_block_h=2,
++        out_block_w=width,
++        per_core_M=2,
++        per_core_N=width,
++        fuse_batch=True,
++        mcast_in0=mcast_in0,
++    )
++    if transpose_a:
++        with expect_error(RuntimeError, "transpose_a with multi-tile sharded input A"):
++            ttnn.matmul(a, b, transpose_a=True, program_config=config)
++        a = ttnn.to_memory_config(a, ttnn.DRAM_MEMORY_CONFIG)
++    result = ttnn.matmul(a, b, transpose_a=transpose_a, program_config=config)
++    torch.testing.assert_close(ttnn.to_torch(result), x.T if transpose_a else x, atol=0, rtol=0)
+diff --git a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+index 5bc33a34..250268a3 100644
+--- a/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
++++ b/ttnn/cpp/ttnn/operations/matmul/device/matmul_device_operation.cpp
+@@ -2323,6 +2323,18 @@ void MatmulDeviceOperation::validate_on_program_cache_miss(
+             if constexpr (
+                 std::is_same_v<ProgramConfigType, operations::matmul::MatmulMultiCoreReuseMultiCastProgramConfig> ||
+                 std::is_same_v<ProgramConfigType, operations::matmul::MatmulMultiCoreReuseMultiCast1DProgramConfig>) {
++                // Sharded multicast readers consume local blocks in storage order.
++                // Compute can transpose a tile, but cannot reorder tiles within or
++                // across shards. Check each matrix independently of batch fusion.
++                if (attributes.transpose_a && input_tensor_a.is_sharded()) {
++                    const auto M = operations::matmul::utilities::get_M_dim(a_shape_padded, in0_tile, false);
++                    const auto K = operations::matmul::utilities::get_K_dim(a_shape_padded, in0_tile);
++                    TT_FATAL(
++                        M == 1 && K == 1,
++                        "{}: transpose_a with multi-tile sharded input A requires "
++                        "interleaved input or an explicit transpose",
++                        ttsl::get_type_name(program_config));
++                }
+                 validate_matmul_mcast_fuse_batch_preamble(
+                     ttsl::get_type_name(program_config),
+                     program_config.fuse_batch,

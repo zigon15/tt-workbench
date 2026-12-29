@@ -71,6 +71,13 @@ def retired_ids():
     return names
 
 
+def standard_ids():
+    root = PATCHES.with_name("fixes")
+    if not root.is_dir():
+        return set()
+    return {patch_id(p.name) for p in root.iterdir() if p.is_dir() and NAME.fullmatch(p.name)}
+
+
 def check_active(names):
     if aligned := ALIGNED_PROMOTED.intersection(names):
         raise ValueError(
@@ -85,6 +92,8 @@ def check_active(names):
         raise ValueError(
             f"{patch_name(min(promoted))} is now a standard reference fix; omit the optional set"
         )
+    if names and (standard := standard_ids().intersection(map(patch_id, names))):
+        raise ValueError(f"{min(standard)} is a standard fix; omit the optional set")
     if names and (retired := retired_ids().intersection(map(patch_id, names))):
         raise ValueError(
             f"Retired patch set: {patch_name(min(retired))}. "
@@ -96,7 +105,7 @@ def available(kind="performance"):
     root = libraries()[kind]
     if not root.is_dir() or root.is_symlink():
         return []
-    reserved = retired_ids() | PROMOTED | ALIGNED_PROMOTED | SPLIT
+    reserved = retired_ids() | standard_ids() | PROMOTED | ALIGNED_PROMOTED | SPLIT
     return sorted(
         p.name
         for p in root.iterdir()
@@ -108,17 +117,27 @@ def available(kind="performance"):
 
 
 def standard_fix(repo, name):
-    """Keep repo/filename.patch IDs stable across the per-fix directory migration."""
-    return PATCHES.with_name("fixes") / repo / Path(name).stem / name
+    """Look up a reference patch by its stable manifest ID."""
+    return fix_library(PATCHES.with_name("fixes"))["reference"][f"{repo}/{name}"]
+
+
+def _group_fixes(series):
+    """Group selected IDs for display without changing application order or provenance."""
+    groups = {}
+    for key, path in series.items():
+        groups.setdefault(path.parent.parent.name, []).append(key)
+    return groups
 
 
 def patch_catalog():
     root = PATCHES.with_name("fixes")
     # Offline patch editors can have an optional library only.
     library = fix_library(root) if root.exists() or root.is_symlink() else {}
+    library["crank"] = backend_fixes(library.get("aligned", {}))
     return {
+        "fix_sets": {stack: _group_fixes(series) for stack, series in library.items()},
         "aligned_fixes": list(library.get("aligned", ())),
-        "crank_fixes": list(backend_fixes(library.get("aligned", {}))),
+        "crank_fixes": list(library["crank"]),
         "standard_fixes": list(library.get("reference", ())),
         "candidate_patches": available("candidate"),
         "performance_patches": available(),

@@ -942,11 +942,13 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(sets))
             else:
-                print("Standard fixes (reference):", ", ".join(sets["standard_fixes"]) or "none")
-                print(
-                    "Standard fixes (aligned TT-XLA):", ", ".join(sets["aligned_fixes"]) or "none"
-                )
-                print("Standard fixes (TT-Crank):", ", ".join(sets["crank_fixes"]) or "none")
+                for stack, label in (
+                    ("reference", "reference"),
+                    ("aligned", "aligned TT-XLA"),
+                    ("crank", "TT-Crank"),
+                ):
+                    names = sets["fix_sets"].get(stack, {})
+                    print(f"Standard fixes ({label}):", ", ".join(names) or "none")
                 print("Candidate fixes:", ", ".join(sets["candidate_patches"]) or "none")
                 print("Performance experiments:", ", ".join(sets["performance_patches"]) or "none")
                 print("Precision patches:", ", ".join(sets["precision_patches"]) or "none")

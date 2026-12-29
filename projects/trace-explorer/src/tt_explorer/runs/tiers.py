@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.profiling.help import XLA_MODE_HELP, XLA_MODE_HINTS, XLA_MODE_LABEL
-from tt_explorer.profiling.patches import PatchPicker
+from tt_explorer.profiling.patches import PatchPicker, fix_summary
 from tt_trace.benchmarks import XLA_MODES
 from tt_trace.campaigns import campaigns, share_frontend
 from tt_trace.layout import read_stores
@@ -129,13 +129,14 @@ class BenchmarkDialog(QDialog):
             fields.addRow(option.label, box)
             self.options[key] = box
         catalog = patch_catalog()
-        self.execution.setToolTip("TT-Crank standard fixes:\n" + "\n".join(catalog["crank_fixes"]))
+        self.execution.setToolTip(
+            "TT-Crank standard fixes:\n" + fix_summary(catalog["fix_sets"]["crank"])
+        )
         self.patches = PatchPicker(
             self.output,
             catalog["performance_patches"],
             catalog["candidate_patches"],
-            catalog["standard_fixes"],
-            aligned_fixes=catalog["aligned_fixes"],
+            fix_sets=catalog["fix_sets"],
             precision=catalog["precision_patches"],
         )
         self.patches.populate({})

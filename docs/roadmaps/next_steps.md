@@ -1,81 +1,71 @@
 # Next steps
 
-## Current priority: inference only
+## Current priority: model correctness
 
-Use [experiment snapshots](../campaigns.md#isolated-execution) for targeted checks.
-Reserve official runs for accepted milestones and necessary integration checks.
+Resolve [inference and training issues](../../notes.md#top-priority-model-correctness-at-optimisation-levels-0-1-and-2)
+for every model at optimisation levels 0, 1 and 2 before further tuning.
+Use consistent settings across models at each level. Track compilation
+and runtime failures, CPU fallbacks, strict output checks and native
+gradient checks separately by model, mode and level. Prioritise execution
+failures and poor gradient direction or magnitude, including individual
+tensors. Track unsupported frontend levels as coverage gaps.
 
-Use `--inference-only` for routine [Focus and Tune benchmarks](../../benchmarks/README.md#benchmark-tiers).
-Keep routine training sweeps on hold. Full milestones always cover both
-inference and training. Preserve the earlier [TT-XLA inference baseline](../optimisations.md#full-tt-xla-inference-baseline).
-For training bugs, use
-[operator and layer checks](../../benchmarks/README.md#quick-correctness-checks).
-Leave campaigns `73db3593` and `af62136e` paused.
+Use the [transpose layer checks](../optimisations.md#transpose-layout-checks)
+for Transformer, ViT and the ResNet-18 projection as controls. Check remaining
+[whole-model gradients](../optimisations.md#level-2-transformer-gradients)
+and track the [binary activation mismatch](../optimisations.md#fusion-experiments)
+separately.
 
-Target **95% fewer median device-step cycles per Focus workload** against
-reference TT-XLA Performance level 0. Screen against [shared level 1](../optimisations.md#shared-tt-xla-verification)
-with one configuration across models, BF16, HiFi4, FP32 accumulation and
-strict CPU checks. Keep D2M and optional precision changes off.
+## Deferred numerical issues
 
-1. Trace [inference layout costs](../optimisations.md#level-1-fusion-and-layout)
-   to their producers and consumers. Check whether adjacent operations can
-   share layouts and eliminate permutations, padding or copies.
-2. Isolate attention and GELU fusion against the [combined result](../optimisations.md#sdpa-config-validation).
-   Check precision in compiler IR and device dispatches. Recover missing
-   level 2 Transformer timings before comparing that configuration. Both
-   Full controls missed one `BinaryNgDeviceOperation` on measured step 2.
-3. [Confirm](../campaigns.md#screening-and-confirmation) passing candidates
-   with matched single-worker traces before Tune. Report each regression
-   and the sum of model medians. Follow the [approval rules](../../AGENTS.md#performance-changes-require-approval).
+Defer these investigations to avoid costly precision changes and repeated
+full-model runs. Retain strict failures and reconsider if per-layer direction,
+gradient magnitude or training stability deteriorates.
 
-### Separate ResNet-18 inference study
-
-**Wait for approval before launching this study.** Target 90% fewer cycles
-at 32, 64 and 224 pixels against the [original controls](../optimisations.md#measured-resnet-18-inference).
-Use one configuration across resolutions and keep these diagnostics separate
-from shared defaults. Reuse valid controls, including CPU constants.
-
-Test host NHWC packing, convolution blocking and buffering, split readers,
-shard placement, halo reuse and layout search with the [existing controls](../optimisations.md#compiler-settings).
-Measure CPU packing separately. Check actual grids, L1 use and resharding
-before combining changes.
+- **Convolution rounding and ReLU masks.** On the [aligned block](../optimisations.md#aligned-convolution-isolation)
+  `db2538eb`, parameter cosine / norm ratio was 0.99735 / 0.99896.
+  Even with FP32 destination registers, a partial sum spilled to BF16
+  can change a near-zero activation's sign and switch its gradient off.
+  Probe before each gate and test wider storage only for affected spills
+  if L1 permits. Prior [FP32 trials](../../patches/archive/README.md)
+  introduced new mask errors. The small-block result does not generalise:
+  [full ResNet-18 at 64×64](../optimisations.md#native-backward-diagnostics)
+  previously reached only 0.89458 cosine in a reference comparison.
+- **[AlexNet backward](../optimisations.md#alexnet-backward-errors).**
+  `5284537d` had 15/17 strict gradient failures but an aggregate cosine /
+  norm ratio of 0.99858 / 0.99904. The first filter's weight cosine was
+  lower (0.97563). Compare pre-activation, mask and incoming/outgoing
+  gradients at `classifier.3`, then pooling indices and bias reductions.
+  Correct the first proven rounding or routing error; the first failing
+  classifier matmul uses a non-transposed left operand.
+- **[Singleton BatchNorm](../optimisations.md#aligned-singleton-batchnorm).**
+  `b210b3bf` and `d00adc71` retained six strict input-gradient errors per
+  seed, but input cosine was 0.999993 and 0.999982, with norm ratios
+  1.00014 and 0.99886. FX expects FP32 saved statistics; StableHLO squares
+  the inverse standard deviation in BF16 before widening. Test preserving
+  the expected dtype through the forward/backward boundary and squaring
+  in FP32. Check cancellation on two samples and a spatial control.
 
 ## Future opportunity: reduce training layout costs
 
 Start with [ResNet-18's measured layout costs](../optimisations.md#resnet-18-correctness-iteration-cost).
 The 77.2% share is diagnostic; the run failed gradient checks.
 
-1. **Saved weights first.** Investigate keeping convolution weights compact
-   across forward and backward. Avoid expanding each 3×3 kernel to a 32×32
-   tile when a packed representation already exists.
-2. **Weight gradients.** Keep gradients compact until readback and restore
-   PyTorch's dimension order once. Revisit [P5](../../patches/archive/performance/p5-compact-gradients/README.md)
-   only with a correct control and complete timing.
-3. **Layout propagation and native backward.** Check whether adjacent kernels
-   can share layouts, including saved attention intermediates. Preserve
-   explicit rounding and verify all parameter and input gradients.
-4. **Compilation.** Profile repeated layout queries separately from simulator
-   execution. Preserve validation against live L1 allocations.
+- [ ] Keep saved convolution weights and gradients compact. Reuse packed
+  weights across forward and backward, avoiding 32×32 expansion of 3×3
+  kernels. Restore PyTorch's gradient dimension order once at readback.
+  Revisit [P5](../../patches/archive/performance/p5-compact-gradients/README.md)
+  only with a correct control and complete timing.
+- [ ] Investigate layout propagation and repeated compiler queries. Check
+  whether adjacent kernels can share layouts, including saved attention
+  intermediates. Preserve explicit rounding and check native gradients.
+  Profile layout queries separately from simulator execution and retain
+  validation against live L1 allocations.
 
 Resume routine training benchmarks once the affected backward paths pass
 strict checks and a matched whole-model capture confirms lower layout cost
 with complete timing and no fallbacks. Retain the separate 95% training
 target against Performance level 0.
-
-### Remaining correctness work
-
-- Resolve weight type propagation and shard compatibility on the
-  [isolated projection](../optimisations.md#resnet-18-projection) before
-  full ResNet-18 confirmation.
-- Isolate the [remaining AlexNet gradient errors](../optimisations.md#sliced-convolution-verification) upstream of the input
-  filter. Investigate convolution rounding
-  and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
-- With the [aligned fixes](../stack-alignment.md#aligned-candidate-decisions)
-  now standard, isolate the remaining singleton
-  BatchNorm input-gradient discrepancy before resuming full training.
-- Investigate [transposed block-sharded matmul](../optimisations.md#level-2-transformer-gradients)
-  in ViT and Simple Transformer. Track the
-  [binary activation mismatch](../optimisations.md#fusion-experiments) separately.
 
 ## Later validation
 

@@ -19,12 +19,18 @@ from PySide6.QtWidgets import (
 from tt_trace.patches import ALIGNED_CANDIDATES, patch_id, patch_label
 
 
+def fix_summary(groups):
+    lines = []
+    for name, ids in groups.items():
+        repos = dict.fromkeys(key.split("/")[0] for key in ids)
+        lines.append(f"{name} · {', '.join(repos)}")
+    return "\n".join(lines)
+
+
 class PatchPicker(QWidget):
     changed = Signal()
 
-    def __init__(
-        self, output, available, candidates=(), fixes=(), *, aligned_fixes=(), precision=()
-    ):
+    def __init__(self, output, available, candidates=(), *, fix_sets, precision=()):
         super().__init__()
         self.output = output
         self.available = {patch_id(name): "performance" for name in available}
@@ -40,10 +46,18 @@ class PatchPicker(QWidget):
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
-        self.fixes = fixes
-        self.aligned_fixes = aligned_fixes
-        self.standard = QLabel()
+        self.fix_sets = fix_sets
+        self.standard = QPushButton()
+        self.standard.setAutoDefault(False)
+        self.standard.setCheckable(True)
         layout.addWidget(self.standard)
+        self.standard_list = QListWidget()
+        self.standard_list.setAccessibleName("Standard fixes managed by bootstrap")
+        self.standard_list.setMaximumHeight(144)
+        self.standard_list.hide()
+        self.standard.toggled.connect(self.standard_list.setVisible)
+        layout.addWidget(self.standard_list)
+        self.standard_stack = None
         self.set_stack(False)
         self.sets = QListWidget()
         self.sets.setAccessibleName("Optional patches in application order")
@@ -76,10 +90,19 @@ class PatchPicker(QWidget):
         self.sets.currentRowChanged.connect(self.refresh)
 
     def set_stack(self, aligned, *, xla=True):
-        fixes = (self.aligned_fixes if aligned else self.fixes) if xla else ()
-        self.standard.setText(f"Standard fixes ({len(fixes)}) · managed by bootstrap")
-        self.standard.setToolTip("\n".join(fixes))
-        self.standard.setVisible(bool(fixes))
+        stack = ("aligned" if aligned else "reference") if xla else None
+        if self.standard_stack != stack:
+            self.standard_stack = stack
+            groups = self.fix_sets.get(stack, {})
+            self.standard.setText(f"Standard fixes ({len(groups)}) · managed by bootstrap")
+            self.standard.setToolTip(fix_summary(groups))
+            self.standard.setVisible(bool(groups))
+            if not groups:
+                self.standard.setChecked(False)
+            self.standard_list.clear()
+            for name, ids in groups.items():
+                item = QListWidgetItem(name, self.standard_list)
+                item.setToolTip("\n".join(ids))
         if hasattr(self, "sets"):
             for row in range(self.sets.count()):
                 item = self.sets.item(row)

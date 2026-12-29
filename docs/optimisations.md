@@ -265,16 +265,16 @@ TT-MLIR 09 are now standard on the reference stack only.
 
 | Candidate / workload | Strict CPU checks | Median device span cycles | Peak host GiB (reserved) | Decision |
 |---|---|---|---|---|
-| [Tracy setup](../patches/fixes/tt-xla/02-tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promoted for import ordering only. The crash rate is unknown. |
-| [Conv2d padding](../patches/fixes/tt-mlir/09-conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promoted for query geometry. Mock runtime-cost tests remain inconclusive. |
-| [Halo capacity](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Halo alone exposes the TT-NN packing defect. See [combined verification](#sliced-convolution-verification). |
+| [Tracy setup](../patches/fixes/tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promoted for import ordering only. The crash rate is unknown. |
+| [Conv2d padding](../patches/fixes/conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promoted for query geometry. Mock runtime-cost tests remain inconclusive. |
+| [Halo capacity](../patches/fixes/conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Halo alone exposes the TT-NN packing defect. See [combined verification](#sliced-convolution-verification). |
 
-**Independent operator check:** [Sliced weight packing](../patches/fixes/tt-metal/08-conv-sliced-weight-packing/README.md)
+**Independent operator check:** [Sliced weight packing](../patches/fixes/conv-sliced-weight-packing/README.md)
 corrected TT-NN's weight block sizes in all six failing P150 mock cases
 and preserved six controls. On Blackhole TT-Sim, 55×55 one-hot errors
 fell from 6,493/7,744 to zero. The 3×3 control remained exact. Untimed.
 
-**[Combined layer verification](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md#combined-layer-verification):**
+**[Combined layer verification](../patches/fixes/conv-halo-capacity/README.md#combined-layer-verification):**
 `15e4defb` passed all strict `alexnet_filter` checks with both candidates.
 Weight-gradient relative L2 error fell from 110.06% to 0.139% versus CPU.
 Dispatch count and tracked peak live memory were unchanged. Untimed.
@@ -305,7 +305,7 @@ Both experiments used committed snapshot `6d79f11859a1` (`e8be9a0`), build
 
 | Workload | Strict CPU result | Device span | Calls | Tracked peak live bytes | Peak host / reserved GiB |
 |---|---|---:|---:|---:|---:|
-| [Input filter](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md#performance) `dc6cf370` | Pass, 4/4 tensors | 7,141,228 cycles | 82/82 timed | 47,778,048 | 3.41 / 10.71 |
+| [Input filter](../patches/fixes/conv-halo-capacity/README.md#performance) `dc6cf370` | Pass, 4/4 tensors | 7,141,228 cycles | 82/82 timed | 47,778,048 | 3.41 / 10.71 |
 | AlexNet `5284537d` | Mismatch, 15 gradients failed | Untimed | 401 | 1,648,611,092 | 3.19 / 10.80 |
 
 All 8 and 26 applicable dispatches respectively used HiFi4/FP32. The filter
@@ -372,7 +372,7 @@ worsened elementwise failures. Four existing classifier bias discrepancies
 were unchanged; 866 in the final classifier bias cleared. The other changed
 tensor, `features.0.weight.grad`, differed by 0.143% relative L2 between
 implementations. Its CPU error was 22.043% → 22.039%; neither version
-had elementwise failures there. See [graph evidence](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md#full-alexnet-backward).
+had elementwise failures there. See [graph evidence](../patches/fixes/conv-halo-capacity/README.md#full-alexnet-backward).
 
 **Decision:** promoted TT-Metal 08 for sliced input packing and TT-MLIR 10
 for cross-image halo capacity on reference TT-XLA only. The tested halo
@@ -453,8 +453,8 @@ cosines exceeded 0.99997. Seven affected weights share the transposed
 reader: both MLP weights and the attention projection in each block,
 plus the embedding. Five smaller gradient failures remain unexplained.
 Peak RSS exceeded 4 GiB reserved for each control: 4.02 GiB for Simple
-Transformer and 4.46 GiB for ViT. The isolated MLPs reserve 5 GiB each;
-their peak is unmeasured.
+Transformer and 4.46 GiB for ViT. See the [isolated MLP checks](#transpose-layout-checks)
+for measured peaks on aligned TT-XLA.
 
 PJRT enables `experimental_enable_permute_matmul_fusion` by default.
 `PermuteMatmulFusionPattern` folds the last-two-axis swap into `transpose_a`.
@@ -471,7 +471,7 @@ For `blocks.1.mlp.0.weight.grad`, ViT dispatch `10223616` placed 32×64
 shards of the 64×128 gradient on physical x=1–2, y=2–3. Matmul `10224640`
 multicast 4,096 bytes each from (1,2), (1,3), (1,4) and (1,5) on NoC 1.
 Two senders lie outside the input grid. The trace cannot establish tile
-values. The [operator test](../tests/test_matmul_transpose_shards.py)
+values. The [operator test](../patches/fixes/matmul-transpose-shards/tt-metal/tests/test_matmul_transpose_shards.py)
 predicts tile starts **1, 129** for tiles (0,0) and (1,0), versus **1, 33**
 if the first sender reads local tiles (0,0) and (0,1). Attribution is
 unconfirmed.
@@ -480,7 +480,9 @@ Host pytest checks the exact BF16 oracle. For device checks, mount the
 test in the reference TT-Metal `tests/ttnn/unit_tests/operations/matmul/`
 directory in a disposable Blackhole TT-Sim container. Use the standard
 build and `TEST_TTNN_TRANSPOSE=1 pytest -k mcast_left_operand` on the
-mounted file so pytest loads TT-Metal's `device` fixture.
+mounted file so pytest loads TT-Metal's `device` fixture. On the aligned
+build, `TEST_TTNN_TRANSPOSE=guard` requires the specific validation
+error for multi-tile fused shards and exact results on the other paths.
 
 ### Focus native option searches
 
@@ -607,7 +609,7 @@ rankings. Training kept softmax probabilities and pre-activation values for back
 
 Workbench `0c29892`, standard build `106d12b8` vs `d3e01222` (patch hash
 `d6e5242a`). The same fusion sets with binary activation off, plus
-[sdpa-config](../patches/fixes/tt-mlir/04-sdpa-config/README.md) and the now
+[sdpa-config](../patches/fixes/sdpa-config/README.md) and the now
 [retired SDPA precision control](../patches/archive/precision/sdpa-precision/README.md).
 Five compiler FileCheck runs passed. Current campaigns use the standard
 precision fix and omit both streaming stages. Reproduce the original builds
@@ -823,7 +825,7 @@ the four parameter gradients.
 |---|---:|---:|---:|---:|
 | Standard `5ed32399` · `5d8e3fd0` | 7/20 | 0.940126 | 1.090551 | 0.80 / 3 |
 | Original candidate `ca8f8528` · `6f37f1f2` | 20/20 | 1 | 1 | 0.77 / 3 |
-| [Explicit saved statistics](../patches/fixes/tt-mlir/04-save-population-variance/README.md) `2692352a` · `b1972f07` | 20/20 | 1 | 1 | 0.78 / 3 |
+| [Explicit saved statistics](../patches/fixes/save-population-variance/README.md) `2692352a` · `b1972f07` | 20/20 | 1 | 1 | 0.78 / 3 |
 
 Both standard training outputs matched, but both `ttnn.batch_norm_training`
 calls wrote `%1` and `%0`. The first running variance was 4 instead of 2;
@@ -975,7 +977,7 @@ The 8×8 block in `f6b82e9c` matched all 16 tensors and probes from
 `935f01b5`, including its strict gradient failures and 4 / 18 mask
 disagreements (**pre-existing mismatch**).
 
-`8492937` added [reader sizing](../patches/fixes/tt-metal/01-conv-reader/README.md).
+`8492937` added [reader sizing](../patches/fixes/conv-reader/README.md).
 The new TT-Metal `d4c7cb5e40e2` tree `8dd30603b11a` matches the
 reader-only candidate. Both narrow-width operator tests passed. Standard
 build `1d183383af3d`, no optional sets, passed the native 4×4 projection
@@ -1105,7 +1107,7 @@ The failing block remains excluded from timing and rankings.
 
 #### Packed projection gradients
 
-The [TT-NN regression](../patches/fixes/tt-metal/03-test-projection-gradient/03-test-projection-gradient.patch)
+The [TT-NN regression](../patches/fixes/conv-blocks/tt-metal/03-test-projection-gradient.patch)
 checks both sides of the packing decision without the archived compiler
 override. It reproduces the stride-2, 1×1 projection and its input and
 weight gradient lowerings. It uses CPU autograd, two 4×4 images, BF16
@@ -1128,7 +1130,7 @@ these direct checks. Aligned TT-XLA leaves packing unset here; its
 
 ### Isolated residual guard
 
-[Residual guard](../patches/fixes/tt-mlir/05-residual-guard/README.md)
+[Residual guard](../patches/fixes/residual-guard/README.md)
 [campaign `6919d40e`](../benchmarks/campaigns/residual-guard-validation.json)
 compared `331c3ca1` and `4b207fa0` under the standard confirmation conditions.
 Both residual campaigns now run only the standard stage. Use the
@@ -1183,6 +1185,70 @@ layouts. TT-MLIR caches stateless constraints but deliberately rechecks
 L1 capacity against live allocations. Mock counts alone cannot quantify
 the time saved by changing a pass. Use [quick checks](../benchmarks/README.md#quick-correctness-checks)
 to isolate a layer; whole-network confirmation remains necessary.
+
+### Transpose layout checks
+
+Aligned TT-XLA Performance, Blackhole TT-Sim v1.10.8, TT-MLIR `91feaf7ddd2b`,
+TT-Metal `0a90c1d67012`, BF16, HiFi4/FP32, seed 7, one worker and one cold
+native backward step without timing or NoC. Control `92222b8b` used
+snapshot `bb9c515c11c9` and build `131b803b7c18`. Combined `795bf888`
+used [three transpose fixes](../patches/fixes/README.md#aligned-transpose-fixes) in the order
+listed, snapshot `05780799295d`, series `483001d61409`, build `65c66941886a`.
+Model, fixture and eager hashes matched. No source changes or fallbacks.
+
+All control outputs passed. Both MLPs failed on the two weight gradients,
+with passing biases and input gradients. Both weight matmuls used
+`transpose_a` and the block-sharded 2D multicast reader. The projection
+stopped in `get_cb_info` with missing `weights_dtype`. Neither weight nor
+input gradients were returned.
+
+Parameter cosine / norm ratio against eager CPU BF16. Calls and tracked
+peak live bytes cover a complete step. RSS is peak host GiB (control →
+combined / reservation). The failed projection control has only partial RSS.
+
+| Training layer | Control | Combined | Strict CPU | Calls | Peak bytes | RSS GiB |
+|---|---|---|---|---:|---:|---:|
+| Transformer MLP, 32×64, L2 | 0.645875 / 0.646288 | 0.999992 / 1.000406 | Pass | 53 → 54 | 212,992 unchanged | 0.80 → 0.78 / 5 |
+| ViT MLP, 64×64, L2, initial guard | 0.520370 / 0.940485 | 0.702740 / 1.013667 | Pre-existing mismatch | 53 → 55 | 323,584 unchanged | 0.81 → 0.79 / 5 |
+| ViT MLP, 64×64, L2, revised guard | 0.520370 / 0.940485 | 0.999993 / 1.000299 | Pass | 53 → 54 | 323,584 unchanged | 0.81 → 0.79 / 5 |
+| ResNet-18 projection, batch 2, 2×2, L1 | Backward failed | 0.999998 / 1.000021 | Pass | — → 36 | — → 547,967,576 | 1.04 → 1.79 / 6 |
+
+`tt-profile compare` found identical outputs, MLP biases and MLP input
+gradients. Transformer switched to interleaved A with a fused or explicit
+transpose. Its weight cosines rose from 0.495754 and 0.675334 to 0.999996
+and 0.999990, clearing 9,461 elementwise failures. ViT's first weight
+rose from 0.385568 to 0.999996, clearing 7,585 failures. Its second weight
+remained bit-identical to control (cosine 0.533429, ratio 1.021463, 7,572
+failures). No new or worsened errors. The initial guard covered 2D
+multicast only. ViT dispatch `1494016` selected 1D width sharding on a
+single 64×64 shard, which uses the same block reader.
+
+**ViT correction.** `085c8084` reran only the failing layer after moving
+the guard into shared 1D/2D validation. The convolution patches were
+unchanged (snapshot `e91263c1a2dd`, series `3c87af5f4681`, build
+`b555294c34e2`). Both transposed matmuls used interleaved A (`1480704`,
+`1510400`); the two untransposed backward matmuls retained block sharding.
+Weight cosines were 0.999996 and 0.999991, norm ratios 1.000141 and
+1.000398. All 15,157 control failures cleared with unchanged output,
+biases and input gradient. Same fixture and CPU reference, no fallbacks.
+Transformer and projection results above are from the initial build.
+
+The projection compiled with BF16 weights and automatic sharding.
+Dispatch `65536` ran the width-sharded reader with 16 input cores,
+eight output cores and eight 32-channel weight blocks. The input gradient
+passed at cosine 0.999985 and norm ratio 1.000582. Both gradients were
+checked against CPU; the control returned neither. This verifies the
+two convolution changes together. No cycle comparison is available.
+Whole models were not run.
+
+**Operator validation and [promotion](stack-alignment.md#transpose-fix-promotion).**
+On the `085c8084` build, 12/12 matmul, 4/4 weight dtype and 1/4
+shard consistency cases passed initially. The three stride-two cases
+stopped before comparison: the test device had zero `L1_SMALL` bytes
+for halo configuration. With `config_tensors_in_dram=True`, as in the
+projection IR, all four shard cases passed exact CPU checks on the same
+binaries. Only the test fixture changed. Logs: `output/diagnostics/transpose-regressions.pn0dHJa9/{device,fixture}.log`.
+All three fixes are standard on the aligned backend.
 
 ### ResNet-18 projection
 
@@ -1252,7 +1318,7 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
 Workbench `eb640f3`, one worker, one untimed BF16 step, seed 7, HiFi4
 with FP32 accumulation, strict CPU checks and no fallbacks.
 
-**[BF16 rounding](../patches/fixes/tt-mlir/06-bf16-roundtrip/README.md).** Reference
+**[BF16 rounding](../patches/fixes/bf16-roundtrip/README.md).** Reference
 TT-XLA Performance level 1, build `6c3c4335` → `8f39d6bb` (only the
 cast guard, series `4bfd7d09`). Model and fixture hashes matched within
 each pair. Both builds emitted the casts in TTIR. Only the guarded build
@@ -1275,10 +1341,10 @@ cycles. Both builds failed strict checks (parameter cosine 0.89458, norm
 ratio 0.98901, input gradient relative L2 49.04%). No fallbacks. Peak RSS
 was 12.96/31.58 and 12.64/31.37 GiB. Four captures were skipped on pause.
 
-**[Reduction ownership](../patches/fixes/tt-metal/07-reduction-shards/README.md#alexnet-output-layer).**
+**[Reduction ownership](../patches/fixes/reduction-shards/README.md#alexnet-output-layer).**
 The routing fix restored the isolated AlexNet classifier bias gradient.
 Four multi-core reshape cases failed on both original builds. The additional
-[rank-one padding fix](../patches/fixes/tt-metal/07-reduction-shards/README.md#operator-validation)
+[rank-one padding fix](../patches/fixes/reduction-shards/README.md#operator-validation)
 and expanded grid tests passed 27 reductions and six reshape checks on
 TT-Metal `b651e026`.
 
@@ -1311,8 +1377,8 @@ memory savings can be inferred. Both candidates passed without fallbacks.
 
 | Candidate · build | Workload · control → candidate | Strict CPU checks | Peak RSS / reserved GiB |
 |---|---|---|---|
-| [matmul-tiles](../patches/fixes/tt-metal/06-matmul-tiles/README.md) · `35e7da76` | AlexNet 224×224 inference `7171440e` → `0dd96781` | SIGFPE before dispatch → output relative L2 0.312%, max absolute error 0.0001221 | 1.16 → 1.51 / 9 |
-| [sharded-readback](../patches/fixes/tt-mlir/07-sharded-readback/README.md) · `9661560a` | Residual CNN 16×16 native training `998a34bc` → `bb60dd6c` | 32×16 shard error → 4/4 tensors passed, parameter cosine 0.999993, norm ratio 0.999614 | 0.80 → 0.78 / 5 |
+| [matmul-tiles](../patches/fixes/matmul-tiles/README.md) · `35e7da76` | AlexNet 224×224 inference `7171440e` → `0dd96781` | SIGFPE before dispatch → output relative L2 0.312%, max absolute error 0.0001221 | 1.16 → 1.51 / 9 |
+| [sharded-readback](../patches/fixes/sharded-readback/README.md) · `9661560a` | Residual CNN 16×16 native training `998a34bc` → `bb60dd6c` | 32×16 shard error → 4/4 tensors passed, parameter cosine 0.999993, norm ratio 0.999614 | 0.80 → 0.78 / 5 |
 
 AlexNet retained five convolutions and three linear operations. All eight
 reported HiFi4 and FP32 accumulation. The crashed control's fallback count
@@ -1321,7 +1387,7 @@ from height-sharded L1 to interleaved DRAM before `to_layout` and `from_device`.
 Both weight gradients passed (relative L2 0.507% and 0.215%); input gradient
 relative L2 was 0.243%. All four backward compute calls reported HiFi4/FP32.
 
-With only [shard-grid](../patches/fixes/tt-mlir/08-shard-grid/README.md), 22/22
+With only [shard-grid](../patches/fixes/shard-grid/README.md), 22/22
 `TestOpModelLibMockDevice` tests passed. The test-only control threw on nine
 rows over eight. The patched compiler rejected that request and accepted the
 next legal layout. This mock has no workload memory or timing measurements.
@@ -1349,7 +1415,7 @@ all 13 available forward tensors matched the level 2 controls exactly.
 | Encoder-decoder 32×32 | 32×16 readback → `4b7fba5f` · `6f843fd2` | 0.999875 / 0.999515 | 0.92 → 0.94 / 5 |
 | ResNet-18 `layer3.0` 8×8 | Nine rows over eight → `810078db` · `3ed5eb83` | 0.998696 / 0.999839 | 1.46 → 2.06 / 8 |
 
-**[Readback](../patches/fixes/tt-mlir/07-sharded-readback/README.md).** The guard
+**[Readback](../patches/fixes/sharded-readback/README.md).** The guard
 moved the affected operands to interleaved DRAM before untilizing. Standard
 level 1 `9ba2e663` already used interleaved DRAM. All 24 saved tensors
 matched exactly across levels, including every probe and gradient. Tiny CNN
@@ -1358,7 +1424,7 @@ Both encoder weight gradients failed elementwise checks. The same ReLU
 mask differences were present before the level 2 control crashed, with the
 [previously observed amplification](#native-backward-diagnostics).
 
-**[Grid](../patches/fixes/tt-mlir/08-shard-grid/README.md).** The isolated
+**[Grid](../patches/fixes/shard-grid/README.md).** The isolated
 `resnet18_transition` block reproduced the full graph's overflow. Its
 projection used an 8×8 grid and the main branch 9×8. The final ReLU's
 incoming gradient matched CPU exactly. Ten of 8,192 forward mask positions
@@ -1446,9 +1512,9 @@ step ranges (173,052–173,083), parameter cosine 0.99999946 and norm ratio
 
 ### Combined shard promotion evidence
 
-The reference build includes [TT-MLIR 07](../patches/fixes/tt-mlir/07-sharded-readback/README.md),
-[TT-MLIR 08](../patches/fixes/tt-mlir/08-shard-grid/README.md) and
-[TT-Metal 07](../patches/fixes/tt-metal/07-reduction-shards/README.md).
+The reference build includes [TT-MLIR 07](../patches/fixes/sharded-readback/README.md),
+[TT-MLIR 08](../patches/fixes/shard-grid/README.md) and
+[TT-Metal 07](../patches/fixes/reduction-shards/README.md).
 [Promotion](../AGENTS.md#correctness-fix-promotion) covers readback, grid
 validation and reduction ownership with vector padding. The wider training
 limitations below remain open.

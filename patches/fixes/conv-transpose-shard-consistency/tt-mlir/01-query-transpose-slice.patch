@@ -1,0 +1,15 @@
+diff --git a/lib/OpModel/TTNN/TTNNOpModel.cpp b/lib/OpModel/TTNN/TTNNOpModel.cpp
+index c50247938..57b7ea7a1 100644
+--- a/lib/OpModel/TTNN/TTNNOpModel.cpp
++++ b/lib/OpModel/TTNN/TTNNOpModel.cpp
+@@ -987,8 +987,8 @@ getPrepareConv2dWeightsOpOutputTensorSpec(
+         hasBias, groups, device, *inputDtype, outputDtype,
+         conv2dConfigConverted,
+         /* compute_config_ */ std::nullopt,
+-        /* dram_slice_config_ */
+-        std::optional<::ttnn::Conv2dSliceConfig>{},
++        // Use the same slicing policy for weight packing and execution.
++        sliceConfigConverted,
+         /* mirror_kernel */ true);
+   };
+ 

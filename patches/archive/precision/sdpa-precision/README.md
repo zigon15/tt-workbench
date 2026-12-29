@@ -9,7 +9,7 @@ and obscure the cost of attention.
 ## Solution
 
 The [TT-MLIR override](tt-mlir/01-isolate-sdpa-precision.patch) followed
-[TT-MLIR 04](../../../fixes/tt-mlir/04-sdpa-config/README.md) and changed only fused
+[TT-MLIR 04](../../../fixes/sdpa-config/README.md) and changed only fused
 attention. The saved `hifi4-bf16` and `hifi2-bf16` trials disabled FP32
 destination accumulation to select streaming v2.
 

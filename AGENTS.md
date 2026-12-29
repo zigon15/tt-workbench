@@ -26,7 +26,8 @@
   Use `--experiment` for investigations and their controls (`output/experiments/`).
   Review all local files before `--allow-dirty`; the archive includes untracked
   non-ignored files. Use committed snapshots for official milestones and
-  standard-build checks (`output/runs/`); mark targeted checks `--purpose verification`.
+  any necessary standard-build checks (`output/runs/`); mark targeted checks
+  `--purpose verification`.
 - Verify the snapshot ID and destination. Once frozen, development may continue
   in `main`. Never edit snapshots, installed upstream sources or managed environments.
   Preserve capture and campaign pins. Use Workbench's stack locks and private patched builds.
@@ -59,10 +60,10 @@
   [standard bug fixes](patches/fixes/README.md), [candidate fixes](patches/candidates/README.md)
   and [precision patches](patches/precision/README.md). Update the relevant
   guides when adding, measuring, superseding, promoting or removing a patch.
-- Keep category and standard repository READMEs as short linked indexes.
-  Put the details in `<set>/README.md` for each optional set and
-  `fixes/<repo>/NN-description/README.md` beside `NN-description.patch`
-  for each standard fix. Preserve `repo/filename.patch` manifest IDs. Keep
+- Keep category READMEs as short linked indexes. Give each fix one named
+  `<set>/README.md` covering all affected repositories. Keep patches in
+  `<set>/<repo>/` and standalone regressions in `<set>/<repo>/tests/`.
+  Preserve `repo/filename.patch` manifest IDs across promotion. Keep
   historical aliases needed for replay in the central index. Omit former
   names from individual guides.
 - Start with purpose, status, component and stack. Use **Problem** to explain
@@ -74,7 +75,8 @@
   **Limitations** and **Upstream status** where applicable, with removal
   criteria for standard fixes. Keep native
   options and overall comparisons in the [optimisation overview](docs/optimisations.md).
-- State the performance impact of each patch. Give the workload, mode,
+- Report measured performance for the configuration actually tested. Link
+  each patch to shared results when tested together. Give the workload, mode,
   input, precision, metric and matched baseline for measured gains, unchanged
   results and regressions. Prefer before/after tables with cycles, dispatches,
   timing coverage and memory. Label combinations and identify the other changes.
@@ -114,8 +116,8 @@
   removing a patch, or changing compiler defaults. Approval to evaluate a
   patch covers testing and recommendations only.
 - Keep independently useful or reversible fixes in separate candidate sets.
-  Give each its own regression tests, evidence, README and promotion decision.
-  Document genuine dependencies and their application order.
+  Give each a regression check and README. Sets can share evidence and be
+  approved together. Document dependencies and application order.
 - End each patch investigation with a decision table covering every patch
   evaluated. Include correctness, performance, memory, limitations and a
   reasoned recommendation: promote, archive or investigate further.
@@ -126,14 +128,22 @@
 
 ### Patch combination approval
 
-- Test candidates individually first on the smallest meaningful workload,
-  including only required dependencies. Prefer one combined confirmation
-  of the strongest individually validated candidates.
-- Before testing multiple patch combinations or launching a combination
-  matrix, list each proposed combination, the question it answers, the
-  capture count and estimated runtime. Flag unknown estimates and wait for
-  explicit user approval. Approval to investigate a patch does not cover
-  broader combination testing. Avoid exhaustive permutations.
+- Test compatible fixes and approved optimisations together by default.
+  One combined build and its matched controls need no extra combination
+  approval. The [performance](#performance-changes-require-approval),
+  [promotion](#patch-decisions) and broader benchmark approvals still apply.
+- Map each original issue to the smallest check that exercises it. Run those
+  checks on the same build. One workload can cover several issues. Record a
+  result for each issue, including evidence that the affected path ran.
+- If all checks pass, accept the combined evidence without individual runs.
+  Report cumulative gains and regressions for the group. Only attribute an
+  effect to a single patch when the evidence isolates it.
+- Isolate patches only to diagnose a failure, regression or unexplained
+  difference. Test the smallest relevant subset and stop once the cause is
+  clear. Targeted diagnosis needs no extra combination approval.
+- Before a matrix comparing multiple patch selections, list the combinations,
+  questions, capture counts and runtime estimates (or unknowns) and wait for
+  explicit user approval. Avoid exhaustive permutations.
 
 ### Numerical validation
 
@@ -164,10 +174,9 @@ visible and excluded from performance rankings regardless of attribution.
   check for narrow fixes and one or two captures for device, precision or
   performance investigations with a reusable control. Justify additional
   captures. Stop when the question is answered.
-- Keep the investigation focused on the original defect. Record independent
-  defects separately with their reproducers. Once the original question is
-  answered, pursue another defect only if it blocks the decision or the user
-  requests it.
+- Stay within the agreed group of issues. Record unrelated defects with
+  their reproducers and pursue them only if they block the decision or the
+  user requests it.
 - Run lengthy builds and captures in the background where possible. Continue
   independent work and report meaningful results as they arrive. Keep local
   sources stable during snapshot creation and throughout any live CPU capture.
@@ -177,9 +186,9 @@ visible and excluded from performance rankings regardless of attribution.
 - Use [targeted checks](benchmarks/README.md#quick-correctness-checks) during
   development. Time the smallest affected workload when cost matters; record
   detailed NoC only for a specific question or required confirmation.
-  Repeat only for invalid evidence, required confirmation or integration
-  risk. Verify promoted fixes on the standard build without repeating the
-  whole investigation.
+  Repeat only for invalid evidence, required confirmation or a specific
+  integration risk. Follow the [promotion rules](#correctness-fix-promotion)
+  when moving tested fixes into the standard build.
 - Group accepted changes into [benchmark milestones](benchmarks/README.md#benchmark-tiers).
   Use **Focus** after meaningful changes and **Tune** after several promising
   improvements. Both are currently inference-only. Reserve **Full** for
@@ -252,9 +261,10 @@ visible and excluded from performance rankings regardless of attribution.
 
 ## Screening and confirmation
 
-- Follow [screening and confirmation](docs/campaigns.md#screening-and-confirmation)
-  for TT-Sim inference. Use `tt-profile suite --screen`, then `--confirm SUITE_ID`
-  with parallel workers for device cycles. Keep strict checks and the RAM budget.
+- For TT-Sim inference performance measurements, follow
+  [screening and confirmation](docs/campaigns.md#screening-and-confirmation).
+  Use `tt-profile suite --screen`, then `--confirm SUITE_ID` with parallel
+  workers for device cycles. Keep strict checks and the RAM budget.
   Use `--workers 1` for isolated verification, host timings and heavy training.
   Match instrumentation, step counts and workers. Verify unpatched references
   separately from patches.
@@ -302,10 +312,10 @@ visible and excluded from performance rankings regardless of attribution.
   references in the appropriate [patch guide](#patch-documentation) or its
   linked reproducer. Review fixes on each upstream update. Do not open GitHub
   issues, PRs or submit upstream changes without explicit user approval.
-- Start with the failing operator and its regression tests, then the smallest
-  affected layer or model. For correctness iterations use one cold step
-  without device timing or NoC. Verify that the reproducer exercises the
-  target path. Keep diagnostic results separate from whole-model results.
+- Start with the failing operator and its regression tests. Escalate to a
+  layer or model only for missing coverage. For device correctness checks,
+  use one cold step without timing or NoC. Keep diagnostic results separate
+  from whole-model results.
 - Reserve full ResNet-18 and AlexNet training for defects that need the
   complete graph or confirmation of a passing candidate or combination.
   Reuse controls. Collect timing only after numerical checks pass, except
@@ -316,16 +326,11 @@ visible and excluded from performance rankings regardless of attribution.
   correctness checks and trade-offs. Ask the user whether to test the
   promising patches on all benchmark models. Wait for explicit approval
   before launching the full suite.
-- Reuse a matched `--no-patches` baseline or capture one if missing. Use its configuration for
-  a [separate patched suite](patches/README.md#isolated-builds)
-  with the selected sets in dependency order.
-- Isolate each patch's effect where possible. For dependent patches, compare
-  against an otherwise identical build with just the required dependencies.
-  Attribute combined results to the set until individual effects are measured.
-- Follow the [combination approval rules](#patch-combination-approval).
-  Before promoting related fixes together, compare the combined outputs
-  and gradients against the baseline and individually validated candidates.
-  Investigate unexplained differences before promotion.
+- Reuse matched controls from either store. Use `--no-patches` for a
+  standard baseline or retain required dependencies on both sides to
+  exercise the target path. Capture only missing evidence. Use the same
+  settings for the [combined suite](patches/README.md#isolated-builds)
+  and follow the [combination approval rules](#patch-combination-approval).
 - Keep base revisions, model code, inputs, seeds, precision, compiler settings,
   instrumentation, workers, step counts and numerical limits matched. Check
   fixture hashes, applied patch hashes, build IDs and any source-change flags.
@@ -340,27 +345,34 @@ visible and excluded from performance rankings regardless of attribution.
 - Keep candidate fixes opt-in. Report performance and memory costs; a
   correctness fix need not improve speed. Follow the
   [promotion criteria](#correctness-fix-promotion) before recommending a fix.
-- After [approval](#patch-decisions), promote the tested fix and its tests
-  together into `patches/fixes/`. Remove the candidate copy, preserve
-  snapshots and baselines, and verify the new standard build.
 
 ### Correctness fix promotion
 
-- Define the defect and scope before testing. Reproduce the failure on the
-  control, demonstrate the correction and pass operator regressions covering
-  representative inputs, boundary cases and unaffected paths.
-- For a narrow, model-independent fix, require strict checks on the smallest
-  affected layer, including gradients for training. Verify that it exercises
-  the failing path. Require full-model confirmation when the defect or its
-  effects depend on the wider graph.
+- For each defect, use existing or new evidence to show the failure on a
+  control and its correction on the tested build. Cover representative
+  inputs, boundaries and unaffected paths. A combined run can establish
+  that every defect is fixed without establishing which patch fixed it.
+- Use host or compiler regressions when they fully demonstrate the correction.
+  For device behaviour, check the smallest affected operator or layer against
+  strict CPU results, including native gradients for training. Require a full
+  model only when the defect or its effects depend on the wider graph.
 - Apply [numerical validation](#numerical-validation) to each workload.
   **Pass** and demonstrated **Pre-existing mismatch** are eligible within
   the validated scope. A regression or inconclusive attribution within that
-  scope blocks promotion.
+  scope blocks promotion. A passing group needs no per-patch attribution.
 - An independent whole-model failure need not block a narrow fix. Document
   the separate cause, the evidence that the fix introduces no new or worse
   errors, and any missing comparisons. Keep strict failures and inconclusive
   results visible. Limit the promotion claim to the verified behaviour.
+- After [explicit approval](#patch-decisions), move the tested fixes and
+  their tests into `patches/fixes/` together. Remove candidate copies and
+  preserve snapshots, baselines, patch bytes, order and replay identities.
+- Treat promotion as packaging. Verify manifests, hashes and resulting
+  source trees offline. Reuse the validated results; do not rerun simulations
+  or rebuild solely for promotion. For a fresh compiler build, run only a
+  smoke test by default. If a changed selection, build input or interaction
+  creates a specific uncovered risk, explain it and run only the smallest
+  check that resolves it. Reserve broader coverage for Focus/Tune milestones.
 
 ## Run retention
 

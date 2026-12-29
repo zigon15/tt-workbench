@@ -13,7 +13,7 @@ configuration whenever packing is enabled leaves this read unprotected.
 
 [TT-Metal](tt-metal/01-reload.patch) reloads the last bias-free partial at
 full precision for eligible multi-block Blackhole convolutions, including
-L1 accumulation. This extends the [standard partial-sum fix](../../fixes/tt-metal/03-conv-partials/README.md).
+L1 accumulation. This extends the [standard partial-sum fix](../../fixes/conv-fp32/README.md).
 
 The sharded and width-sharded factories configure unpacking for FP32
 destinations when there are multiple reduction blocks, no bias and tiled

@@ -23,7 +23,7 @@ by the original matmul from the one expected by SDPA. Here `B` is batch,
 
 The pass validates the proposed key type before rewriting the graph.
 Shape, mask and single-use checks still apply. Both TT-XLA builds include
-[TT-MLIR 04](../../fixes/tt-mlir/04-sdpa-config/README.md#fused-transformer-inference)
+[TT-MLIR 04](../../fixes/sdpa-config/README.md#fused-transformer-inference)
 to preserve the requested precision. The matcher remains opt-in.
 
 ## Performance

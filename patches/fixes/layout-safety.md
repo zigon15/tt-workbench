@@ -1,9 +1,9 @@
 # Historical layout safety checks
 
 The [combined reproducers](../../benchmarks/campaigns/layout-safety-validation.json)
-now use standard [TT-MLIR 07](tt-mlir/07-sharded-readback/README.md),
-[TT-MLIR 08](tt-mlir/08-shard-grid/README.md) and
-[TT-Metal 06](tt-metal/06-matmul-tiles/README.md).
+now use standard [TT-MLIR 07](sharded-readback/README.md),
+[TT-MLIR 08](shard-grid/README.md) and
+[TT-Metal 06](matmul-tiles/README.md).
 Historical runs used `layout-safety` and the residual guard.
 Use [saved snapshots](../README.md#saved-selections) to reproduce those builds.
 

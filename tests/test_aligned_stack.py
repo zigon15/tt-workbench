@@ -157,15 +157,20 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-metal/03-test-projection-gradient.patch",
         "tt-metal/05-batch-mean.patch",
         "tt-metal/07-reduction-shards.patch",
+        "tt-metal/01-validate-transposed-a.patch",
+        "tt-metal/01-resolve-weight-dtype.patch",
+        "tt-metal/01-use-original-matmul-eligibility.patch",
+        "tt-mlir/01-query-transpose-slice.patch",
+        "tt-metal/02-test-dram-config.patch",
     ]
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
 
-def test_component_library_keeps_the_original_series(tmp_path):
+def test_named_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
     library = fix_library(root)
     reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 13
+    assert len(reference) == 21 and len(aligned) == 18
     assert list(reference) == patches.patch_catalog()["standard_fixes"]
     assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
     assert len(set(reference.values()) & set(aligned.values())) == 6
@@ -175,7 +180,21 @@ def test_component_library_keeps_the_original_series(tmp_path):
     for series in library.values():
         for name, path in series.items():
             repo, filename = name.split("/")
-            assert path.parent == root / repo / filename.removesuffix(".patch")
+            assert path.parent.name == repo and path.parent.parent.parent == root
+            assert path.name in (filename, filename.replace(".patch", ".aligned.patch"))
+
+    groups = patches.patch_catalog()["fix_sets"]
+    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 14, "crank": 13}
+    assert groups["reference"]["batch-norm-running-var"] == [
+        "pytorch-xla/01-batch-norm-running-var.patch",
+        "tt-xla/01-batch-norm-wheel.patch",
+    ]
+    assert groups["aligned"]["batch-norm-running-var"] == ["tt-xla/01-batch-norm-wheel.patch"]
+    assert groups["crank"] == {
+        k: v for k, v in groups["aligned"].items() if k != "batch-norm-running-var"
+    }
+    with pytest.raises(ValueError, match="standard fix"):
+        patches.import_patch("conv-blocks", "tt-metal", root / "README.md")
 
     # Same implementation and regression; the saved-statistics helper changes include context.
     key = "tt-metal/05-batch-mean.patch"
@@ -192,7 +211,9 @@ def test_component_library_keeps_the_original_series(tmp_path):
 
 
 @pytest.mark.parametrize("stack", ["reference", "aligned"])
-@pytest.mark.parametrize("fault", ["path", "duplicate", "checksum", "linked", "missing", "extra"])
+@pytest.mark.parametrize(
+    "fault", ["path", "duplicate", "checksum", "linked", "missing", "extra", "collision", "split"]
+)
 def test_fix_manifest_rejects_invalid_inputs(tmp_path, stack, fault):
     root = tmp_path / "fixes"
     shutil.copytree(WORKSPACE / "patches/fixes", root)
@@ -206,6 +227,11 @@ def test_fix_manifest_rejects_invalid_inputs(tmp_path, stack, fault):
         file.write_text("changed")
     if fault == "extra":
         file.with_name("unlisted.patch").write_text("extra")
+    if fault in ("collision", "split"):
+        dest = root / "conv-blocks/tt-metal" / file.name
+        shutil.copyfile(file, dest)
+        if fault == "split":
+            file.unlink()
     if fault in ("linked", "missing"):
         other = tmp_path / "moved"
         file.rename(other)
@@ -245,6 +271,50 @@ def test_projection_timing_uses_passing_dependencies_only(tmp_path):
     assert p.experiment == "resnet18_projection" and p.size == 4
     assert p.stack == "aligned" and p.backward == "native" and not p.probe_relu
     assert p.device_timing and not p.noc and p.steps == 2 and p.warmup == 1
+
+
+TRANSPOSE_FIXES = {
+    "matmul-transpose-shards": ["tt-metal/01-validate-transposed-a.patch"],
+    "conv-transpose-weight-dtype": ["tt-metal/01-resolve-weight-dtype.patch"],
+    "conv-transpose-shard-consistency": [
+        "tt-metal/01-use-original-matmul-eligibility.patch",
+        "tt-mlir/01-query-transpose-slice.patch",
+    ],
+}
+
+
+def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch):
+    # 085c8084 predates the test-only L1_SMALL fixture correction.
+    library = fix_library(WORKSPACE / "patches/fixes")
+    files = {}
+    folder = tmp_path / "suites/original"
+    manifest = []
+    for name, ids in TRANSPOSE_FIXES.items():
+        assert name in ALIGNED_PROMOTED
+        assert not (WORKSPACE / "patches/candidates" / name).exists()
+        with pytest.raises(ValueError, match="standard aligned"):
+            patches.read_series({"patches": [name]}, tmp_path)
+        for key in ids:
+            assert key not in library["reference"]
+            source = library["aligned"][key]
+            relative = f"{name}/{key}"
+            assert source == WORKSPACE / "patches/fixes" / relative
+            files[relative] = source.read_bytes()
+            dest = folder / "patches/candidates" / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(files[relative])
+            manifest.append({"path": relative, "sha256": digest(dest)})
+    names = list(TRANSPOSE_FIXES)
+    sha = "3c87af5f468153e69a794644bd3097404f530119fc550f17721c1dc321b53274"
+    info = {"sets": names, "files": manifest, "sha256": sha}
+    provenance = {
+        "performance_patches": info,
+        "patch_categories": dict.fromkeys(names, "candidate"),
+    }
+    save(folder / "suite.json", {"suite_id": "original", "provenance": provenance})
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "missing/performance")
+    saved = {"patches": names, "patch_snapshot": {"suite": "original", "sha256": sha}}
+    assert patches.read_series(saved, tmp_path) == (info, files)
 
 
 def test_split_cnn_snapshot(tmp_path):
@@ -431,10 +501,10 @@ def test_archived_convolution_snapshots(tmp_path, names, series_hash):
 
 def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
-    file = tmp_path / "fixes/tt-metal/01-example/01-example.patch"
+    file = tmp_path / "fixes/example/tt-metal/01-example.patch"
     file.parent.mkdir(parents=True)
     file.write_text("original")
-    file.with_name("README.md").write_text("guide")
+    (file.parent.parent / "README.md").write_text("guide")
     ids = {"tt-metal/01-example.patch": digest(file)}
     save(tmp_path / "fixes/series.json", {"reference": ids, "aligned": ids})
     path = tmp_path / "fixes.json"
@@ -450,11 +520,12 @@ def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
 
 def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypatch):
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "performance")
-    repo = tmp_path / "fixes/tt-metal"
+    repo = tmp_path / "fixes"
     repo.mkdir(parents=True)
     other = tmp_path / "other"
     other.mkdir()
-    file = other / "01-guard.patch"
+    (other / "tt-metal").mkdir()
+    file = other / "tt-metal/01-guard.patch"
     file.write_text("guard")
     (other / "README.md").write_text("test guard")
     (repo / "01-guard").symlink_to(other)

@@ -31,7 +31,7 @@ from tt_explorer.profiling.help import (
     set_guidance,
 )
 from tt_explorer.profiling.model_picker import ModelPicker
-from tt_explorer.profiling.patches import PatchPicker
+from tt_explorer.profiling.patches import PatchPicker, fix_summary
 from tt_explorer.ui.controls import combo, select
 from tt_explorer.ui.style import AMBER
 from tt_trace.artifacts import load, save, saved_profile, step_counts
@@ -213,8 +213,7 @@ class ProfileDialog(QDialog):
             output,
             catalog.get("performance_patches", ()),
             catalog.get("candidate_patches", ()),
-            catalog.get("standard_fixes", ()),
-            aligned_fixes=catalog.get("aligned_fixes", ()),
+            fix_sets=catalog.get("fix_sets", {}),
             precision=catalog.get("precision_patches", ()),
         )
         self.patch_tab = self.tabs.addTab(self.patches, "Optional patches")
@@ -560,7 +559,7 @@ class ProfileDialog(QDialog):
                 else ""
             )
         if crank:
-            fixes = self.catalog.get("crank_fixes", ())
+            fixes = self.catalog.get("fix_sets", {}).get("crank", {})
             warning = (
                 f"Experimental TT-Crank · {len(fixes)} shared backend fixes · BF16 · level 0 · "
                 "one worker. CPU fallbacks stop the run. Host timing includes output readback."
@@ -571,7 +570,7 @@ class ProfileDialog(QDialog):
                 + warning
             )
         self.warning.setText(warning)
-        self.warning.setToolTip("\n".join(fixes) if crank else "")
+        self.warning.setToolTip(fix_summary(fixes) if crank else "")
         self.warning.setVisible(bool(warning))
         self.compiler_notice.setText(
             "TT-Crank uses level 0 on TT-Sim."

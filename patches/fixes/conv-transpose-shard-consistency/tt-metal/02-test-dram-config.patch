@@ -1,0 +1,12 @@
+diff --git a/tests/ttnn/unit_tests/operations/conv/test_transpose_shard_consistency.py b/tests/ttnn/unit_tests/operations/conv/test_transpose_shard_consistency.py
+index 24926db..438fb66 100644
+--- a/tests/ttnn/unit_tests/operations/conv/test_transpose_shard_consistency.py
++++ b/tests/ttnn/unit_tests/operations/conv/test_transpose_shard_consistency.py
+@@ -36,6 +36,7 @@ def test_transpose_prepared_shards(device, cin, cout, stride, output_pad, layout
+             weights_dtype=ttnn.bfloat16,
+             shard_layout=layout,
+             enable_kernel_stride_folding=False,
++            config_tensors_in_dram=True,  # Match TT-MLIR; the default device has no L1_SMALL pool.
+         ),
+         dram_slice_config=ttnn.Conv2dSliceConfig(slice_type=ttnn.Conv2dDRAMSliceHeight, num_slices=0),
+     )

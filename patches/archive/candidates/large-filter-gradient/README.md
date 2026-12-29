@@ -42,8 +42,8 @@ FileCheck modes passed again on the current reference pins in isolation.
 These checks cannot qualify a shape-specific compiler rule. The failed control
 has no backward tensors to attribute the model errors.
 
-[TT-MLIR 10](../../../fixes/tt-mlir/10-conv-halo-capacity/README.md)
-and [TT-Metal 08](../../../fixes/tt-metal/08-conv-sliced-weight-packing/README.md)
+[TT-MLIR 10](../../../fixes/conv-halo-capacity/README.md)
+and [TT-Metal 08](../../../fixes/conv-sliced-weight-packing/README.md)
 now address the tested geometry on reference TT-XLA. Revisit contraction
 only with generic capacity checks and validated native gradients.
 
@@ -80,7 +80,7 @@ The first layer dispatched one matmul, two concatenations and seven slices.
 All 16 parameter gradients returned, but aggregate cosine was 0.81678 and
 norm ratio 0.81737. First-layer weight and input gradient relative L2 were
 22.04% and 22.07%. The worst tensor `classifier.5.bias.grad` (98.10%)
-comes from a [singleton batch reduction](../../../fixes/tt-metal/07-reduction-shards/README.md).
+comes from a [singleton batch reduction](../../../fixes/reduction-shards/README.md).
 The standard build now includes that separate correction.
 
 ## Performance

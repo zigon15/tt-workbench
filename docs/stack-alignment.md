@@ -17,7 +17,8 @@ measurements and CNN gradient checks are still required before promotion.
 | Tracy | 0.13.3 | 0.14.1 | 0.14.1 |
 | SFPI requested by Metal | 7.72.0 | 7.79.0 | 7.79.0 |
 | Worker PyTorch | 2.11.0 | 2.11.0 | 2.10.0 |
-| [Standard entries](../patches/fixes/series.json) | 21 | 12 backend + wheel adapter | 12 backend |
+| [Named fixes](../patches/fixes/README.md) | 19 | 14 | 13 |
+| [Manifest entries](../patches/fixes/series.json) | 21 | 17 backend + wheel adapter | 17 backend |
 
 Use **New run → TT-Sim → Frontend → Compiler stack**. TT-XLA defaults to
 Reference. Crank uses Aligned. CPU runs have no stack setting. Keep each
@@ -96,7 +97,7 @@ path, environment and simulator descriptor local to each stack.
 
 ## Fix audit
 
-The [component library](../patches/fixes/README.md) preserves both selections.
+The [named fix sets](../patches/fixes/README.md) preserve both selections.
 The initial consolidation reproduced these builds before the
 [three backend ports](#backend-ports) became standard:
 
@@ -142,13 +143,13 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-Metal 05 · singleton mean | Shared, adapted context | Original applies on the clean pin but conflicts after the variance helper. The shorter context yields the same reference tree. BF16 midpoint and FP32 running-variance controls passed. [Input-gradient mismatch remains](optimisations.md#aligned-singleton-batchnorm). |
 | TT-Metal 06 · matmul tiles | Applies | The auto-picker still divides by per-core counts clamped to `Mt` and `Nt`. Check empty tile counts and valid tiled controls. |
 | TT-Metal 07 · reduction shards | Shared | Local writes require matching tile ownership. The port keeps L1 and split-height checks and preserves rank-one padding. |
-| TT-Metal 08 · sliced packing | Applies | `padded_slice` still outputs row-major shards. Conv2d weight preparation retains the original input layout for multiple slices. Check the [one-hot control](../patches/fixes/tt-metal/tests/test_conv_halo_single.py). |
+| TT-Metal 08 · sliced packing | Applies | `padded_slice` still outputs row-major shards. Conv2d weight preparation retains the original input layout for multiple slices. Check the [one-hot control](../patches/fixes/conv-sliced-weight-packing/tt-metal/tests/test_conv_halo_single.py). |
 
-The three additional aligned entries are [TT-MLIR saved statistics](../patches/fixes/tt-mlir/04-save-population-variance/README.md),
-its [TT-Metal population variance helper](../patches/fixes/tt-metal/01-save-population-variance/README.md)
-and the [projection regression](../patches/fixes/tt-metal/03-test-projection-gradient/README.md).
-The first two distinguish StableHLO saved statistics from upstream's sample
-correction for running variance. The third adds tests only. The aligned
+Aligned-only entries include both components of [saved statistics](../patches/fixes/save-population-variance/README.md),
+the [projection regression](../patches/fixes/conv-blocks/README.md) and
+the [transpose fixes](../patches/fixes/README.md#aligned-transpose-fixes).
+The statistics fix distinguishes StableHLO saved statistics from upstream's
+sample correction for running variance. The projection regression adds tests only. The aligned
 series keeps native convolution packing selection and partial storage.
 
 The [original aligned CNN checks](../patches/archive/candidates/aligned-cnn/README.md) used
@@ -174,9 +175,28 @@ checks the original snapshot IDs, file hashes, ordering and embedded tests.
 
 | Fix | Correctness | Performance and memory | Promotion scope |
 |---|---|---|---|
-| [SDPA precision](../patches/fixes/tt-mlir/04-sdpa-config/README.md#fused-transformer-inference) | Simple Transformer inference passes. The fused dispatch changed from HiFi2 without FP32 to the requested HiFi4/FP32. | 40 calls and 270,336 B tracked peak unchanged. No timing. | Fused inference. No training or Crank device claim. |
-| [Conv2d padding](../patches/fixes/tt-mlir/09-conv-padding-order/README.md#aligned-validation) | Blackhole mock 4/5 → 5/5. Level 2 ResNet-18 stride-2 convolution recovered backward and passed strict CPU checks. Both gradients matched the level 1 control exactly. | 37 calls, 204,601,160 B tracked peak at level 2. No timing; failed control. | Conv2d query geometry. Other grid overflows remain possible. |
-| [Height reduction](../patches/fixes/tt-metal/07-reduction-shards/README.md#aligned-operator-validation) | TT-Sim 12/36 → 36/36. Strict classifier training passes; 865 bias-gradient errors resolved, no others changed. | 33 calls and 50,890,704 B tracked peak unchanged. No timing. | TT-NN height reduction and rank-one views. Cross-grid routing verified at operator level only. |
+| [SDPA precision](../patches/fixes/sdpa-config/README.md#fused-transformer-inference) | Simple Transformer inference passes. The fused dispatch changed from HiFi2 without FP32 to the requested HiFi4/FP32. | 40 calls and 270,336 B tracked peak unchanged. No timing. | Fused inference. No training or Crank device claim. |
+| [Conv2d padding](../patches/fixes/conv-padding-order/README.md#aligned-validation) | Blackhole mock 4/5 → 5/5. Level 2 ResNet-18 stride-2 convolution recovered backward and passed strict CPU checks. Both gradients matched the level 1 control exactly. | 37 calls, 204,601,160 B tracked peak at level 2. No timing; failed control. | Conv2d query geometry. Other grid overflows remain possible. |
+| [Height reduction](../patches/fixes/reduction-shards/README.md#aligned-operator-validation) | TT-Sim 12/36 → 36/36. Strict classifier training passes; 865 bias-gradient errors resolved, no others changed. | 33 calls and 50,890,704 B tracked peak unchanged. No timing. | TT-NN height reduction and rank-one views. Cross-grid routing verified at operator level only. |
+
+Committed snapshot `bb9c515c11c9` (`02e12fb`) installed TT-MLIR
+`91feaf7ddd2b` and TT-Metal `0a90c1d67012` on both frontends. XLA
+`e7e3e6f4` passed both training layers and `4ca1f832` confirmed HiFi4/FP32
+on fused attention with only the matcher optional. Crank `12604351`
+passed projection inference and Tiny MLP training. All five checks passed
+strict CPU limits with zero fallbacks and stayed within RAM reservations.
+
+## Transpose fix promotion
+
+Moving the existing patches into named sets reproduced all three
+pre-promotion source trees offline. The [transpose fixes](../patches/fixes/README.md#aligned-transpose-fixes)
+then produced TT-MLIR `4c8412231485` and TT-Metal `551474b75e15` for
+both aligned frontends. The TT-MLIR tree `b7cf47dbe56d` matches `085c8084`;
+the Metal tree `a9df4c997bc0` differs from `ff8dfa782967` only by the
+[tested fixture correction](../patches/fixes/conv-transpose-shard-consistency/tt-metal/02-test-dram-config.patch).
+The four original patch hashes and order are unchanged. See the
+[operator and XLA results](optimisations.md#transpose-layout-checks).
+Crank shares the source changes; its execution was not retested.
 
 ## Shared backend verification
 
@@ -220,7 +240,7 @@ FP32 accumulation, optimisation level 0, seed 7 and one worker. Device timing,
 NoC and optional patches are off. The [matched comparison](optimisations.md#aligned-batchnorm)
 predates promotion. The current preset includes the corrections automatically.
 
-The diagnostic adapts the [wheel regression](../patches/fixes/tt-xla/01-batch-norm-wheel/README.md)
+The diagnostic adapts the [wheel regression](../patches/fixes/batch-norm-running-var/README.md)
 into one graph with two 32-channel BatchNorm layers. Each sees two values per
 channel. The first sees `[1, 3]` with unit momentum. The second sees `[2, 6]`
 with momentum 0.25 and epsilon 12 so its inverse standard deviation is

@@ -6,18 +6,19 @@ and reports in the [launcher's store](../docs/setup.md#grouped-worktrees).
 
 ## Quick correctness checks
 
-Use `--experiment` and reuse matched controls from either store. Run the
-operator regression first. For CNN training, start with the
-[layer checks](../tests/test_cnn_quick.py), then run the
-[quick preset](presets/cnn-quick.json) on TT-Sim:
+Use `--experiment` and reuse matched controls from either store. Start
+with operator regressions. For CNN training, use the
+[layer checks](../tests/test_cnn_quick.py). If device evidence is missing,
+the [quick preset](presets/cnn-quick.json) provides a TT-Sim control:
 
 ```bash
 uv run pytest -q tests/test_cnn_quick.py
 uv run tt-profile suite --experiment --config benchmarks/presets/cnn-quick.json --no-patches
 ```
 
-Reuse the preset with the selected candidate and its dependencies. This runs
-Residual CNN and one ResNet-18 block with native backward, one worker, one cold
+Reuse the preset with the [selected candidates](../AGENTS.md#patch-combination-approval)
+and their dependencies. It runs Residual CNN and one ResNet-18 block
+with native backward, one worker, one cold
 step, BF16, HiFi4 and FP32 accumulation at Performance level 1. It omits device
 timing and NoC. Use the original level and executor for configuration-specific
 defects and check the failing path in the IR. For example, isolate the last
@@ -95,7 +96,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|
-| [ResNet-18 SDPA checks](campaigns/resnet18-sdpa.json) and [Focus SDPA](campaigns/focus-xla-sdpa.json) | Standard build vs fusion at shared HiFi4/FP32. Both include [attention precision propagation](../patches/fixes/tt-mlir/04-sdpa-config/README.md). |
+| [ResNet-18 SDPA checks](campaigns/resnet18-sdpa.json) and [Focus SDPA](campaigns/focus-xla-sdpa.json) | Standard build vs fusion at shared HiFi4/FP32. Both include [attention precision propagation](../patches/fixes/sdpa-config/README.md). |
 | [ResNet-18 fusion checks](campaigns/resnet18-fusion.json) and [Focus fusion](campaigns/focus-xla-fusion.json) | Standard build, [matmul and attention patches](../patches/performance/README.md#activation-and-attention-fusion), then binary activation fusion on the same isolated build. Check ResNet-18 first. |
 | [Focus shared settings](campaigns/focus-xla-verification.json) | One worker, full traces. Compare level 0, level 1 and level 1 with device-resident constant inputs across the same three models in inference and training. |
 | [Focus training levels](campaigns/focus-training-levels.json) | Three measured steps per model at TT-XLA levels 0, 1 and 2. Fixed Performance executor, BF16, HiFi4 and FP32 accumulation, with device timing only. |
@@ -131,7 +132,7 @@ Campaigns reference these paths relative to the campaign file.
   [filter gradients](presets/large-filter-workloads.json), [training forward](presets/training-forward-workloads.json).
 - Standard layout checks: [AlexNet inference](presets/matmul-tiles.json)
   and [Residual CNN backward](presets/sharded-readback.json) use `--no-patches`.
-  The [grid check](../patches/fixes/tt-mlir/08-shard-grid/README.md) covers
+  The [grid check](../patches/fixes/shard-grid/README.md) covers
   mock grids and the isolated stride-2 convolution.
 
 The [archive](archive/README.md) preserves the original scripts and estimates.

@@ -30,7 +30,14 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     fields = dialog.fields
     assert dialog.value("stack") == "reference"
     assert ALIGNED_PROMOTED.isdisjoint(dialog.patches.available)
-    standard = dialog.patches.standard.toolTip().splitlines()
+    groups = catalog()["fix_sets"]
+    listing = dialog.patches.standard_list
+    assert listing.isHidden()
+    dialog.patches.standard.click()
+    assert not listing.isHidden()
+    assert [listing.item(i).text() for i in range(listing.count())] == list(groups["reference"])
+    assert "conv-fp32 · tt-metal, tt-mlir" in dialog.patches.standard.toolTip()
+    standard = catalog()["standard_fixes"]
     assert "tt-metal/06-matmul-tiles.patch" in standard
     for repo, number, name in (
         ("tt-mlir", "07", "sharded-readback"),
@@ -51,8 +58,17 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert all(p.stack == "aligned" for p in resolve_job(data).profiles)
         dialog.populate(data)
         assert dialog.value("stack") == "aligned"
-        fixes = dialog.patches.standard.toolTip().splitlines()
-        assert fixes == catalog()["aligned_fixes"]
+        fixes = catalog()["aligned_fixes"]
+        shown = {
+            listing.item(i).text(): listing.item(i).toolTip().splitlines()
+            for i in range(listing.count())
+        }
+        assert shown == groups["aligned"]
+        assert shown["conv-transpose-shard-consistency"] == [
+            "tt-metal/01-use-original-matmul-eligibility.patch",
+            "tt-mlir/01-query-transpose-slice.patch",
+            "tt-metal/02-test-dram-config.patch",
+        ]
         assert "tt-mlir/04-save-population-variance.patch" in fixes
         assert "tt-metal/04-pool-ties.patch" in fixes
         assert "tt-mlir/04-sdpa-config.patch" in fixes
@@ -63,8 +79,10 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert "tt-metal/08-conv-sliced-weight-packing.patch" not in fixes
     select(fields["frontend"], "crank")
     assert not dialog.patches.standard.toolTip()
-    assert dialog.warning.toolTip().splitlines() == catalog()["crank_fixes"]
-    assert "12 shared backend fixes" in dialog.warning.text()
+    assert listing.isHidden()
+    assert "conv-transpose-shard-consistency · tt-metal, tt-mlir" in dialog.warning.toolTip()
+    assert "batch-norm-running-var" not in dialog.warning.toolTip()
+    assert "13 shared backend fixes" in dialog.warning.text()
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
     select(fields["backend"], "cpu")

@@ -1,0 +1,288 @@
+diff --git a/tests/ttnn/unit_tests/operations/conv/test_transpose_shard_consistency.py b/tests/ttnn/unit_tests/operations/conv/test_transpose_shard_consistency.py
+new file mode 100644
+index 00000000..24926db9
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/conv/test_transpose_shard_consistency.py
+@@ -0,0 +1,54 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize(
++    "cin,cout,stride,output_pad,layout",
++    [
++        (512, 256, 2, 1, None),
++        (128, 64, 2, 0, None),
++        (128, 64, 2, 1, ttnn.TensorMemoryLayout.HEIGHT_SHARDED),
++        (64, 64, 1, 0, None),
++    ],
++)
++def test_transpose_prepared_shards(device, cin, cout, stride, output_pad, layout):
++    # Give every output channel exactly one contributing input. Padding the
++    # weights for the wrong output grid changes the layout or rejects the op.
++    x = (torch.arange(2 * cin).reshape(2, cin, 1, 1) % 43 + 1).bfloat16()
++    w = torch.eye(cin, cout, dtype=torch.bfloat16).reshape(cin, cout, 1, 1)
++    expected = torch.nn.functional.conv_transpose2d(x.float(), w.float(), stride=stride, output_padding=output_pad)
++    opts = dict(
++        in_channels=cin,
++        out_channels=cout,
++        batch_size=2,
++        input_height=1,
++        input_width=1,
++        kernel_size=(1, 1),
++        stride=(stride, stride),
++        padding=(0, 0),
++        output_padding=(output_pad, output_pad),
++        dilation=(1, 1),
++        groups=1,
++        device=device,
++        conv_config=ttnn.Conv2dConfig(
++            weights_dtype=ttnn.bfloat16,
++            shard_layout=layout,
++            enable_kernel_stride_folding=False,
++        ),
++        dram_slice_config=ttnn.Conv2dSliceConfig(slice_type=ttnn.Conv2dDRAMSliceHeight, num_slices=0),
++    )
++    weights = ttnn.prepare_conv_transpose2d_weights(
++        weight_tensor=ttnn.from_torch(w, layout=ttnn.ROW_MAJOR_LAYOUT),
++        weights_format="IOHW",
++        input_memory_config=ttnn.DRAM_MEMORY_CONFIG,
++        input_layout=ttnn.TILE_LAYOUT,
++        input_dtype=ttnn.bfloat16,
++        has_bias=False,
++        **opts,
++    )
++    activation = ttnn.from_torch(x.permute(0, 2, 3, 1).contiguous(), layout=ttnn.TILE_LAYOUT, device=device)
++    output = ttnn.conv_transpose2d(input_tensor=activation, weight_tensor=weights, **opts)
++    actual = ttnn.to_torch(ttnn.to_memory_config(output, ttnn.DRAM_MEMORY_CONFIG))
++    torch.testing.assert_close(actual.reshape(2, -1, cout).float(), expected.flatten(2).transpose(1, 2), atol=0, rtol=0)
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
+index a856fd22..587a09cf 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
+@@ -1255,7 +1255,7 @@ static uint32_t calculate_out_channels_padded(uint32_t out_channels, const Paral
+     return tt::round_up(out_channels, output_num_cores_channels * tt::constants::TILE_WIDTH);
+ }
+ 
+-static Conv2dWeightsBiasPrepConfig setup_conv_prep_config(
++Conv2dWeightsBiasPrepConfig setup_conv_prep_config(
+     ttnn::MemoryConfig input_memory_config,
+     Layout input_layout,
+     uint32_t in_channels,
+@@ -1274,11 +1274,13 @@ static Conv2dWeightsBiasPrepConfig setup_conv_prep_config(
+     const DeviceComputeKernelConfig& compute_config,
+     DataType input_dtype,
+     const std::optional<const DataType>& output_dtype,
+-    const std::optional<const Conv2dSliceConfig>& dram_slice_config_ = std::nullopt) {
++    const std::optional<const Conv2dSliceConfig>& dram_slice_config_,
++    bool allow_matmul) {
+     DataType conv_output_dtype = output_dtype.value_or(input_dtype);
+ 
+     std::array<uint32_t, 4> padding_n4 = sliding_window::get_pair_n4_padding(padding);
+-    bool mm_conv = use_matmul_for_1x1_conv(kernel_size, stride, padding_n4, dilation, groups, conv_config);
++    bool mm_conv =
++        allow_matmul && use_matmul_for_1x1_conv(kernel_size, stride, padding_n4, dilation, groups, conv_config);
+     auto orig_stride = stride;
+     const bool is_conv1d = is_1d_conv(kernel_size[0], input_height);
+     conv_config.enable_kernel_stride_folding = auto_enable_kernel_folding(
+@@ -1301,7 +1303,7 @@ static Conv2dWeightsBiasPrepConfig setup_conv_prep_config(
+         in_channels = folding_result.in_channels;
+         stride = folding_result.stride;
+         kernel_size = folding_result.kernel_size;
+-        mm_conv = folding_result.mm_conv;
++        mm_conv = allow_matmul && folding_result.mm_conv;
+     }
+ 
+     auto [output_height, output_width] =
+@@ -1545,7 +1547,7 @@ static Conv2dWeightsBiasPrepConfig setup_conv_prep_config(
+         orig_stride);
+ }
+ 
+-static ttnn::Tensor prepare_conv_weights_internal(
++ttnn::Tensor prepare_conv_weights_internal(
+     const ttnn::Tensor& weight_tensor, Conv2dWeightsBiasPrepConfig& params, MeshDevice* device) {
+     ttnn::Tensor weight_tensor_ = weight_tensor;  // tensor to return
+     Shape weight_shape = weight_tensor.logical_shape();
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.hpp b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.hpp
+index cd68fcd3..e922d15c 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.hpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.hpp
+@@ -233,6 +233,33 @@ struct Conv2dWeightsBiasPrepConfig {
+     }
+ };
+ 
++// A transposed convolution prepares the expanded, stride-one micro-op, but
++// only the original convolution can decide whether it is a matmul.
++Conv2dWeightsBiasPrepConfig setup_conv_prep_config(
++    MemoryConfig input_memory_config,
++    Layout input_layout,
++    uint32_t in_channels,
++    uint32_t out_channels,
++    uint32_t batch_size,
++    uint32_t input_height,
++    uint32_t input_width,
++    std::array<uint32_t, 2> kernel_size,
++    std::array<uint32_t, 2> stride,
++    std::variant<std::array<uint32_t, 2>, std::array<uint32_t, 4>> padding,
++    std::array<uint32_t, 2> dilation,
++    bool has_bias,
++    uint32_t groups,
++    MeshDevice* device,
++    Conv2dConfig& conv_config,
++    const DeviceComputeKernelConfig& compute_config,
++    DataType input_dtype,
++    const std::optional<const DataType>& output_dtype,
++    const std::optional<const Conv2dSliceConfig>& dram_slice_config = std::nullopt,
++    bool allow_matmul = true);
++
++ttnn::Tensor prepare_conv_weights_internal(
++    const ttnn::Tensor& weight_tensor, Conv2dWeightsBiasPrepConfig& params, MeshDevice* device);
++
+ std::pair<ttnn::Tensor, std::optional<ttnn::Tensor>> prepare_conv_weights_biases_and_move_to_device(
+     const ttnn::Tensor& weight_tensor,
+     const std::optional<const ttnn::Tensor>& bias_tensor,
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/prepare_conv_transpose2d_weights.cpp b/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/prepare_conv_transpose2d_weights.cpp
+index a6916600..dcebfc0f 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/prepare_conv_transpose2d_weights.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/prepare_conv_transpose2d_weights.cpp
+@@ -26,8 +26,6 @@ using namespace ttnn::operations::sliding_window;
+ 
+ namespace ttnn::operations::conv::conv_transpose2d {
+ 
+-using ttnn::operations::conv::conv2d::prepare_conv_bias;
+-using ttnn::operations::conv::conv2d::prepare_conv_weights;
+ using ttnn::prim::Conv2dConfig;
+ using ttnn::prim::Conv2dSliceConfig;
+ 
+@@ -190,6 +188,7 @@ ttnn::Tensor prepare_conv_transpose2d_weights(
+     Conv2dConfig conv_config = conv_config_.value_or(Conv2dConfig());
+     // Use weights_dtype from config if set, otherwise use weight tensor's dtype
+     DataType weight_dtype = conv_config.weights_dtype.value_or(weight_tensor.dtype());
++    conv_config.weights_dtype = weight_dtype;
+     DeviceComputeKernelConfig compute_config =
+         compute_config_.value_or(get_conv_default_compute_kernel_config(device, input_dtype, weight_dtype));
+     TT_ASSERT(
+@@ -277,17 +276,13 @@ ttnn::Tensor prepare_conv_transpose2d_weights(
+         determine_conv_transpose2d_execution_path(ttnn::StorageType::DEVICE, input_memory_config, actual_slice_config);
+ 
+     Tensor mirrored_weight_tensor = transform_weights_for_conv_transpose2d(weight_for_transform, mirror_kernel);
+-    if (path == ConvT2dExecutionPath::L1) {
+-        // For transposed conv2d, the conv2d micro-op always uses stride=1x1 and operates on
+-        // "full_input" dimensions (after halo/padding expansion), not the original input dimensions.
+-        auto dims = compute_conv_transpose2d_dimensions(
+-            input_height, input_width, kernel_size, stride, padding, output_padding, dilation);
+-
+-        return prepare_conv_weights(
+-            mirrored_weight_tensor,
++    // Halo expansion removes stride and padding from the micro-op. Do not
++    // mistake that for eligibility to use the matmul output grid.
++    const bool allow_matmul = use_matmul_for_1x1_conv(kernel_size, stride, padding_n4, dilation, groups, conv_config);
++    auto prepare = [&](const ConvTranspose2dDimensions& dims, Layout layout) {
++        auto params = conv2d::setup_conv_prep_config(
+             input_memory_config,
+-            input_layout,
+-            "OIHW",  // transform_weights_for_conv_transpose2d already converted IOHW -> OIHW
++            layout,
+             in_channels,
+             out_channels,
+             batch_size,
+@@ -300,11 +295,18 @@ ttnn::Tensor prepare_conv_transpose2d_weights(
+             has_bias,
+             groups_for_prep,  // Use 1 if groups > 1 since grouped conversion is already done
+             device,
++            conv_config,
++            compute_config,
+             input_dtype,
+             output_dtype,
+-            conv_config_,
+-            compute_config_,
+-            op_slicing::Op2DSliceConfig{.slice_type = op_slicing::Op2DSliceConfig::SliceType::L1_FULL});
++            op_slicing::Op2DSliceConfig{.slice_type = op_slicing::Op2DSliceConfig::SliceType::L1_FULL},
++            allow_matmul);
++        return conv2d::prepare_conv_weights_internal(mirrored_weight_tensor, params, device);
++    };
++    if (path == ConvT2dExecutionPath::L1) {
++        auto dims = compute_conv_transpose2d_dimensions(
++            input_height, input_width, kernel_size, stride, padding, output_padding, dilation);
++        return prepare(dims, input_layout);
+     }
+ 
+     // DRAM path continues - need to set up slice configuration
+@@ -389,28 +391,7 @@ ttnn::Tensor prepare_conv_transpose2d_weights(
+     auto dims = compute_conv_transpose2d_dimensions(
+         input_height_sliced, input_width_sliced, kernel_size, stride, padding, {0, 0}, dilation);
+ 
+-    return prepare_conv_weights(
+-        mirrored_weight_tensor,
+-        input_memory_config,
+-        dram_slice_config.num_slices > 1 ? Layout::ROW_MAJOR : input_layout,
+-        "OIHW",  // transform_weights_for_conv_transpose2d already converted IOHW -> OIHW
+-        in_channels,
+-        out_channels,
+-        batch_size,
+-        dims.full_input_height,  // Use full_input dimensions, not original
+-        dims.full_input_width,   // Use full_input dimensions, not original
+-        kernel_size,
+-        ConvTranspose2dDimensions::CONV2D_STRIDE,   // stride is always 1x1 for conv2d micro-op
+-        ConvTranspose2dDimensions::CONV2D_PADDING,  // padding is 0 (halo already added padding)
+-        dilation,
+-        has_bias,
+-        groups_for_prep,  // Use 1 if groups > 1 since grouped conversion is already done
+-        device,
+-        input_dtype,
+-        output_dtype,
+-        conv_config_,
+-        compute_config_,
+-        op_slicing::Op2DSliceConfig{.slice_type = op_slicing::Op2DSliceConfig::SliceType::L1_FULL});
++    return prepare(dims, dram_slice_config.num_slices > 1 ? Layout::ROW_MAJOR : input_layout);
+ }
+ 
+ ttnn::Tensor prepare_conv_transpose2d_bias(
+@@ -432,7 +413,7 @@ ttnn::Tensor prepare_conv_transpose2d_bias(
+     const std::optional<const DataType>& output_dtype,
+     const std::optional<const Conv2dConfig>& conv_config_,
+     const std::optional<const DeviceComputeKernelConfig>& compute_config_,
+-    const std::optional<const Conv2dSliceConfig>& dram_slice_config_) {
++    const std::optional<const Conv2dSliceConfig>& /*dram_slice_config_*/) {
+     // For transposed conv2d, the conv2d micro-op always uses stride=1x1 and operates on
+     // full_input dimensions. Calculate these dimensions for bias preparation.
+     // Note: bias preparation doesn't receive output_padding, so we assume output_padding = 0
+@@ -440,8 +421,14 @@ ttnn::Tensor prepare_conv_transpose2d_bias(
+         compute_conv_transpose2d_dimensions(input_height, input_width, kernel_size, stride, padding, {0, 0}, dilation);
+     const uint32_t groups_for_prep = groups > 1 ? 1 : groups;
+ 
+-    return prepare_conv_bias(
+-        bias_tensor,
++    TT_FATAL(!ttnn::has_storage_type_of(bias_tensor, ttnn::DEVICE_STORAGE_TYPE), "conv bias should be placed on host");
++    auto config = conv_config_.value_or(Conv2dConfig());
++    TT_FATAL(config.weights_dtype.has_value(), "prepare_conv_bias requires conv_config.weights_dtype to be set.");
++    const auto compute =
++        compute_config_.value_or(get_conv_default_compute_kernel_config(device, input_dtype, *config.weights_dtype));
++    const bool allow_matmul =
++        use_matmul_for_1x1_conv(kernel_size, stride, get_pair_n4_padding(padding), dilation, groups, config);
++    auto params = conv2d::setup_conv_prep_config(
+         input_memory_config,
+         input_layout,
+         in_channels,
+@@ -453,13 +440,16 @@ ttnn::Tensor prepare_conv_transpose2d_bias(
+         ConvTranspose2dDimensions::CONV2D_STRIDE,   // stride is always 1x1 for conv2d micro-op
+         ConvTranspose2dDimensions::CONV2D_PADDING,  // padding is 0 (halo already added padding)
+         dilation,
++        true,  // has_bias
+         groups_for_prep,
+         device,
++        config,
++        compute,
+         input_dtype,
+         output_dtype,
+-        conv_config_,
+-        compute_config_,
+-        dram_slice_config_);
++        std::nullopt,
++        allow_matmul);
++    return conv2d::prepare_conv_bias_internal(bias_tensor, out_channels, params, *config.weights_dtype, device).value();
+ }
+ 
+ }  // namespace ttnn::operations::conv::conv_transpose2d

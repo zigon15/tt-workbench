@@ -12,9 +12,9 @@ memory. The test must account for buffers already live on each core.
 ## Solution
 
 The original tests required
-[reader sizing](../../../fixes/tt-metal/01-conv-reader/README.md)
+[reader sizing](../../../fixes/conv-reader/README.md)
 before block counting. The [aligned port](tt-metal/03-conv-partials.patch)
-of [TT-Metal 03](../../../fixes/tt-metal/03-conv-partials/README.md) preserves
+of [TT-Metal 03](../../../fixes/conv-fp32/README.md) preserves
 the newer depthwise unpacking and ReLU packing paths. It requests FP32
 spill storage when the extra buffer fits alongside live L1 allocations.
 

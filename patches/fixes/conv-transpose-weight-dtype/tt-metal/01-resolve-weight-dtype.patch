@@ -1,0 +1,151 @@
+diff --git a/tests/ttnn/unit_tests/operations/conv/test_transpose_weight_dtype.py b/tests/ttnn/unit_tests/operations/conv/test_transpose_weight_dtype.py
+new file mode 100644
+index 00000000..4d11706a
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/conv/test_transpose_weight_dtype.py
+@@ -0,0 +1,40 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++import ttnn
++
++
++@pytest.mark.parametrize("explicit_dtype", [False, True])
++@pytest.mark.parametrize("layout", [None, ttnn.TensorMemoryLayout.HEIGHT_SHARDED])
++def test_transpose_weight_dtype(device, explicit_dtype, layout):
++    # A 3x3 kernel excludes the pointwise matmul path. Auto-slicing queries
++    # L1 usage before any device weight tensor has been allocated.
++    dtype = torch.float32 if explicit_dtype else torch.bfloat16
++    weights = torch.ones(64, 32, 3, 3, dtype=dtype)
++    config = ttnn.Conv2dConfig(shard_layout=layout, enable_kernel_stride_folding=False)
++    if explicit_dtype:
++        config.weights_dtype = ttnn.bfloat16
++    result = ttnn.prepare_conv_transpose2d_weights(
++        weight_tensor=ttnn.from_torch(weights, layout=ttnn.ROW_MAJOR_LAYOUT),
++        input_memory_config=ttnn.DRAM_MEMORY_CONFIG,
++        input_layout=ttnn.TILE_LAYOUT,
++        weights_format="IOHW",
++        in_channels=64,
++        out_channels=32,
++        batch_size=2,
++        input_height=4,
++        input_width=4,
++        kernel_size=(3, 3),
++        stride=(2, 2),
++        padding=(1, 1),
++        output_padding=(1, 1),
++        dilation=(1, 1),
++        groups=1,
++        has_bias=False,
++        device=device,
++        input_dtype=ttnn.bfloat16,
++        conv_config=config,
++        dram_slice_config=ttnn.Conv2dSliceConfig(slice_type=ttnn.Conv2dDRAMSliceHeight, num_slices=0),
++    )
++    assert result.dtype == ttnn.bfloat16
++    assert config.weights_dtype == (ttnn.bfloat16 if explicit_dtype else None)
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/conv_transpose2d.cpp b/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/conv_transpose2d.cpp
+index 39da9dda..d6e8e944 100644
+--- a/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/conv_transpose2d.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv_transpose2d/conv_transpose2d.cpp
+@@ -72,7 +72,8 @@ ConvTranspose2dResult conv_transpose2d_L1(
+     Conv2dConfig conv_config = conv_config_.value_or(Conv2dConfig());
+     const DataType output_dtype = dtype.value_or(input_tensor.dtype());
+     // Use weights_dtype from config if set, otherwise use weight tensor's dtype
+-    DataType weight_dtype = conv_config.weights_dtype.value_or(weight_tensor.dtype());
++    const DataType weight_dtype = conv_config.weights_dtype.value_or(weight_tensor.dtype());
++    conv_config.weights_dtype = weight_dtype;
+     DeviceComputeKernelConfig compute_config =
+         compute_config_.value_or(get_conv_default_compute_kernel_config(device, input_tensor.dtype(), weight_dtype));
+ 
+@@ -122,9 +123,6 @@ ConvTranspose2dResult conv_transpose2d_L1(
+ 
+     bool auto_shard = false;
+     if (!input_tensor.is_sharded() && !conv_config.shard_layout.has_value()) {
+-        if (!conv_config.weights_dtype.has_value()) {
+-            conv_config.weights_dtype = weight_tensor.dtype();
+-        }
+         // In this case we deduce the shard layout.
+         // For transposed conv2d, the conv2d micro-op always uses stride=1x1 and padding=0.
+         // We must pass these values to auto-shard to ensure correct halo and reader indices calculation.
+@@ -380,7 +378,6 @@ class ConvT2DSliceAttr : public ttnn::operations::op_slicing::OpSliceAttr {
+     Tensor* weight_tensor;
+     OptionalRefTensor bias_tensor;
+     bool has_bias;
+-    DataType weight_dtype_;
+     uint32_t weight_logical_shape_3;
+     Conv2dConfig conv_config;
+     DeviceComputeKernelConfig compute_config;
+@@ -428,12 +425,13 @@ public:
+         weight_tensor(&weight_tensor),
+         bias_tensor(bias_tensor),
+         has_bias(bias_tensor.has_value()),
+-        weight_dtype_(weight_tensor.dtype()),
+         weight_logical_shape_3(weight_tensor.logical_shape()[3]),
+         conv_config(conv_config),
+         compute_config(compute_config),
+         device(device),
+-        mirror_kernel(mirror_kernel) {}
++        mirror_kernel(mirror_kernel) {
++        this->conv_config.weights_dtype = conv_config.weights_dtype.value_or(weight_tensor.dtype());
++    }
+ 
+     // Constructor with weight metadata only (for slice config determination without device tensors)
+     ConvT2DSliceAttr(
+@@ -473,12 +471,14 @@ public:
+         weight_tensor(nullptr),
+         bias_tensor(std::nullopt),
+         has_bias(has_bias),
+-        weight_dtype_(weight_dtype),
+         weight_logical_shape_3(weight_logical_shape_3),
+         conv_config(conv_config),
+         compute_config(compute_config),
+         device(device),
+-        mirror_kernel(mirror_kernel) {}
++        mirror_kernel(mirror_kernel) {
++        // Both shard selection and get_L1_usage copy this config independently.
++        this->conv_config.weights_dtype = conv_config.weights_dtype.value_or(weight_dtype);
++    }
+ 
+     std::tuple<IOShape, IOShape> get_input_slice(
+         const IOShape& output_slice_start, const IOShape& output_slice_end) const override {
+@@ -746,9 +746,6 @@ public:
+         }
+ 
+         if (!conv_config.shard_layout.has_value()) {
+-            if (!conv_config.weights_dtype.has_value()) {
+-                conv_config.weights_dtype = weight_dtype_;
+-            }
+             const uint32_t conv_groups = groups > 1 ? 1 : groups;
+             auto conv2d_dims = compute_conv_transpose2d_dimensions(
+                 input_slice_height,
+@@ -912,7 +909,8 @@ Result conv_transpose2d_DRAM(
+     Conv2dConfig conv_config = conv_config_.value_or(Conv2dConfig());
+     const DataType output_dtype = dtype.value_or(input_tensor.dtype());
+     // Use weights_dtype from config if set, otherwise use weight tensor's dtype
+-    DataType weight_dtype = conv_config.weights_dtype.value_or(weight_tensor.dtype());
++    const DataType weight_dtype = conv_config.weights_dtype.value_or(weight_tensor.dtype());
++    conv_config.weights_dtype = weight_dtype;
+     DeviceComputeKernelConfig compute_config =
+         compute_config_.value_or(get_conv_default_compute_kernel_config(device, input_tensor.dtype(), weight_dtype));
+ 
+@@ -946,7 +944,7 @@ Result conv_transpose2d_DRAM(
+             input_tensor.layout(),
+             input_tensor.dtype(),
+             output_dtype,
+-            weight_tensor.dtype(),
++            weight_dtype,
+             weight_tensor.logical_shape()[3],
+             bias_tensor.has_value(),
+             conv_config,
+@@ -1043,10 +1041,6 @@ Result conv_transpose2d_DRAM(
+         !(conv_config.output_layout == Layout::ROW_MAJOR && output_dtype == DataType::BFLOAT8_B),
+         "Conv output can't be in Row Major if output dtype is BFloat8_B.");
+ 
+-    if (!conv_config.weights_dtype.has_value()) {
+-        conv_config.weights_dtype = weight_tensor.dtype();
+-    }
+-
+     log_debug(tt::LogOp, "Conv2D DRAM with Slice Config {}", dram_slice_config_);
+ 
+     const auto unflattened_input_shape = ttnn::Shape{batch_size, input_height, input_width, in_channels};

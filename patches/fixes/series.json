@@ -35,6 +35,11 @@
     "tt-metal/02-conv-blocks.patch": "93831c55d8c1b41c39f58265a2e44ed535b8fcaeb9e31223ef5289be16a7a6cf",
     "tt-metal/03-test-projection-gradient.patch": "49216f14b079ae7f02845bd282f3f12803797b33f0099013fc0d550d3a262117",
     "tt-metal/05-batch-mean.patch": "bcef2ac9d4b14efdd5830946128092c6961a9cf15e2938013d484af4245cca42",
-    "tt-metal/07-reduction-shards.patch": "d383e751ad68506848e642315050b0a514ec7ee5eeb6af46452ed5c7b72a3fb3"
+    "tt-metal/07-reduction-shards.patch": "d383e751ad68506848e642315050b0a514ec7ee5eeb6af46452ed5c7b72a3fb3",
+    "tt-metal/01-validate-transposed-a.patch": "bb39cc19b98aebb501a2d47a8d1397784846738737908205bba548ac15c1d761",
+    "tt-metal/01-resolve-weight-dtype.patch": "a438ac25506bf37c80afceb68439ee1668e8f3ad6ff5cdaf1d37f35ec3cdd5dd",
+    "tt-metal/01-use-original-matmul-eligibility.patch": "0b660fe61da4fe59f62688139a4ed4a781b8b371ebe7e1a7586aa4e32362527d",
+    "tt-mlir/01-query-transpose-slice.patch": "4e32d4fa86aa24567a55404ebb2bb8a7b4a304fa0a75ac5bcf868ade6fdf4807",
+    "tt-metal/02-test-dram-config.patch": "d03e96910cb484b76a22bb1030558c2bb67a23c7f8e52a3c7a482c9ac586cf73"
   }
 }
