@@ -105,6 +105,11 @@ on both attempts (max absolute error 251). This reproduces a native error
 without TT-MLIR, batch splitting or concat. The synthetic input cannot
 establish elementwise attribution for the missing layer gradients.
 
+The separate [sliced weight packing candidate](../conv-sliced-weight-packing/README.md)
+addresses the disagreement between TT-NN's weight and activation blocks
+observed in both height slices of `bce25f39`. Layer attribution remains
+inconclusive.
+
 ## Upstream status
 
 Retire when the backend safely handles these windows directly.

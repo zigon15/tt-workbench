@@ -1,0 +1,98 @@
+# Sliced convolution weight packing
+
+**Candidate · [reference TT-Metal](../../../revisions.lock) · operator verified.**
+Select `--candidate conv-sliced-weight-packing`. No optional dependencies.
+
+## Problem
+
+TT-NN's `run_sliced_op` converts tiled DRAM input into row-major L1 shards
+with `padded_slice`. During weight preparation, `get_opt_block_config`
+infers slicing from the buffer type. It sees L1 and the original tiled
+layout, so it sizes each filter row for a multiple of 32 input channels.
+Channel padding already uses the resolved slice count and shard width.
+When these calculations disagree, the packer inserts excess space after
+each filter row. Device weight validation misses the incorrect row stride.
+
+In [the AlexNet filter capture](../conv-halo-capacity/README.md#native-layer-gradients)
+`bce25f39`, both height slices use eight channels per input position. The
+reader consumes 55 × 8 values rounded up to 448 per filter row. Preparation
+spaces successive rows 55 × 32 = 1,760 values apart.
+
+## Solution
+
+After resolving multiple slices, the [patch](tt-metal/01-sliced-input-layout.patch)
+uses the row-major slice layout for the remaining preparation calculations.
+The slice search still sees the original input. One slice keeps the original
+layout because `run_sliced_op` passes the input directly to the L1 operation.
+No device kernel, input conversion or compiler default changes.
+
+## Validation
+
+### Host packing
+
+The [host regression](../test_conv_sliced_weight_packing.cpp) compiled the
+preparation code with and without the patch on TT-Metal `7abf5547`, using
+the Blackhole P150 mock, BF16, HiFi4 and FP32 accumulation. It checks
+height-sharded block dimensions and replays the 55×55 one-hot filters from
+the native host packer against the saved activation reader geometry.
+
+| Check | Standard | Candidate |
+|---|---:|---:|
+| Matching block sizes | 6/12 | 12/12 |
+| 55×55 tiled input, automatic height slicing: tiles per filter row | 55 | 14 |
+| Packed matrix rows | 96,800 | 24,640 |
+| Incorrect one-hot outputs / 7,744 | 6,493 | 0 |
+| Maximum absolute error | 251 | 0 |
+
+The standard replay matches both reported error locations from the
+[TT-Sim reproducer](../conv-halo-capacity/README.md#independent-reproducer).
+The 2×2 cases isolate the mismatch with two height or width slices, unit
+dilation and no padding. The 5×5 cases cover 8, 9, 17 and 25 channels.
+The six passing controls retained their block dimensions, including the
+single-slice, row-major and tile-aligned cases.
+
+### Single-image TT-Sim
+
+With this candidate alone, the [one-hot test](../test_conv_halo_single.py)
+passed both CPU autograd checks and both native TT-NN checks on Blackhole
+TT-Sim `8cad2b0c`. The 55×55 case went from 6,493 mismatches to **0/7,744**;
+the 3×3 control and input readbacks remained exact. Both use BF16, HiFi4,
+FP32 accumulation, dilation four, automatic DRAM height slicing and zero
+absolute and relative tolerance. The native test bypasses TT-MLIR.
+
+### Reproduction
+
+Use the [host build and slow-dispatch mock setup](../../fixes/tt-mlir/09-conv-padding-order/README.md#regression-setup)
+with `-Ittnn/cpp/ttnn/operations/conv -Wno-c++11-narrowing` added. The
+standalone test includes `prepare_conv2d_weights.cpp` for access to its
+private configuration function. For the candidate, apply the patch to a
+disposable copy and put its `ttnn/cpp` first on the include path.
+`packing --reproduce` checks the historical failure on the standard build;
+`packing` requires correct block sizes and exact replay.
+
+For the device check, apply only `01-sliced-input-layout.patch` to a
+private copy of the reference TT-Metal build. In the matching TT-XLA CI
+image, rebuild `ttnn/_ttnncpp.so` with Ninja in `build_Release`. Put
+`build_Release/ttnn` before `build_Release/lib` on `LD_LIBRARY_PATH` to
+load the rebuilt library (tested SHA-256 prefix `2f874825c571`). With
+the Blackhole simulator environment and TT-NN Python bindings active,
+run `TEST_TTNN_HALO=1 python -m pytest -q test_conv_halo_single.py`.
+
+## Performance
+
+**Untimed · low estimated risk.** The change adds no dispatches in the
+source. For the tested 64-output BF16 matrix, packed data occupies
+12,390,400 → 3,153,920 bytes, calculated from the host shapes. Device peak
+memory, traffic, cycles and fallbacks are unmeasured.
+
+## Limitations
+
+The one-hot test uses `math_approx_mode=false`; the layer dispatches used
+`true`. Layer gradients and other sharding schemes remain unverified.
+The separate [cross-image capacity limit](../conv-halo-capacity/README.md)
+still applies.
+
+## Upstream status
+
+Retire when upstream sizes prepared weights consistently with the sliced
+activation layout and passes the operator and gradient checks.

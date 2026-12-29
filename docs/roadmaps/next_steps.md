@@ -67,8 +67,8 @@ target against Performance level 0.
 - Resolve weight type propagation and shard compatibility on the
   [isolated projection](../optimisations.md#resnet-18-projection) before
   full ResNet-18 confirmation.
-- Isolate the [standard single-image convolution error](../../patches/candidates/conv-halo-capacity/README.md)
-  in weight preparation, DRAM slicing or the dilated kernel. Require strict
+- Verify [sliced convolution weight packing](../../patches/candidates/conv-sliced-weight-packing/README.md)
+  with [halo capacity](../../patches/candidates/conv-halo-capacity/README.md). Require strict
   `alexnet_filter` gradients before confirming the
   [classifier correction](../optimisations.md#shard-fix-timing-controls)
   on full native backward. Investigate convolution rounding

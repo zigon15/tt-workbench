@@ -1,0 +1,14 @@
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
+@@ -1373,6 +1373,10 @@
+         if (dram_slice_config.num_slices == 1) {
+             log_debug(tt::LogOp, "DRAM Slicing is not needed as only one slice is required.");
+             is_dram_conv = false;
++        } else {
++            // run_sliced_op materializes each padded_slice as a row-major L1 shard.
++            // Size weight blocks for that shard even when the DRAM input is tiled.
++            input_layout = Layout::ROW_MAJOR;
+         }
+         uint32_t slice_rounding_value = 1;
+         if (conv_config.output_layout == tt_metal::Layout::TILE &&

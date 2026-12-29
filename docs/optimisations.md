@@ -267,6 +267,11 @@ TT-MLIR 09 are now standard on the reference stack only.
 | [Conv2d padding](../patches/fixes/tt-mlir/09-conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promoted for query geometry. Mock runtime-cost tests remain inconclusive. |
 | [Halo capacity](../patches/candidates/conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Investigate further. Standard TT-NN also fails the one-image numerical reproducer. |
 
+**Independent operator check:** [Sliced weight packing](../patches/candidates/conv-sliced-weight-packing/README.md)
+corrected TT-NN's weight block sizes in all six failing P150 mock cases
+and preserved six controls. On Blackhole TT-Sim, 55×55 one-hot errors
+fell from 6,493/7,744 to zero. The 3×3 control remained exact. Untimed.
+
 **Standard verification:** Workbench `7948040`, build `bc20776d600a`,
 TT-XLA `f62bbc46` and TT-MLIR `991ad129`, no optional sets. Both captures
 matched their original settings, model, fixture and CPU reference hashes,
