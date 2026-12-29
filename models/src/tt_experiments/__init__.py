@@ -289,6 +289,18 @@ MODELS = {
         training_help="Isolate the 256 → 512 channel projection and its transpose convolution.",
         policy=CapturePolicy(6),
     ),
+    "resnet18_filter": ModelSpec(
+        "ResNet-18 · input convolution",
+        "resnet18",
+        "ResNet18",
+        (224,),
+        channels=3,
+        training_batch_size=2,
+        benchmark=False,
+        submodule="conv1",
+        training_help="Check the 7×7 filter gradient without downstream normalisation.",
+        policy=CapturePolicy(9, serial_training=True),
+    ),
     "alexnet_filter": ModelSpec(
         "AlexNet · input convolution",
         "alexnet",

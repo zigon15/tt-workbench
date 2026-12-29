@@ -131,6 +131,7 @@ Campaigns reference these paths relative to the campaign file.
   [precision](presets/resnet18-precision.json), [compiler options](presets/resnet18-options.json),
   [cache peers](presets/resnet18-cache-peers.json).
 - CNN validation: [residual guard](presets/residual-guard-workloads.json),
+  [aligned ResNet-18 and AlexNet input filters](presets/aligned-input-filters.json),
   [filter gradients](presets/large-filter-workloads.json), [training forward](presets/training-forward-workloads.json).
 - Standard layout checks: [AlexNet inference](presets/matmul-tiles.json)
   and [Residual CNN backward](presets/sharded-readback.json) use `--no-patches`.

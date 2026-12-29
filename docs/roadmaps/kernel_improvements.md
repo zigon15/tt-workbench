@@ -34,11 +34,13 @@ alternative layout and retain one-tile, untransposed and interleaved controls.
 
 ### Convolution halo capacity
 
-**Reference TT-XLA · batch splitting active.** The
+**Reference TT-XLA · standard; [aligned TT-XLA](../../patches/candidates/aligned-conv-halo/README.md) · opt-in.** The
 [halo rewrite](../../patches/fixes/conv-halo-capacity/README.md#performance)
 splits images and concatenates results when a tile spans more than 65,535
 input pages. Six padded slices consumed 751,173 cycles in `dc6cf370`;
-the fraction attributable to splitting is unknown.
+the fraction attributable to splitting is unknown. Aligned ResNet-18
+training at 224×224 (`763f9c74`) exceeded the page limit before dispatch.
+Aligned cycle and memory costs are unknown.
 
 Investigate gathering separate spans per image while keeping each within
 the hardware limit. Check boundary-crossing tiles, single images and

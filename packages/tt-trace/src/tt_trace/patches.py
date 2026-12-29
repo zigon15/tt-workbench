@@ -33,6 +33,8 @@ ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
     {
         "aligned-matmul-tiles",
         "aligned-sharded-readback",
+        "aligned-conv-halo",
+        "aligned-sliced-packing",
         "aligned-cnn",  # Saved pre-split suites.
         "aligned-conv-fp32",
         "aligned-conv-partials",

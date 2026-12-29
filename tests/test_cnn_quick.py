@@ -29,6 +29,7 @@ from tt_trace.ranking import TOLERANCES
             (2, 256, 2, 2),
             (2, 512, 1, 1),
         ),
+        ("resnet18_filter", "resnet18", "conv1", (2, 3, 224, 224), (2, 64, 112, 112)),
         ("alexnet_filter", "alexnet", "features.0", (1, 3, 224, 224), (1, 64, 55, 55)),
         ("alexnet_classifier", "alexnet", "classifier.5", (1, 4096), (1, 1000)),
     ],
@@ -65,6 +66,23 @@ def test_layer_native_gradients(name, parent, path, x_shape, y_shape):
         windows = padded.unfold(2, 3, 2).unfold(3, 3, 2)
         winners = windows == expected["y"][..., None, None]
         assert (winners.sum((-1, -2)) > 1).any()
+
+
+def test_input_filters_match_full_training_settings(tmp_path):
+    preset = load(WORKSPACE / "benchmarks/presets/aligned-input-filters.json")
+    control = resolve_job(preset, tmp_path)
+    assert control.suite["workers"] == 1 and not control.suite["fail_fast"]
+    assert [p.experiment for p in control.profiles] == ["resnet18_filter", "alexnet_filter"]
+    for p in control.profiles:
+        assert p.stack == "aligned" and p.tt_mode == "default" and p.backward == "native"
+        assert p.precision == "bfloat16" and p.size == 224 and p.seed == 7
+        assert p.steps == 1 and not p.warmup and not p.device_timing and not p.noc
+        assert p.optimizations == {
+            "optimization_level": 1,
+            "math_fidelity": "hifi4",
+            "fp32_acc": True,
+        }
+        assert MODELS[p.experiment].policy.serial_training
 
 
 def test_quick_preset_and_standard_control(tmp_path):

@@ -53,6 +53,7 @@ profile or suite; they are excluded from Focus, Tune and Full.
 | `resnet18_transition` | ResNet-18 `layer3.0` including the stride-2 shortcut | 2×128×8×8 |
 | `resnet18_transition_conv` | ResNet-18 `layer3.0.conv1` before BatchNorm and ReLU | 2×128×8×8 |
 | `resnet18_projection` | ResNet-18 `layer4.0.downsample.0` | 2×256×2×2 or 2×256×4×4 |
+| `resnet18_filter` | ResNet-18 `conv1` | 2×3×224×224 |
 | `alexnet_filter` | AlexNet `features.0` | 1×3×224×224 |
 | `alexnet_classifier` | AlexNet `classifier.5` | 1×4096 |
 

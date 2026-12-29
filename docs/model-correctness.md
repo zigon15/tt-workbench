@@ -54,7 +54,7 @@ distinguish the two operator-only checks from the ViT model path.
 Every model passed at level 0. The minimum output cosine across the
 passing cells was 0.999961 (ResNet-18, level 0).
 
-- **AlexNet inference, levels 1 and 2** (`4288398c`, `42f8f88b`):
+- **AlexNet inference, levels 1 and 2, and training, level 1** (`4288398c`, `42f8f88b`):
   SIGFPE during compilation. The classifier's three products have a
   single output row. Level 0 pads it to one full tile in interleaved
   DRAM. The aligned TT-NN `create_simple_matmul_program_config` still
@@ -74,6 +74,12 @@ passing cells was 0.999961 (ResNet-18, level 0).
   assertion. Level 1 Tiny CNN uses interleaved DRAM. The aligned `TTNNDecomposeLayouts`
   checks padding when tilizing. The reference [readback guard](../patches/fixes/sharded-readback/README.md)
   also handles the reverse direction.
+- **ResNet-18 224×224 training, level 1** (`763f9c74`): backward
+  compilation failed after a passing forward output. TTIR `%867` computes
+  `conv1.weight.grad` using a batch of three, a 112×112 filter, dilation
+  two and 7×7 output. TTNN `%915` requires 103,040 circular-buffer pages
+  against a 65,535-page limit. No gradients returned. This is a device
+  buffer limit; host RSS was 4.00/30.26 GiB before the error.
 
 ## Small CNN gradients
 
@@ -101,6 +107,16 @@ captures lack probes, so precise attribution remains open.
 
 Inference passed at 32, 64 and 224 pixels at level 1 (cosines 0.999947,
 0.999971 and 0.999990). At 64 pixels, levels 0 and 2 also passed.
+
+| Level 1 training | Output cosine | Parameter cosine | Norm ratio | Opposite signs | Input cosine |
+|---|---:|---:|---:|---:|---:|
+| 32×32 `702d8467` | 0.821778 | 0.129481 | 0.986673 | 41.91% | 0.119112 |
+| 64×64 `4288398c` | 0.998944 | 0.850769 | 0.994964 | 11.37% | 0.823741 |
+| 224×224 `763f9c74` | 0.999907 | — | — | — | — |
+
+At 64×64 the worst parameter was `layer1.1.bn2.bias.grad` (0.803604).
+63/64 tensors failed strict checks at both smaller sizes. The largest
+input returned only the forward tensor. Gradient quality there is unknown.
 
 32×32 training `702d8467` used the preceding standard build. The three
 additional guards do not apply to its recorded linear or matmul operands.

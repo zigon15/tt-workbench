@@ -263,6 +263,11 @@ and [narrow readback](../patches/candidates/aligned-sharded-readback/README.md)
 on a single private build. Both pin unchanged reference fixes. Failed
 controls have no usable timing baseline.
 
+The [224×224 filter checks](../benchmarks/presets/aligned-input-filters.json)
+isolate the first convolution of ResNet-18 and AlexNet. The [halo candidate](../patches/candidates/aligned-conv-halo/README.md)
+reuses the reference TTIR batch split. The [packing candidate](../patches/candidates/aligned-sliced-packing/README.md)
+matches the actual row-major L1 slices. Neither changes the CPU reference.
+
 ### Startup and convolution candidate checks
 
 Independent reference-stack trials on Blackhole TT-Sim, before promotion: TT-XLA

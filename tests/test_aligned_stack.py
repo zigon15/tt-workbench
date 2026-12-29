@@ -340,8 +340,14 @@ LAYOUT_CANDIDATES = {
 }
 
 
-@pytest.mark.parametrize("name,key", LAYOUT_CANDIDATES.items())
-def test_layout_candidates_pin_reference_patches(tmp_path, name, key):
+FILTER_CANDIDATES = {
+    "aligned-conv-halo": "tt-mlir/10-conv-halo-capacity.patch",
+    "aligned-sliced-packing": "tt-metal/08-conv-sliced-weight-packing.patch",
+}
+
+
+@pytest.mark.parametrize("name,key", (LAYOUT_CANDIDATES | FILTER_CANDIDATES).items())
+def test_aligned_candidates_pin_reference_patches(tmp_path, name, key):
     profile = ProfileRequest(backend="ttsim", experiment="tiny_mlp").preset()
     suite = {"version": 1, "profiles": [profile], "patches": [name]}
     with pytest.raises(ValueError, match="requires --stack aligned"):
@@ -391,7 +397,9 @@ def test_layout_recovery_matches_matrix(tmp_path):
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
-    assert active.intersection(ALIGNED_CANDIDATES) == set(LAYOUT_CANDIDATES)
+    assert active.intersection(ALIGNED_CANDIDATES) == set(LAYOUT_CANDIDATES) | set(
+        FILTER_CANDIDATES
+    )
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
     root = WORKSPACE / "patches/archive/candidates"
