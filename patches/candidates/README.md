@@ -5,8 +5,8 @@ Develop opt-in fixes on the `candidate` worktree. See the
 
 | Set | Change | Verification |
 |---|---|---|
-| [conv-halo-capacity](conv-halo-capacity/README.md) | Split batches when one output tile spans too many halo pages. | Compilation restored; weight gradient failed |
-| [conv-sliced-weight-packing](conv-sliced-weight-packing/README.md) | Size TT-NN weight blocks for the layout of each DRAM slice. | 12/12 mock checks; exact single-image TT-Sim outputs |
+| [conv-halo-capacity](conv-halo-capacity/README.md) | Split batches when one output tile spans too many halo pages. | Compilation restored; `alexnet_filter` passed with sliced weight packing |
+| [conv-sliced-weight-packing](conv-sliced-weight-packing/README.md) | Size TT-NN weight blocks for the layout of each DRAM slice. | Exact single-image TT-Sim outputs; `alexnet_filter` passed with halo capacity |
 
 Use `--candidate SET` in an [isolated build](../README.md#isolated-builds).
 Follow the [patch decision rules](../../AGENTS.md#patch-decisions).

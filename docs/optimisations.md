@@ -272,6 +272,11 @@ corrected TT-NN's weight block sizes in all six failing P150 mock cases
 and preserved six controls. On Blackhole TT-Sim, 55×55 one-hot errors
 fell from 6,493/7,744 to zero. The 3×3 control remained exact. Untimed.
 
+**[Combined layer verification](../patches/candidates/conv-halo-capacity/README.md#combined-layer-verification):**
+`15e4defb` passed all strict `alexnet_filter` checks with both candidates.
+Weight-gradient relative L2 error fell from 110.06% to 0.139% versus CPU.
+Dispatch count and tracked peak live memory were unchanged. Untimed.
+
 **Standard verification:** Workbench `7948040`, build `bc20776d600a`,
 TT-XLA `f62bbc46` and TT-MLIR `991ad129`, no optional sets. Both captures
 matched their original settings, model, fixture and CPU reference hashes,

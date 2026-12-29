@@ -87,8 +87,8 @@ memory, traffic, cycles and fallbacks are unmeasured.
 
 ## Limitations
 
-The one-hot test uses `math_approx_mode=false`; the layer dispatches used
-`true`. Layer gradients and other sharding schemes remain unverified.
+The one-hot test uses `math_approx_mode=false`; the [passing layer check](../conv-halo-capacity/README.md#combined-layer-verification)
+used `true` and both candidates. Other sharding schemes remain unverified.
 The separate [cross-image capacity limit](../conv-halo-capacity/README.md)
 still applies.
 

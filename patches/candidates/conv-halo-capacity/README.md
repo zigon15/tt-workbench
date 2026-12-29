@@ -1,8 +1,8 @@
 # Convolution halo capacity
 
-**Candidate · [reference TT-MLIR](../../../revisions.lock) · blocked by a
-weight-gradient failure.** The rewrite restores execution. Strict numerical
-attribution is inconclusive. No optional dependencies.
+**Candidate · [reference TT-MLIR](../../../revisions.lock).** The rewrite
+restores execution independently. Strict `alexnet_filter` checks passed
+with [sliced weight packing](../conv-sliced-weight-packing/README.md).
 
 ## Problem
 
@@ -57,7 +57,8 @@ peak live memory of 47,778,048 B. The control stopped before backward.
 | Capture | Peak host RSS / reserved GiB | Timing comparison |
 |---|---:|---|
 | `d6b4373d` control | 0.88 / 30.90 (partial) | Compilation failed |
-| `bce25f39` candidate | 0.99 / 30.97 | Strict gradient failure |
+| `bce25f39` halo only | 0.99 / 30.97 | Strict gradient failure |
+| `15e4defb` halo + sliced weight packing | 0.84 / 7.02 | Passed, untimed |
 
 ## Validation
 
@@ -105,10 +106,20 @@ on both attempts (max absolute error 251). This reproduces a native error
 without TT-MLIR, batch splitting or concat. The synthetic input cannot
 establish elementwise attribution for the missing layer gradients.
 
-The separate [sliced weight packing candidate](../conv-sliced-weight-packing/README.md)
-addresses the disagreement between TT-NN's weight and activation blocks
-observed in both height slices of `bce25f39`. Layer attribution remains
-inconclusive.
+### Combined layer verification
+
+`15e4defb` (Workbench `4e5319f`, build `28bbaa8f8c4a`) passed forward and
+all three strict CPU gradient checks with both candidates. The model,
+fixture, CPU reference, settings and backward runtime IR matched `bce25f39`.
+The newer stack also includes TT-MLIR 09 and TT-XLA 02. All six gradient
+convolutions used 24,640 packed rows instead of 96,800.
+
+`tt-profile compare` found identical forward, input-gradient and bias-gradient
+tensors. All 22,910 weight-gradient values previously outside CPU tolerance
+passed, with no new failures. Weight-gradient relative L2 error was 0.139%,
+cosine 0.999999 and norm ratio 0.999667. Both captures recorded 82
+dispatches, zero fallbacks and 47,778,048 B tracked peak live memory.
+The standard control lacks gradients, so the layer pass applies to the pair.
 
 ## Upstream status
 
