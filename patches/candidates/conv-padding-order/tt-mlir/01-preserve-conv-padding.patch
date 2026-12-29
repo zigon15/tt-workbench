@@ -1,0 +1,132 @@
+diff --git a/lib/OpModel/TTNN/TTNNOpModel.cpp b/lib/OpModel/TTNN/TTNNOpModel.cpp
+index b9555f2..689c904 100644
+--- a/lib/OpModel/TTNN/TTNNOpModel.cpp
++++ b/lib/OpModel/TTNN/TTNNOpModel.cpp
+@@ -402,6 +402,16 @@ getNullableMemoryConfig(TTNNLayoutAttr layout) {
+   return conversion::getMemoryConfig(layout);
+ }
+ 
++// TTIRToTTNN has already ordered Conv2d padding as top, bottom, left, right.
++// Match the runtime, including the symmetric two-element form.
++static std::variant<std::array<uint32_t, 2>, std::array<uint32_t, 4>>
++conv2dPadding(llvm::ArrayRef<int32_t> padding) {
++  if (padding.size() == 2) {
++    return conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(padding);
++  }
++  return conversion::convertLLVMArrayRefToStdArray<uint32_t, 4>(padding);
++}
++
+ /**
+  * @brief Reorder pool2d padding from IR convention to tt-metal convention.
+  *
+@@ -946,7 +956,7 @@ getPrepareConv2dWeightsOpOutputTensorSpec(
+         in_channels, out_channels, batch_size, input_height, input_width,
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(kernel_size),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(stride),
+-        detail::reorderPool2dPadding(padding),
++        detail::conv2dPadding(padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         hasBias, groups, device, *inputDtype, outputDtype,
+         conv2dConfigConverted,
+@@ -1052,7 +1062,7 @@ getPrepareConv2dBiasOpOutputTensorSpec(
+         out_channels, batch_size, input_height, input_width,
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(kernel_size),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(stride),
+-        detail::reorderPool2dPadding(padding),
++        detail::conv2dPadding(padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         groups, device, *inputDtype, outputDtype, localConfig,
+         /*compute_config_=*/std::nullopt,
+@@ -5844,7 +5854,7 @@ llvm::Expected<OpConstraints> OpModel<Conv2dOp>::getOpConstraints(
+         in_channels, out_channels, batch_size, input_height, input_width,
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(kernel_size),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(stride),
+-        detail::reorderPool2dPadding(padding),
++        detail::conv2dPadding(padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         groups, outputDtype, biasSpec, conv2dConfigConverted,
+         deviceComputeKernelConfigConverted,
+@@ -5925,7 +5935,7 @@ llvm::Expected<size_t> OpModel<Conv2dOp>::getOpRuntime(
+         out_channels, batch_size, input_height, input_width,
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(kernel_size),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(stride),
+-        detail::reorderPool2dPadding(padding),
++        detail::conv2dPadding(padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         groups, outputDtype, biasSpec, conv2dConfigConverted,
+         deviceComputeKernelConfigConverted,
+@@ -5950,8 +5960,7 @@ namespace {
+ //   input   (N, L_in, C) -> (N, 1, L_in, C)
+ //   weight  (O, C/G, K)  -> (O, C/G, 1, K)  ("OIHW")
+ //   kernel/stride/dilation gain a leading 1; padding [pL, pR] ->
+-//     {top=0, left=pL, bottom=0, right=pR} (the order reorderPool2dPadding
+-//     consumes for a 4-element padding).
++//     {top=0, bottom=0, left=pL, right=pR} in TTNN Conv2d order.
+ struct Conv1dConv2dPrepParams {
+   llvm::SmallVector<int64_t, 4> inputShape;
+   llvm::SmallVector<int64_t, 4> weightShape;
+@@ -5971,7 +5980,7 @@ getConv1dConv2dPrepParams(llvm::ArrayRef<int64_t> inputShape,
+       /*weightShape=*/{weightShape[0], weightShape[1], 1, weightShape[2]},
+       /*kernelSize=*/{1, static_cast<int32_t>(kernel_size)},
+       /*stride=*/{1, static_cast<int32_t>(stride)},
+-      /*padding=*/{0, padding[0], 0, padding[1]},
++      /*padding=*/{0, 0, padding[0], padding[1]},
+       /*dilation=*/{1, static_cast<int32_t>(dilation)}};
+ }
+ 
+@@ -6593,7 +6602,7 @@ llvm::Expected<OpConstraints> OpModel<PrepareConv2dWeightsOp>::getOpConstraints(
+         inChannels, outChannels, batchSize, inputHeight, inputWidth,
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(kernelSize),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(stride),
+-        detail::reorderPool2dPadding(padding),
++        detail::conv2dPadding(padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         hasBias, groups, device, conversion::getDataType(inputDtype),
+         convertedOutputDtype, conversion::getConv2dConfig(conv2dConfig),
+@@ -6655,7 +6664,7 @@ llvm::Expected<OpConstraints> OpModel<PrepareConv2dBiasOp>::getOpConstraints(
+         batchSize, inputHeight, inputWidth,
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(kernelSize),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(stride),
+-        detail::reorderPool2dPadding(padding),
++        detail::conv2dPadding(padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         groups, device, conversion::getDataType(inputDtype),
+         convertedOutputDtype, conversion::getConv2dConfig(conv2dConfig),
+diff --git a/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp b/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp
+index e2d3672..16ae334 100644
+--- a/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp
++++ b/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp
+@@ -2900,6 +2900,33 @@ INSTANTIATE_TEST_SUITE_P(
+                         llvm::SmallVector<int64_t>{7, 8},
+                         detail::ExpectedResult{true})));
+ 
++TEST_F(OpModelTest, Conv2dPaddingOrder) {
++  // A second permutation of the middle pair turns 31x64 into 33x62.
++  // These differ even after flattening NHW and rounding to whole tiles.
++  const auto interleaved = TensorMemoryLayout::Interleaved;
++  const llvm::SmallVector<int64_t> inputShape{1, 1, 32 * 64, 32};
++  const llvm::SmallVector<int64_t> weightShape{64, 32, 3, 3};
++  auto input = CreateRowMajorLayout(inputShape, BufferType::DRAM, interleaved);
++  auto weight = CreateRowMajorLayout(weightShape, BufferType::SystemMemory,
++                                     interleaved);
++  auto check = [&](llvm::ArrayRef<int32_t> padding, int64_t positions) {
++    auto output = CreateTiledLayout({1, 1, positions, 64}, BufferType::DRAM,
++                                    interleaved);
++    auto constraints = OpModel<Conv2dOp>::getOpConstraints(
++        inputShape, input, weightShape, weight, std::nullopt, std::nullopt,
++        32, 64, 1, 32, 64, {3, 3}, {1, 1}, padding, {1, 1}, 1,
++        std::nullopt, std::nullopt, std::nullopt, output);
++    if (!constraints) {
++      FAIL() << llvm::toString(constraints.takeError());
++    }
++    ASSERT_EQ(constraints->outputLayouts.size(), 1u);
++    ExpectLayoutsEQ(output, constraints->outputLayouts.front());
++  };
++  check({1, 0, 2, 0}, 31 * 64);
++  check({1, 1, 1, 1}, 32 * 64);
++  check({1, 2}, 32 * 66);
++}
++
+ class OpModelConv2dParam
+     : public OpModelTest,
+       public testing::WithParamInterface<

@@ -1323,7 +1323,11 @@ classifier and the ResNet-18 stride-2 convolution matched their respective
 [isolated fixes](#shard-fix-timing-controls) exactly, including gradients.
 Peak host RSS / reserved GiB in that order: 0.77/3, 0.80/5, 0.89/29.94 and
 1.09/8. The classifier check covers the affected layer; whole AlexNet
-backward remains limited by the [large-filter buffer](../patches/archive/candidates/large-filter-gradient/README.md).
+backward remains limited by the [convolution halo buffer](../patches/candidates/conv-halo-capacity/README.md).
+The [padding-order candidate](../patches/candidates/conv-padding-order/README.md)
+addresses a separate mismatch between the op model and runtime. Both
+convolution candidates and the [Tracy startup change](../patches/candidates/tracy-env-init/README.md)
+are opt-in and unmeasured.
 
 **ReLU probes:** `771b49dc` (Workbench `c1f7f8b`) supersedes `a7ff43a7`,
 excluded because the source fingerprint changed. All three strict CPU

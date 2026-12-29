@@ -1,0 +1,67 @@
+diff --git a/python_package/torch_plugin_tt/__init__.py b/python_package/torch_plugin_tt/__init__.py
+index 04ab59c..d56717d 100644
+--- a/python_package/torch_plugin_tt/__init__.py
++++ b/python_package/torch_plugin_tt/__init__.py
+@@ -33,12 +33,15 @@ class TTPlugin(DevicePlugin):
+         setup_tt_metal_home()
+         # WORKAROUND (tt-xla#5521), not a fix; no-op unless TT_VISIBLE_DEVICES is set.
+         normalize_tt_visible_devices()
+-        register_shutdown_hook()
+-
+         # For using the PJRT plugin with `torch_xla` we need to set
+         # `XLA_STABLEHLO_COMPILE` env variable to `1` to enable stablehlo compilation.
+         # NOTE: This variable should soon be on by-default in `torch_xla`, but for now we need it.
+-        os.environ["XLA_STABLEHLO_COMPILE"] = "1"
++        if os.environ.get("XLA_STABLEHLO_COMPILE") != "1":
++            os.environ["XLA_STABLEHLO_COMPILE"] = "1"
++
++        # Loading PJRT starts Tracy threads that call getenv(). Finish plugin
++        # environment setup before dlopen can start those readers.
++        register_shutdown_hook()
+ 
+         logger.warning(
+             "TT plugin is setting XLA_STABLEHLO_COMPILE to 1. This is required for TT PJRT plugin to work correctly."
+diff --git a/tests/pjrt/test_tt_plugin_startup.py b/tests/pjrt/test_tt_plugin_startup.py
+new file mode 100644
+index 0000000..6c97004
+--- /dev/null
++++ b/tests/pjrt/test_tt_plugin_startup.py
+@@ -0,0 +1,38 @@
++"""Check initialization order independently of native thread timing."""
++
++from types import SimpleNamespace
++
++import pytest
++
++
++@pytest.mark.parametrize("initial", [None, "0", "1"])
++def test_stablehlo_before_pjrt_load(monkeypatch, initial):
++    import torch_plugin_tt as plugin
++
++    key = "XLA_STABLEHLO_COMPILE"
++    events = []
++
++    class Environment(dict):
++        def __setitem__(self, name, value):
++            events.append("write")
++            super().__setitem__(name, value)
++
++    def register():
++        assert plugin.os.environ.get(key) == "1"
++        events.append("load")
++
++    env = Environment({} if initial is None else {key: initial})
++    monkeypatch.setattr(plugin, "os", SimpleNamespace(environ=env))
++    for setup in (
++        "setup_tt_pjrt_plugin_dir",
++        "setup_tt_metal_home",
++        "normalize_tt_visible_devices",
++    ):
++        monkeypatch.setattr(plugin, setup, lambda: None)
++    monkeypatch.setattr(plugin, "register_shutdown_hook", register)
++    monkeypatch.setattr(
++        plugin.torch_xla._XLAC, "_set_xla_all_numbers_special_scalars", lambda _: None
++    )
++    plugin.TTPlugin()
++    plugin.TTPlugin()
++    assert events == (["write"] if initial != "1" else []) + ["load", "load"]
