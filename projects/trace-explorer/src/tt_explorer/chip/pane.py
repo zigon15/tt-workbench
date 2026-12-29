@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
 from tt_explorer.analysis.operations import short_op, size_text
 from tt_explorer.chip.controls import MapControls
 from tt_explorer.chip.map import ChipMap
+from tt_explorer.chip.memory import summary
 from tt_explorer.chip.navigation import TrafficNavigation
+from tt_explorer.chip.npe import Player
 from tt_explorer.ui.controls import MetricLabel, box, button, combo, label
 from tt_explorer.ui.formatting import link_name, rate_text
 from tt_explorer.ui.help import (
@@ -65,13 +67,17 @@ class ChipPane(QWidget):
             combo, self.config.get("metrics", {}), self.selection.link_capacity
         )
         self.map_controls.changed.connect(self.change_metrics)
-        layout.addWidget(ChipControls(filters, self.map_controls))
+        self.recorded_controls = ChipControls(filters, self.map_controls)
+        layout.addWidget(self.recorded_controls)
         actions, row = box(spacing=5)
         row.setContentsMargins(6, 0, 6, 2)
         self.chip_title = MetricLabel()
         self.chip_title.setObjectName("heading")
         row.addWidget(self.chip_title, 1)
         row.addWidget(self.map_controls.legend, 2)
+        self.player = Player(selection, config.get("npe", {}))
+        row.addWidget(self.player.status, 1)
+        self.player.status.hide()
         self.clear_core = QPushButton("Reset")
         self.clear_core.setToolTip("Clear pinned link or tile")
         self.clear_core.clicked.connect(lambda: self.pick_core(None))
@@ -80,13 +86,25 @@ class ChipPane(QWidget):
         self.source_only.setToolTip("Outgoing transfers")
         self.source_only.toggled.connect(self.change_map)
         self.chip_map = ChipMap()
+        self.memory = QPushButton("Memory")
+        self.memory.setCheckable(True)
+        self.memory_preference = config.get("memory_overlay", True)
+        self.memory.toggled.connect(self.toggle_memory)
+        row.addWidget(self.memory)
         self.zoom_label = label("100%")
         self.zoom_label.setToolTip("Chip zoom")
-        self.chip_map.zoom_changed.connect(lambda value: self.zoom_label.setText(f"{value}%"))
         row.addWidget(self.zoom_label)
-        row.addWidget(button("fit", "Fit chip  F", self.chip_map.fit))
+        row.addWidget(button("fit", "Fit chip  F", lambda: self.visible_map.fit()))
+        self.npe = QPushButton("TT-NPE")
+        self.npe.setCheckable(True)
+        self.npe.setToolTip("Play simulated NoC demand for this dispatch or step")
+        self.npe.toggled.connect(self.switch_source)
+        row.addWidget(self.npe)
         row.addWidget(help_button("chip", "Chip"))
         layout.addWidget(actions)
+        self.memory_label = MetricLabel()
+        self.memory_label.hide()
+        layout.addWidget(self.memory_label)
         self.chip_map.picked.connect(self.pick_core)
         self.chip_map.link_picked.connect(self.pick_link)
         self.chip_map.pair_picked.connect(self.pick_pair)
@@ -108,6 +126,83 @@ class ChipPane(QWidget):
         nav.mode.currentIndexChanged.connect(self.change_navigation)
         nav.play.clicked.connect(self.activate_chip)
         layout.addWidget(nav)
+        self.player.hide()
+        self.player.changed.connect(lambda: self.details_changed.emit(self, True))
+        self.player.map.focused.connect(self.activate_chip)
+        for view in (self.chip_map, self.player.map):
+            view.zoom_changed.connect(lambda value: self.zoom_label.setText(f"{value}%"))
+        layout.addWidget(self.player, 1)
+
+    @property
+    def visible_map(self):
+        return self.player.map if self.npe.isChecked() else self.chip_map
+
+    def toggle_memory(self, checked):
+        self.memory_preference = checked
+        self.update_memory()
+        self.activate_chip()
+        self.details_changed.emit(self, True)
+
+    def update_memory(self):
+        run = self.selection.run
+        available = bool(run and run.chip and run.occupancy)
+        visible = available and self.memory_preference
+        with QSignalBlocker(self.memory):
+            self.memory.setChecked(visible)
+        self.memory.setVisible(available)
+        self.memory.setEnabled(available)
+        self.memory.setToolTip(
+            "Show dispatch reservations · L1 in teal, DRAM in amber, ≥90% in red. Dashed means unknown."
+        )
+        self.memory_label.setVisible(visible)
+        snapshot = run.occupancy.sample(self.selection.event) if available else None
+        for view in (self.chip_map, self.player.map):
+            view.show_memory = visible
+            if snapshot is not None:
+                view.memory = snapshot
+            view.update()
+        if visible:
+            self.memory_label.display(
+                f"{summary(snapshot)} · teal L1 · amber DRAM · red ≥90% · dashed unknown",
+                summary(snapshot),
+            )
+
+    def switch_source(self, simulated):
+        self.navigation.play.setChecked(False)
+        self.npe.setText("← Recorded" if simulated else "TT-NPE")
+        self.npe.setToolTip(
+            "Return to recorded commands" if simulated else "Play simulated NoC demand"
+        )
+        for widget in (
+            self.recorded_controls,
+            self.chip_map,
+            self.flow,
+            self.navigation,
+            self.map_controls.legend,
+        ):
+            widget.setVisible(not simulated)
+        previous = self.chip_map if simulated else self.player.map
+        if simulated:
+            self.map_controls.peaks.hide()
+            event = self.selection.event
+            self.recorded_position = self.selection.indices, self.selection.row
+            self.chip_title.display(
+                f"TT-NPE · {short_op(event['operation'])} · #{event['dispatch_id']}"
+            )
+            self.player.configure()
+        elif self.selection.event:
+            indices, row = self.recorded_position
+            if indices is self.selection.indices and row == self.selection.row:
+                self.refresh_flow()
+            else:
+                self.filter_traffic()
+        self.player.setVisible(simulated)
+        self.player.status.setVisible(simulated)
+        self.visible_map.zoom = previous.zoom
+        self.visible_map.pan(previous.offset)
+        if self.selection.event:
+            self.activate_chip()
+            self.pin_changed.emit(self)
 
     def save_controls(self):
         chip = self.chip_map
@@ -117,9 +212,11 @@ class ChipPane(QWidget):
             map=self.map_mode.currentIndex(),
             metrics=self.map_controls.settings(),
             navigation=self.navigation.settings(),
+            npe=self.player.settings(),
+            memory_overlay=self.memory_preference,
             network=self.network.currentIndex(),
-            zoom=chip.zoom,
-            offset=chip.offset,
+            zoom=self.visible_map.zoom,
+            offset=self.visible_map.offset,
             tile=list(chip.selected) if chip.selected else [],
             source_only=self.source_only.isChecked(),
             link=[link.noc, *link.start, *link.end] if link else [],
@@ -128,6 +225,15 @@ class ChipPane(QWidget):
         )
 
     def display(self, new_run, changed):
+        event = self.selection.event or {}
+        self.update_memory()
+        available = bool(
+            event.get("dispatch_id") is not None and self.selection.run.matched_traffic
+        )
+        self.npe.setEnabled(available)
+        if new_run or not available:
+            self.npe.setChecked(False)
+            self.player.configure()
         if not self.selection.run or not self.selection.run.chip:
             self.chip_map.group = None
             self.link_history = {}
@@ -136,10 +242,15 @@ class ChipPane(QWidget):
         if new_run:
             self.capture_path = str(self.selection.run.path)
             self.load_chip()
-        event = self.selection.event or {}
         self.chip_map.group = self.selection.run.traffic.get(
             (event.get("device"), event.get("dispatch_id"))
         )
+        if self.npe.isChecked():
+            self.chip_title.display(
+                f"TT-NPE · {short_op(event['operation'])} · #{event['dispatch_id']}"
+            )
+            self.player.configure()
+            return
         self.filter_traffic()
 
     def load_chip(self):
@@ -182,6 +293,9 @@ class ChipPane(QWidget):
         self.show_transfer(pos)
 
     def pick_core(self, point, source=False):
+        if self.npe.isChecked():
+            self.player.map.follow_tile(point)
+            return
         self.unpin()
         self.chip_map.selected = point
         with QSignalBlocker(self.source_only):
@@ -190,6 +304,10 @@ class ChipPane(QWidget):
         self.activate_chip()
 
     def inspect_traffic(self, url):
+        if self.npe.isChecked():
+            if url.scheme() == "clear":
+                self.player.map.follow_tile(None)
+            return
         action = url.scheme()
         if action == "clear":
             self.pick_core(None)
@@ -258,7 +376,7 @@ class ChipPane(QWidget):
                 commands.append(t)
         self.selection_data = MapMetrics()
         index = self.selection.index
-        if index is not None and (chip.group or self.selection.run.core_pools):
+        if index is not None and (chip.group or self.selection.run.occupancy):
             subset = commands if chip.group and len(commands) != len(chip.group.transfers) else None
             self.selection_data = self.selection.run.stats.chip_metrics(index, subset)
         self.all_commands = chip.load_commands(commands, self.selection_data)

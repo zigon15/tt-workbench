@@ -8,10 +8,13 @@ from tt_explorer.analysis.data import dependency_graph
 from tt_explorer.analysis.history import Entry, history_rows
 from tt_explorer.analysis.operations import short_op
 from tt_explorer.analysis.path_data import MODES, path_rows, spans
+from tt_explorer.chip.playback import Dispatch
 from tt_explorer.exports.archive import archive_writer, encode, write_checks, write_csv
 from tt_trace.artifacts import profile_key, run_id
 from tt_trace.benchmarks import host_times
 from tt_trace.bottlenecks import run_analysis
+from tt_trace.npe import MODEL_HASH, RESOLUTIONS, REVISION
+from tt_trace.npe.timeline import read_timeline
 from tt_trace.traffic import METRICS, TILE_METRICS, distance
 
 NOTES = [
@@ -21,6 +24,11 @@ NOTES = [
     "MOp estimates logical work (two ops per multiply-add). Ratios use calls with both measurements.",
     "NoC payload counts multicast once. Rates use BRISC/NCRISC ticks. Modeled shared hops do not prove contention.",
     "Command and flow_index start at zero per dispatch. Timestamps and flow bounds are issue ticks.",
+    (
+        "TT-NPE timelines loaded in this session are estimates. Cycles restart per dispatch. "
+        "Demand entries use [device, y, x, lane, bytes/cycle]. Transfer IDs join active_transfers "
+        "within one event and resolution. command_index refers to the recorded command."
+    ),
     "Estimated link demand (pressure_pct) = 100 × demand_ratio. Divide routed bytes by noc_ticks and link_capacity_bpt. Values can exceed 100% and cannot establish stalls.",
     "Endpoint pairs use the highest demand of any directed link along the route.",
     "Tile noc_link, noc_pair and noc_tile metrics contain [NoC 0, NoC 1, NoC 0 minus NoC 1].",
@@ -29,9 +37,94 @@ NOTES = [
     "Kernel rows describe enclosing dispatches and can overlap. A multi-layer call has one combined layer label.",
     "Graph definitions and memory pool peaks describe the whole run. Selected calls identify their graph origins.",
     "Filtered memory records include buffers live at selected calls. Peak live is the largest sampled total across pools.",
+    "Occupancy samples are per dispatch. Each DRAM channel appears once. Null means unmeasured. Do not add bank reservations to Tracy pools.",
+    "Residency changes include all traffic regardless of pin. Estimated deliveries can include repeated writes. CB events use recorded ticks relative to the dispatch origin; arrivals use simulated completion cycles.",
     "Whole-phase host times include all work in that pass, even for a filtered selection.",
     "Checks cover whole selected passes. Provisional training quality uses parameter gradients across selected backward steps.",
 ]
+
+
+def npe_rows(timelines, event_ids, table):
+    for event_id in event_ids:
+        for cycles in RESOLUTIONS:
+            result = timelines.get((event_id, cycles))
+            if not result:
+                continue
+            timeline = read_timeline(result["timeline"])
+            for row in timeline[table]:
+                yield {
+                    "event_id": event_id,
+                    "cycles_per_timestep": cycles,
+                    "trace_origin_tick": result["trace_origin_tick"],
+                    **row,
+                }
+
+
+def residency_rows(views, event_ids):
+    for pane, (timeline, cycles, _, scale) in sorted(views.items()):
+        for offset, row in zip(timeline.offsets, timeline.rows, strict=True):
+            uid = row["event_id"]
+            history = timeline.histories.get(uid)
+            if uid not in event_ids or history is None:
+                continue
+            for key, changes in history.history.items():
+                for change in changes:
+                    yield {
+                        "pane": pane,
+                        "event_id": uid,
+                        "cycles_per_timestep": cycles,
+                        "offset": offset,
+                        "origin_tick": history.origin,
+                        "xy": key if isinstance(key, tuple) else None,
+                        "channel": key if isinstance(key, int) else None,
+                        "area_gain": scale[1 if isinstance(key, int) else 0],
+                        **asdict(change),
+                    }
+
+
+def playback_rows(chip, views, event_ids):
+    for pane, (timeline, cycles, focus, _) in sorted(views.items()):
+        for offset, row in zip(timeline.offsets, timeline.rows, strict=True):
+            if row["event_id"] not in event_ids:
+                continue
+            base = {
+                "pane": pane,
+                "event_id": row["event_id"],
+                "cycles_per_timestep": cycles,
+                "offset": offset,
+                "noc": focus.noc,
+                "tile": focus.tile,
+                "link": focus.hop,
+                "routing_patch": row.get("routing_patch"),
+                "ignored_profiler_markers": row.get("ignored_profiler_markers"),
+                "recorded_only": row.get("recorded_only"),
+                "trace_origin_tick": row.get("trace_origin_tick"),
+                "end_cycle": row.get("end_cycle"),
+                "error": row.get("error"),
+            }
+            if "timeline" not in row:
+                yield dict(
+                    base,
+                    start_cycle=None,
+                    active_transfers=None,
+                    active_count=None,
+                    peak_link_bytes_per_cycle=None,
+                    pinned_bytes_per_cycle=None,
+                )
+                continue
+            data = Dispatch(chip, row["timeline"])
+            data.filter(focus)
+            for i, frame in enumerate(data.frames):
+                links, _ = data.samples(i)
+                active = [packet.id for packet in data.active(i)]
+                yield dict(
+                    base,
+                    start_cycle=frame["start_cycle"],
+                    active_transfers=active,
+                    active_count=len(active),
+                    peak_link_bytes_per_cycle=max(links.values(), default=0),
+                    pinned_bytes_per_cycle=links.get(focus.hop, 0) if focus.hop else None,
+                )
 
 
 def dataflow(run, indices):
@@ -408,6 +501,43 @@ def write_report(archive, run, indices, clock):
             "pool address bytes alloc_ns free_ns run_peak_bytes",
         ),
     }
+    if run.occupancy and chip:
+        streams["occupancy"] = (
+            lambda: (
+                row
+                for i in indices
+                for event in (run.events[i],)
+                for row in run.occupancy.sample(event).export(event, chip)
+            ),
+            (
+                "event_id device dispatch_id tracy_ns mesh space xy channel source allocated_bytes "
+                "circular_bytes dataflow_bytes tracked_bytes capacity_bytes occupancy_pct warning"
+            ),
+        )
+    if run.npe_timelines or run.npe_views:
+        event_ids = dict.fromkeys(run.events[i]["id"] for i in indices)
+        timelines = run.npe_timelines.copy()
+        views = run.npe_views.copy()
+        report["npe"] = {"revision": REVISION, "model_sha256": MODEL_HASH, "congestion": "fast"}
+        streams["residency"] = (
+            lambda: residency_rows(views, event_ids),
+            "pane event_id cycles_per_timestep offset origin_tick xy channel area_gain cycle action address size resident estimated cb proc command",
+        )
+        streams["npe_playback"] = (
+            lambda: playback_rows(chip, views, event_ids),
+            (
+                "pane event_id cycles_per_timestep offset noc tile link routing_patch ignored_profiler_markers recorded_only trace_origin_tick end_cycle error start_cycle "
+                "active_transfers active_count peak_link_bytes_per_cycle pinned_bytes_per_cycle"
+            ),
+        )
+        for table in ("transfers", "frames"):
+
+            def rows(table=table):
+                return npe_rows(timelines, event_ids, table)
+
+            first = next(rows(), None)
+            if first:
+                streams["npe_" + table] = (rows, " ".join(first))
     for name, (rows, fields) in streams.items():
         write_csv(archive, name, rows(), fields.split())
     with (

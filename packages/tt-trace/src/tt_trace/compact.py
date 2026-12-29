@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import contextmanager
 from zipfile import BadZipFile, ZipFile
 
 from .artifacts import load
@@ -31,17 +32,32 @@ def read_header(path):
     return data
 
 
-def traffic_files(run):
-    """Stream one dispatch at a time, without extracting files from a saved run."""
+@contextmanager
+def traffic_index(run):
+    """Open the trace directory once, deferring decompression until a dispatch is selected."""
     if path := archive_path(run):
         try:
             with ZipFile(path) as archive:
-                for name in archive.namelist():
-                    if name.startswith("noc/") and name.endswith(".json"):
-                        yield name[4:], json.loads(archive.read(name))
+                names = [
+                    n[4:]
+                    for n in archive.namelist()
+                    if n.startswith("noc/") and n.endswith(".json")
+                ]
+                yield names, lambda name: json.loads(archive.read("noc/" + name))
         except BadZipFile as exc:
             raise ValueError(f"Invalid measurement archive: {path}") from exc
     else:
-        for file in sorted((run / "traces/noc").glob("noc_trace*.json")):
-            if re.fullmatch(r"noc_trace_dev\d+.*_ID\d+\.json", file.name):
-                yield file.name, load(file)
+        root = run / "traces/noc"
+        names = [
+            file.name
+            for file in sorted(root.glob("noc_trace*.json"))
+            if re.fullmatch(r"noc_trace_dev\d+.*_ID\d+\.json", file.name)
+        ]
+        yield names, lambda name: load(root / name)
+
+
+def traffic_files(run):
+    """Stream one dispatch at a time, without extracting files from a saved run."""
+    with traffic_index(run) as (names, read):
+        for name in names:
+            yield name, read(name)

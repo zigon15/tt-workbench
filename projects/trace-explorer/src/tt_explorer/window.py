@@ -169,6 +169,9 @@ class Viewer(QMainWindow):
             return
         if self.export_job:
             self.export_job.wait()
+        for pane in self.tabs.panes:
+            if "chip" in pane.pages:
+                pane.pages["chip"].player.shutdown()
         if self.settings is not None:
             self.settings.setValue("geometry", self.saveGeometry())
             self.settings.setValue("panels", self.panel_state)
@@ -285,12 +288,12 @@ class Viewer(QMainWindow):
     def keyPressEvent(self, event):
         if self.selection.run and "chip" in self.tabs.views and not self.tabs.isHidden():
             if event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
-                self.active_chip.chip_map.zoom_at(
+                self.active_chip.visible_map.zoom_at(
                     1 / 1.2 if event.key() == Qt.Key.Key_Minus else 1.2
                 )
                 return
             if event.key() == Qt.Key.Key_F:
-                self.active_chip.chip_map.fit()
+                self.active_chip.visible_map.fit()
                 return
         super().keyPressEvent(event)
 
@@ -477,7 +480,7 @@ class Viewer(QMainWindow):
 
     def update_chip_details(self, pane, preserve):
         if self.active_chip is pane:
-            html = pane.chip_map.description()
+            html = pane.visible_map.description()
             if preserve:
                 update_in_place(self.core_info, html)
             else:
@@ -485,7 +488,7 @@ class Viewer(QMainWindow):
 
     def inspector_topic(self):
         if self.inspector.currentWidget() == self.core_info and self.active_chip:
-            if self.active_chip.chip_map.selected_link:
+            if self.active_chip.visible_map.selected_link:
                 return "noc-link"
             return "chip-inspector"
         return self.inspector.tabText(self.inspector.currentIndex()).lower()
@@ -718,7 +721,7 @@ class Viewer(QMainWindow):
 
     def configure_workspace(self, default):
         run = self.selection.run
-        chip = bool(run and run.chip and (run.matched_traffic or run.core_pools))
+        chip = bool(run and run.chip and (run.matched_traffic or run.occupancy))
         mode = self.tabs.mode or self.workspace_state.get("layout")
         if self.initial_view:
             mode = "single"
@@ -810,8 +813,8 @@ class Viewer(QMainWindow):
         """Only the active chip pane supplies the shared inspector and link chart."""
         self.active_chip = pane
         if pane:
-            self.core_info.setHtml(pane.chip_map.description())
-        link = pane.chip_map.selected_link if pane else None
+            self.core_info.setHtml(pane.visible_map.description())
+        link = pane.visible_map.selected_link if pane else None
         self.history_panel.follow_link(link, pane.link_history if link else {})
 
     def inspect_traffic(self, url):

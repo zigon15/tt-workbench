@@ -8,7 +8,8 @@ from pathlib import Path
 
 from tt_explorer.analysis.operations import kernels, shape_text, short_op
 from tt_explorer.analysis.statistics import Statistics
-from tt_memory import read_pools, tensor_rows
+from tt_memory import read_locations, tensor_rows
+from tt_memory.occupancy import Occupancy
 from tt_trace.artifacts import METAL, READABLE_FORMATS, load, run_files, sort_key
 from tt_trace.checks import read_checks, read_failure_comparisons, select_checks
 from tt_trace.cycles import read_kernel_cycles
@@ -191,9 +192,15 @@ class Run:
         self.failure_reference = None
         self.checks = self.comparison.get("tensors", [])
         memory = self.path / "traces/allocations.csv"
-        self.pools, self.core_pools = read_pools(memory, self.meta.get("mock_meshes", []))
+        mocks = self.meta.get("mock_meshes", [])
+        self.pools, self.core_pools, channels = read_locations(memory, mocks)
         self.chip = None if self.cpu else topology_for_run(self.path)
+        self.occupancy = Occupancy(
+            self.path / "traces/metal/memory.jsonl", self.chip, mocks, self.core_pools, channels
+        )
         self.traffic = read_traffic(self.path, self.chip)
+        self.npe_timelines = {}
+        self.npe_views = {}
         self.clock = clock_mhz(self.path)
         timing = {} if self.cpu else read_kernel_cycles(self.path)
         self.devices = {e["device"] for e in self.events if e.get("device") is not None}

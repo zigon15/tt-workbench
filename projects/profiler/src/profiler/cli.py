@@ -223,9 +223,11 @@ def parser():
     )
     cli.add_argument("--allow-dirty", action="store_true", help="accept uncommitted changes once")
     subs = cli.add_subparsers(dest="command")
+    from . import npe
     from .campaign_cli import add_commands
 
     add_commands(subs)
+    npe.add_commands(subs)
     workspace.add_commands(subs)
     benchmark_commands(subs)
     compilation = subs.add_parser(
@@ -234,6 +236,15 @@ def parser():
     compilation.add_argument("id")
     compilation.add_argument("--json", action="store_true")
     compilation.add_argument("--output", type=Path, default=argparse.SUPPRESS)
+    memory = subs.add_parser("memory", help="inspect saved L1 and DRAM occupancy by dispatch")
+    memory.add_argument("id")
+    memory.add_argument("--step", type=int)
+    memory.add_argument("--dispatch", type=int)
+    memory.add_argument(
+        "--events", action="store_true", help="check address and circular buffer trace coverage"
+    )
+    memory.add_argument("--json", action="store_true", help="include per-core and per-channel rows")
+    memory.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     analysis = subs.add_parser("analyse", help="inspect compiler and dispatch evidence offline")
     analysis.add_argument("run_id")
     analysis.add_argument("--baseline")
@@ -858,6 +869,14 @@ def main(argv=None):
         if args.command is None:
             cli.print_help()
             return 0
+        if args.command == "npe":
+            from .npe import dispatch
+
+            return dispatch(args)
+        if args.command == "memory":
+            from .memory import report
+
+            return report(resolve_run(args.output, args.id), args)
         if args.command == "benchmark":
             from .tiers import dispatch
 

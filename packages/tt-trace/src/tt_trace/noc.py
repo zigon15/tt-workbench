@@ -8,8 +8,8 @@ import yaml
 
 from tt_topology import Point, Topology
 
-from .artifacts import METAL, SIMULATOR, load
-from .compact import archive_path, read_header, traffic_files
+from .artifacts import METAL, SIMULATOR
+from .compact import archive_path, read_header, traffic_files, traffic_index
 from .traffic import core_usage, measure
 
 
@@ -83,6 +83,10 @@ class Transfer:
         elif "dx" in row and "dy" in row and "WITH_STATE" not in kind:
             # With-state commands can have placeholder coordinates in older exports.
             peers = ((row["dx"], row["dy"]),)
+        src_addr, dst_addr = row.get("src_addr"), row.get("dst_addr")
+        if row.get("address_format") == "local_remote_v1":
+            local, remote = row.get("local_addr"), row.get("remote_addr")
+            src_addr, dst_addr = (remote, local) if kind.startswith("READ") else (local, remote)
         return cls(
             (row["sx"], row["sy"]),
             peers,
@@ -92,8 +96,8 @@ class Transfer:
             row["timestamp"],
             row["proc"],
             row.get("vc"),
-            row.get("src_addr"),
-            row.get("dst_addr"),
+            src_addr,
+            dst_addr,
         )
 
 
@@ -104,6 +108,18 @@ class Traffic:
     starts: dict = field(default_factory=dict)
     ends: dict = field(default_factory=dict)
     ticks: int | None = None
+    buffer_events: list = field(default_factory=list)
+
+    def record_kernel(self, row):
+        if row.get("zone") not in ("BRISC-KERNEL", "NCRISC-KERNEL"):
+            return
+        key = (row["sx"], row["sy"]), row["proc"]
+        phase = row["zone_phase"]
+        if phase not in ("ZONE_START", "ZONE_END"):
+            self.starts[key] = None
+            return
+        target = self.starts if phase == "ZONE_START" else self.ends
+        target[key] = row["timestamp"] if key not in target else None
 
     def finish(self):
         """Bound commands by matched BRISC/NCRISC kernel markers, not individual packet latency."""
@@ -118,6 +134,26 @@ class Traffic:
             if key not in self.starts or not self.starts[key] <= t.timestamp <= self.ends[key]:
                 return
         self.ticks = max(self.ends.values()) - min(self.starts.values())
+
+    def residency_counts(self):
+        """Count recorded evidence independently of the patch selection."""
+        actions = Counter(e["cb_event"] for e in self.buffer_events)
+        return {
+            "transfers": len(self.transfers),
+            "addressed": sum(
+                t.src_addr is not None and t.dst_addr is not None for t in self.transfers
+            ),
+            "reserve": actions["reserve"],
+            "push": actions["push"],
+            "pop": actions["pop"],
+            "compute_push": sum(
+                e["proc"].startswith("TRISC") and e["cb_event"] == "push"
+                for e in self.buffer_events
+            ),
+            "compute_pop": sum(
+                e["proc"].startswith("TRISC") and e["cb_event"] == "pop" for e in self.buffer_events
+            ),
+        }
 
     def summary(self, transfers=None):
         """Count one injection per command, including multicast."""
@@ -156,25 +192,30 @@ def clock_mhz(run):
 _DISPATCH = re.compile(r"noc_trace_dev(\d+).*_ID(\d+)\.json")
 
 
+def dispatch_key(filename):
+    if identity := _DISPATCH.fullmatch(filename):
+        return tuple(map(int, identity.groups()))
+
+
 def _read_groups(files, topology):
     records = defaultdict(Traffic)
     if topology is None:
         return records
     for filename, rows in files:
-        identity = _DISPATCH.fullmatch(filename)
+        identity = dispatch_key(filename)
         if not identity:
             continue
-        device, dispatch = map(int, identity.groups())
+        device, dispatch = identity
         for row in rows:
             if (row.get("src_device_id"), row.get("run_host_id")) != (device, dispatch):
                 continue
             group = records[device, dispatch]
+            if row.get("cb_event"):
+                group.buffer_events.append(row)
+                continue
             point = row["sx"], row["sy"]
             group.cores[point].add(row["proc"])
-            if row.get("zone") in ("BRISC-KERNEL", "NCRISC-KERNEL"):
-                key = point, row["proc"]
-                target = group.starts if row["zone_phase"] == "ZONE_START" else group.ends
-                target[key] = row["timestamp"] if key not in target else None
+            group.record_kernel(row)
             if row.get("type"):
                 item = Transfer.parse(row, topology)
                 if item:
@@ -188,28 +229,37 @@ def read_traffic(run, topology):
     return _read_groups(traffic_files(run), topology)
 
 
+def residency_coverage(run, events, chip):
+    """Count observed payload addresses and queue operations without running the estimator."""
+    for event, group in _event_groups(run, events, chip):
+        yield event["id"], group.residency_counts()
+
+
+def residency_totals(counts, events):
+    totals = Counter()
+    for row in counts:
+        totals.update(row)
+        totals["dispatches"] += 1
+    totals["selected"] = sum(e.get("dispatch_id") is not None for e in events)
+    return dict(totals)
+
+
 def _event_groups(run, events, chip):
     if chip is None:
         return
-    if archive_path(run):
-        records = read_traffic(run, chip)
-        for event in events:
-            if group := records.get((event.get("device"), event.get("dispatch_id"))):
-                yield event, group
-        return
     # Only retain the files for one dispatch in memory. Several files may
     # contribute to one dispatch; preserve file order and the trace event order.
-    files = defaultdict(list)
-    for file in sorted((run / "traces/noc").glob("noc_trace*.json")):
-        if match := _DISPATCH.fullmatch(file.name):
-            files[tuple(map(int, match.groups()))].append(file)
-    for event in events:
-        key = event.get("device"), event.get("dispatch_id")
-        if paths := files.get(key):
-            groups = _read_groups(((p.name, load(p)) for p in paths), chip)
-            if key in groups:
-                yield event, groups[key]
-            del groups
+    with traffic_index(run) as (names, read):
+        files = defaultdict(list)
+        for name in names:
+            files[dispatch_key(name)].append(name)
+        for event in events:
+            key = event.get("device"), event.get("dispatch_id")
+            if paths := files.get(key):
+                groups = _read_groups(((name, read(name)) for name in paths), chip)
+                if key in groups:
+                    yield event, groups[key]
+                del groups
 
 
 def iter_summaries(run, events):
@@ -236,6 +286,7 @@ def iter_summaries(run, events):
             device=event["device"],
             dispatch_id=event["dispatch_id"],
             transfers=len(group.transfers),
+            residency=group.residency_counts(),
         )
         yield summary
         del data, group

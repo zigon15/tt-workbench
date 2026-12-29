@@ -62,6 +62,10 @@ def settings(run):
     }
     values["batch_size"] = meta.get("batch_size", 1)
     values["device_timing"] = meta.get("device_timing", bool(meta.get("noc")))
+    if run.occupancy:
+        values["l1_accounting"] = (
+            "bank reservations" if run.occupancy.samples else "located Tracy allocations"
+        )
     values.update(meta.get("tolerances", {}))
     values.update(meta.get("optimizations", {"fp32_acc": True} if meta.get("fp32_acc") else {}))
     values["warmup_steps"], values["measured_steps"], values["total_steps"] = step_counts(meta)
@@ -175,6 +179,11 @@ def compare_runs(baseline, candidate, filters):
         for key in (*METRICS, *PEAKS)
         if key in a or key in b
     ]
+    if left.get("l1_accounting") != right.get("l1_accounting"):
+        warnings.append("Core L1 measurement coverage or allocation accounting differs.")
+        for row in rows:
+            if row["metric"] == "l1_bytes":
+                row["delta"] = None
     groups = []
     for key in sorted(groups_a.keys() | groups_b.keys()):
         ga, gb = groups_a.get(key, {}), groups_b.get(key, {})

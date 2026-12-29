@@ -349,6 +349,114 @@ destinations. `first_tick` and `last_tick` are inclusive issue timestamps.
 Hover depth counts endpoint transfers, including a multicast branch as one
 transfer regardless of intermediate routers.
 
+### Dispatch memory
+
+The optional [memory-occupancy hook](../patches/candidates/memory-occupancy/README.md)
+samples allocator reservations and program-local storage by physical device
+and dispatch ID. The **Memory** overlay and `occupancy` JSON/CSV rows use
+100 × tracked bytes / physical bank capacity from the saved SoC descriptor.
+Each L1 bank combines allocator, local circular buffer and dataflow/scratch
+bytes. Multiple DRAM ports share one channel sample. Lockstep reservations
+can be identical across banks with very different traffic.
+
+The ring shows the linear fraction, capped at 100%; red begins at 90%.
+In recorded and link-demand views the centred disk area shows the fraction
+reserved. In [liquid playback](#data-residency) the rim stays visible
+and the fill represents observed data. Exports retain uncapped values. Dashed rings and nulls
+mean missing placement or capacity. Missing dispatches never inherit prior
+levels. Seeking samples the selected dispatch, including when its TT-NPE
+timeline is unavailable. Within-dispatch traffic cannot establish queue
+fill, frees or additional allocations.
+
+Older `allocations.csv` files with explicit physical `device` and `core_x`,
+`core_y` or `channel` columns can supply located buffer bytes at `tracy_ns`
+(`alloc_ns` inclusive, `free_ns` exclusive; negative means still live).
+Aggregate Tracy pools remain separate. Never sum these with reservations,
+spread aggregate bytes evenly or infer physical IDs from mesh IDs.
+
+### TT-NPE timelines
+
+[TT-NPE](setup.md#optional-tt-npe) estimates demand for single-chip Blackhole
+device 0. Dispatch cycle zero is the earliest retained NoC record. The
+importer excludes TT-Metal's own `PROFILER-NOC-QUICK-PUSH` and `-SEND`
+flush markers, which can be unpaired, and keeps CB events outside TT-NPE.
+The original trace, kernel markers, command order and timestamps are preserved.
+The step slider concatenates visible dispatches in report order, including
+the final completion or later recorded CB event. With no NoC commands,
+`recorded_only` identifies the recorded kernel window or CB events. These
+intervals play without simulated traffic and are counted separately from
+validated timelines. An unavailable dispatch reserves one slider position
+and stops playback. This display clock omits gaps and overlap between
+dispatches. TT-NPE leaves TT-Sim execution, device spans and rankings unchanged.
+
+The fast congestion model applies demand across the route for each timestep.
+The [Workbench multicast correction](../projects/profiler/src/profiler/npe-multicast.patch)
+unions the directed torus paths to all worker sinks, counting shared links
+once. Routing to a rectangle edge can miss receivers across a wrap or add
+branches into columns without workers. Both fabrics must pass the independent
+route check before publication. Previously validated cache entries remain
+readable; `npe_playback.routing_patch` identifies corrected builds.
+Even at one cycle per timestep, packet positions and link stalls are
+unknown. [Memory](#dispatch-memory) is sampled separately. Changing
+resolution can change the estimates.
+Link width saturates at 60.9 B/cycle. TT-NPE omits demand at or below
+0.001 B/cycle. Tile pins select endpoint traffic, including all ports of
+the same DRAM channel. Link pins select transfers traversing that hop.
+Visible links retain total demand from all traffic sharing them. **Peak**
+visits the 100 highest local maxima of link demand within dispatches,
+excluding injection and absorption ports. A link pin restricts this search
+to that link. Each plateau counts once, with ties in timeline order.
+
+The [native worker](../packages/tt-trace/src/tt_trace/npe/worker.py) extends
+the estimator's statistics window through its cycle limit to retain transfers
+whose modelled start follows the final profiler marker. Workbench discards
+aggregate rates based on that window. It checks command IDs, bytes, endpoints,
+routes and timeline coverage before publishing each result. Stateful commands
+use the issuing RISC's preceding setup on that NoC; this can recover bytes
+absent from the recorded command totals.
+
+Performance JSON and CSV include `npe_frames` and `npe_transfers` for the
+selected events and all resolutions loaded into the current Explorer run.
+Join `active_transfers` to `id` by event and resolution. `command_index` maps
+to recorded issue order. Frame intervals exclude `end_cycle`; `link_demand`
+entries are `[device, y, x, lane, bytes_per_cycle]`.
+`npe_playback` preserves the last loaded selection per pane, with its pin,
+network, visible transfer IDs, peak and pinned demand, and missing results.
+Add `offset` to `start_cycle` for the frame's slider position. Filtering
+the export preserves these original offsets.
+
+### Data residency
+
+**Liquid flow** uses disk area proportional to bytes. L1 Auto sets a full
+disk to the largest resident byte count on any one core in the selected
+step or dispatch. All cores and moving drops share this scale throughout
+playback, including when pinned. A full disk reaches 97% of the tile radius.
+At 1× the reference is physical L1 or channel capacity; small drops can
+be subpixel. GDDR Auto uses one labelled
+area multiplier across all channels and dispatches, the largest power of two
+up to 2²⁰ keeping the peak fill at or below half the disk, with a minimum
+of 1×. Either scale can be set independently. Display saturates at a full
+disk; the rim always shows the physical reservation fraction. Viscosity
+stretches the drop while preserving area. Only demand trails fade. A multicast
+has one modelled completion. Each receiver takes a copy at its router and
+the copies reach their tile centres together at that completion.
+
+Reads establish source data at issue. Copies preserve the source and add
+one addressed range per receiver on simulated completion. Overlapping
+writes count once. [Instrumented](../patches/candidates/data-residency/README.md)
+CB pushes publish ranges and pops release them. Reserve alone publishes
+nothing. Recorded events use their original ticks relative to the dispatch
+origin. A late simulated arrival cannot restore bytes popped since issue.
+These clocks do not model compute stalls caused by network congestion.
+
+The reconstruction covers observed ranges only. Missing addresses produce
+a labelled delivery estimate that can count overwrites more than once.
+Between adjacent dispatches in a step, bytes persist only within matching
+bank ranges and a continuous Tracy allocation lifetime. Gaps, filtered-out
+calls and unverified lifetimes break continuity. Network and pin filters
+change the visible flows only. `residency` JSON/CSV rows preserve the
+per-bank changes, their cycle, command or CB, area gain and estimated status.
+
 ## Worker memory
 
 Static scheduling budgets available RAM at startup minus 1 GiB, using

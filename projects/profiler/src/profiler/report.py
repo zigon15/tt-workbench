@@ -10,7 +10,7 @@ from tt_memory import allocations, tensor_rows
 from tt_trace.artifacts import load, save, step_counts, suite_lock
 from tt_trace.benchmarks import measurements, xla_mode_label
 from tt_trace.effectiveness import evidence
-from tt_trace.noc import iter_summaries
+from tt_trace.noc import iter_summaries, residency_totals
 from tt_trace.traces import lowering, read_trace
 
 from .activity import peak_rss, record_peak
@@ -198,6 +198,7 @@ def write_traffic(run, events):
                             "active_cores",
                             "total_cores",
                             "transfers",
+                            "residency",
                         )
                     }
                 )
@@ -264,6 +265,9 @@ def report(run):
         save(out / "kernels.json", kernel_index(events, by_event))
         if cfg.get("noc") or (run / "traces/noc").is_dir():
             traffic = write_traffic(run, events)
+            summary["residency_coverage"] = residency_totals(
+                (r["residency"] for r in traffic), events
+            )
             # The Runs catalogue must not need to load the full link report.
             summary["noc_coverage"] = {
                 "dispatches": len(traffic),

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from tt_explorer.analysis.data import kernel_document
 from tt_explorer.analysis.operations import kernels, shape_text, size_text
+from tt_explorer.chip.memory import memory_html
 from tt_explorer.ui.rich_text import browser, table, update_in_place
 from tt_explorer.ui.style import (
     AMBER,
@@ -202,7 +203,8 @@ class Inspector(QTabWidget):
             info += f'<p style="color:{SUB}">{escape(e["reason"])}</p>'
         tensors = tensor_info(run, i)
         self.info.setHtml(info + "<h4>TENSORS</h4>" + tensors)
-        memory = "<h4>BUFFER TRACKING</h4>"
+        memory = memory_html(run.occupancy.sample(e), run.chip) if run.occupancy else ""
+        memory += "<h4>BUFFER TRACKING</h4>"
         now = e.get("tracy_ns")
         for name, pool in run.pools.items():
             active = pool.active(now)

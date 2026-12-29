@@ -1,0 +1,78 @@
+diff --git a/tt_metal/impl/program/program.cpp b/tt_metal/impl/program/program.cpp
+--- a/tt_metal/impl/program/program.cpp
++++ b/tt_metal/impl/program/program.cpp
+@@ -6,5 +6,7 @@
+ #include <circular_buffer.hpp>
+ #include <circular_buffer_config.hpp>
++#include <fstream>
++#include <llrt/metal_soc_descriptor.hpp>
+ #include <device.hpp>
+ #include <graph_tracking.hpp>
+ #include <enchantum/enchantum.hpp>
+@@ -804,6 +806,66 @@ std::vector<detail::KernelMeta> detail::collect_kernel_meta(const Program& program
+ }
+ 
+ std::vector<detail::KernelMeta> ProgramImpl::collect_kernel_meta(IDevice* device) const {
++    // Sample only when Workbench requests per-dispatch profiler metadata.
++    // Never retain Buffer pointers across allocator locks.
++    const char* directory = std::getenv("TT_METAL_PROFILER_DIR");
++    if (directory && std::getenv("TT_METAL_MEM_PROFILER") && std::getenv("TT_METAL_PROFILER_NO_CACHE_OP_INFO")) {
++        const auto mesh = device->get_mesh_device();
++        if (mesh && mesh->num_devices() == 1) {
++            const auto& soc = MetalContext::instance(get_context_id()).get_cluster().get_soc_desc(device->id());
++            const auto& alloc = *mesh->allocator_impl();
++            const auto& config = alloc.get_config();
++            const auto reserved = [&](BufferType type) {
++                return alloc.get_statistics(type).total_allocated_bytes;
++            };
++            const auto l1 = reserved(BufferType::L1) + (config.l1_small_size ? reserved(BufferType::L1_SMALL) : 0);
++            const auto dram = reserved(BufferType::DRAM) + (config.trace_region_size ? reserved(BufferType::TRACE) : 0);
++            // Local CB and Metal 2 DFB/scratch ranges may overlap across
++            // allocator grids. Merge intervals before counting each core.
++            const auto local = [](const auto& regions, const CoreCoord& core) {
++                std::vector<std::pair<uint64_t, uint64_t>> spans;
++                for (const auto& region : regions) {
++                    if (region.core_range.contains(core)) {
++                        spans.insert(spans.end(), region.l1_regions.begin(), region.l1_regions.end());
++                    }
++                }
++                std::sort(spans.begin(), spans.end());
++                uint64_t bytes = 0;
++                uint64_t end = 0;
++                for (const auto& [lo, hi] : spans) {
++                    if (hi > end) {
++                        bytes += hi - std::max(end, lo);
++                        end = hi;
++                    }
++                }
++                return bytes;
++            };
++            std::string line = fmt::format(
++                "{{\"version\":1,\"device\":{},\"mesh\":{},\"dispatch_id\":{},\"l1\":[",
++                device->id(), mesh->id(), detail::EncodePerDeviceProgramID(get_runtime_id(), device->id(), false));
++            for (uint32_t bank = 0; bank < alloc.get_num_banks(BufferType::L1); ++bank) {
++                const auto logical = alloc.get_logical_core_from_bank_id(bank);
++                const auto xy = soc.get_physical_tensix_core_from_logical(logical);
++                uint64_t extra = 0;
++                if (config.allocator_mode == AllocatorMode::HYBRID) {
++                    using ID = BankManager::AllocatorDependencies::AllocatorID;
++                    for (const auto& [lo, hi] : device->allocator_impl()->get_l1_allocated_ranges(ID{bank + 1})) {
++                        extra += hi - lo;
++                    }
++                }
++                line += fmt::format("{}[{},{},{},{},{}]", bank ? "," : "", xy.x, xy.y, l1 + extra,
++                                    local(cb_allocators_, logical), local(dfb_allocators_, logical));
++            }
++            line += "],\"dram\":[";
++            for (uint32_t bank = 0; bank < alloc.get_num_banks(BufferType::DRAM); ++bank) {
++                const auto xy = soc.get_dram_core_for_channel(alloc.get_dram_channel_from_bank_id(bank), 0);
++                line += fmt::format("{}[{},{},{}]", bank ? "," : "", xy.x, xy.y, dram);
++            }
++            static std::mutex log_mutex;
++            std::scoped_lock lock(log_mutex);
++            std::ofstream(std::filesystem::path(directory) / "memory.jsonl", std::ios::app) << line << "]}\n";
++        }
++    }
+     std::vector<detail::KernelMeta> result;
+     result.reserve(this->num_kernels());
+     for (const auto& m : this->kernels_) {

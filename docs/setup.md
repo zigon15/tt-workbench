@@ -117,6 +117,34 @@ Smoke tests and captures refresh the stack when build inputs change.
 verify loaded libraries. Local regression tests use `uv run pytest -q`.
 Set `TEST_TTSIM=1` only for intentional simulator tests.
 
+## Optional TT-NPE
+
+For [offline NoC simulation](campaigns.md#tt-npe-timelines), use Linux x86-64
+with AVX2, Git, GCC 12+, CMake, Ninja, Python development headers, `prlimit`
+and `zstd`. Initial setup downloads the [pinned estimator and Blackhole
+model](../packages/tt-trace/src/tt_trace/npe/__init__.py) and CMake dependencies.
+
+```bash
+JOBS=$(nproc --ignore=2) uv run tt-profile npe setup
+uv run tt-profile npe status
+uv run tt-profile npe simulate CAPTURE_ID --step 0
+uv run tt-profile npe report CAPTURE_ID --step 0
+```
+
+The build uses the stack lock and a separate install under
+`output/toolchains/tt-npe/` per revision, routing patch and Python ABI. Repeat
+setup after a routing patch change. No compiler stack rebuild
+or TT-Sim capture is required. Use a saved full Blackhole trace with
+`inputs/soc_descriptor.yaml` and `reports/events.json`. The same reader handles
+archived NoC records. `report` reads the cache without loading the estimator.
+
+Each job processes one dispatch at a time. The native child has a 4 GiB
+address-space limit and a 120 s deadline per dispatch. A failed or interrupted
+job retains completed dispatches. Rerun the same selection to resume. Exit 2
+indicates incomplete coverage. `output/cache/npe/` holds compressed timelines
+and manifests keyed by trace, descriptor, estimator, device model, settings and
+schema. Removing this cache requires regeneration; captures remain unchanged.
+
 ## Compatibility
 
 At optimisation levels 1 and 2, workers reconcile the compiler's 12-column

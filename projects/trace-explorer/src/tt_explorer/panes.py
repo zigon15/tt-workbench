@@ -64,6 +64,8 @@ class Pane(QWidget):
     def create_page(self, key):
         _, view = VIEWS[key]
         page = view(self.selection, self.config)
+        if key == "chip":
+            page.player.slot = self.slot + 1
         self.created.emit(page)
         return page
 
@@ -172,7 +174,7 @@ class Workspace(QWidget):
         self.unavailable = {}
         if not run or not run.chip:
             self.unavailable["chip"] = "Chip view requires a TT-Sim run and a Blackhole descriptor."
-        elif not run.matched_traffic and not run.core_pools:
+        elif not run.matched_traffic and not run.occupancy:
             self.unavailable["chip"] = (
                 "No NoC or per-core memory records. Use Full capture for NoC traces."
             )

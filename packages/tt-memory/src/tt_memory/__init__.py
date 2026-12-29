@@ -108,28 +108,37 @@ class Pool:
         return [b for b in self.records if b.start <= ns and (b.end < 0 or ns < b.end)]
 
 
-def read_pools(path, mock_meshes=()):
-    """Index device pools and optional per-core L1 records in one CSV pass."""
+def read_locations(path, mock_meshes=()):
+    """Index pools and any explicitly located L1 or DRAM allocations in one CSV pass."""
     if not path.is_file():
-        return {}, {}
+        return {}, {}, {}
     prefixes = tuple(f"Device {mesh} " for mesh in mock_meshes)
     by_name = defaultdict(list)
     by_core = defaultdict(list)
+    by_channel = defaultdict(list)
     with path.open(newline="") as stream:
         for row in csv.DictReader(stream):
             if row["pool"].startswith(prefixes):
                 continue
             block = Allocation(*(int(row[k]) for k in ("address", "bytes", "alloc_ns", "free_ns")))
             by_name[row["pool"]].append(block)
-            if row["pool"].split()[-1:] == ["L1"] and all(
+            kind = row["pool"].rpartition(" ")[2]
+            if kind in ("L1", "L1_SMALL") and all(
                 row.get(k) for k in ("device", "core_x", "core_y")
             ):
                 point = int(row["core_x"]), int(row["core_y"])
                 by_core[int(row["device"]), point].append(block)
+            if kind == "DRAM" and row.get("device") and row.get("channel"):
+                by_channel[int(row["device"]), int(row["channel"])].append(block)
     return (
         {name: Pool(records) for name, records in sorted(by_name.items())},
         {key: Pool(records) for key, records in by_core.items()},
+        {key: Pool(records) for key, records in by_channel.items()},
     )
+
+
+def read_pools(path, mock_meshes=()):
+    return read_locations(path, mock_meshes)[:2]
 
 
 def allocations(path, mock_meshes=()):

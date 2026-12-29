@@ -1,0 +1,36 @@
+diff --git a/tt_npe/cpp/src/device_models/custom.cpp b/tt_npe/cpp/src/device_models/custom.cpp
+--- a/tt_npe/cpp/src/device_models/custom.cpp
++++ b/tt_npe/cpp/src/device_models/custom.cpp
+@@ -355,25 +355,17 @@
+ nocRoute CustomDeviceModel::torusMulticastRoute(
+     nocIndex noc,
+     const Coord& startpoint,
+     const MulticastCoordSet::CoordGrid& grid) const {
+     boost::unordered_flat_set<nocLinkID> unique_links;
+-    if (noc == 0) {
+-        for (int col = grid.start_coord.col; col <= grid.end_coord.col; ++col) {
+-            const auto partial_route = unicastRoute(
+-                noc,
+-                startpoint,
+-                {startpoint.device_id, grid.end_coord.row, static_cast<int16_t>(col)});
+-            unique_links.insert(partial_route.begin(), partial_route.end());
+-        }
+-    } else {
+-        for (int row = grid.start_coord.row; row <= grid.end_coord.row; ++row) {
+-            const auto partial_route = unicastRoute(
+-                noc,
+-                startpoint,
+-                {startpoint.device_id, static_cast<int16_t>(row), grid.end_coord.col});
+-            unique_links.insert(partial_route.begin(), partial_route.end());
++    // Match the sinks used by modelCongestion and timeline serialization.
++    // A single geometric edge cannot cover both torus directions, an
++    // interior source or gaps in the worker grid.
++    for (const auto& sink : MulticastCoordSet(grid.start_coord, grid.end_coord)) {
++        if (getCoreType(sink) == CoreType::WORKER) {
++            const auto branch = torusUnicastRoute(noc, startpoint, sink);
++            unique_links.insert(branch.begin(), branch.end());
+         }
+     }
+     return {unique_links.begin(), unique_links.end()};
+ }
+ 

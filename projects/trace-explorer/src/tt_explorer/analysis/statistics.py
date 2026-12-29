@@ -164,13 +164,13 @@ class Statistics:
         group = self.run.traffic.get((row["device"], row["dispatch_id"]))
         commands = transfers if transfers is not None else group.transfers if group else ()
         data = measure(self.run.chip, group, commands, self.run.link_capacity)
-        if self.run.chip:
-            for (device, point), pool in self.run.core_pools.items():
-                if row["device"] == device and self.run.chip.tiles.get(point) == "Tensix":
-                    # An allocation trace can be present without NoC instrumentation.
-                    if point not in data.tiles:
-                        data.tiles[point] = dict.fromkeys(TILE_METRICS)
-                    data.tiles[point]["l1_bytes"] = pool.live(row["tracy_ns"])
+        if self.run.chip and self.run.occupancy:
+            snapshot = self.run.occupancy.sample(self.run.events[i])
+            for point, usage in snapshot.cores.items():
+                # A dispatch snapshot can be present without NoC instrumentation.
+                if point not in data.tiles:
+                    data.tiles[point] = dict.fromkeys(TILE_METRICS)
+                data.tiles[point]["l1_bytes"] = usage.used
         if transfers is None:
             self._volumes[i] = {hop: values["bytes"] for hop, values in data.links.items()}
         return data

@@ -29,6 +29,27 @@ estimated demand. Hovering a multicast receiver highlights its branch.
 Following connections across several transfers suggests possible paths; it cannot prove data
 dependencies. See [NoC measurement limits](../docs/campaigns.md#measurement-limits).
 
+**Chip / NoC → TT-NPE** switches the chip pane to simulated playback.
+[Install the optional estimator](../docs/setup.md#optional-tt-npe) to simulate,
+or load cached timelines with `zstd`. **Step** joins the visible dispatches.
+**Simulate** starts playback at cycle zero with Loop on by default.
+**Load cache** opens paused.
+**Liquid flow** shows [resident data](../docs/campaigns.md#data-residency)
+and byte-scaled transfers. L1 Auto scales all cores to the largest per-core
+fill in the selection. Use the gear to adjust the L1 and GDDR scales.
+GDDR reservoirs remain visible on older captures; dashed rims indicate
+unavailable reservations. **Link demand**
+shows each timestep directly. Pin a core, DRAM channel or link to follow its
+traffic. Performance exports include [simulation data and pane filters](../docs/campaigns.md#tt-npe-timelines).
+
+**Chip / NoC → Memory** overlays tracked L1 reservations on cores and one
+reservoir per DRAM channel at the edges. It works with recorded commands
+and TT-NPE. Capture with the [optional TT-Metal instrumentation](../patches/candidates/memory-occupancy/README.md).
+`tt-profile memory ID` and performance exports use the same
+[dispatch samples](../docs/campaigns.md#dispatch-memory).
+`tt-profile memory ID --events` reports address and circular buffer coverage
+for [residency captures](../patches/candidates/data-residency/README.md).
+
 TT-Sim supports [reference and aligned TT-XLA](../docs/stack-alignment.md)
 and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
 Trace Explorer groups [standard fixes](../patches/fixes/README.md) by name
@@ -39,6 +60,14 @@ archived captures. ✓ means available, ◐ partial or uncertain, ✕ missing an
 — inapplicable. Hover for coverage. Device timing and core activity use
 measured calls; NoC and check summaries include warm-up when recorded.
 The Checks column reports numerical outcomes separately.
+
+**Memory allocations** checks for Tracy allocation lifetimes. **Memory
+occupancy** checks for L1 and GDDR samples at each dispatch. **Data residency**
+shows transfer address coverage and circular buffer reserve, push and pop
+counts. A tick requires records for every dispatch, both addresses on every
+payload transfer and all three buffer event types somewhere in the capture.
+Older traces show an ellipsis during the background check. See
+[residency limits](../docs/campaigns.md#data-residency).
 
 **Runs** defaults to Benchmarks in the official store and Experiments in the experimental store.
 The history selector remembers your choice. All runs includes unclassified

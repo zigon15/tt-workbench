@@ -26,6 +26,7 @@ from tt_explorer.chip.links import (
     lane_segments,
     pulse_position,
 )
+from tt_explorer.chip.memory import gutters, memory_html, paint_memory, tooltip
 from tt_explorer.ui.formatting import coord, link_name, rate_text
 from tt_explorer.ui.rich_text import table
 from tt_explorer.ui.style import (
@@ -42,6 +43,7 @@ from tt_explorer.ui.style import (
     tile_ink,
     tint,
 )
+from tt_memory.occupancy import Snapshot
 from tt_trace.traffic import METRICS, MapMetrics, paths
 
 LABELS = {"Ethernet": "E", "ARC": "A", "PCIe": "P", "Router": "·", "Harvested": "×"}
@@ -65,6 +67,9 @@ class ChipMap(QWidget):
         self.setMinimumHeight(145)
         self.chip = None
         self.group = None
+        self.memory = Snapshot()
+        self.show_memory = False
+        self.memory_boundary = False
         self.selected = None
         self.mode = "links"
         self.selected_link = None
@@ -102,8 +107,13 @@ class ChipMap(QWidget):
         self.clock = None
         self.progress = 0.0
 
+    @property
+    def has_gutters(self):
+        return self.show_memory
+
     def layout_grid(self):
-        scale = min((self.width() - 55) / self.chip.width, (self.height() - 46) / self.chip.height)
+        width = self.chip.width + (5 if self.has_gutters else 0)
+        scale = min((self.width() - 55) / width, (self.height() - 46) / self.chip.height)
         scale *= self.zoom
         x = (self.width() - self.chip.width * scale) / 2 + 5 + self.offset.x() * scale
         y = (self.height() - self.chip.height * scale) / 2 + 7 + self.offset.y() * scale
@@ -112,7 +122,10 @@ class ChipMap(QWidget):
     def pan(self, offset):
         # Store the displacement in tiles, so resizing a pane preserves its focus.
         bound = (1 - 1 / self.zoom) / 2
-        dx, dy = self.chip.width * bound, self.chip.height * bound
+        dx, dy = (
+            (self.chip.width + (5 if self.has_gutters else 0)) * bound,
+            self.chip.height * bound,
+        )
         self.offset = QPointF(max(-dx, min(dx, offset.x())), max(-dy, min(dy, offset.y())))
         self.set_hover()
         QToolTip.hideText()
@@ -158,6 +171,11 @@ class ChipMap(QWidget):
             )
             if point in self.chip.tiles:
                 return point
+            if self.has_gutters:
+                for _, port, center in gutters(self.chip, (x, y, scale)):
+                    delta = event.position() - center
+                    if delta.x() ** 2 + delta.y() ** 2 <= (0.9 * scale) ** 2:
+                        return port
         return None
 
     def link_at(self, pos):
@@ -497,8 +515,13 @@ class ChipMap(QWidget):
         point = self.point_at(event)
         if point != self.hover or self.hover_link or self.hover_pair:
             self.set_hover(tile=point)
-            if point and self.tooltips:
+            if point and (self.tooltips or self.show_memory):
                 text = self.endpoint(point)
+                if self.show_memory:
+                    text += "\n" + tooltip(self.memory, self.chip, point)
+                    if not self.tooltips:
+                        QToolTip.showText(event.globalPosition().toPoint(), text, self)
+                        return
                 if self.heat_key != "off" and self.heat_mode == "combined":
                     prefix = "Peak outgoing " if self.heat_key in METRICS else ""
                     text += f"\n{prefix}{OPTIONS[self.heat_key][0]}: {metric_text(self.heat_key, self.tile_heat.get(point))}"
@@ -631,10 +654,20 @@ class ChipMap(QWidget):
                 p.setFont(font(10, True))
                 p.drawText(rect, center, f"{io_bytes / 1024:.2g}")
                 p.setFont(font(max(9, min(13, int(s * 0.36))), True))
-            elif kind == "Tensix" and point in active:
+            elif kind == "Tensix" and point in active and not self.show_memory:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(ink if io_bytes or overlay else ACTIVE_TENSIX))
                 p.drawEllipse(rect.center(), s * 0.095, s * 0.095)
+        if self.has_gutters:
+            paint_memory(
+                p,
+                (x, y, s),
+                self.chip,
+                self.memory if self.show_memory else None,
+                self.selected,
+                boundary=self.memory_boundary,
+                levels=getattr(self, "levels", None) if self.memory_boundary else None,
+            )
         if self.show_arrows:
             grid = x, y, s
             self.update_geometry(grid)
@@ -943,6 +976,8 @@ class ChipMap(QWidget):
                 html += table(
                     [(OPTIONS[k][0], metric_text(k, v)) for k, v in row.items() if v is not None]
                 )
+        if self.show_memory:
+            html += memory_html(self.memory, self.chip, point)
         html += "<h4>TRANSFERS</h4>"
         rows = self.transfers
         if self.issue_window is not None:

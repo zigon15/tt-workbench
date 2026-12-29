@@ -1,0 +1,249 @@
+diff --git a/tt_metal/tools/profiler/noc_event_profiler.hpp b/tt_metal/tools/profiler/noc_event_profiler.hpp
+--- a/tt_metal/tools/profiler/noc_event_profiler.hpp
++++ b/tt_metal/tools/profiler/noc_event_profiler.hpp
+@@ -120,8 +120,11 @@ FORCE_INLINE void recordNocEvent(
+             kernel_profiler::DoingDispatch::DISPATCH,
+             kernel_profiler::PacketTypes::TS_DATA_16B>(ev_md.asU64(), dst_data.asU64());
+     } else {
+-        kernel_profiler::flush_to_dram_if_full<kernel_profiler::DoingDispatch::DISPATCH>();
+-        kernel_profiler::timeStampedData<STATIC_ID, kernel_profiler::DoingDispatch::DISPATCH>(ev_md.asU64());
++        local_noc_event.reserved = 0x55;
++        kernel_profiler::flush_to_dram_if_full<kernel_profiler::DoingDispatch::DISPATCH>(6);
++        kernel_profiler::timeStampedData<STATIC_ID, kernel_profiler::DoingDispatch::DISPATCH,
++                                        kernel_profiler::PacketTypes::TS_DATA_16B>(
++            ev_md.asU64(), (uint64_t(local_addr) << 32) | dst_local_addr);
+     }
+ }
+ 
+@@ -165,8 +168,11 @@ FORCE_INLINE void recordMulticastNocEvent(
+             kernel_profiler::DoingDispatch::DISPATCH,
+             kernel_profiler::PacketTypes::TS_DATA_16B>(ev_md.asU64(), dst_data.asU64());
+     } else {
+-        kernel_profiler::flush_to_dram_if_full<kernel_profiler::DoingDispatch::DISPATCH>();
+-        kernel_profiler::timeStampedData<STATIC_ID, kernel_profiler::DoingDispatch::DISPATCH>(ev_md.asU64());
++        local_noc_event.reserved = 0x55;
++        kernel_profiler::flush_to_dram_if_full<kernel_profiler::DoingDispatch::DISPATCH>(6);
++        kernel_profiler::timeStampedData<STATIC_ID, kernel_profiler::DoingDispatch::DISPATCH,
++                                        kernel_profiler::PacketTypes::TS_DATA_16B>(
++            ev_md.asU64(), (uint64_t(local_addr) << 32) | decode_noc_addr_to_local_addr(dst_noc_addr));
+     }
+ }
+ 
+@@ -189,7 +195,8 @@ FORCE_INLINE void recordNocEventWithID(
+             decode_noc_addr_to_local_addr(get_noc_addr_from_bank_id<addrgen.is_dram>(noc_id, offset, noc));
+         recordNocEvent<noc_event_type, posted>(decoded_x, decoded_y, num_bytes, vc, noc, local_addr, noc_addr_local);
+     } else {
+-        recordNocEvent<noc_event_type, posted>(decoded_x, decoded_y, num_bytes, vc, noc, 0, 0);
++        auto remote = decode_noc_addr_to_local_addr(addrgen.get_noc_addr(noc_id, offset, noc));
++        recordNocEvent<noc_event_type, posted>(decoded_x, decoded_y, num_bytes, vc, noc, local_addr, remote);
+     }
+ }
+ 
+@@ -202,7 +209,8 @@ FORCE_INLINE void recordNocEventWithAddr(
+         auto noc_addr_local = decode_noc_addr_to_local_addr(noc_addr);
+         recordNocEvent<noc_event_type, posted>(decoded_x, decoded_y, num_bytes, vc, noc, local_addr, noc_addr_local);
+     } else {
+-        recordNocEvent<noc_event_type, posted>(decoded_x, decoded_y, num_bytes, vc, noc, 0, 0);
++        recordNocEvent<noc_event_type, posted>(
++            decoded_x, decoded_y, num_bytes, vc, noc, local_addr, decode_noc_addr_to_local_addr(noc_addr));
+     }
+ }
+ }  // namespace noc_event_profiler
+diff --git a/tt_metal/tools/profiler/kernel_profiler.hpp b/tt_metal/tools/profiler/kernel_profiler.hpp
+--- a/tt_metal/tools/profiler/kernel_profiler.hpp
++++ b/tt_metal/tools/profiler/kernel_profiler.hpp
+@@ -937,6 +937,20 @@ inline __attribute__((always_inline)) void timeStampedData(uint64_t data, Args...
+     }
+ }
+ 
++// Reserve, publish or release one contiguous region. Compute pointers use 16-byte units.
++template <uint32_t id>
++inline __attribute__((always_inline)) void record_cb_range(
++    uint32_t cb, uint32_t address, uint32_t bytes) {
++    if (bytes && address < (1u << 24) && bytes < (1u << 24)) {
++#if defined(COMPILE_FOR_BRISC) || defined(COMPILE_FOR_NCRISC)
++        flush_to_dram_if_full<DoingDispatch::DISPATCH>(4);
++#endif
++        timeStampedData<id>(
++            (uint64_t(0x54) << 56) | (uint64_t(cb) << 48) |
++            (uint64_t(address) << 24) | bytes);
++    }
++}
++
+ template <DoingDispatch dispatch = DoingDispatch::NOT_DISPATCH>
+ inline __attribute__((always_inline)) void recordEvent(uint16_t event_id) {
+     if (bufferHasRoom<dispatch>()) {
+diff --git a/tt_metal/hw/inc/api/dataflow/dataflow_api.h b/tt_metal/hw/inc/api/dataflow/dataflow_api.h
+--- a/tt_metal/hw/inc/api/dataflow/dataflow_api.h
++++ b/tt_metal/hw/inc/api/dataflow/dataflow_api.h
+@@ -207,6 +207,9 @@
+ FORCE_INLINE
+ void cb_push_back(const int32_t operand, const int32_t num_pages) {
+     uint32_t num_words = num_pages * get_local_cb_interface(operand).fifo_page_size;
++#if defined(PROFILE_NOC_EVENTS) && !defined(DISPATCH_KERNEL)
++    kernel_profiler::record_cb_range<32102>(operand, get_local_cb_interface(operand).fifo_wr_ptr, num_words);
++#endif
+ 
+     volatile tt_reg_ptr uint32_t* pages_received_ptr = get_cb_tiles_received_ptr(operand);
+     pages_received_ptr[0] += num_pages;
+@@ -257,6 +260,10 @@
+ // clang-format on
+ FORCE_INLINE
+ void cb_pop_front(int32_t operand, int32_t num_pages) {
++#if defined(PROFILE_NOC_EVENTS) && !defined(DISPATCH_KERNEL)
++    kernel_profiler::record_cb_range<32103>(operand, get_local_cb_interface(operand).fifo_rd_ptr,
++                                           num_pages * get_local_cb_interface(operand).fifo_page_size);
++#endif
+     volatile tt_reg_ptr uint32_t* pages_acked_ptr = get_cb_tiles_acked_ptr(operand);
+     pages_acked_ptr[0] += num_pages;
+ 
+@@ -420,6 +427,10 @@ void cb_reserve_back(int32_t operand, int32_t num_pages) {
+         free_space_pages = (int32_t)free_space_pages_wrap;
+     } while (free_space_pages < num_pages);
+     WAYPOINT("CRBD");
++#if defined(PROFILE_NOC_EVENTS) && !defined(DISPATCH_KERNEL)
++    kernel_profiler::record_cb_range<32101>(operand, get_local_cb_interface(operand).fifo_wr_ptr,
++                                           num_pages * get_local_cb_interface(operand).fifo_page_size);
++#endif
+ }
+ 
+ // clang-format off
+diff --git a/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_pack.h b/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_pack.h
+--- a/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_pack.h
++++ b/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_pack.h
+@@ -39,6 +39,10 @@
+         std::uint16_t free_tiles_wrap = get_local_cb_interface(output).fifo_num_pages - (tiles_received - tiles_acked);
+         free_tiles = (std::int32_t)free_tiles_wrap;
+     } while (free_tiles < num_tiles);
++#if defined(PROFILE_NOC_EVENTS)
++    auto& cb = get_local_cb_interface(output);
++    kernel_profiler::record_cb_range<32101>(output, cb.fifo_wr_ptr << 4, (num_tiles * cb.fifo_page_size) << 4);
++#endif
+ }
+ 
+ inline void llk_push_to_brisc(const std::int32_t operand, const std::int32_t num_tiles, const std::int32_t num_words) {
+@@ -75,6 +79,9 @@
+ 
+     auto& cb = get_local_cb_interface(output);
+     std::uint32_t num_words = num_tiles * cb.fifo_page_size;
++#if defined(PROFILE_NOC_EVENTS)
++    kernel_profiler::record_cb_range<32102>(output, cb.fifo_wr_ptr << 4, num_words << 4);
++#endif
+ 
+     LLK_ASSERT(cb.fifo_wr_ptr < cb.fifo_limit, "CB push_back: fifo_wr_ptr already at or past fifo_limit");
+ 
+diff --git a/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_unpack.h b/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_unpack.h
+--- a/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_unpack.h
++++ b/tt_metal/hw/ckernels/blackhole/metal/llk_io/llk_io_unpack.h
+@@ -41,4 +41,7 @@
+     std::uint32_t num_words = num_tiles * get_local_cb_interface(operand).fifo_page_size;
++#if defined(PROFILE_NOC_EVENTS)
++    kernel_profiler::record_cb_range<32103>(input, get_local_cb_interface(input).fifo_rd_ptr << 4, num_words << 4);
++#endif
+ 
+     get_local_cb_interface(input).tiles_acked += num_tiles;
+     TT_SETDMAREG(0, get_local_cb_interface(input).tiles_acked, 0, LO_16(4));
+diff --git a/tt_metal/impl/profiler/profiler.cpp b/tt_metal/impl/profiler/profiler.cpp
+--- a/tt_metal/impl/profiler/profiler.cpp
++++ b/tt_metal/impl/profiler/profiler.cpp
+@@ -875,7 +875,10 @@
+             for (const tracy::TTDeviceMarker& marker : device_markers) {
+                 experimental::ProgramExecutionUID program_execution_uid(
+                     marker.runtime_host_id, marker.trace_id, marker.trace_id_counter);
+-                if (isMarkerAZoneEndpoint(marker)) {
++                if (isMarkerATimestampedDatapoint(marker) && marker.marker_id >= 32101 &&
++                    marker.marker_id <= 32103 && (marker.data >> 56) == 0x54) {
++                    zones_by_op[program_execution_uid].push_back(marker);
++                } else if (isMarkerAZoneEndpoint(marker)) {
+                     if (marker.marker_name != "SYNC-ZONE-SENDER" && marker.marker_name != "SYNC-ZONE-RECEIVER" &&
+                         marker.marker_name != "PROFILER-NOC-QUICK-SEND" && !marker.marker_name.ends_with("-FW") &&
+                         (!marker.marker_name.ends_with("-KERNEL") || marker.risc == tracy::RiscType::BRISC ||
+@@ -924,7 +927,19 @@
+             if (std::holds_alternative<tracy::TTDeviceMarker>(marker_it)) {
+                 auto device_marker = std::get<tracy::TTDeviceMarker>(marker_it);
+ 
+-                if (isMarkerAZoneEndpoint(device_marker)) {
++                if (isMarkerATimestampedDatapoint(device_marker) && device_marker.marker_id >= 32101 &&
++                    device_marker.marker_id <= 32103 && (device_marker.data >> 56) == 0x54) {
++                    const auto value = device_marker.data;
++                    json_events_by_op[program_execution_uid].push_back(nlohmann::ordered_json{
++                        {"run_host_id", device_marker.runtime_host_id}, {"src_device_id", device_marker.chip_id},
++                        {"proc", enchantum::to_string(device_marker.risc)},
++                        {"sx", device_marker.core_x}, {"sy", device_marker.core_y},
++                        {"timestamp", device_marker.timestamp}, {"cb_index", (value >> 48) & 255},
++                        {"cb_event", device_marker.marker_id == 32101 ? "reserve" :
++                                     device_marker.marker_id == 32102 ? "push" : "pop"},
++                        {"address", (value >> 24) & 0xffffff}, {"bytes", value & 0xffffff},
++                    });
++                } else if (isMarkerAZoneEndpoint(device_marker)) {
+                     tracy::TTDeviceMarkerType zone_phase =
+                         (device_marker.marker_type == tracy::TTDeviceMarkerType::ZONE_END)
+                             ? tracy::TTDeviceMarkerType::ZONE_END
+@@ -993,7 +1008,11 @@
+                     }
+ 
+                     // Additional metadata from trailer data
+-                    if (device_marker.meta_data.contains("dst_addr")) {
++                    if (device_marker.meta_data.contains("local_addr")) {
++                        data["local_addr"] = device_marker.meta_data["local_addr"];
++                        data["remote_addr"] = device_marker.meta_data["remote_addr"];
++                        data["address_format"] = "local_remote_v1";
++                    } else if (device_marker.meta_data.contains("dst_addr")) {
+                         data["dst_addr"] = device_marker.meta_data["dst_addr"];
+                         data["src_addr"] = device_marker.meta_data["src_addr"];
+                         data["posted"] = device_marker.meta_data["posted"];
+@@ -2099,6 +2118,11 @@
+         meta_data["dst_addr"] = trailer.getDstAddr();
+         meta_data["src_addr"] = trailer.getSrcAddr();
+         meta_data["noc_status_counter"] = static_cast<uint32_t>(trailer.counter_value);
++        if (std::get<EMD::LocalNocEvent>(event_contents).reserved == 0x55) {
++            // Full local and remote byte addresses, independent of payload direction.
++            meta_data["local_addr"] = static_cast<uint32_t>(trailer_data[0] >> 32);
++            meta_data["remote_addr"] = static_cast<uint32_t>(trailer_data[0]);
++        }
+ 
+         auto& noc_debug_state = MetalContext::instance(context_id).noc_debug_state();
+         if (noc_debug_state) {
+diff --git a/tt_metal/impl/program/program.cpp b/tt_metal/impl/program/program.cpp
+--- a/tt_metal/impl/program/program.cpp
++++ b/tt_metal/impl/program/program.cpp
+@@ -20,6 +20,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <filesystem>
++#include <fstream>
+ #include <functional>
+ #include <future>
+ #include <initializer_list>
+@@ -807,5 +808,31 @@
+     std::vector<detail::KernelMeta> result;
+     result.reserve(this->num_kernels());
++    // Bank-local addresses allow matching a live range to the corresponding
++    // Tracy allocation lifetime even when an address is freed and reused.
++    const char* root = std::getenv("TT_METAL_PROFILER_DIR");
++    if (root && std::getenv("TT_METAL_DEVICE_PROFILER_NOC_EVENTS")) {
++        const auto owner = device->get_mesh_device();
++        if (owner && owner->num_devices() == 1) {
++            const auto& allocator = *owner->allocator_impl();
++            std::string record = fmt::format(
++                "{{\"device\":{},\"mesh\":{},\"dispatch_id\":{},\"ranges\":[",
++                device->id(), owner->id(), detail::EncodePerDeviceProgramID(get_runtime_id(), device->id(), false));
++            for (auto type : {BufferType::L1, BufferType::DRAM}) {
++                const bool l1 = type == BufferType::L1;
++                auto base = allocator.get_base_allocator_addr(l1 ? HalMemType::L1 : HalMemType::DRAM);
++                for (const auto& block : allocator.get_memory_block_table(type)) {
++                    if (block.at("allocated") == "yes") {
++                        record += fmt::format("{}[\"{}\",{},{}]", record.back() == '[' ? "" : ",",
++                                              l1 ? "L1" : "DRAM", base + std::stoull(block.at("address")),
++                                              block.at("size"));
++                    }
++                }
++            }
++            static std::mutex residency_mutex;
++            std::scoped_lock lock(residency_mutex);
++            std::ofstream(std::filesystem::path(root) / "residency.jsonl", std::ios::app) << record << "]}\n";
++        }
++    }
+     for (const auto& m : this->kernels_) {
+         for (const auto& [id, kernel] : m) {
+             result.push_back(kernel->meta(device));
