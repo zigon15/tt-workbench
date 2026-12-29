@@ -648,8 +648,11 @@ def test_dirty_consent_is_only_requested_at_submission(tmp_path, app, monkeypatc
 
 
 def test_failed_capture_keeps_logs_and_partial_trace(tmp_path, app, monkeypatch):
-    from profiler import provenance
+    from profiler import provenance, workspace
 
+    # Exercise the in-process missing-stack path; the snapshot subprocess
+    # would ignore the mocked installation and access the real compiler.
+    monkeypatch.setattr(workspace, "isolated_default", lambda: False)
     monkeypatch.setattr(provenance, "UPSTREAM", tmp_path / "missing")
     window = Viewer(tmp_path)
     window.show()

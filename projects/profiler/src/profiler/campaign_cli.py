@@ -21,7 +21,7 @@ from tt_trace.campaigns import (
 from tt_trace.patches import selection_label
 
 from . import workspace
-from .campaign import create, validate
+from .campaign import freeze, validate
 from .campaign_runner import Runner, export
 
 
@@ -45,6 +45,8 @@ def add_commands(subs):
         if action in ("run", "validate"):
             workspace.options(p)
             p.add_argument("config", type=Path)
+            if action == "validate":
+                p.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
         elif action == "status":
             p.add_argument("id", nargs="?")
         elif action != "list":
@@ -148,7 +150,7 @@ def display(state, as_json):
         f"{state['id']} · {state['status']} · {state.get('reason') or ''} · ETA {str(eta) + 's' if eta is not None else 'unknown'}"
     )
     if info := state.get("isolation"):
-        print(f"  Isolated worktree · {info['commit']}")
+        print(f"  {workspace.label(info)}")
     for stage in state["stages"]:
         counts = stage.get("counts") or dict(
             Counter(m.get("status", "queued") for m in stage.get("models", {}).values())
@@ -170,8 +172,17 @@ def display(state, as_json):
 
 def dispatch(args):
     output, action = args.output.resolve(), args.action
+    if action in ("run", "validate"):
+        spec, previews = validate(args.config, output)
+        if (
+            args.local
+            and action == "run"
+            and any(p["backend"] == "ttsim" for data in previews.values() for p in data["profiles"])
+        ):
+            raise ValueError("TT campaigns require a frozen snapshot")
+        output = workspace.selected_store(output, previews.values())
+        print(workspace.destination(output), file=sys.stderr, flush=True)
     if action == "validate":
-        _, previews = validate(args.config, output)
         counts = {k: len(v["profiles"]) for k, v in previews.items()}
         if args.json:
             if info := workspace.current():
@@ -187,7 +198,7 @@ def dispatch(args):
                 print(json.dumps(counts))
         else:
             if info := workspace.current():
-                print(f"Isolated worktree · {info['commit']}")
+                print(workspace.label(info))
             print(f"Valid campaign · preview before selection: {counts}")
         return 0
     if action == "list" or (action == "status" and not args.id):
@@ -199,7 +210,7 @@ def dispatch(args):
                 display(entry, False)
         return 0
     if action == "run":
-        folder = create(args.config, output, allow_dirty=args.allow_dirty)
+        folder = freeze(spec, previews, output, allow_dirty=args.allow_dirty)
     else:
         folder = store_path(output, "campaigns", args.id)
     if action in ("pause", "cancel"):

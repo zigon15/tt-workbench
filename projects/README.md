@@ -38,7 +38,7 @@ archived captures. ✓ means available, ◐ partial or uncertain, ✕ missing an
 measured calls; NoC and check summaries include warm-up when recorded.
 The Checks column reports numerical outcomes separately.
 
-**Runs** opens on Benchmarks in `main` and Experiments in `candidate`.
+**Runs** defaults to Benchmarks in the official store and Experiments in the experimental store.
 The history selector remembers your choice. All runs includes unclassified
 captures. Older tier campaigns are recognised from saved metadata; use
 **Classify history** for corrections. This writes a reversible sidecar
@@ -51,12 +51,13 @@ metrics for the filtered history, including hidden series.
 
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)
 and custom campaigns. Full can run either frontend independently or both.
-**Isolated worktree** follows the [checkout defaults](../docs/setup.md#grouped-worktrees).
+Choose a Git revision or saved snapshot. Select the experiments store to
+freeze local edits. Capture configuration tooltips include snapshot, image and build IDs.
 Review the [pinned preview](../docs/campaigns.md#isolated-execution) before launch. The
 [shared worker queue](../docs/campaigns.md#overlapping-captures) and separate
 report worker are optional for independent TT-XLA stages. **Preview cache**
 shows [compiler retention](../docs/setup.md#compiler-cache-retention) eligibility
-and protection reasons for the selected checkout and stack.
+and protection reasons for the selected store and stack.
 **Compare** accepts a completed benchmark of the same tier with a shared
 frontend as a baseline.
 The [TT-XLA execution mode](../benchmarks/README.md#benchmark-tiers) is on

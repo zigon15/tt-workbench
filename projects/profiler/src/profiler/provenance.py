@@ -76,6 +76,8 @@ def repository(path, exclude=()):
 
 
 def inspect_sources(tt, output, *, preview=False):
+    from . import workspace
+
     repos, patches = {}, {}
     upstream = {"crank": CRANK_ROOT / "upstream", "aligned": ALIGNED_ROOT / "upstream"}.get(
         tt, UPSTREAM
@@ -90,7 +92,10 @@ def inspect_sources(tt, output, *, preview=False):
             base = output.resolve().relative_to(path)
             exclude = [f":(exclude,literal){base / d}" for d in ("single", "suites", "campaigns")]
         try:
-            repos[name], patches[name] = repository(path, exclude)
+            if name == "workbench" and (info := workspace.current()):
+                repos[name] = workspace.Store(OUTPUT).inspect(info["snapshot_id"])
+            else:
+                repos[name], patches[name] = repository(path, exclude)
         except (OSError, ValueError) as exc:
             if not preview:
                 raise
@@ -108,7 +113,9 @@ class DirtySources(ValueError):
 
 def require_clean(repos, allow_dirty):
     dirty = dirty_names(repos)
-    if dirty and not allow_dirty:
+    if dirty and (not allow_dirty or dirty != ["workbench"]):
+        if set(dirty) - {"workbench"}:
+            raise DirtySources("Restore clean upstream sources: " + ", ".join(dirty))
         raise DirtySources(
             f"Uncommitted changes in {', '.join(dirty)}. Commit or use --allow-dirty."
         )

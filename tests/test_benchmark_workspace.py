@@ -65,7 +65,7 @@ def managed(tmp_path, monkeypatch, request):
     sha = commit(root, "test workbench")
     ws = workspace.Workspace(root)
     # Use the test environment's already installed dependencies, with the
-    # editable packages imported exclusively from the detached worktree.
+    # editable packages imported exclusively from the snapshot.
     original = workspace.run_checked
 
     def provision(command, path):
@@ -73,8 +73,8 @@ def managed(tmp_path, monkeypatch, request):
             return original(command, path)
         assert "--locked" in command and path == ws.path
         if not ws.python.exists():
-            venv.EnvBuilder(symlinks=True).create(ws.path / ".venv")
-            site = next((ws.path / ".venv/lib").glob("python*/site-packages"))
+            venv.EnvBuilder(symlinks=True).create(ws.python.parents[1])
+            site = next((ws.python.parents[1] / "lib").glob("python*/site-packages"))
             (site / "packages.pth").write_text(
                 "\n".join(
                     [*(str(ws.path / folder) for folder in paths), sysconfig.get_path("purelib")]
@@ -87,30 +87,29 @@ def managed(tmp_path, monkeypatch, request):
 
 
 @pytest.mark.parametrize("managed", ["grouped"], indirect=True)
-def test_grouped_workspace_shares_runs_and_keeps_builds_private(managed, tmp_path):
+def test_grouped_workspace_shares_stores_and_locked_builds(managed, tmp_path):
     ws, sha = managed
-    assert ws.path == tmp_path / "bench"
     shared = tmp_path / "output"
+    assert ws.path == shared / ".tt-runtime/source"
     assert output_paths(ws.root) == (shared, shared)
-    assert output_paths(ws.path) == (shared / "builds/bench", shared)
-    assert output_paths(tmp_path / "dev") == (shared / "builds/dev", shared)
+    assert output_paths(ws.path) == (shared, shared)
+    assert output_paths(tmp_path / "dev") == (shared, shared)
     other = tmp_path / "unrelated"
     assert output_paths(other) == (other / "output", other / "output")
     with ws.acquire():
         ws.prepare(sha)
-    assert workspace.Workspace(ws.path).verify() == sha
-    (shared / "builds").mkdir(parents=True)
-    (shared / "builds/bench").symlink_to(ws.root)
-    with pytest.raises(ValueError, match="Linked worktree output"):
-        ws.inspect()
+    assert ws.verify() == sha
+    assert not (ws.path / ".git").exists()
+    assert not (tmp_path / "bench").exists()
+    assert len(workspace.git(ws.root, "worktree", "list").splitlines()) == 1
 
 
-def test_grouped_workspace_requires_registered_bench(managed, tmp_path):
+@pytest.mark.parametrize("managed", ["grouped"], indirect=True)
+def test_grouped_workspace_needs_only_primary_checkout(managed, tmp_path):
     ws, _ = managed
     marker = tmp_path / ".tt-workbench"
     marker.write_text(ws.root.name + "\n")
-    with pytest.raises(ValueError, match="requires main and bench"):
-        workspace.Workspace(ws.root)
+    assert workspace.Workspace(ws.root).path == ws.path
     marker.unlink()
     marker.symlink_to(ws.root / "uv.lock")
     with pytest.raises(ValueError, match="Linked worktree layout"):
@@ -132,31 +131,33 @@ def test_prepare_reuse_lock_and_drift(managed):
     assert workspace.resolve_revision(ws.root, "HEAD") == sha
     changed = commit(ws.root, "development advances")
     assert ws.verify(sha) == sha
-    cache = ws.path / "output/cache"
+    cache = ws.path.parents[1] / "cache"
     cache.mkdir(parents=True)
     with ws.acquire():
         ws.prepare(changed)
     assert cache.is_dir() and (ws.path / "notes.md").read_text() == "local"
+    (ws.path / "notes.md").chmod(0o644)
     (ws.path / "notes.md").write_text("must preserve")
-    with ws.acquire(), pytest.raises(ValueError, match="clean and detached"):
+    with ws.acquire(), pytest.raises(ValueError, match="Snapshot source changed"):
         ws.prepare(sha)
     assert (ws.path / "notes.md").read_text() == "must preserve"
 
 
 def test_workspace_refuses_unowned_and_linked_directories(managed):
     ws, sha = managed
+    ws.path.parent.mkdir(parents=True)
     ws.path.symlink_to(ws.root)
-    with ws.acquire(), pytest.raises(ValueError, match="Unmanaged"):
+    with ws.acquire(), pytest.raises(ValueError, match="Linked snapshot"):
         ws.prepare(sha)
     ws.path.unlink()
     ws.path.mkdir()
-    with ws.acquire(), pytest.raises(ValueError, match="Unmanaged"):
+    with ws.acquire(), pytest.raises(ValueError, match="unmanaged"):
         ws.prepare(sha)
     ws.path.rmdir()
     with ws.acquire():
         ws.prepare(sha)
     (ws.path / "output").symlink_to(ws.root)
-    with ws.acquire(), pytest.raises(ValueError, match="ownership"):
+    with ws.acquire(), pytest.raises(ValueError, match="Snapshot source changed"):
         ws.prepare(sha)
 
 
@@ -240,8 +241,8 @@ def test_isolated_full_validation_and_approval(managed, capfd):
 
 
 def test_cli_rejects_ambiguous_execution(capsys):
-    assert main(["run", "tiny_mlp", "--revision", "main"]) == 1
-    assert "requires --isolated" in capsys.readouterr().err
+    assert main(["run", "tiny_mlp", "--revision", "main", "--allow-dirty"]) == 1
+    assert "Choose --allow-dirty" in capsys.readouterr().err
     assert main(["benchmark", "run", "--isolated", "--allow-dirty"]) == 1
     assert "committed sources" in capsys.readouterr().err
 
@@ -278,8 +279,8 @@ def test_automatic_location_only_for_new_work(tmp_path, monkeypatch):
     assert not managed("campaign", "resume", "saved")
     assert not managed("campaign", "list")
     assert not managed("run", "tiny_mlp")
-    assert not managed("run", "tiny_mlp", "--backend", "ttsim", "--local")
-    assert not managed("suite", "--backend", "ttsim", "--allow-dirty")
+    assert managed("run", "tiny_mlp", "--backend", "ttsim", "--local")
+    assert managed("suite", "--backend", "ttsim", "--allow-dirty")
     path = tmp_path / "suite.json"
     save(path, {"profiles": [{"backend": "ttsim"}]})
     assert managed("suite", "--config", str(path))
@@ -322,6 +323,117 @@ def test_tt_lock_shared_between_worktrees(managed, monkeypatch):
     monkeypatch.setattr(build, "BUILD_RECORD", ws.root / "output/build/profile-stack.json")
     with build.build_lock(True):
         monkeypatch.setattr(build, "WORKSPACE", ws.path)
-        monkeypatch.setattr(build, "BUILD_RECORD", ws.path / "output/build/profile-stack.json")
+        monkeypatch.setattr(build, "BUILD_RECORD", ws.path.parents[1] / "build/profile-stack.json")
         with pytest.raises(ValueError, match="Another TT"), build.build_lock(True):
             pytest.fail("second TT job started")
+
+
+def test_dirty_bytes_are_reproducible_after_working_tree_changes(managed, capfd):
+    ws, sha = managed
+    store = ws.root / "output/experiments"
+    preset = ws.root / "benchmarks/presets/cpu-test.json"
+    preset.rename(preset.with_name("new.json"))
+    workspace.git(ws.root, "add", "benchmarks/presets")
+    config = ws.root / "benchmarks/one.json"
+    config.write_text(config.read_text().replace("cpu-test", "new"))
+    patch = ws.root / "untracked.patch"
+    patch.write_bytes(b"\x00\x01 \r\n")
+    patch.chmod(0o755)
+    (ws.root / "link").symlink_to("untracked.patch")
+    before = workspace.git(ws.root, "status", "--porcelain")
+    args = ["campaign", "validate", "benchmarks/one.json", "--json"]
+    assert ws.execute(args, store, dirty=True) == 0
+    info = json.loads(capfd.readouterr().out)["isolation"]
+    assert info["dirty"] and info["commit"] == sha
+    assert workspace.git(ws.root, "status", "--porcelain") == before
+    assert ws.store.freeze(ws.root, sha, dirty=True)["snapshot_id"] == info["snapshot_id"]
+    patch.unlink()
+    config.write_text("{}")
+    with ws.acquire():
+        ws.prepare(sha)
+    assert ws.execute(args, store, snapshot=info["snapshot_id"]) == 0
+    assert json.loads(capfd.readouterr().out)["isolation"] == info
+    assert (ws.path / "link").read_bytes() == b"\x00\x01 \r\n"
+    assert (ws.path / "untracked.patch").stat().st_mode & 0o777 == 0o555
+    assert not (ws.path / preset.relative_to(ws.root)).exists()
+    assert ws.store.describe(info["snapshot_id"])["protected"]
+
+
+def test_dirty_campaign_pins_archive_and_restores_for_resume(managed, capfd, monkeypatch):
+    ws, _ = managed
+    (ws.root / "scratch").write_text("private state")
+    store = ws.root / "output/experiments"
+    assert ws.execute(["campaign", "run", "benchmarks/one.json", "--json"], store, dirty=True) == 0
+    state = json.loads(capfd.readouterr().out)
+    assert state["status"] == "completed" and state["sources"]["workbench"]["dirty"]
+    folder = store / "campaigns" / state["id"]
+    key = state["isolation"]["snapshot_id"]
+    assert str(folder) in ws.store.describe(key)["references"]
+    (ws.root / "scratch").unlink()
+    save(folder / "campaign.json", {**state, "status": "paused"})
+    monkeypatch.setattr(workspace, "Workspace", lambda: ws)
+    assert launch(folder, background=False) == 0
+    assert (ws.path / "scratch").read_text() == "private state"
+    assert read_campaign(folder)["status"] == "completed"
+
+
+def test_snapshot_corruption_unsafe_links_and_cleanup(managed, tmp_path):
+    ws, sha = managed
+    with ws.store.lease():
+        key = ws.store.freeze(ws.root, sha)["snapshot_id"]
+        with pytest.raises(ValueError, match="in use"), ws.store.lease(cleanup=True):
+            pytest.fail("pruned an active snapshot")
+    entry = ws.store.describe(key)
+    assert not entry["protected"]
+    with ws.store.lease(cleanup=True):
+        ws.store.prune(entry)
+    assert not ws.store.entries()
+    link = ws.root / "escape"
+    link.symlink_to(tmp_path)
+    with pytest.raises(ValueError, match="Unsafe snapshot link"):
+        ws.store.freeze(ws.root, sha, dirty=True)
+    link.unlink()
+    assert not ws.store.entries()
+    assert ws.store.freeze(ws.root, sha)["snapshot_id"] == key
+    ws.store.reference(key, tmp_path / "saved")
+    with pytest.raises(ValueError, match="protected"):
+        ws.store.prune(entry)
+    (ws.store.root / key / "source.zip").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="archive changed"):
+        ws.execute([], tmp_path / "runs", snapshot=key)
+    assert not ws.path.exists()
+
+
+def test_freeze_before_queue_and_detect_concurrent_edits(managed, monkeypatch):
+    from profiler import snapshots
+
+    ws, sha = managed
+    notes = ws.root / "notes.md"
+    notes.write_text("before")
+    original = ws.acquire
+
+    def wait(**kwargs):
+        notes.write_text("after")
+        return original(**kwargs)
+
+    monkeypatch.setattr(ws, "acquire", wait)
+    assert (
+        ws.execute(
+            ["benchmark", "validate", "focus"],
+            ws.root / "output/experiments",
+            experimental=True,
+            dirty=True,
+        )
+        == 0
+    )
+    assert (ws.path / "notes.md").read_text() == "before"
+    assert notes.read_text() == "after"
+    working = snapshots._working
+
+    def edit(root):
+        yield from working(root)
+        notes.write_text("changed during freeze")
+
+    monkeypatch.setattr(snapshots, "_working", edit)
+    with pytest.raises(ValueError, match="changed while freezing"):
+        ws.store.freeze(ws.root, sha, dirty=True)

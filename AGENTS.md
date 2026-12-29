@@ -17,21 +17,19 @@
 - Keep summaries brief, lowercase and imperative. Omit trailing punctuation.
 - Examples: `doc: add capture guide`, `feat(profile): support inference`.
 
-# Development worktrees
+# Development and snapshots
 
-- Use the [registered worktrees](docs/setup.md#grouped-worktrees). Develop
-  Workbench, Explorer and repository tooling on `main`. Develop and evaluate
-  compiler patches on the persistent `candidate` branch in `../candidate`.
-  Use its own environment, local compiler and `output/experiments/`.
-- Launch official milestones and required standard-build checks from `main`
-  in managed `bench` (`output/runs/`). Mark targeted integration captures
-  `--purpose verification`. Check the revision and destination before launch.
-  Never develop in `bench`, edit installed upstream trees or share writable
-  compiler installations, caches or virtual environments.
-- After the [decision](#patch-decisions), merge the complete approved change
-  or documented archive into `main`. Keep unrelated development and unfinished
-  candidates out of the merge. Synchronise `candidate` with `main` between
-  investigations. Preserve commits used by captures and paused campaigns.
+- Use `main/` for Workbench, Explorer, compiler patches and [notes](notes.md).
+  Optional [sibling worktrees](docs/setup.md#grouped-worktrees) are for independent
+  development. Keep candidate fixes opt-in pending the [decision](#patch-decisions).
+- Use [snapshots](docs/campaigns.md#isolated-execution) for TT execution.
+  Use `--experiment` for investigations and their controls (`output/experiments/`).
+  Review all local files before `--allow-dirty`; the archive includes untracked
+  non-ignored files. Use committed snapshots for official milestones and
+  standard-build checks (`output/runs/`); mark targeted checks `--purpose verification`.
+- Verify the snapshot ID and destination. Once frozen, development may continue
+  in `main`. Never edit snapshots, installed upstream sources or managed environments.
+  Preserve capture and campaign pins. Use Workbench's stack locks and private patched builds.
 
 # Documentation
 
@@ -166,8 +164,8 @@ visible and excluded from performance rankings regardless of attribution.
   answered, pursue another defect only if it blocks the decision or the user
   requests it.
 - Run lengthy builds and captures in the background where possible. Continue
-  independent work and report meaningful results as they arrive. Keep tracked
-  sources stable until captures finish, including documentation and Git state.
+  independent work and report meaningful results as they arrive. Keep local
+  sources stable during snapshot creation and throughout any live CPU capture.
 - Follow the [current benchmark priority](docs/roadmaps/next_steps.md)
   when selecting modes. Pass `--inference-only` for inference benchmarks.
   Keep BF16, HiFi4 and FP32 accumulation for standard comparisons.
@@ -237,8 +235,7 @@ visible and excluded from performance rankings regardless of attribution.
 
 - Read [Optimisation overview](docs/optimisations.md) before proposing new
   work. Update it when a technique is discovered, implemented, measured,
-  rejected, superseded or promoted. Edit between captures to avoid changing
-  their source fingerprints.
+  rejected, superseded or promoted.
 - Separate native compiler settings from Workbench changes. Identify the
   stack layer, flag or patch, purpose, validation status and limitations.
   Note when a native capability replaces a custom patch.

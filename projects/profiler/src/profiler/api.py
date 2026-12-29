@@ -145,8 +145,32 @@ def run_profile(
     investigation: str | None = None,
 ) -> Result:
     """Run synchronously. Suite callbacks may originate on parallel worker threads."""
+    from . import workspace
     from .jobs import run_job
 
+    if not workspace.current() and workspace.isolated_default():
+        if isinstance(request, ProfileRequest):
+            request = request.preset()
+        rerun = isinstance(request, SuiteRerun)
+        data = request.configuration(output) if rerun else request
+        if (
+            isinstance(data, Mapping)
+            and any(
+                isinstance(row, Mapping) and row.get("backend") == "ttsim"
+                for row in data.get("profiles", [data])
+            )
+        ) or (rerun and workspace.suite_snapshot(output, request.suite_id)):
+            from .interactive import run_managed
+
+            return run_managed(
+                request,
+                output,
+                on_progress,
+                cancelled or Cancellation(),
+                dirty=allow_dirty,
+                purpose=purpose,
+                investigation=investigation,
+            )
     lock = suite_lock(request.folder(output)) if isinstance(request, SuiteRerun) else nullcontext()
     with lock as target:
         job = resolve_job(request, output)

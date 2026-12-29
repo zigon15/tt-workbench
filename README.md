@@ -16,10 +16,10 @@ uv run tt-profile suite --models tiny_cnn tiny_mlp --backend cpu --workers 2
 uv run tt-explorer-ui
 ```
 
-Start from a clean Git checkout. In [grouped worktrees](docs/setup.md#grouped-worktrees),
-`main` launches benchmarks in [isolated `bench`](docs/campaigns.md#isolated-execution).
-Use `candidate` for local experiments. `--allow-dirty` permits local changes for one
-invocation in the current checkout. Review saved diffs before sharing.
+Use one [development checkout](docs/setup.md#grouped-worktrees). TT jobs freeze
+a [source snapshot](docs/campaigns.md#isolated-execution) before queueing.
+Use `--experiment` for investigations and their controls. Review local files
+before including edits with `--allow-dirty`. See [investigation notes](notes.md).
 
 ## Guides
 

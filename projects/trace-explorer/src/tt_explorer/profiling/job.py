@@ -12,12 +12,13 @@ from tt_trace.campaigns import resource_summary
 class CaptureThread(QThread):
     update = Signal(object)
 
-    def __init__(self, output, request, allow_dirty):
+    def __init__(self, output, request, allow_dirty, selection=None):
         super().__init__()
         from profiler.api import Cancellation
 
         self.output, self.request = output, request
         self.allow_dirty = allow_dirty
+        self.selection = selection or {}
         self.cancelled = Cancellation()
         self.code = 1
         self.error = None
@@ -27,20 +28,19 @@ class CaptureThread(QThread):
         from profiler.api import run_profile
 
         try:
-            if not self.allow_dirty and workspace.isolated_default():
-                values = (
-                    self.request.configuration(self.output)
-                    if isinstance(self.request, SuiteRerun)
-                    else self.request
-                )
-                if any(p.get("backend") == "ttsim" for p in values.get("profiles", [values])):
-                    from profiler.interactive import run_managed
+            if workspace.isolated_default() and any(self.selection.values()):
+                from profiler.interactive import run_managed
 
-                    result = run_managed(
-                        self.request, self.output, self.update.emit, self.cancelled
-                    )
-                    self.code = result.code
-                    return
+                result = run_managed(
+                    self.request,
+                    self.output,
+                    self.update.emit,
+                    self.cancelled,
+                    dirty=self.allow_dirty,
+                    **self.selection,
+                )
+                self.code = result.code
+                return
             result = run_profile(
                 self.request,
                 output=self.output,
@@ -103,13 +103,17 @@ class CaptureController(QObject):
             dialog = ProfileDialog(self.host, catalog(), self.host.output, source)
             try:
                 if dialog.exec():
-                    self.capture(dialog.request, allow_dirty=dialog.allow_dirty.isChecked())
+                    self.capture(
+                        dialog.request,
+                        allow_dirty=dialog.allow_dirty.isChecked(),
+                        selection=dialog.selection,
+                    )
             finally:
                 dialog.deleteLater()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             QMessageBox.warning(self.host, "Cannot load profile", str(exc))
 
-    def capture(self, values, *, allow_dirty=False):
+    def capture(self, values, *, allow_dirty=False, selection=None):
         if self.thread_job:
             return
         if isinstance(values, SuiteRerun):
@@ -124,7 +128,7 @@ class CaptureController(QObject):
         self.path = self.suite = None
         self.model_started = False
         self.failure = ""
-        job = CaptureThread(self.host.output, request, allow_dirty)
+        job = CaptureThread(self.host.output, request, allow_dirty, selection)
         self.thread_job = job
         job.update.connect(self.receive)
         job.finished.connect(self.finished)

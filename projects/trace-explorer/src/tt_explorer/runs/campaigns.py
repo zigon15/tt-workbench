@@ -22,10 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.ui.controls import label
-from tt_trace.artifacts import WORKSPACE
 from tt_trace.campaigns import campaigns, resource_summary, store_path
 from tt_trace.compilation import summary
-from tt_trace.layout import managed_default
+from tt_trace.layout import read_stores
 from tt_trace.patches import selection_label
 
 from .dashboard import button, table
@@ -43,25 +42,27 @@ class CampaignDialog(QDialog):
         layout.addLayout(header)
         execution = QHBoxLayout()
         layout.addLayout(execution)
-        self.isolated = QCheckBox("Isolated worktree")
+        self.source_kind = QComboBox()
+        self.source_kind.addItem("Git revision", "--revision")
+        self.source_kind.addItem("Saved snapshot", "--snapshot")
         self.revision = QLineEdit()
-        self.revision.setPlaceholderText("Trusted Git revision (default HEAD, clean checkout)")
-        self.revision.setEnabled(False)
-        self.isolated.toggled.connect(self.revision.setEnabled)
-        self.isolated.setToolTip(
-            "New benchmarks and campaigns use committed files only. Resume uses the saved revision."
-        )
+        self.revision.setPlaceholderText("Trusted revision (default clean HEAD) or snapshot ID")
+        self.stores = QComboBox()
+        for store in read_stores(self.output):
+            self.stores.addItem(store.name, store)
+        self.stores.currentIndexChanged.connect(self.change_store)
         self.launch_status = label("")
         self.process = None
-        execution.addWidget(self.isolated)
+        execution.addWidget(self.stores)
+        execution.addWidget(self.source_kind)
         execution.addWidget(self.revision, 1)
         execution.addWidget(self.launch_status)
         self.choice = QComboBox()
         header.addWidget(self.choice, 1)
-        self.dirty = QCheckBox("Allow dirty sources once")
-        self.isolated.toggled.connect(self.dirty.setDisabled)
-        self.isolated.toggled.connect(lambda _: self.dirty.setChecked(False))
-        self.isolated.setChecked(managed_default(WORKSPACE))
+        self.dirty = QCheckBox("Freeze local edits")
+        self.dirty.toggled.connect(self.revision.setDisabled)
+        self.dirty.toggled.connect(self.source_kind.setDisabled)
+        self.dirty.setEnabled(self.output.name != "runs")
         header.addWidget(self.dirty)
         button(header, "New benchmark…", lambda: self.action("benchmark"))
         button(header, "Custom campaign…", lambda: self.action("run"))
@@ -116,6 +117,12 @@ class CampaignDialog(QDialog):
         self.timer.start(1200)
         self.refresh()
 
+    def change_store(self):
+        self.output = self.stores.currentData()
+        self.dirty.setChecked(False)
+        self.dirty.setEnabled(self.output.name != "runs")
+        self.refresh()
+
     def refresh(self, *_, selected=None):
         key = selected or self.choice.currentData()
         previous = self.stages.currentItem()
@@ -146,7 +153,10 @@ class CampaignDialog(QDialog):
             + " ".join(state.get("archive_suggestions", []))
         )
         if isolation := state.get("isolation"):
-            self.summary.setText(f"Isolated · {isolation['commit'][:12]} · {self.summary.text()}")
+            key = isolation.get("snapshot_id")
+            kind = f"Snapshot {key[:12]}" if key else "Legacy worktree"
+            self.summary.setText(f"{kind} · {isolation['commit'][:12]} · {self.summary.text()}")
+            self.summary.setToolTip(key or isolation["commit"])
         self.bar.setRange(0, len(state["stages"]))
         self.bar.setValue(sum(s["status"] == "completed" for s in state["stages"]))
         focus = None
@@ -234,11 +244,13 @@ class CampaignDialog(QDialog):
         message = "Validating revision…" if "validate" in args else "Starting campaign…"
         self.launch_status.setText("Inspecting compiler cache…" if args[0] == "cache" else message)
         process = self.process = QProcess(self)
+        self.stores.setDisabled(True)
 
         def finish(code):
             if self.process is not process:
                 return
             self.process = None
+            self.stores.setEnabled(True)
             self.launch_status.clear()
             process.deleteLater()
             try:
@@ -263,9 +275,12 @@ class CampaignDialog(QDialog):
         from profiler.tiers import describe
 
         revision = self.revision.text().strip()
+        experiment = ["--experiment"] if self.output.name != "runs" else []
 
         def confirm(result):
-            sha = result["isolation"]["commit"]
+            from profiler.workspace import label
+
+            info = result["isolation"]
             if command == "benchmark":
                 preview = describe(result)
             else:
@@ -274,7 +289,7 @@ class CampaignDialog(QDialog):
                     + (", ".join(result["patches"].get(key, [])) or "standard")
                     for key, count in result["stages"].items()
                 )
-                preview += f"\nIsolated worktree · {sha}"
+                preview += f"\n{label(info)}"
             patched_full = command == "benchmark" and result["tier"] == "full" and "--patch" in args
             prompt = (
                 "Approve Full with XLA patches after reviewing ResNet-18?"
@@ -284,19 +299,31 @@ class CampaignDialog(QDialog):
             box = QMessageBox(self)
             box.setWindowTitle("Confirm isolated campaign")
             box.setText(prompt)
-            box.setInformativeText(f"bench @ {sha}\n{self.output}\nCommitted files only.")
+            box.setInformativeText(f"{label(info)}\n{self.output}")
             box.setDetailedText(preview)
             box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             box.setDefaultButton(QMessageBox.StandardButton.No)
             if box.exec() == QMessageBox.StandardButton.Yes:
-                run = [command, "run", *args, "--isolated", "--revision", sha, "--background"]
+                run = [
+                    command,
+                    "run",
+                    *args,
+                    *experiment,
+                    "--snapshot",
+                    info["snapshot_id"],
+                    "--background",
+                ]
                 if patched_full:
                     run.append("--approve-full")
                 self.invoke(run, lambda state: self.refresh(selected=state["id"]))
 
-        validate = [command, "validate", *args, "--isolated"]
-        if revision:
-            validate.extend(["--revision", revision])
+        validate = [command, "validate", *args, *experiment, "--isolated"]
+        if self.dirty.isChecked():
+            validate.append("--allow-dirty")
+        elif revision:
+            validate.extend([self.source_kind.currentData(), revision])
+        elif self.source_kind.currentData() == "--snapshot":
+            raise ValueError("Enter a trusted snapshot ID")
         self.invoke(validate, confirm)
 
     def preview_cache(self):
@@ -305,13 +332,7 @@ class CampaignDialog(QDialog):
         )
         if not accepted:
             return
-        args = ["cache", "--stack", stack]
-        if self.isolated.isChecked():
-            args.append("--isolated")
-            if revision := self.revision.text().strip():
-                args.extend(["--revision", revision])
-        else:
-            args.append("--local")
+        args = ["cache", "--stack", stack, "--local"]
 
         def show(rows):
             box = QMessageBox(self)
@@ -338,55 +359,25 @@ class CampaignDialog(QDialog):
                 self.accept()
                 self.page.host.show_runs(path)
                 return
-            from profiler.campaign import create, freeze, validate
             from profiler.campaign_cli import launch, request
             from profiler.campaign_runner import export
 
-            dirty = self.dirty.isEnabled() and self.dirty.isChecked()
             if name == "benchmark":
                 from .tiers import BenchmarkDialog
 
                 dialog = BenchmarkDialog(self)
                 if not dialog.exec():
                     return
-                if dialog.isolated:
-                    self.launch_isolated("benchmark", dialog.arguments())
-                    return
-                folder = freeze(*dialog.plan, self.output, allow_dirty=dirty)
+                self.launch_isolated("benchmark", dialog.arguments())
+                return
             elif name == "run":
                 file, _ = QFileDialog.getOpenFileName(
                     self, "Choose campaign", "", "Campaign (*.json)"
                 )
                 if not file:
                     return
-                if self.isolated.isChecked():
-                    self.launch_isolated("campaign", [file])
-                    return
-                spec, stages = validate(file, self.output)
-                from profiler.patches import read_series
-
-                lines = []
-                for key, value in stages.items():
-                    kinds = {}
-                    if value.get("performance_patches"):
-                        read_series(value, self.output, kinds=kinds)
-                    labels = selection_label(kinds)
-                    lines.append(
-                        f"{key}: {len(value['profiles'])} trials · {labels or 'Standard build'}"
-                    )
-                from profiler.workspace import destination
-
-                preview = "\n".join([destination(self.output), *lines])
-                if (
-                    QMessageBox.question(
-                        self,
-                        spec["name"],
-                        f"Run this trusted campaign in the background?\n{preview}",
-                    )
-                    != QMessageBox.StandardButton.Yes
-                ):
-                    return
-                folder = create(file, self.output, allow_dirty=dirty)
+                self.launch_isolated("campaign", [file])
+                return
             else:
                 folder = store_path(self.output, "campaigns", self.choice.currentData())
             if name == "report":
@@ -417,7 +408,7 @@ class CampaignDialog(QDialog):
                         args.append("--retry-failed")
                     self.invoke(args, lambda state: self.refresh(selected=state["id"]))
                     return
-                launch(folder, allow_dirty=dirty, retry=name == "retry")
+                launch(folder, retry=name == "retry")
             self.refresh(selected=folder.name)
         except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             QMessageBox.warning(self, "Campaign", str(exc))

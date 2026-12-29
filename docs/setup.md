@@ -14,46 +14,34 @@ local changes, toolchains, patched builds and saved runs. Review
 
 ## Grouped worktrees
 
-For sibling worktrees, put a plain `.tt-workbench` file in their parent
-with one checkout directory name per line. The standard layout is:
+Keep `main/` as the development checkout and `output/` beside it. Put a
+plain `.tt-workbench` in their parent containing `main` on its own line:
 
 ```text
-main
-candidate
-bench
+tenstorrent/
+  .tt-workbench
+  main/                 # Git checkout, notes.md, .venv
+  output/               # Installations, snapshots, captures
 ```
 
-From `main`, create `candidate` once with `git worktree add -b candidate
-../candidate HEAD`. Workbench creates and manages detached `bench`.
-Other registered feature checkouts follow `main`'s execution defaults.
+For independent development, optionally add sibling Git worktrees and register
+each directory name on a separate line. Each has its own development `.venv`.
+They share the same [snapshot runtime](campaigns.md#isolated-execution), stores
+and locked compiler installations. Only register worktrees of the same Git
+repository. Without a marker the checkout uses its own `output/`.
 
-| Checkout | Default TT execution | Default capture store |
-|---|---|---|
-| `main` · development and accepted changes | Committed revision in `bench` | `output/runs/` |
-| `candidate` · patch investigations | Local | `output/experiments/` |
-| `bench` · managed verification | Pinned by launcher | Launcher's store |
-
-Both stores live under the parent directory. [Capture lookup](campaigns.md#isolated-execution)
-spans both; diagnostics stay under `output/diagnostics/`.
-The primary checkout keeps its compiler installation under `output/`;
-each linked checkout uses `output/builds/<directory>/` for writable
-sources, build records, toolchains and caches. Stack directories, revision
-checks and patch fingerprints still separate compiler configurations.
-`python3 scripts/workspace.py` prints the current checkout's build root. Each
-checkout has its own `.venv`. Without the marker the original
-checkout-local layout applies. `--output` overrides the run store only.
-Use [isolated stack setup](#isolated-stack) from `main`. Inside `candidate`,
-run `uv sync --locked`, then use [bootstrap](#bootstrap) and the
-[local build](#ubuntu-2404-source-build). Keep its standard checkout clean;
-optional patches use separate build trees. Sync a clean, integrated branch
-with `git merge --ff-only main` between investigations.
+`python3 scripts/workspace.py` prints the build root. Existing reference builds
+stay in `output/`, aligned and Crank builds in `output/stacks/`. Optional builds
+remain in each stack's `cache/performance/`. Old `output/builds/<checkout>/`
+installations remain available for recovery. Never link writable installations
+or run manual bootstrap/build scripts during a job. `--output` changes only
+the capture store.
 
 ## Compiler cache retention
 
 `tt-profile cache` previews optional TT-XLA builds idle for at least seven
-days. `main` targets `bench` by default; `candidate` uses its private cache.
-Use `--local` for the
-launching checkout. Select the aligned stack with `--stack aligned`. Both registered
+days. Use `--local` for a preview from the development CLI without syncing
+the snapshot environment. Select the aligned stack with `--stack aligned`. Both registered
 stores supply suite and campaign references. Custom stores remain independent.
 
 `--days N --yes` applies a one-off cleanup. `--auto-days N --yes` instead
@@ -86,19 +74,18 @@ Save divergent work first. Rerun bootstrap after changing a standard fix.
 
 ## Isolated stack
 
-The [managed worktree](campaigns.md#isolated-execution) needs its own
-compiler installation for TT-Sim. CPU runs and benchmark previews only
-require the isolated Python environment. From the development checkout:
+To prepare the [snapshot runtime](campaigns.md#isolated-execution) and
+bootstrap the shared reference stack from a clean development checkout:
 
 ```bash
 uv run tt-profile workspace init --stack reference
-uv run tt-profile build simulator --isolated
-uv run tt-profile build tracy --isolated
-uv run tt-profile smoke --isolated
+uv run tt-profile build simulator
+uv run tt-profile build tracy
+uv run tt-profile smoke
 ```
 
-Use `--stack aligned` for the aligned stack. Use `build crank --isolated`
-and `smoke --frontend crank --isolated` for TT-Crank. Allow space for
+Use `--stack aligned` for the aligned stack. Use `build crank`
+and `smoke --frontend crank` for TT-Crank. Allow space for
 independent builds. Existing installations are left in place. On a change
 of compiler pins or standard fixes, check the required revision and repeat
 the relevant setup before capturing or resuming.

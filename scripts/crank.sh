@@ -33,10 +33,11 @@ fi
 if [[ $1 != --inside ]]; then
     image="ghcr.io/tenstorrent/tt-mlir/tt-mlir-ci-ubuntu-24-04:$(cd "$mlir" && bash .github/get-docker-tag.sh)"
     args=()
+    installation=$stack
+    mode=rw
+    if [[ $1 == worker || $1 == check ]]; then mode=ro; fi
     if [[ $tree_output != "$root/output" ]]; then
-        parent=${root%/*}
-        args+=(-v "$parent/.tt-workbench:$parent/.tt-workbench:ro"
-               -v "$tree_output:$tree_output")
+        parent=${tree_output%/*}
         # Preserve the original Ninja, venv and library paths inside Podman.
         if [[ -f $mlir/build/CMakeCache.txt ]]; then
             source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$mlir/build/CMakeCache.txt")
@@ -45,14 +46,18 @@ if [[ $1 != --inside ]]; then
             if [[ $source_dir == "$previous/output/stacks/crank/upstream/tt-mlir" &&
                   $cached != "$stack" && ${previous%/*} == "${parent%/*}" &&
                   ${previous##*/} =~ ^[a-zA-Z0-9_-]+$ ]]; then
-                args+=(-v "$stack:$cached" -e TT_CRANK_STACK_ROOT="$cached")
+                args+=(-e TT_CRANK_STACK_ROOT="$cached" -v "$installation:$installation:ro")
                 stack=$cached
             fi
         fi
     fi
+    args+=(-v "$installation:$stack:$mode")
+    home="$stack/home"
     if [[ $1 == worker || $1 == check ]]; then
         args+=(--network=host --cidfile "$2/logs/container.id")
-        if [[ $2 != "$root/"* ]]; then args+=(-v "$2:$2"); fi
+        home="$2/logs/container-home"
+        mkdir -p "$home" "${TT_METAL_CACHE:?}"
+        args+=(-v "$2:$2" -v "$TT_METAL_CACHE:$TT_METAL_CACHE")
         if [[ $1 == worker && ${TT_METAL_DEVICE_PROFILER:-0} == 1 ]]; then
             # Crank's native initializer resets TT_METAL_RUNTIME_ROOT. Bind only
             # the verified profiler source at its real path inside this worker.
@@ -73,10 +78,12 @@ if [[ $1 != --inside ]]; then
         podman image exists "$image" || podman pull "$image"
         podman image inspect --format '{{.Id}}' "$image" > "$tree_output/stacks/crank/image.id"
     fi
-    exec podman run --rm -v "$root:$root" -w "$root" "${args[@]}" \
-        -e HOME="$stack/home" -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-2}" \
+    id=$(cat "$installation/image.id")
+    [[ -z ${TT_WORKBENCH_IMAGE:-} || "$id" == "$TT_WORKBENCH_IMAGE" ]] || exit 1
+    exec podman run --rm -v "$root:$root:ro" -w "$root" "${args[@]}" \
+        -e HOME="$home" -e PYTHONDONTWRITEBYTECODE=1 -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-2}" \
         -e CCACHE_MAXSIZE=8G -e UV_HTTP_TIMEOUT=300 --entrypoint bash \
-        "$(cat "$tree_output/stacks/crank/image.id")" scripts/crank.sh --inside "$@"
+        "$id" scripts/crank.sh --inside "$@"
 fi
 shift
 cd "$mlir"

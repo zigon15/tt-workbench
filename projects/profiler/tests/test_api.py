@@ -6,6 +6,19 @@ from profiler.events import Progress
 from tt_trace.artifacts import load, saved_profile, step_counts
 
 
+def test_tt_api_freezes_source_before_running(tmp_path, monkeypatch):
+    from profiler import interactive, workspace
+
+    calls = []
+    monkeypatch.setattr(workspace, "isolated_default", lambda: True)
+    monkeypatch.setattr(interactive, "run_managed", lambda *args, **kw: calls.append((args, kw)))
+    request = ProfileRequest(backend="ttsim", experiment="tiny_mlp")
+    run_profile(request, output=tmp_path, allow_dirty=True, purpose="candidate")
+    args, options = calls.pop()
+    assert args[:2] == (request.preset(), tmp_path)
+    assert options["dirty"] and options["purpose"] == "candidate"
+
+
 def test_requests_and_legacy_rerun(tmp_path):
     request = ProfileRequest(experiment="tiny_mlp", seed=0, warmup=1, steps=2)
     args = parser().parse_args(["run", "tiny_mlp", "--seed", "0", "--warmup", "1", "--steps", "2"])

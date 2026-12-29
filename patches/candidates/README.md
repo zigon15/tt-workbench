@@ -1,6 +1,6 @@
 # Candidate correctness fixes
 
-Develop opt-in fixes on the `candidate` worktree. See the
+Develop opt-in fixes here and use `--experiment` for matched controls. See the
 [lifecycle](../README.md#lifecycle) and [targeted checks](../../benchmarks/README.md#quick-correctness-checks).
 
 | Set | Change | Verification |

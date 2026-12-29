@@ -55,6 +55,8 @@ def simulator_env(run, cfg, port):
     provenance = cfg["provenance"]
     metal = stack_root(provenance) / "upstream/tt-metal"
     env = os.environ.copy()
+    if image := provenance.get("image"):
+        env["TT_WORKBENCH_IMAGE"] = image
     env.update(
         PJRT_DEVICE="TT",
         XLA_HLO_DEBUG="1",

@@ -281,10 +281,10 @@ def describe(preview):
             f"estimated {duration(preview['seconds'])} · RAM budget {preview['memory_budget_gib']:.1f} GiB"
         )
     ]
-    if info := preview.get("isolation"):
-        lines.append(f"Isolated worktree · {info['commit']}")
     if target := preview.get("destination"):
         lines.append(target)
+    elif info := preview.get("isolation"):
+        lines.append(workspace.label(info))
     if shared := preview.get("overlap"):
         lines.append(
             f"Shared TT-XLA queue · {shared['workers']} workers total · inference first · heavy training alone"
@@ -350,6 +350,7 @@ def dispatch(args):
         tt_mode=args.tt_mode,
         crank_execution=args.crank_execution,
     )
+    output = workspace.selected_store(output, suites.values())
     if args.action == "validate":
         result = preview(output, spec, suites)
         print(json.dumps(result) if args.json else describe(result))

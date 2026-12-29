@@ -38,12 +38,34 @@ def decode(line):
     return {cls.event: cls for cls in types}[kind](**fields)
 
 
-def run_managed(request, output, notify, cancelled):
-    """Transport settings only. The selected checkout validates and executes them."""
+def run_managed(
+    request,
+    output,
+    notify,
+    cancelled,
+    *,
+    dirty=False,
+    revision=None,
+    snapshot=None,
+    experimental=False,
+    purpose=None,
+    investigation=None,
+):
+    """Transport settings only. The snapshot validates and executes them."""
     if isinstance(request, SuiteRerun):
         args = ["suite", "--rerun", request.suite_id, "--models", *request.models]
+        if not (dirty or revision or snapshot):
+            snapshot = workspace.suite_snapshot(output, request.suite_id)
     else:
         args = ["suite" if "profiles" in request else "run", "--config", "-"]
+        experimental = (
+            experimental or purpose == "candidate" or workspace.candidate_selection(request)
+        )
+    if purpose:
+        args.extend(["--purpose", purpose])
+    if investigation:
+        args.extend(["--investigation", investigation])
+    output = workspace.store_for(output, experimental or dirty)
 
     def stream(command, **options):
         with TemporaryFile(mode="w+") as config, TemporaryFile(mode="w+") as errors:
@@ -99,4 +121,12 @@ def run_managed(request, output, notify, cancelled):
                     raise ValueError(errors.read().strip()[-1500:] or "Pinned capture failed")
                 return events.Result(result, code)
 
-    return workspace.Workspace().execute([*args, "--json"], output, stream=stream)
+    return workspace.Workspace().execute(
+        [*args, "--json"],
+        output,
+        stream=stream,
+        revision=revision,
+        snapshot=snapshot,
+        dirty=dirty,
+        experimental=experimental,
+    )

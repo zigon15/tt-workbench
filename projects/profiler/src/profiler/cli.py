@@ -117,6 +117,7 @@ def benchmark_commands(subs):
             )
             continue
         workspace.options(p)
+        p.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
         p.add_argument(
             "--overlap",
             action="store_true",
@@ -207,7 +208,6 @@ def benchmark_commands(subs):
         )
         if action == "run":
             p.add_argument("--background", action="store_true")
-            p.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
             p.add_argument(
                 "--approve-full",
                 action="store_true",
@@ -707,6 +707,9 @@ def request_from_args(args):
 
 def run_experiment(args):
     request = request_from_args(args)
+    if isinstance(request, dict):
+        args.output = workspace.selected_store(args.output, [request])
+    print(workspace.destination(args.output), file=sys.stderr, flush=True)
     lock = threading.Lock()
     cancelled = Cancellation()
     statuses = {}
@@ -827,13 +830,26 @@ def main(argv=None):
     try:
         workspace.attach()
         if (
-            "--isolated" in argv
+            any(
+                item.split("=", 1)[0] in ("--isolated", "--revision", "--snapshot") for item in argv
+            )
+            and "workspace" not in argv
             and not workspace.current()
             and not {"--help", "-h"}.intersection(argv)
         ):
             return workspace.delegate(argv)
         cli = parser()
         args = cli.parse_args(argv)
+        if (
+            args.command == "benchmark"
+            and args.action == "run"
+            and args.tier == "full"
+            and args.patch
+            and not args.approve_full
+        ):
+            raise ValueError(
+                "Review the ResNet-18 results and explicitly approve with --approve-full"
+            )
         if workspace.use_managed(args):
             return workspace.delegate(argv, stdin_json=getattr(args, "stdin_json", None))
         routed = workspace.route(args)
@@ -842,10 +858,6 @@ def main(argv=None):
         if args.command is None:
             cli.print_help()
             return 0
-        if args.command in ("run", "suite") or (
-            args.command in ("benchmark", "campaign") and args.action in ("run", "validate")
-        ):
-            print(workspace.destination(args.output), file=sys.stderr, flush=True)
         if args.command == "benchmark":
             from .tiers import dispatch
 

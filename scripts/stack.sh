@@ -44,14 +44,22 @@ if [[ ${1:-} != --inside ]]; then
         image="${image%:*}@sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4"
         export JOBS="${JOBS:-4}"
     fi
-    mkdir -p "$output/toolchains/container-home"
+    # Resolve mutable CI tags once per build. The coordinator supplies the verified
+    # ID again for the build, smoke check and every worker.
+    if [[ $1 == image ]]; then
+        podman image exists "$image" || podman pull "$image" >&2
+        exec podman image inspect --format '{{.Id}}' "$image"
+    fi
+    if [[ -n ${TT_WORKBENCH_IMAGE:-} ]]; then
+        [[ $(podman image inspect --format '{{.Id}}' "$image") == "$TT_WORKBENCH_IMAGE" ]] || {
+            echo "TT-XLA image changed after stack verification" >&2; exit 1
+        }
+        image=$TT_WORKBENCH_IMAGE
+    fi
     workdir="$root"
     mounts=()
-    parent=${root%/*}
-    if [[ $tree_output != "$root/output" ]]; then
-        mounts+=(-v "$parent/.tt-workbench:$parent/.tt-workbench:ro"
-                 -v "$tree_output:$tree_output")
-    fi
+    mode=rw
+    if [[ $1 == worker || $1 == check ]]; then mode=ro; fi
     # An existing build can be moved from a sibling worktree. Keep its source,
     # venv and Ninja paths valid inside the container. Never mount the sibling
     # itself or take an arbitrary host source from a saved CMake file.
@@ -62,32 +70,33 @@ if [[ ${1:-} != --inside ]]; then
         previous=${cached%"$suffix"}
         # Grouped installs can retain paths from the old primary checkout
         # or one of its former siblings. Only alias this stack's own files.
-        allowed_parent=$parent
-        if [[ $tree_output != "$root/output" ]]; then allowed_parent=${parent%/*}; fi
+        allowed_parent=$(dirname "$(dirname "$tree_output")")
         if [[ $cached != "$base" && $cached == "$previous$suffix" &&
               $source_dir == "$cached/upstream/tt-xla" &&
               ${previous%/*} == "$allowed_parent" && ${previous##*/} =~ ^[a-zA-Z0-9_-]+$ ]]; then
-            mounts+=(-v "$base:$cached")
             base="$cached"
-            output="$cached"
         fi
     fi
-    if [[ -n "$private" ]]; then
-        # CMake, the installed Python packages and libraries refer to these
-        # absolute paths. Only this container sees the private replacements.
-        output="$base"
-        mounts+=(-v "$private/upstream:$output/upstream"
-                 -v "$private/toolchains/ttsim:$output/toolchains/ttsim"
-                 -v "$private/toolchains/container-home:$output/toolchains/container-home")
+    # Only bind this installation. The common output directory also contains
+    # archives, environments, other compilers and unrelated captures.
+    installation=$output
+    output=$base
+    mkdir -p "$installation/toolchains"
+    mounts+=(-v "$installation/upstream:$output/upstream:$mode"
+             -v "$installation/toolchains:$output/toolchains:$mode")
+    if [[ -n $private && ${LOCAL_LLVM:-0} == 1 ]]; then
+        # A private patch tree contains its simulator and cache, while the
+        # already installed LLVM toolchain stays immutable in the base stack.
+        primary=${private%/cache/performance/*}
+        mounts+=(-v "$primary/toolchains/ttmlir:$output/toolchains/ttmlir:ro")
     fi
-    # Existing CMake trees, venv scripts and native libraries embed the pre-move
-    # paths. Provide those paths only inside Podman until the stack is rebuilt.
-    if [[ $base == "$root/output" ]] && grep -Fq "CMAKE_HOME_DIRECTORY:INTERNAL=$root/upstream/" \
-        "$xla/build/CMakeCache.txt" "$mlir/env/build/CMakeCache.txt" 2>/dev/null; then
-        workdir="$root/workbench"
-        mounts+=(-v "$output:$output" -v "${private:-$output}/upstream:$root/upstream"
-                 -v "${private:-$output}/toolchains:$root/toolchains")
-        output="$root"
+    if [[ $installation != "$output" ]]; then
+        # TT-Metal runtime overlays contain absolute links to the verified host sources.
+        mounts+=(-v "$installation/upstream:$installation/upstream:ro")
+    fi
+    if [[ $mode == rw ]]; then
+        mkdir -p "$installation/toolchains/container-home"
+        home="$output/toolchains/container-home"
     fi
     tty=()
     if [[ $aligned == 1 && ( $1 == build || $1 == refresh ) ]]; then
@@ -98,7 +107,12 @@ if [[ ${1:-} != --inside ]]; then
         # The capture client runs on the host, including with an external run store.
         tty=()
         mounts+=(--network=host --cidfile "$2/logs/container.id")
-        if [[ "$2" != "$tree_output/"* ]]; then mounts+=(-v "$2:$2"); fi
+        home="$2/logs/container-home"
+        mkdir -p "$home" "${TT_METAL_CACHE:?}"
+        mounts+=(-v "$2:$2" -v "$TT_METAL_CACHE:$TT_METAL_CACHE")
+        if [[ -n ${TT_METAL_RUNTIME_ROOT:-} && $TT_METAL_RUNTIME_ROOT != "$2/"* ]]; then
+            mounts+=(-v "$TT_METAL_RUNTIME_ROOT:$TT_METAL_RUNTIME_ROOT:ro")
+        fi
         for key in TRACY_PORT TMPDIR TT_METAL_CACHE TT_METAL_RUNTIME_ROOT OMP_NUM_THREADS \
             TT_METAL_MEM_PROFILER TT_METAL_PROFILER_DIR TT_METAL_DEVICE_PROFILER \
             TT_METAL_DEVICE_PROFILER_NOC_EVENTS TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH \
@@ -109,8 +123,8 @@ if [[ ${1:-} != --inside ]]; then
             if [[ -v "$key" ]]; then mounts+=(-e "$key"); fi
         done
     fi
-    exec podman run --rm "${tty[@]}" -v "$root:$workdir" -w "$workdir" "${mounts[@]}" \
-        -e STACK_OUTPUT="$output" -e HOME="$output/toolchains/container-home" \
+    exec podman run --rm "${tty[@]}" -v "$root:$workdir:ro" -w "$workdir" "${mounts[@]}" \
+        -e STACK_OUTPUT="$output" -e HOME="$home" -e PYTHONDONTWRITEBYTECODE=1 \
         -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-16}" \
         -e LOCAL_LLVM="${LOCAL_LLVM:-0}" \
         -e CCACHE_MAXSIZE=8G -e UV_HTTP_TIMEOUT=300 --entrypoint bash "$image" \
@@ -188,7 +202,6 @@ fi
 cd "$root"
 export PYTHONPATH="$root/projects/profiler/src:$root/models/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$PYTHONPATH"
 source scripts/blackhole-env.sh
-export PYTHONPYCACHEPREFIX="$output/cache/python"
 if [[ ${1:-} == worker || ${1:-} == check ]]; then
     cd "$2"
     if [[ $1 == check ]]; then exec python "$root/scripts/smoke.py"; fi

@@ -220,11 +220,19 @@ class ProfileDialog(QDialog):
         self.patch_tab = self.tabs.addTab(self.patches, "Optional patches")
         self.patch_button.clicked.connect(lambda: self.tabs.setCurrentIndex(self.patch_tab))
         self.patches.changed.connect(self.patch_summary)
-        self.allow_dirty = QCheckBox("Run locally and allow dirty working trees once")
+        source = QHBoxLayout()
+        self.source_kind = QComboBox()
+        self.source_kind.addItem("Git revision", "revision")
+        self.source_kind.addItem("Saved snapshot", "snapshot")
+        self.revision = QLineEdit()
+        self.allow_dirty = QCheckBox("Freeze local edits")
         self.allow_dirty.setToolTip(
-            "Use the current checkout and record local changes. Candidate captures already run locally."
+            "Include non-ignored untracked files in an experimental snapshot."
         )
-        root.addWidget(self.allow_dirty)
+        self.experimental = QCheckBox("Experiment")
+        for widget in (self.source_kind, self.revision, self.allow_dirty, self.experimental):
+            source.addWidget(widget)
+        root.addLayout(source)
         self.message = QLabel()
         self.message.setWordWrap(True)
         root.addWidget(self.message)
@@ -249,6 +257,10 @@ class ProfileDialog(QDialog):
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
         self.fields["backend"].currentIndexChanged.connect(self.show_destination)
         self.allow_dirty.toggled.connect(self.show_destination)
+        self.source_kind.currentIndexChanged.connect(self.show_destination)
+        self.revision.textChanged.connect(self.show_destination)
+        self.experimental.toggled.connect(self.show_destination)
+        self.patches.changed.connect(self.show_destination)
         self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
         self.fields["stack"].currentIndexChanged.connect(self.update_options)
         self.fields["execution"].currentIndexChanged.connect(self.update_options)
@@ -270,12 +282,36 @@ class ProfileDialog(QDialog):
     def show_destination(self):
         from profiler import workspace
 
-        managed = (
-            self.value("backend") == "ttsim"
-            and not self.allow_dirty.isChecked()
-            and workspace.isolated_default()
+        dirty = self.allow_dirty.isChecked()
+        saved = self.source_kind.currentData() == "snapshot"
+        self.revision.setPlaceholderText(
+            "Trusted snapshot ID" if saved else "Clean HEAD or trusted Git ref"
         )
-        self.directory.setText(workspace.destination(self.output, managed=managed))
+        self.revision.setDisabled(dirty)
+        self.source_kind.setDisabled(dirty)
+        self.selection = {"experimental": self.experimental.isChecked()}
+        text = self.revision.text().strip()
+        if not dirty and text:
+            self.selection[self.source_kind.currentData()] = text
+        forced = dirty or workspace.candidate_selection(self.patches.configuration())
+        if saved and not dirty and text:
+            try:
+                manifest, _ = workspace.Store(workspace.SHARED_OUTPUT).metadata(text)
+                forced |= manifest["source"]["dirty"]
+            except (ValueError, OSError, KeyError):
+                self.directory.setText("Enter an available snapshot ID.")
+                return
+        self.experimental.setDisabled(forced)
+        self.selection["experimental"] |= forced
+        try:
+            output = workspace.store_for(self.output, self.selection["experimental"])
+            if dirty or text:
+                self.directory.setText(f"{'Working files' if dirty else text} → {output}")
+            else:
+                managed = self.value("backend") == "ttsim" or self.selection["experimental"]
+                self.directory.setText(workspace.destination(output, managed=managed))
+        except (OSError, ValueError) as exc:
+            self.directory.setText(str(exc))
 
     def mode_changed(self):
         multi = self.multi.isChecked()
@@ -740,6 +776,13 @@ class ProfileDialog(QDialog):
                     self.message.setText(str(exc))
 
     def submit(self):
+        if (
+            not self.allow_dirty.isChecked()
+            and self.source_kind.currentData() == "snapshot"
+            and not self.revision.text().strip()
+        ):
+            self.message.setText("Enter a trusted snapshot ID.")
+            return
         self.request = self.validated()
         if self.request is not None:
             self.accept()

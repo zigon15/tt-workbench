@@ -17,18 +17,18 @@ def stores(tmp_path):
     return tmp_path / "output/runs", tmp_path / "output/experiments"
 
 
-def test_candidate_local_execution_and_context(stores, tmp_path, monkeypatch):
+def test_checkout_name_does_not_select_experiments(stores, tmp_path, monkeypatch):
     root = tmp_path / "candidate"
     root.mkdir()
     (root / ".git").touch()
     monkeypatch.setattr(workspace, "WORKSPACE", root)
     monkeypatch.setattr(jobs, "WORKSPACE", root)
-    assert not workspace.isolated_default()
-    assert output_paths(root) == (tmp_path / "output/builds/candidate", tmp_path / "output")
-    assert run_store(root) == "experiments"
+    assert workspace.isolated_default()
+    assert output_paths(root) == (tmp_path / "output", tmp_path / "output")
+    assert run_store(root) == "runs"
     assert run_store(tmp_path / "main") == run_store(tmp_path / "bench") == "runs"
     args = parser().parse_args(["suite", "--models", "tiny_mlp", "--backend", "ttsim"])
-    assert not workspace.use_managed(args)
+    assert workspace.use_managed(args)
     suite = {"name": "trial", "baseline": "old"}
     campaign = SimpleNamespace(spec={"tier": "focus"}, folder=root)
     info = jobs.capture_context(stores[1], {"branch": "candidate"}, suite, campaign)
@@ -83,3 +83,19 @@ def test_linked_store_rejected(stores, tmp_path):
     experiments.symlink_to(tmp_path)
     with pytest.raises(ValueError, match="Linked run store"):
         read_stores(runs)
+
+
+def test_store_selection_without_sibling_checkouts(stores, tmp_path, monkeypatch):
+    (tmp_path / ".tt-workbench").write_text("main\n")
+    runs, experiments = stores
+    monkeypatch.setattr(workspace, "SHARED_OUTPUT", runs.parent)
+    assert read_stores(runs) == stores
+    assert workspace.store_for(runs, True) == experiments
+    assert workspace.store_for(runs, False) == runs
+    assert workspace.store_for(tmp_path / "custom", True) == tmp_path / "custom"
+    with pytest.raises(ValueError, match="official"):
+        workspace.store_for(runs, True, explicit=True)
+    monkeypatch.setattr(workspace, "_session", {"explicit": False})
+    assert workspace.selected_store(runs, [{"patches": ["conv-halo-capacity"]}]) == experiments
+    assert workspace._session["store"] == str(experiments)
+    assert workspace.selected_store(runs, [{"patches": ["compiler-controls"]}]) == runs

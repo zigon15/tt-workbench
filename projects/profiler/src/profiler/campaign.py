@@ -316,7 +316,7 @@ def freeze(spec, previews, output, *, allow_dirty=False):
     stack = next(iter(sources))
     isolation = workspace.current()
     if isolation:
-        if allow_dirty or any(
+        if allow_dirty != isolation["dirty"] or any(
             src["workbench"]["commit"] != isolation["commit"] for src in sources.values()
         ):
             raise ValueError("Benchmark workspace changed before freeze")

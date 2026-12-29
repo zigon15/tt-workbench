@@ -7,61 +7,61 @@ share a worker pool.
 
 ## Isolated execution
 
-In [grouped worktrees](setup.md#grouped-worktrees), launch official benchmarks
-from `main`. Investigate patches locally on `candidate`. The CLI and Explorer
-apply these defaults to TT-Sim, previews, builds and cache management. CPU
-profiles stay local. Resume campaigns from their original store with the
-saved execution identity.
-
-Use `--local` for a checkout's private installation. `--allow-dirty` also
-selects local execution and records local changes. In other layouts,
-request `--isolated` explicitly. Workbench manages
-one detached sibling of the primary checkout (`<repo>-bench`, or `bench`
-for [grouped worktrees](setup.md#grouped-worktrees)), shared by
-linked Git worktrees. It pins a commit before waiting for the workspace,
-syncs a separate Python environment from `uv.lock` and runs the selected
-revision's CLI. Only use trusted revisions: even validation runs their code.
+From the [development checkout](setup.md#grouped-worktrees), TT jobs, builds,
+benchmark and campaign launches freeze their sources **before queueing**.
+Workbench stores a verified ZIP and file manifest under `output/snapshots/`.
+One locked extraction in `output/.tt-runtime/source/` supplies the host
+coordinator, reports and read-only Podman source mount. The coordinator
+uses a separate locked environment under `output/environments/`. Editing or
+committing in `main/` after freezing is safe. Use trusted sources only:
+even validation executes the selected revision on the host.
 
 ```bash
-uv run tt-profile workspace init
-uv run tt-profile workspace verify
-uv run tt-profile benchmark validate full --frontend xla --isolated
+uv run tt-profile benchmark validate focus --inference-only --revision HEAD
+uv run tt-profile snapshot list
+uv run tt-profile snapshot verify ID
+uv run tt-profile benchmark run focus --inference-only --snapshot ID --background
 ```
 
-Isolation defaults to a clean `HEAD`. With local edits, specify `--revision HEAD`
-to explicitly exclude them. Use the preview's full SHA with `--revision` to
-run exactly that version. Isolation requires a revision with workspace
-support and rejects `--allow-dirty`. Campaign files and suite presets must
-be committed inside the checkout; their paths are resolved in the pinned
-tree. Interactive profile settings can also be passed as JSON on stdin.
+Use clean `HEAD` by default or `--revision REF` to exclude edits. Campaigns
+and their presets must be inside the snapshot. Interactive JSON on stdin
+is also supported. `--isolated` still selects snapshot execution explicitly,
+including for CPU runs. Ordinary CPU profiles stay local; `--local` is
+available for CPU campaigns and previews.
 
-The launcher's `--output` determines the destination even with `--isolated`.
-With `candidate` registered, Explorer, capture references, patch snapshots
-and benchmark baseline lookup can read both `output/runs` and
-`output/experiments`. Duplicate IDs require explicit paths for run comparisons.
-Select the owning store for management, reruns, leaderboards and campaign
-status. External stores are independent.
+`--experiment` selects `output/experiments/`, including for unpatched controls.
+Candidate fixes and dirty TT snapshots select experiments automatically.
+Use `--experiment --allow-dirty` to freeze working files including staged,
+unstaged and non-ignored untracked files. Review `git status` first: these
+archives retain the **actual bytes**. Keep secrets outside the checkout.
+Dirty compiler repositories remain forbidden. Official benchmarks in
+`output/runs/` require committed snapshots. Use `--purpose verification`
+for integration checks and `--investigation NAME` to connect targeted captures.
 
-Tier campaigns record their tier. Candidate work defaults to `candidate`;
-ad hoc captures elsewhere default to `diagnostic`. Use `--purpose verification`
-for a standard-build check and `--investigation NAME` to connect related
-targeted captures. Labels affect browsing only. See [history](../projects/README.md#trace-explorer).
-Compiler sources, writable builds, caches and the virtual environment stay
-private to the managed checkout. See [stack setup](setup.md#isolated-stack).
-Do not link `output/` or `.venv` between checkouts.
+Explorer, baseline lookup and comparisons read both stores. Duplicate IDs
+require explicit paths. Use the owning store (`--output PATH`) for management,
+reruns and campaign status. External stores are independent. Retries and
+reruns default to the saved snapshot where available. An explicit source
+selection records a new execution identity.
 
-`workspace status` shows the checkout and revision. Captures wait for a busy
-workspace; validation and management commands report contention immediately.
-The workspace lock passes to the background coordinator. A separate TT lock
-serialises builds and TT jobs across linked worktrees of this repository.
-Independent clones and direct invocations of upstream tools lack that lock.
+`workspace status` shows the current extraction. The background coordinator
+inherits the runtime lock and an archive lease. A separate repository-wide
+TT lock serialises compiler changes and TT jobs. Resume verifies the local
+`refs/tt-workbench/campaigns/<ID>` pin and restores the full snapshot.
+`snapshot show ID` lists references. `snapshot clean --dry-run` previews
+unreferenced committed previews; `--yes` removes only verified eligible
+archives. Dirty, referenced and currently extracted snapshots are retained.
+Cleanup refuses to run with active or queued jobs.
 
-Pause, cancel and resume use the normal campaign ID. Resume verifies the
-local `refs/tt-workbench/campaigns/<ID>` pin, restores the recorded revision
-and checks the environment and sources again. Keep these refs for recovery.
-Changes in the development checkout do not affect execution. Changes inside
-the managed worktree can invalidate captures; Workbench refuses to overwrite
-local edits, a manually moved HEAD or an unregistered directory.
+### Legacy recovery
+
+Historical captures remain readable. Revisions before snapshot support
+require their original CLI. Preserve the old commits, campaign refs,
+manifests and build roots. For a legacy local campaign, restore its exact
+commit and branch, compiler pins and original store in an independent
+recovery checkout. For legacy managed execution, restore that revision's
+group marker and managed workspace using its `workspace init` before
+resuming. Never override source checks or rewrite saved campaign identities.
 
 ## Report recovery
 

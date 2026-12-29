@@ -233,7 +233,7 @@ def test_cpu_campaign_cli(tmp_path, capsys):
     cli = ["--output", str(tmp_path), "campaign"]
     assert main([*cli, "validate", str(path), "--local", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"first": 1}
-    assert main([*cli, "run", str(path), "--allow-dirty", "--json"]) == 0
+    assert main([*cli, "run", str(path), "--local", "--allow-dirty", "--json"]) == 0
     state = json.loads(capsys.readouterr().out)
     assert state["status"] == "completed"
     assert main([*cli, "export", state["id"]]) == 0

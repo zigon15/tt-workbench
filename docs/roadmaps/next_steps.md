@@ -2,8 +2,8 @@
 
 ## Current priority: inference only
 
-Use [candidate worktrees](../setup.md#grouped-worktrees) for targeted checks.
-Reserve `bench` for accepted milestones and necessary integration checks.
+Use [experiment snapshots](../campaigns.md#isolated-execution) for targeted checks.
+Reserve official runs for accepted milestones and necessary integration checks.
 
 Use `--inference-only` for routine [Focus and Tune benchmarks](../../benchmarks/README.md#benchmark-tiers).
 Keep routine training sweeps on hold. Full milestones always cover both

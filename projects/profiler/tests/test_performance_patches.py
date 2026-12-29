@@ -297,6 +297,9 @@ def test_legacy_candidate_snapshot_uses_saved_files_only(library, tmp_path, monk
 
 @pytest.fixture
 def stack(tmp_path, monkeypatch, library):
+    # Keep mock stack operations in this interpreter and away from real Podman images.
+    monkeypatch.setattr(build.workspace, "isolated_default", lambda: False)
+    monkeypatch.setattr(build, "image_id", lambda _: "fake-ci-image")
     upstream = tmp_path / "upstream"
     cache = tmp_path / "cache"
     baseline = tmp_path / "build/profile-stack.json"
@@ -435,8 +438,8 @@ def test_patch_failure_or_cancellation_starts_no_workers(stack, tmp_path):
     token.cancel()
     assert run_profile(request("first"), output=tmp_path, cancelled=token).code == 130
     repos["tt-metal"]["dirty"] = True
-    result = run_profile(request("first"), output=tmp_path, allow_dirty=True)
-    assert "clean standalone" in load(result.path / "suite.json")["error"]
+    with pytest.raises(provenance.DirtySources, match="upstream sources: tt-metal"):
+        run_profile(request("first"), output=tmp_path, allow_dirty=True)
     assert not captures and not stages
     assert not patches.CACHE.exists()
     assert (patches.UPSTREAM / "tt-metal/value").read_text() == "base\n"

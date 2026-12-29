@@ -37,9 +37,18 @@ BACKEND = UPSTREAM / "tt-xla/python_package/tt_torch/backend/backend.py"
 LIBS = UPSTREAM / "tt-xla/third_party/tt-mlir/install/lib"
 
 
+def image_id(root):
+    cmd = stack_command(root, "image")
+    image = subprocess.run(cmd, cwd=WORKSPACE, capture_output=True, text=True, check=False)
+    if image.returncode or not image.stdout.strip():
+        raise ValueError(f"Cannot resolve TT-XLA image: {image.stderr.strip()}")
+    return image.stdout.strip()
+
+
 def build_inputs(repos, root=None):
     upstream = root / "upstream" if root else UPSTREAM
     return {
+        "image": image_id(root or OUTPUT),
         "sources": {
             k: {f: v for f, v in repos[k].items() if f not in ("branch", "subject")} for k in STACK
         },
@@ -83,7 +92,7 @@ def build_lock(tt, wait=None):
         return
     local = BUILD_RECORD.with_suffix(".lock")
     paths = [local]
-    if (WORKSPACE / ".git").exists():
+    if workspace.current() or (WORKSPACE / ".git").exists():
         common = workspace.common_dir(WORKSPACE)
         paths.insert(0, common / "tt-workbench-stack.lock")
         # A coordinator in the primary checkout may predate worktree support.
@@ -154,7 +163,7 @@ def ensure_stack(folder, repos, notify, cancelled, patches=None, *, aligned=Fals
             lock=digest(WORKSPACE / "revisions.aligned.lock"),
             sfpi=repos["sfpi"]["commit"],
             tracy="0.14.1",
-            image="sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4",
+            image_digest="sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4",
         )
     else:
         workspace.check_stack("reference")
@@ -199,6 +208,7 @@ def ensure_stack(folder, repos, notify, cancelled, patches=None, *, aligned=Fals
             "Building TT-Metal, TT-MLIR and TT-XLA",
             notify,
             cancelled,
+            {**os.environ, "TT_WORKBENCH_IMAGE": inputs["image"]},
         )
     if rebuild_stack or rebuild_sim:
         actual = artifacts(root) if root != OUTPUT else artifacts()
@@ -311,6 +321,7 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     env = os.environ.copy()
     command = stack_command(root, "check", folder)
     env.update(
+        TT_WORKBENCH_IMAGE=record["inputs"]["image"],
         TMPDIR=str(folder / "logs"),
         PJRT_DEVICE="TT",
         TT_METAL_CACHE=str(OUTPUT / "cache/profiles" / identity / "smoke"),
@@ -320,12 +331,12 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     provenance = {
         "runtime": record["runtime"],
         "build_id": identity,
+        "image": record["inputs"]["image"],
         "plugin_sha256": record["artifacts"]["pjrt_plugin_tt.so"],
         "artifacts": record["artifacts"],
     }
     if aligned:
         provenance["stack"] = "aligned"
-        provenance["image"] = record["inputs"]["image"]
         provenance["environment_sha256"] = record["environment_sha256"]
     if patches:
         provenance["performance_stack"] = root.name
@@ -340,7 +351,11 @@ def prepare_crank(folder, repos, notify, cancelled):
     tracy = prepare_tracy(folder, notify, cancelled, stack="crank")
     identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
     save(folder / "build.json", record)
-    env = {**os.environ, "TT_METAL_CACHE": str(CRANK_ROOT / "cache" / identity / "smoke")}
+    env = {
+        **os.environ,
+        "TT_METAL_CACHE": str(CRANK_ROOT / "cache" / identity / "smoke"),
+        "TT_WORKBENCH_IMAGE": record["image"],
+    }
     run_stage(
         folder,
         stack_command(CRANK_ROOT, "check", folder),
@@ -349,7 +364,12 @@ def prepare_crank(folder, repos, notify, cancelled):
         cancelled,
         env,
     )
-    return {"runtime": "crank", "build_id": identity, "artifacts": record["artifacts"]}, tracy
+    return {
+        "runtime": "crank",
+        "build_id": identity,
+        "image": record["image"],
+        "artifacts": record["artifacts"],
+    }, tracy
 
 
 def smoke_test(output, allow_dirty, notify, frontend="xla", stack=None):

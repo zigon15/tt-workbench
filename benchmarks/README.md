@@ -6,14 +6,14 @@ and reports in the [launcher's store](../docs/setup.md#grouped-worktrees).
 
 ## Quick correctness checks
 
-Work on `candidate` and reuse matched controls from either store. Run the
+Use `--experiment` and reuse matched controls from either store. Run the
 operator regression first. For CNN training, start with the
 [layer checks](../tests/test_cnn_quick.py), then run the
 [quick preset](presets/cnn-quick.json) on TT-Sim:
 
 ```bash
 uv run pytest -q tests/test_cnn_quick.py
-uv run tt-profile suite --config benchmarks/presets/cnn-quick.json --no-patches
+uv run tt-profile suite --experiment --config benchmarks/presets/cnn-quick.json --no-patches
 ```
 
 Reuse the preset with the selected candidate and its dependencies. This runs
@@ -24,7 +24,7 @@ defects and check the failing path in the IR. For example, isolate the last
 stride-2 projection:
 
 ```bash
-uv run tt-profile suite --models resnet18_projection --backend ttsim --workers 1 \
+uv run tt-profile suite --experiment --models resnet18_projection --backend ttsim --workers 1 \
   --steps 1 --capture-mode minimal --tt-mode default --optimization-level 1 \
   --math-fidelity hifi4 --fp32-acc --backward native --no-patches
 ```

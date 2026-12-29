@@ -313,6 +313,8 @@ def history_rows(entries, baseline=None, threshold=5, *, grouped=True):
                             k: v["commit"] for k, v in provenance.get("repositories", {}).items()
                         },
                         "build_id": provenance.get("build_id"),
+                        "snapshot_id": provenance.get("isolation", {}).get("snapshot_id"),
+                        "image": provenance.get("image"),
                         "performance_patches": patches.get("sets", []),
                         "patch_categories": categories(provenance),
                         "performance_patch_sha256": patches.get("sha256"),

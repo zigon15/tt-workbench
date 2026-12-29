@@ -27,10 +27,8 @@ keep their historical defaults.
 ## Reproduce
 
 Use the [Ubuntu/Podman prerequisites](setup.md#ubuntu-2404-source-build).
-From [grouped `main`](setup.md#grouped-worktrees) replace the two bootstrap
-commands with `uv run tt-profile workspace init --stack aligned` so the
-sources and build use the same managed checkout. On `candidate` use the
-local commands below.
+To bootstrap from a [frozen revision](campaigns.md#isolated-execution), replace
+the two bootstrap commands with `uv run tt-profile workspace init --stack aligned`.
 
 ```sh
 uv sync --locked

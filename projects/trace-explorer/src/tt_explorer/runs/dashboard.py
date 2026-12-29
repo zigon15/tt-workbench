@@ -472,6 +472,9 @@ class RunsPage(QScrollArea):
             ]
             if entry.meta.get("mixed_revisions"):
                 info.insert(0, "Mixed revisions · see each model’s attempt for source details")
+            if isolation := entry.meta.get("provenance", {}).get("isolation"):
+                key = isolation.get("snapshot_id")
+                info.insert(0, f"Snapshot {key[:12]}" if key else "Legacy worktree")
             modes = sorted(
                 {m["execution"] for _, m in entry.models.values() if m.get("frontend") == "crank"}
             )
@@ -621,7 +624,17 @@ class RunsPage(QScrollArea):
             details = "\n".join(
                 [provenance.get("started_at", "")]
                 + [f"{k}: {v['commit']}" for k, v in repos.items()]
+                + [
+                    f"{key}: {value}"
+                    for key, value in (
+                        ("Snapshot", provenance.get("isolation", {}).get("snapshot_id")),
+                        ("Build", provenance.get("build_id")),
+                        ("Image", provenance.get("image")),
+                    )
+                    if value
+                ]
             )
+            item.setToolTip(1, configuration + "\n" + details)
             item.setToolTip(9, details)
             item.setToolTip(10, details)
             item.setForeground(2, QColor(TEAL if checks == "Passed" else AMBER))

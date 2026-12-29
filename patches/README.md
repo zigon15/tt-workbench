@@ -39,18 +39,18 @@ Trace Explorer creates a starter README on import.
 
 ## Lifecycle
 
-Develop one change at a time on [candidate](../docs/setup.md#grouped-worktrees).
+Develop one change at a time in the [primary checkout](../docs/setup.md#grouped-worktrees).
 Keep tests and evidence with the patch. After [review](../AGENTS.md#patch-decisions),
-merge the approved standard fix, opt-in set or archived experiment into
-`main`. A failed test during development can still warrant investigation.
+promote, retain or archive the set as approved.
+A failed test during development can still warrant investigation.
 Concluded unsuccessful experiments retain their original bytes and a
-retirement decision. Benchmark accepted changes through `bench`.
+retirement decision. Benchmark accepted changes from a committed snapshot.
 
 ## Isolated builds
 
 All trials in a patched suite share one isolated build. The first build
 copies sources and objects into `cache/performance/` under the
-[private build root](../docs/setup.md#grouped-worktrees) using copy-on-write
+[stack root](../docs/setup.md#grouped-worktrees) using copy-on-write
 where supported. Allow space for a full stack per build.
 Use trusted patches: build scripts and workers can execute their code.
 Invalid diffs and dirty upstream trees block the build even with

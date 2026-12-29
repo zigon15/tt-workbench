@@ -53,6 +53,7 @@ def test_build_cache(monkeypatch, tmp_path):
     for name in ("TT_METAL_RUNTIME_ROOT", "TT_METAL_SIMULATOR", "TT_PJRT_PLUGIN_DIR"):
         monkeypatch.delenv(name, raising=False)
     inputs = {
+        "image": "known-ci-image",
         "sources": {name: {"commit": "old"} for name in provenance.STACK},
         "sim_script": "sim",
         "requirements": "req",
@@ -71,6 +72,8 @@ def test_build_cache(monkeypatch, tmp_path):
 
     check(inputs)
     assert not calls
+    check({**inputs, "image": "new-ci-image"})
+    assert calls.pop()[-1] == "refresh"
     for key in ("commit", "patch_sha256", "index_sha256", "untracked"):
         changed = json.loads(json.dumps(inputs))
         changed["sources"]["tt-metal"][key] = "different"
@@ -99,7 +102,7 @@ def test_options_never_probe_runtime(monkeypatch, capsys):
 
 def test_suite_reuses_verified_tools_and_simulator(tmp_path, monkeypatch):
     artifacts = {"libttsim.so": "sim", "pjrt_plugin_tt.so": "plugin"}
-    record = {"runtime": "source", "artifacts": artifacts}
+    record = {"runtime": "source", "inputs": {"image": "known-ci-image"}, "artifacts": artifacts}
     monkeypatch.setattr(build, "ensure_stack", lambda *a: record)
     monkeypatch.setattr(build, "run_stage", lambda *a: None)
     monkeypatch.setattr(runner, "SIMULATOR", tmp_path)
@@ -120,6 +123,7 @@ def test_suite_reuses_verified_tools_and_simulator(tmp_path, monkeypatch):
         for name in ("tiny_cnn", "tiny_mlp")
     ]
     info, tools = build.prepare_stack(tmp_path, profiles, {}, None, None)
+    assert info["image"] == "known-ci-image"
     for profile in profiles:
         run = new_run(tmp_path, profile.experiment, "ttsim")
         runner.prepare(run, manifest(run, profile, info), tools)

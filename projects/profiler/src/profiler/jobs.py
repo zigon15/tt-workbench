@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from tt_trace.artifacts import WORKSPACE, load, model_path, new_folder, new_run, save
-from tt_trace.layout import candidate
 
 from . import scheduler, workspace
 from .build import BUILD_RECORD, build_lock, prepare_stack, stack_root
@@ -23,11 +22,11 @@ def now():
 def capture_context(output, source, suite, campaign, purpose=None, investigation=None):
     tier = campaign.spec.get("tier") if campaign else None
     branch = workspace.origin() or source.get("branch")
-    experimental = candidate(WORKSPACE) or branch == "candidate" or output.name == "experiments"
+    experimental = output.name == "experiments"
     if not purpose:
         purpose = "candidate" if experimental else "benchmark" if tier else "diagnostic"
     return {
-        "workspace": WORKSPACE.name,
+        "workspace": "snapshot" if workspace.current() else WORKSPACE.name,
         "source_branch": branch,
         "purpose": purpose,
         "tier": tier,
@@ -155,7 +154,7 @@ def run_job(
         "started_at": now(),
     }
     if isolation := workspace.current():
-        if allow_dirty or repos["workbench"]["commit"] != isolation["commit"]:
+        if repos["workbench"]["commit"] != isolation["commit"] or isolation["dirty"] != allow_dirty:
             raise ValueError("Isolated capture source revision changed")
         provenance["isolation"] = isolation
     if adaptive:
@@ -224,6 +223,7 @@ def run_job(
             folder = new_run(output, first.experiment, first.backend)
             notify(Preparing(folder))
         try:
+            workspace.retain(folder)
             save_patches(folder, source_diffs)
             if cancelled():
                 raise KeyboardInterrupt

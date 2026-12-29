@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPlainTextEdit,
     QScrollArea,
     QTabWidget,
@@ -32,7 +31,6 @@ class BenchmarkDialog(QDialog):
         from profiler.patches import patch_catalog
 
         self.output = parent.output
-        self.isolated = parent.isolated.isChecked()
         self.history = tiers.estimate_history(self.output)
         self.setWindowTitle("New benchmark")
         self.resize(830, 650)
@@ -145,9 +143,7 @@ class BenchmarkDialog(QDialog):
         layout.addLayout(actions)
         actions.addStretch()
         button(actions, "Cancel", self.reject)
-        self.run = button(actions, "Run benchmark…", self.approve)
-        if self.isolated:
-            self.run.setText("Validate pinned revision…")
+        self.run = button(actions, "Validate snapshot…", self.accept)
         for box in (
             self.tier,
             self.frontend,
@@ -222,9 +218,7 @@ class BenchmarkDialog(QDialog):
             }
             self.plan = tiers.plan(self.output, **self.request)
             self.projected = tiers.preview(self.output, *self.plan, history=self.history)
-            prefix = (
-                "Local preview. Review the pinned plan before launch.\n" if self.isolated else ""
-            )
+            prefix = "Local preview. Review the pinned plan before launch.\n"
             self.preview.setPlainText(prefix + tiers.describe(self.projected))
             self.run.setEnabled(True)
         except (OSError, KeyError, ValueError, TypeError) as exc:
@@ -261,24 +255,6 @@ class BenchmarkDialog(QDialog):
             else:
                 args.extend(["--" + flag, str(value)])
         return args
-
-    def approve(self):
-        if self.isolated:
-            # The final confirmation uses the selected revision's validated plan.
-            self.accept()
-            return
-        text = self.preview.toPlainText().splitlines()[0]
-        if self.projected["tier"] == "full" and any(s["patches"] for s in self.projected["stages"]):
-            text += "\nApprove Full with XLA patches after reviewing the ResNet-18 results?"
-        else:
-            text += "\nRun in the background?"
-        if (
-            QMessageBox.question(
-                self, "Launch benchmark", text, defaultButton=QMessageBox.StandardButton.No
-            )
-            == QMessageBox.StandardButton.Yes
-        ):
-            self.accept()
 
 
 class BenchmarkReport(QDialog):
