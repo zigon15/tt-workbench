@@ -1,5 +1,8 @@
 # Model correctness · Blackhole TT-Sim
 
+This report preserves strict results. See [known issues](known_issues.md)
+for accepted and deferred findings and [notes](../notes.md) for active work.
+
 ## TT-XLA results
 
 After [promotion](stack-alignment.md#layout-and-filter-promotion), the

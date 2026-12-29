@@ -26,6 +26,6 @@ before including edits with `--allow-dirty`. See [investigation notes](notes.md)
 - [Simulator setup](docs/setup.md) · [Projects](projects/README.md) · [Models and input sizes](models/README.md)
 - [Benchmark tiers](benchmarks/README.md#benchmark-tiers) · [Campaigns](docs/campaigns.md) · [Measurement limits](docs/campaigns.md#measurement-limits)
 - [Optimisations and results](docs/optimisations.md) · [Compiler patches](patches/README.md)
-- [Next steps](docs/roadmaps/next_steps.md)
+- [Next steps](docs/roadmaps/next_steps.md) · [Known issues](docs/known_issues.md)
 
 ![Trace Explorer showing network traffic from a simulated Blackhole run](docs/images/blackhole-noc.png)

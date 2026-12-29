@@ -95,6 +95,13 @@
 
 # Model profiling
 
+Before reporting outstanding issues or starting an investigation, check
+the [known issues register](docs/known_issues.md). Omit matching accepted
+and deferred findings from issue lists and investigation plans unless
+they regress, meet a listed reopening condition or the user requests
+review. Keep [notes](notes.md) for actionable work. Record exclusions,
+their scope, evidence and reopening conditions in the register.
+
 ## Performance changes require approval
 
 - Before implementing each optimisation, explain the issue to the user and
@@ -161,7 +168,10 @@ operator tests, probes and compiler IR to locate the first divergence.
 Aggregate similarity or a crashed control alone cannot establish a
 pre-existing mismatch. If the control stops early, identify which tensors
 are missing and seek independent evidence for them. Keep strict failures
-visible and excluded from performance rankings regardless of attribution.
+visible in numerical reports and excluded from performance rankings.
+Treat minor precision and relative L2 discrepancies as acceptable when
+individual and aggregate gradient direction and magnitude remain sound.
+Revisit them if they worsen or affect training stability.
 
 ## Benchmark investigations
 
