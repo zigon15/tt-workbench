@@ -37,14 +37,20 @@ archived captures. ✓ means available, ◐ partial or uncertain, ✕ missing an
 measured calls; NoC and check summaries include warm-up when recorded.
 The Checks column reports numerical outcomes separately.
 
-The **Runs** history chart highlights the current run's median and revision.
-Hover a point for the run ID and checks, or click to select its table row.
-A missing median leaves a gap. History exports include all metrics for the
-filtered runs, independent of the highlighted point.
+**Runs** opens on Benchmarks in `main` and Experiments in `candidate`.
+The history selector remembers your choice. All runs includes unclassified
+captures. Older tier campaigns are recognised from saved metadata; use
+**Classify history** for corrections. This writes a reversible sidecar
+(`history-purpose.json`) beside the capture, leaving manifests intact.
+
+The [grouped chart](../docs/campaigns.md#measurement-limits) highlights the
+selected Workbench revision. Click a repeated point (×N) to choose a capture.
+Individual captures shows every measurement. JSON and CSV include all
+metrics for the filtered history, including hidden series.
 
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)
 and custom campaigns. Full can run either frontend independently or both.
-**Isolated worktree** defaults on for [grouped worktrees](../docs/setup.md#grouped-worktrees).
+**Isolated worktree** follows the [checkout defaults](../docs/setup.md#grouped-worktrees).
 Review the [pinned preview](../docs/campaigns.md#isolated-execution) before launch. The
 [shared worker queue](../docs/campaigns.md#overlapping-captures) and separate
 report worker are optional for independent TT-XLA stages. **Preview cache**

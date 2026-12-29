@@ -4,7 +4,8 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from tt_trace.artifacts import load, model_path, new_folder, new_run, save
+from tt_trace.artifacts import WORKSPACE, load, model_path, new_folder, new_run, save
+from tt_trace.layout import candidate
 
 from . import scheduler, workspace
 from .build import BUILD_RECORD, build_lock, prepare_stack, stack_root
@@ -17,6 +18,24 @@ from .provenance import dirty_names, inspect_sources, require_clean, save_patche
 
 def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def capture_context(output, source, suite, campaign, purpose=None, investigation=None):
+    tier = campaign.spec.get("tier") if campaign else None
+    branch = workspace.origin() or source.get("branch")
+    experimental = candidate(WORKSPACE) or branch == "candidate" or output.name == "experiments"
+    if not purpose:
+        purpose = "candidate" if experimental else "benchmark" if tier else "diagnostic"
+    return {
+        "workspace": WORKSPACE.name,
+        "source_branch": branch,
+        "purpose": purpose,
+        "tier": tier,
+        "investigation": investigation
+        or (suite or {}).get("name")
+        or (campaign.folder.name if campaign else None),
+        "control": (suite or {}).get("baseline"),
+    }
 
 
 def previous_attempts(folder, name, job):
@@ -110,6 +129,8 @@ def run_job(
     rerun=None,
     campaign=None,
     queue=None,
+    purpose=None,
+    investigation=None,
 ):
     tt = profiles[0].backend == "ttsim"
     crank = profiles[0].frontend == "crank"
@@ -126,6 +147,7 @@ def run_job(
         queue.workers if queue else scheduler.worker_count(profiles, requested, adaptive=adaptive)
     )
     provenance = {
+        **capture_context(output, repos["workbench"], suite, campaign, purpose, investigation),
         "repositories": repos,
         "dirty": bool(dirty_names(repos)),
         "allow_dirty": allow_dirty,

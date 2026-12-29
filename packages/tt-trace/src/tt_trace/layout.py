@@ -8,6 +8,30 @@ def grouped(root):
     return marker.is_file() and root.name in marker.read_text().splitlines()
 
 
+def candidate(root):
+    return root.name == "candidate" and grouped(root)
+
+
+def managed_default(root):
+    return grouped(root) and not candidate(root) and (root / ".git").exists()
+
+
+def run_store(root):
+    return "experiments" if candidate(root) else "runs"
+
+
+def read_stores(output):
+    """Pair only registered group stores. Writes always use the requested store."""
+    root = output.resolve()
+    other = {"runs": "experiments", "experiments": "runs"}.get(root.name)
+    if other and root.parent.name == "output" and grouped(root.parents[1] / "candidate"):
+        peer = root.with_name(other)
+        if peer.is_symlink():
+            raise ValueError(f"Linked run store: {peer}")
+        return root, peer
+    return (root,)
+
+
 def output_paths(root):
     """Return the private build area and the shared output directory."""
     if not grouped(root):

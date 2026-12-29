@@ -251,6 +251,7 @@ def preview(output, spec, suites, *, history=None):
         )
     return {
         "tier": spec["tier"],
+        "destination": workspace.destination(output),
         **({"isolation": workspace.current()} if workspace.current() else {}),
         "frontend": benchmark_frontend(spec),
         "stages": stages,
@@ -282,6 +283,8 @@ def describe(preview):
     ]
     if info := preview.get("isolation"):
         lines.append(f"Isolated worktree · {info['commit']}")
+    if target := preview.get("destination"):
+        lines.append(target)
     if shared := preview.get("overlap"):
         lines.append(
             f"Shared TT-XLA queue · {shared['workers']} workers total · inference first · heavy training alone"

@@ -19,6 +19,7 @@ from tt_explorer.analysis.history import catalogue
 from tt_explorer.analysis.operations import size_text
 from tt_explorer.runs.store import (
     check_entry,
+    classify,
     delete_entries,
     disk_usage,
     edit_label,
@@ -27,6 +28,7 @@ from tt_explorer.runs.store import (
 )
 from tt_trace.archive import archive_runs, plan_archive
 from tt_trace.artifacts import load, model_path, run_id
+from tt_trace.layout import read_stores
 
 
 def view_configuration(parent, meta, suite=None):
@@ -242,6 +244,14 @@ def copy_action(menu, title, text):
     menu.addAction(title, lambda: QApplication.clipboard().setText(text))
 
 
+def classify_run(page, entry, purpose):
+    try:
+        classify(page.host.output, entry, purpose)
+        page.reload(keep_filters=True)
+    except (OSError, ValueError) as exc:
+        QMessageBox.warning(page, "Cannot classify run", str(exc))
+
+
 def run_menu(page, entries):
     menu = QMenu(page)
     mutable = can_change(page, entries)
@@ -261,6 +271,17 @@ def run_menu(page, entries):
             bool(choices)
         )
         menu.addAction("Set as baseline", page.set_baseline).setEnabled(not entry.active)
+        if not entry.active and entry.path.parent.parent in read_stores(page.host.output):
+            history = menu.addMenu("Classify history")
+            for label, purpose in (
+                ("Benchmark", "benchmark"),
+                ("Experiment", "diagnostic"),
+                ("Unclassified", "unclassified"),
+                ("Automatic", None),
+            ):
+                history.addAction(
+                    label, lambda checked=False, p=purpose: classify_run(page, entry, p)
+                )
         menu.addSeparator()
         menu.addAction("Run again", page.rerun.click)
         menu.addAction("Duplicate and edit…", page.edit.click)

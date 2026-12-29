@@ -25,7 +25,7 @@ from tt_explorer.ui.controls import label
 from tt_trace.artifacts import WORKSPACE
 from tt_trace.campaigns import campaigns, resource_summary, store_path
 from tt_trace.compilation import summary
-from tt_trace.layout import grouped
+from tt_trace.layout import managed_default
 from tt_trace.patches import selection_label
 
 from .dashboard import button, table
@@ -61,7 +61,7 @@ class CampaignDialog(QDialog):
         self.dirty = QCheckBox("Allow dirty sources once")
         self.isolated.toggled.connect(self.dirty.setDisabled)
         self.isolated.toggled.connect(lambda _: self.dirty.setChecked(False))
-        self.isolated.setChecked(grouped(WORKSPACE) and (WORKSPACE / ".git").exists())
+        self.isolated.setChecked(managed_default(WORKSPACE))
         header.addWidget(self.dirty)
         button(header, "New benchmark…", lambda: self.action("benchmark"))
         button(header, "Custom campaign…", lambda: self.action("run"))
@@ -284,7 +284,7 @@ class CampaignDialog(QDialog):
             box = QMessageBox(self)
             box.setWindowTitle("Confirm isolated campaign")
             box.setText(prompt)
-            box.setInformativeText(f"{sha}\nCommitted files only. Local changes are excluded.")
+            box.setInformativeText(f"bench @ {sha}\n{self.output}\nCommitted files only.")
             box.setDetailedText(preview)
             box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             box.setDefaultButton(QMessageBox.StandardButton.No)
@@ -374,7 +374,9 @@ class CampaignDialog(QDialog):
                     lines.append(
                         f"{key}: {len(value['profiles'])} trials · {labels or 'Standard build'}"
                     )
-                preview = "\n".join(lines)
+                from profiler.workspace import destination
+
+                preview = "\n".join([destination(self.output), *lines])
                 if (
                     QMessageBox.question(
                         self,

@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tt_trace.artifacts import OUTPUT, WORKSPACE, load
+from tt_trace.artifacts import OUTPUT, WORKSPACE, load, saved_suite
 from tt_trace.patches import ALIGNED_PROMOTED, aligned_fixes, categories, patch_id, patch_name
 
 from .events import Progress
@@ -244,7 +244,7 @@ def read_series(suite, output, *, kinds=None):
         names = list(map(patch_id, names))
     archived = None
     if ref:
-        saved = output.resolve() / "suites" / ref["suite"]
+        saved = saved_suite(output, ref["suite"])
         if saved.resolve() != saved or (saved / "suite.json").is_symlink():
             raise ValueError("Invalid patch archive path")
         meta = load(saved / "suite.json")

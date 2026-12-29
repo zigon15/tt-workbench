@@ -1,5 +1,7 @@
 """Runs, matched comparisons and history. Load full traces only on request."""
 
+from collections import Counter
+
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -33,6 +35,7 @@ from tt_explorer.ui.formatting import value
 from tt_explorer.ui.style import AMBER, ERROR, SUB, TEAL, font
 from tt_trace.artifacts import SuiteRerun, suite_for_run, suite_profile
 from tt_trace.benchmarks import METRICS, compare_metric, metric, xla_mode_label
+from tt_trace.layout import read_stores
 
 
 def button(layout, text, callback):
@@ -72,13 +75,28 @@ class RunsPage(QScrollArea):
         title = QLabel("Runs")
         title.setFont(font(21, True))
         top.addWidget(title)
+        self.history = QComboBox()
+        self.history.setAccessibleName("History")
+        for label, scope in (
+            ("Benchmarks", "benchmark"),
+            ("Experiments", "experiments"),
+            ("All runs", ""),
+            ("Unclassified", "unclassified"),
+        ):
+            self.history.addItem(label, scope)
+        default = "experiments" if host.output.name == "experiments" else "benchmark"
+        self.preference = (
+            host.settings.value("runs/history", default) if host.settings is not None else default
+        )
+        self.history.setCurrentIndex(max(0, self.history.findData(self.preference)))
+        top.addWidget(self.history)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search models, patches, commits, branches, status…")
         self.search.setClearButtonEnabled(True)
         top.addWidget(self.search, 1)
         self.kind = QComboBox()
         for label, key in (
-            ("All runs", ""),
+            ("All types", ""),
             ("Suites", "suite"),
             ("Single", "single"),
             ("Archived", "archived"),
@@ -108,6 +126,7 @@ class RunsPage(QScrollArea):
                 "Models",
                 "Source",
                 "Storage",
+                "Purpose",
             ]
         )
         self.runs.setAccessibleName("Profiling runs")
@@ -201,6 +220,13 @@ class RunsPage(QScrollArea):
         self.trend_title = QLabel()
         self.trend_title.setMinimumWidth(0)
         caption.addWidget(self.trend_title, 1)
+        self.grouping = QComboBox()
+        self.grouping.addItem("Grouped history", True)
+        self.grouping.addItem("Individual captures", False)
+        self.grouping.setToolTip(
+            "Group matching benchmark revisions and settings. Click a grouped point to select a capture."
+        )
+        caption.addWidget(self.grouping)
         self.rerun_models = button(nav, "Rerun in suite", self.rerun_selected)
         self.rerun_models.setToolTip(
             "Run the selected models again in this suite using the current code. "
@@ -219,6 +245,8 @@ class RunsPage(QScrollArea):
         self.search.textChanged.connect(self.filter)
         self.dirty.toggled.connect(self.filter)
         self.kind.currentIndexChanged.connect(self.filter)
+        self.history.currentIndexChanged.connect(self.change_history)
+        self.grouping.currentIndexChanged.connect(self.plot)
         self.runs.currentItemChanged.connect(self.select)
         self.runs.itemDoubleClicked.connect(self.open_run)
         self.results.itemDoubleClicked.connect(lambda *_: self.open_trace())
@@ -301,6 +329,12 @@ class RunsPage(QScrollArea):
         else:
             self.reload(path)
 
+    def change_history(self):
+        self.preference = self.history.currentData()
+        if self.host.settings is not None:
+            self.host.settings.setValue("runs/history", self.preference)
+        self.filter()
+
     def reload(self, path=None, *, keep_filters=False):
         if keep_filters and not path and self.selected:
             path = self.selected.path
@@ -308,12 +342,29 @@ class RunsPage(QScrollArea):
         entries = list(catalogue(self.host.output))
         if path and not keep_filters and not any(e.path == path for e in entries):
             entries.insert(0, read_entry(path))
+        initial = not self.entries
         self.entries = entries
+        if initial or not keep_filters or (path and path == self.host.profile.path):
+            scope = self.preference
+            target = next((e for e in entries if e.path == path), None)
+            if target and scope and target.scope != scope:
+                scope = ""
+            elif (
+                scope == "benchmark"
+                and entries
+                and not any(e.scope == "benchmark" for e in entries)
+            ):
+                scope = ""  # Older standalone stores may predate campaign metadata.
+            self.history.blockSignals(True)
+            self.history.setCurrentIndex(max(0, self.history.findData(scope)))
+            self.history.blockSignals(False)
         self.baseline.blockSignals(True)
         self.baseline.clear()
         self.baseline.addItem("None", None)
+        counts = Counter(e.path.name for e in self.entries)
         for e in self.entries:
-            self.baseline.addItem(f"{e.title} · {e.date}", e.path.name)
+            key = e.path.name if counts[e.path.name] == 1 else str(e.path)
+            self.baseline.addItem(f"{e.title} · {e.date} · {e.path.parent.parent.name}", key)
         self.baseline.setCurrentIndex(max(0, self.baseline.findData(previous or self.pinned)))
         self.baseline.blockSignals(False)
         if path and not keep_filters:
@@ -328,6 +379,7 @@ class RunsPage(QScrollArea):
         self.visible = [
             e
             for e in self.entries
+            if not self.history.currentData() or self.history.currentData() == e.scope
             if e.matches(self.search.text(), self.kind.currentData(), self.dirty.isChecked())
         ]
         self.runs.blockSignals(True)
@@ -358,9 +410,11 @@ class RunsPage(QScrollArea):
                     f"{count}/{len(models)} passed",
                     status,
                     e.storage,
+                    e.purpose.capitalize(),
                 ],
             )
             item.setToolTip(1, str(e.path))
+            item.setToolTip(9, f"{e.purpose} · {e.path.parent.parent}")
             item.setToolTip(7, e.patch_label)
             item.setForeground(
                 3,
@@ -435,6 +489,8 @@ class RunsPage(QScrollArea):
                 info.insert(0, f"TT-XLA · {stack} · " + ", ".join(labels))
             if entry.patch_label:
                 info.insert(0, "Optional patches: " + entry.patch_label)
+            if len(read_stores(self.host.output)) > 1:
+                info.insert(0, f"{entry.purpose.capitalize()} · {entry.path.parent.parent.name}")
             info.append(entry.description)
             info.append(entry.meta.get("error"))
             self.source.setText(
@@ -452,7 +508,7 @@ class RunsPage(QScrollArea):
         self.display()
 
     def set_baseline(self):
-        self.pin_baseline(self.selected.path.name)
+        self.pin_baseline(self.baseline.itemData(self.entries.index(self.selected) + 1))
 
     def pin_baseline(self, name):
         self.pinned = name
@@ -633,13 +689,21 @@ class RunsPage(QScrollArea):
         self.compare.setEnabled(
             bool(path and base and base != self.selected and base.models.get(name, (None,))[0])
         )
+        mode = ""
+        if meta and self.grouping.currentData():
+            mode = {"none": "inference · ", "native": "training · "}.get(meta.get("backward"), "")
         self.trend_title.setText(
-            f"{self.results.currentItem().text(0)} · {self.measure.currentText()} · oldest first"
+            f"{self.results.currentItem().text(0)} · {mode}{self.measure.currentText()} · oldest first"
             if name
             else ""
         )
         self.trend.plot(
-            self.visible, name, self.phase.currentData(), self.measure.currentData(), self.selected
+            self.visible,
+            name,
+            self.phase.currentData(),
+            self.measure.currentData(),
+            self.selected,
+            self.grouping.currentData(),
         )
 
     def pick_run(self, path):
@@ -691,6 +755,12 @@ class RunsPage(QScrollArea):
         )
         if path:
             try:
-                export_history(entries, path, self.baseline_entry(), self.threshold.value())
+                export_history(
+                    entries,
+                    path,
+                    self.baseline_entry(),
+                    self.threshold.value(),
+                    grouped=self.grouping.currentData(),
+                )
             except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, "Export failed", str(exc))

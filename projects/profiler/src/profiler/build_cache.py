@@ -12,6 +12,7 @@ from uuid import uuid4
 from tt_trace.archive import disk_usage
 from tt_trace.artifacts import load, save
 from tt_trace.campaigns import configuration, read_campaign
+from tt_trace.layout import read_stores
 
 from . import patches
 from .events import Progress
@@ -39,6 +40,12 @@ def references(output):
     """Include queued patches even when their first build has not started."""
     protected = set()
     suites = defaultdict(list)
+    for store in read_stores(output):
+        collect_references(store, protected, suites)
+    return protected, suites
+
+
+def collect_references(output, protected, suites):
     for kind in ("suites", "campaigns"):
         local(output / kind)
     for marker in output.glob("campaigns/*/campaign.json"):
@@ -62,7 +69,6 @@ def references(output):
                 protected.update((key, info.get("performance_patches", {}).get("sha256")))
             if key:
                 suites[key].append((marker, suite))
-    return protected, suites
 
 
 def verify_products(root, inputs):

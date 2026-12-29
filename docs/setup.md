@@ -15,18 +15,26 @@ local changes, toolchains, patched builds and saved runs. Review
 ## Grouped worktrees
 
 For sibling worktrees, put a plain `.tt-workbench` file in their parent
-with one checkout directory name per line. Use `main` for the primary
-checkout and `bench` for managed isolation. For example:
+with one checkout directory name per line. The standard layout is:
 
 ```text
 main
+candidate
 bench
 ```
 
-Add a temporary feature worktree's directory name to the marker while
-using it, then remove its entry when the worktree is removed.
+From `main`, create `candidate` once with `git worktree add -b candidate
+../candidate HEAD`. Workbench creates and manages detached `bench`.
+Other registered feature checkouts follow `main`'s execution defaults.
 
-These checkouts share the parent's `output/runs/` and `output/diagnostics/`.
+| Checkout | Default TT execution | Default capture store |
+|---|---|---|
+| `main` · development and accepted changes | Committed revision in `bench` | `output/runs/` |
+| `candidate` · patch investigations | Local | `output/experiments/` |
+| `bench` · managed verification | Pinned by launcher | Launcher's store |
+
+Both stores live under the parent directory. [Capture lookup](campaigns.md#isolated-execution)
+spans both; diagnostics stay under `output/diagnostics/`.
 The primary checkout keeps its compiler installation under `output/`;
 each linked checkout uses `output/builds/<directory>/` for writable
 sources, build records, toolchains and caches. Stack directories, revision
@@ -34,16 +42,19 @@ checks and patch fingerprints still separate compiler configurations.
 `python3 scripts/workspace.py` prints the current checkout's build root. Each
 checkout has its own `.venv`. Without the marker the original
 checkout-local layout applies. `--output` overrides the run store only.
-For grouped checkouts, use [isolated stack setup](#isolated-stack) so
-bootstrap and TT-Sim use `bench`. Running `scripts/bootstrap.py` directly
-prepares a local installation for `--local`.
+Use [isolated stack setup](#isolated-stack) from `main`. Inside `candidate`,
+run `uv sync --locked`, then use [bootstrap](#bootstrap) and the
+[local build](#ubuntu-2404-source-build). Keep its standard checkout clean;
+optional patches use separate build trees. Sync a clean, integrated branch
+with `git merge --ff-only main` between investigations.
 
 ## Compiler cache retention
 
 `tt-profile cache` previews optional TT-XLA builds idle for at least seven
-days. Grouped worktrees target `bench` by default; use `--local` for the
-launching checkout. Select the aligned stack with `--stack aligned`. The run store supplies the suite
-and campaign references. Use the same store for all builds in one cache.
+days. `main` targets `bench` by default; `candidate` uses its private cache.
+Use `--local` for the
+launching checkout. Select the aligned stack with `--stack aligned`. Both registered
+stores supply suite and campaign references. Custom stores remain independent.
 
 `--days N --yes` applies a one-off cleanup. `--auto-days N --yes` instead
 stores an opt-in policy for that stack and run store. It runs under the

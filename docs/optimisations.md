@@ -94,6 +94,10 @@ Suite suffixes: control `0e9e211b`, native `e08aada1` and `591521a8`,
 combined `48790883` and `2a061289`. These early captures lack peak host RSS
 and reservation records.
 
+New targeted checks use the [experimental store](setup.md#grouped-worktrees).
+Historical IDs here retain their original store and compiler identities.
+Use individual captures for comparisons; grouped history is a display summary.
+
 ## Compiler settings
 
 Workbench verifies requested settings against the TT-XLA backend and PJRT

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from tt_trace.artifacts import READABLE_FORMATS, load, model_path, profile_key, sort_key
 from tt_trace.benchmarks import METRICS, compare_metric, metric, xla_mode_label
+from tt_trace.layout import read_stores
 from tt_trace.patches import categories, selection_label
 
 
@@ -15,6 +16,65 @@ class Entry:
     path: Path
     meta: dict
     models: dict
+
+    @cached_property
+    def tier(self):
+        info = self.meta.get("provenance", {})
+        if info.get("tier"):
+            return info["tier"]
+        campaign = info.get("campaign_id")
+        if (
+            isinstance(campaign, str)
+            and campaign
+            and Path(campaign).name == campaign
+            and campaign != ".."
+        ):
+            file = self.path.parent.parent / "campaigns" / campaign / "campaign.json"
+            if file.is_file() and file.resolve() == file:
+                try:
+                    state = load(file)
+                    if state.get("id") == campaign:
+                        return state.get("tier")
+                except (OSError, ValueError, AttributeError):
+                    pass
+        return None
+
+    @cached_property
+    def purpose(self):
+        """A user override affects browsing only. Never change capture provenance."""
+        marker = self.path / "history-purpose.json"
+        if marker.is_file() and not marker.is_symlink():
+            try:
+                value = load(marker)
+                if value in ("benchmark", "diagnostic", "unclassified"):
+                    return value
+            except (OSError, ValueError):
+                pass
+        info = self.meta.get("provenance", {})
+        if info.get("purpose") in ("benchmark", "candidate", "diagnostic", "verification"):
+            return info["purpose"]
+        if (
+            self.path.parent.parent.name == "experiments"
+            or "candidate" in categories(info).values()
+        ):
+            return "candidate"
+        if self.tier in ("focus", "tune", "full"):
+            return "benchmark"
+        if info.get("campaign_id") or any(
+            m.get("probe_relu") or m.get("jit_diagnostics") for _, m in self.models.values()
+        ):
+            return "diagnostic"
+        if "verification" in self.title.lower():
+            return "verification"
+        return "unclassified"
+
+    @property
+    def scope(self):
+        return (
+            "experiments"
+            if self.purpose in ("candidate", "verification", "diagnostic")
+            else self.purpose
+        )
 
     @property
     def suite(self):
@@ -154,6 +214,8 @@ class Entry:
                 ),
                 self.description,
                 self.patch_label,
+                self.purpose,
+                self.meta.get("provenance", {}).get("investigation") or "",
             ]
         ).casefold()
         return all(word in text for word in query.casefold().split())
@@ -185,9 +247,10 @@ def read_entry(path):
 
 
 def catalogue(output):
-    output = output.resolve()
-    paths = [p.parent for p in output.glob("*/*/manifest.json")]
-    paths.extend(p.parent for p in output.glob("suites/*/suite.json"))
+    paths = []
+    for store in read_stores(output):
+        paths.extend(p.parent for p in store.glob("*/*/manifest.json"))
+        paths.extend(p.parent for p in store.glob("suites/*/suite.json"))
     for folder in sorted(paths, key=sort_key, reverse=True):
         try:
             yield read_entry(folder)
@@ -195,7 +258,18 @@ def catalogue(output):
             continue
 
 
-def history_rows(entries, baseline=None, threshold=5):
+def history_rows(entries, baseline=None, threshold=5, *, grouped=True):
+    from .trends import identity, series
+
+    groups = {}
+    for name in {name for entry in entries for name in entry.models}:
+        identities = {e.path: identity(e, name) for e in entries if name in e.models}
+        for phase in ("step", "forward", "backward"):
+            for key in METRICS:
+                for point in series(entries, name, phase, key, grouped, identities=identities):
+                    fields = point.fields()
+                    for member in point.entries:
+                        groups[member.path, name, phase, key] = fields
     for entry in entries:
         for name, (_, meta) in entry.models.items():
             before = baseline.models.get(name, (None, {}))[1] if baseline else {}
@@ -209,6 +283,14 @@ def history_rows(entries, baseline=None, threshold=5):
                         comparison["warnings"] = ["No matching baseline"] if baseline else []
                     yield {
                         "run": entry.path.name,
+                        "store": entry.path.parent.parent.name,
+                        "purpose": entry.purpose,
+                        "tier": entry.tier,
+                        "workspace": provenance.get("workspace"),
+                        "investigation": provenance.get("investigation"),
+                        "source_branch": provenance.get("source_branch"),
+                        "optimizations": meta.get("optimizations", {}),
+                        **groups[entry.path, name, phase, key],
                         "run_id": meta.get("run_id"),
                         "attempt": entry.attempt(name),
                         "started_at": provenance.get("started_at"),

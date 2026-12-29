@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from .layout import output_paths
+from .layout import output_paths, read_stores, run_store
 
 # Editable installs and the Podman worker need the checkout even when cwd
 # is inside a run. Installed wheels and standalone viewers use the launch dir.
@@ -23,7 +23,11 @@ METAL = OUTPUT / "upstream/tt-metal"
 TOOLCHAINS = OUTPUT / "toolchains"
 SIMULATOR = TOOLCHAINS / "ttsim/blackhole"
 # Standalone installations retain their launch-directory default.
-DEFAULT_RUNS = SHARED_OUTPUT / "runs" if SHARED_OUTPUT.parent != WORKSPACE else Path("output/runs")
+DEFAULT_RUNS = (
+    SHARED_OUTPUT / run_store(WORKSPACE)
+    if SHARED_OUTPUT.parent != WORKSPACE
+    else Path("output/runs")
+)
 RUN_FORMAT = 2
 READABLE_FORMATS = (1, RUN_FORMAT)
 
@@ -282,10 +286,21 @@ def sort_key(path):
     return name
 
 
-def resolve_suite(output, value):
+def saved_suite(output, name):
+    """Find an ID across linked stores without interpreting it as a filesystem path."""
+    if not name or name in (".", "..") or Path(name).name != name:
+        raise ValueError("Invalid suite ID")
+    options = [root / "suites" / name for root in read_stores(output)]
+    matches = [p for p in options if (p / "suite.json").is_file()]
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous suite ID: {name}. Choose an explicit path.")
+    return matches[0] if matches else options[0]
+
+
+def resolve_suite(output, value, *, linked=True):
     path = Path(value)
     if not (path / "suite.json").is_file() and path.name == str(value):
-        path = output / "suites" / path
+        path = saved_suite(output, path.name) if linked else output / "suites" / path
     if not (path / "suite.json").is_file():
         raise ValueError(f"Unknown suite: {value}")
     return path.resolve()
@@ -295,7 +310,12 @@ def resolve_run(output, value):
     path = Path(value)
     if (path / "manifest.json").is_file():
         return path.resolve()
-    choices = [p.parent for p in run_files(output) if run_id(p.parent) == str(value)]
+    choices = [
+        p.parent
+        for store in read_stores(output)
+        for p in run_files(store)
+        if run_id(p.parent) == str(value)
+    ]
     if len(choices) != 1:
         raise ValueError(f"Expected one run matching {value!r}, found {len(choices)}")
     return choices[0].resolve()

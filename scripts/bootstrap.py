@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from workspace import OUTPUT, ROOT, SHARED_OUTPUT
+from workspace import OUTPUT, ROOT, RUNS
 
 
 def git(path, *args, env=None):
@@ -216,7 +216,7 @@ def main():
             upstream,
             output / "toolchains",
             output / "downloads",
-            SHARED_OUTPUT / "runs",
+            RUNS,
             output / "logs",
         ):
             path.mkdir(parents=True, exist_ok=True)

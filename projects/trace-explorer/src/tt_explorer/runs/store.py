@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from tt_explorer.analysis.history import read_entry
 from tt_trace.archive import disk_usage
 from tt_trace.artifacts import load, model_path, run_id, save, suite_lock
+from tt_trace.layout import read_stores
 
 __all__ = ["check_entry", "delete_entries", "disk_usage", "edit_label", "editable", "references"]
 
@@ -38,6 +39,25 @@ def edit_label(output, entry, field, text):
         # Keep the folder ID, recorded preset and references intact.
         marker = entry.path / ("suite.json" if entry.suite else "manifest.json")
         save(marker, {**entry.meta, field: text.strip()})
+
+
+def classify(output, entry, purpose):
+    """A reversible sidecar, never part of the recorded suite or its model manifests."""
+    store = entry.path.parent.parent
+    if store not in read_stores(output) or purpose not in (
+        "benchmark",
+        "diagnostic",
+        "unclassified",
+        None,
+    ):
+        raise ValueError("Choose a run in a registered store and a valid purpose")
+    with suite_lock(entry.path):
+        check_entry(store, entry)
+        marker = entry.path / "history-purpose.json"
+        if purpose is None:
+            marker.unlink(missing_ok=True)
+        else:
+            save(marker, purpose)
 
 
 def references(entries, targets):

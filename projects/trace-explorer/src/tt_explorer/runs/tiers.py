@@ -19,6 +19,7 @@ from tt_explorer.profiling.help import XLA_MODE_HELP, XLA_MODE_HINTS, XLA_MODE_L
 from tt_explorer.profiling.patches import PatchPicker
 from tt_trace.benchmarks import XLA_MODES
 from tt_trace.campaigns import campaigns, share_frontend
+from tt_trace.layout import read_stores
 
 from .dashboard import button
 
@@ -289,7 +290,7 @@ class BenchmarkReport(QDialog):
         layout = QVBoxLayout(self)
         self.baseline = QComboBox()
         self.baseline.addItem("Controls within this benchmark")
-        for state in campaigns(parent.output):
+        for state in (c for root in read_stores(parent.output) for c in campaigns(root)):
             if (
                 state.get("tier") == parent.state["tier"]
                 and share_frontend(state, parent.state)

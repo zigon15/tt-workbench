@@ -2,11 +2,12 @@
 
 Campaigns run ordered suites of [models](../models/README.md) on Blackhole
 TT-Sim. Each stage selects a preset or earlier results and saves captures
-and reports in `output/runs/`.
+and reports in the [launcher's store](../docs/setup.md#grouped-worktrees).
 
 ## Quick correctness checks
 
-Run the operator regression first. For CNN training, start with the
+Work on `candidate` and reuse matched controls from either store. Run the
+operator regression first. For CNN training, start with the
 [layer checks](../tests/test_cnn_quick.py), then run the
 [quick preset](presets/cnn-quick.json) on TT-Sim:
 
@@ -40,7 +41,9 @@ against the [full-model dispatches](../docs/optimisations.md#level-2-transformer
 
 ## Benchmark tiers
 
-Use **Focus** for most training experiments. Each training capture runs
+Launch official tiers from `main` after integrating meaningful changes.
+Use [the current mode priority](../docs/roadmaps/next_steps.md) for Focus and
+Tune. Each training capture runs
 forward and native backward on fixed weights and checks the outputs and
 gradients against eager CPU. It does not update parameters. Separate
 inference uses evaluation mode.

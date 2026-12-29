@@ -7,14 +7,11 @@ share a worker pool.
 
 ## Isolated execution
 
-In [grouped worktrees](setup.md#grouped-worktrees), launch from `main` or
-a registered feature worktree. Benchmarks, new campaigns and their previews
-use `bench` by default.
-TT-Sim runs, suites, smoke tests, compiler builds and cache management use
-the same default. Trace Explorer selects isolation for new benchmarks and
-campaigns and streams individual TT-Sim captures from `bench`. CPU profiles
-stay local. Reports, status and existing campaign resumes use the saved store
-and execution identity.
+In [grouped worktrees](setup.md#grouped-worktrees), launch official benchmarks
+from `main`. Investigate patches locally on `candidate`. The CLI and Explorer
+apply these defaults to TT-Sim, previews, builds and cache management. CPU
+profiles stay local. Resume campaigns from their original store with the
+saved execution identity.
 
 Use `--local` for a checkout's private installation. `--allow-dirty` also
 selects local execution and records local changes. In other layouts,
@@ -38,9 +35,17 @@ support and rejects `--allow-dirty`. Campaign files and suite presets must
 be committed inside the checkout; their paths are resolved in the pinned
 tree. Interactive profile settings can also be passed as JSON on stdin.
 
-The launcher's `--output` remains the run store. It defaults to the shared
-store for grouped worktrees and `output/runs` in the launch directory
-otherwise. Use the same store for status, reports, Trace Explorer and resume.
+The launcher's `--output` determines the destination even with `--isolated`.
+With `candidate` registered, Explorer, capture references, patch snapshots
+and benchmark baseline lookup can read both `output/runs` and
+`output/experiments`. Duplicate IDs require explicit paths for run comparisons.
+Select the owning store for management, reruns, leaderboards and campaign
+status. External stores are independent.
+
+Tier campaigns record their tier. Candidate work defaults to `candidate`;
+ad hoc captures elsewhere default to `diagnostic`. Use `--purpose verification`
+for a standard-build check and `--investigation NAME` to connect related
+targeted captures. Labels affect browsing only. See [history](../projects/README.md#trace-explorer).
 Compiler sources, writable builds, caches and the virtual environment stay
 private to the managed checkout. See [stack setup](setup.md#isolated-stack).
 Do not link `output/` or `.venv` between checkouts.
@@ -288,6 +293,21 @@ warm-ups and require a value for every measured step. Ranges use available
 samples. Missing values appear as JSON `null` or blank CSV cells. Identified
 compiler mock dispatches and their pools are excluded; untimed calls remain.
 Increasing profiler buffers to recover missing timings costs host RAM.
+
+**Grouped history** selects the current model, shape, backend, mode, stack
+and precision. Each point uses the median of eligible capture medians, one
+vote per capture. Its range spans those medians. Grouping requires the same
+Workbench revision, build, tier, purpose, patches, compiler settings and
+[ranking workload](../packages/tt-trace/src/tt_trace/ranking.py), including
+fixtures, workers and instrumentation. Groups appear at their first capture.
+Lines join adjacent eligible points in the same configuration. Excluded
+captures keep their raw measurements as separate points; missing values
+leave gaps. Concurrent host timings are excluded from grouping.
+
+History JSON and CSV retain each filtered capture, all phase metrics,
+workload and group IDs, membership, range, aggregate, and exclusion reasons.
+Individual mode uses one point per capture across configurations.
+History aggregation never changes the leaderboard or baseline comparisons.
 
 | Per-step metric | Calculation and coverage |
 |---|---|

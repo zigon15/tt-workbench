@@ -222,7 +222,7 @@ class ProfileDialog(QDialog):
         self.patches.changed.connect(self.patch_summary)
         self.allow_dirty = QCheckBox("Run locally and allow dirty working trees once")
         self.allow_dirty.setToolTip(
-            "Grouped TT-Sim captures default to bench. This uses the current checkout and records local changes."
+            "Use the current checkout and record local changes. Candidate captures already run locally."
         )
         root.addWidget(self.allow_dirty)
         self.message = QLabel()
@@ -247,6 +247,8 @@ class ProfileDialog(QDialog):
         self.multi.toggled.connect(self.mode_changed)
         self.fields["experiment"].currentIndexChanged.connect(self.model_changed)
         self.fields["backend"].currentIndexChanged.connect(self.backend_changed)
+        self.fields["backend"].currentIndexChanged.connect(self.show_destination)
+        self.allow_dirty.toggled.connect(self.show_destination)
         self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
         self.fields["stack"].currentIndexChanged.connect(self.update_options)
         self.fields["execution"].currentIndexChanged.connect(self.update_options)
@@ -263,6 +265,17 @@ class ProfileDialog(QDialog):
             self.multi.setChecked(bool(self.picker.rows))
         else:
             self.populate(profile)
+        self.show_destination()
+
+    def show_destination(self):
+        from profiler import workspace
+
+        managed = (
+            self.value("backend") == "ttsim"
+            and not self.allow_dirty.isChecked()
+            and workspace.isolated_default()
+        )
+        self.directory.setText(workspace.destination(self.output, managed=managed))
 
     def mode_changed(self):
         multi = self.multi.isChecked()

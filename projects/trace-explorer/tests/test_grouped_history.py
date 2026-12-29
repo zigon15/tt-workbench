@@ -1,0 +1,131 @@
+import csv
+import json
+from io import StringIO
+from zipfile import ZipFile
+
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMenu
+
+from tt_explorer.analysis.history import catalogue, read_entry
+from tt_explorer.analysis.trends import series
+from tt_explorer.exports.history import export_history
+from tt_explorer.runs.store import classify
+from tt_explorer.window import Viewer
+from tt_trace.artifacts import save
+from tt_trace.ranking import TOLERANCES
+
+
+def record(root, name, cycles, purpose="benchmark", revision="a", **kwargs):
+    folder = root / "single" / name
+    folder.mkdir(parents=True)
+    stats = {"median": cycles, "min": cycles, "max": cycles, "steps": 1, "covered": 1}
+    meta = {
+        "format": 2,
+        "run_id": name,
+        "experiment": "tiny_mlp",
+        "backend": "ttsim",
+        "precision": "bfloat16",
+        "tolerances": TOLERANCES["bfloat16"],
+        "status": "completed",
+        "numeric_pass": True,
+        "measured_steps": 1,
+        "steps": 1,
+        "device_timing": True,
+        "backward": "none",
+        "fallbacks": [],
+        "fixture_sha256": "fixture",
+        "model_sha256": "model",
+        "optimizations": {"optimization_level": 1},
+        "provenance": {
+            "purpose": purpose,
+            "build_id": "b",
+            "repositories": {
+                "workbench": {"commit": revision * 40},
+                "tt-metal": {"commit": "b" * 40},
+            },
+        },
+        "benchmark": {"summary": {"step": {"span_cycles": stats, "cycles": stats}}},
+    }
+    save(folder / "manifest.json", {**meta, **kwargs})
+    return folder
+
+
+def test_group_boundaries_and_exports(tmp_path):
+    record(tmp_path, "a", 100)
+    record(tmp_path, "b", 110)
+    record(tmp_path, "c", 110, revision="d")
+    record(tmp_path, "d", 110, size=64)
+    record(tmp_path, "e", 110, optimizations={"optimization_level": 2})
+    record(tmp_path, "f", 110, backward="native", training_quality="pass")
+    record(tmp_path, "g", 110, numeric_pass=False)
+    record(tmp_path, "h", 110, measured_steps=2)
+    record(tmp_path, "i", 110, frontend="crank", execution="compiled")
+    entries = list(catalogue(tmp_path))
+    assert len(series(entries, "tiny_mlp", "step", "cycles", False)) == 9
+    for selection in (entries, entries[:-1]):
+        points = series(selection, "tiny_mlp", "step", "cycles")
+        assert len(points) == 8
+        assert points[0].value == (105 if selection == entries else 110)
+        assert points[5].reasons and points[6].reasons
+        archive = tmp_path / "history.zip"
+        export_history(selection, archive)
+        with ZipFile(archive) as data:
+            for rows in (
+                json.loads(data.read("history.json"))["metrics"],
+                csv.DictReader(StringIO(data.read("history.csv").decode())),
+            ):
+                rows = [r for r in rows if r["metric"] == "cycles" and r["phase"] == "step"]
+                assert len(rows) == len(selection)
+                assert rows[-1]["group_id"] == points[0].group_id
+                assert float(rows[-1]["group_median"]) == points[0].value
+                assert int(rows[-1]["group_count"]) == len(points[0].entries)
+                assert float(rows[-1]["group_max"]) == 110
+                assert not next(r for r in rows if r["run"] == "g")["group_median"]
+
+
+def test_history_scope_selection_and_group_members(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    (tmp_path / ".tt-workbench").write_text("main\nbench\ncandidate\n")
+    runs = tmp_path / "output/runs"
+    experiment = record(tmp_path / "output/experiments", "c", 90, "candidate")
+    record(runs, "a", 100)
+    record(runs, "b", 110)
+    record(runs, "0", 500, backward="native", training_quality="pass")
+    settings = QSettings(str(tmp_path / "viewer.ini"), QSettings.Format.IniFormat)
+    viewer = Viewer(runs, settings=settings)
+    viewer.show()
+    app.processEvents()
+    page = viewer.runs_page
+    assert len(page.visible) == 3 and len(page.entries) == 4
+    chart = page.trend
+    assert len(chart.points) == 1
+    assert chart.revision(0) == "aaaaaaaa ×2"
+    assert "100–110" in chart.details(0)
+    QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=chart.locations[0].toPoint())
+    menu = QApplication.activePopupWidget()
+    assert isinstance(menu, QMenu)
+    menu.actions()[0].trigger()
+    menu.close()
+    assert page.selected.path.name == "a"
+    page.grouping.setCurrentIndex(1)
+    assert len(chart.points) == 3
+    page.history.setCurrentIndex(1)
+    assert page.selected.path == experiment and len(page.visible) == 1
+    assert settings.value("runs/history") == "experiments"
+    before = (experiment / "manifest.json").read_bytes()
+    classify(runs, page.selected, "benchmark")
+    assert read_entry(experiment).purpose == "benchmark"
+    classify(runs, page.selected, None)
+    assert read_entry(experiment).purpose == "candidate"
+    assert (experiment / "manifest.json").read_bytes() == before
+    viewer.close()
+
+
+def test_legacy_tier_from_campaign(tmp_path):
+    path = record(tmp_path, "old", 100, provenance={"campaign_id": "historical"})
+    assert read_entry(path).purpose == "diagnostic"
+    campaign = tmp_path / "campaigns/historical"
+    campaign.mkdir(parents=True)
+    save(campaign / "campaign.json", {"id": "historical", "tier": "full"})
+    assert read_entry(path).purpose == "benchmark"

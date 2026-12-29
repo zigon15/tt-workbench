@@ -4,11 +4,12 @@ from html import escape
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QToolTip, QWidget
+from PySide6.QtWidgets import QMenu, QToolTip, QWidget
 
+from tt_explorer.analysis.trends import history_workload, series
 from tt_explorer.ui.formatting import value
 from tt_explorer.ui.style import BG, BLUE, BRIGHT, CONTROL, ERROR, SUB, TEAL, font, tint
-from tt_trace.benchmarks import METRICS, metric
+from tt_trace.benchmarks import METRICS
 
 
 class Trend(QWidget):
@@ -26,18 +27,23 @@ class Trend(QWidget):
         self.selected_index = self.hover = None
         self.limits = None
 
-    def plot(self, entries, model, phase, key, selected):
+    def plot(self, entries, model, phase, key, selected, grouped=True):
         self.clear_hover()
         self.model = model
         self.phase = phase
         self.metric_label, self.unit = METRICS[key]
         self.points = []
         self.selected_index = None
-        for entry in reversed(entries):
-            if model not in entry.models:
-                continue
+        self.groups = series(entries, model, phase, key, grouped)
+        if grouped and selected and model in selected.models:
+            target = history_workload(selected.models[model][1])
+            self.groups = [point for point in self.groups if point.workload_id == target]
+        for point in self.groups:
+            entry = next(
+                (e for e in point.entries if selected and e.path == selected.path),
+                point.entries[-1],
+            )
             meta = entry.models[model][1]
-            sample = metric(meta, phase, key).get("median")
             ok = (
                 meta.get("numeric_pass") is True
                 and meta.get("status") == "completed"
@@ -45,7 +51,7 @@ class Trend(QWidget):
             )
             if selected and entry.path == selected.path:
                 self.selected_index = len(self.points)
-            self.points.append((entry, sample, ok))
+            self.points.append((entry, point.value, ok))
         known = [v for _, v, _ in self.points if v is not None]
         self.limits = (min(known), max(known)) if known else None
         self.layout_points()
@@ -57,8 +63,13 @@ class Trend(QWidget):
     def revision(self, index):
         entry = self.points[index][0]
         repos = entry.provenance(self.model).get("repositories", {})
-        rev = repos.get("tt-metal", repos.get("workbench", {}))
-        return (rev.get("commit") or entry.date)[:8] + ("*" if rev.get("dirty") else "")
+        rev = repos.get("workbench", repos.get("tt-metal", {}))
+        count = len(self.groups[index].entries)
+        return (
+            (rev.get("commit") or entry.date)[:8]
+            + ("*" if rev.get("dirty") else "")
+            + (f" ×{count}" if count > 1 else "")
+        )
 
     def reading(self, index):
         sample = self.points[index][1]
@@ -72,10 +83,33 @@ class Trend(QWidget):
             status = "Source changed"
         elif status == "Completed":
             status = "Mismatch" if meta.get("numeric_pass") is False else "Unchecked"
+        point = self.groups[index]
+        info = entry.provenance(self.model)
+        revisions = " · ".join(
+            f"{k} {v.get('commit', '')[:8]}" for k, v in info.get("repositories", {}).items()
+        )
+        extra = [
+            revisions,
+            entry.patch_label,
+            entry.tier or entry.purpose,
+            (
+                f"{meta.get('frontend', meta.get('backend', ''))} · {meta.get('backward', '')} · "
+                f"{meta.get('precision', '')} · O{meta.get('optimizations', {}).get('optimization_level', '?')}"
+            ),
+        ]
+        if len(point.entries) > 1:
+            extra.extend(
+                [
+                    f"Median of {len(point.entries)} medians · {value(min(point.values))}–{value(max(point.values))} {self.unit}",
+                    f"{point.entries[0].date} – {point.entries[-1].date} · Click to choose a capture",
+                ]
+            )
+        if point.reasons:
+            extra.append("Excluded from grouping: " + ", ".join(point.reasons))
         return (
             f"{entry.title} · {entry.date}\n{meta.get('run_id') or entry.path.name}\n"
             f"{self.model} · {self.phase} · {self.metric_label}: {self.reading(index)}\n"
-            f"{self.revision(index)} · {status}"
+            f"{self.revision(index)} · {status}\n" + "\n".join(filter(None, extra))
         )
 
     def resizeEvent(self, event):
@@ -91,7 +125,12 @@ class Trend(QWidget):
             return
         lo, hi = self.limits or (0, 0)
         fm = QFontMetrics(font(12, True, mono=True))
-        width = fm.horizontalAdvance("00000000*") + 14
+        width = (
+            fm.horizontalAdvance(
+                "00000000* ×99" if any(len(p.entries) > 1 for p in self.groups) else "00000000*"
+            )
+            + 14
+        )
         self.top = fm.height() + 21
         self.bottom = self.height() - fm.height() - 20
         left = max(width, self.fontMetrics().horizontalAdvance(value(hi)) + 24)
@@ -155,6 +194,17 @@ class Trend(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             index = self.hit(event.position())
             if index is not None:
+                group = self.groups[index]
+                if len(group.entries) > 1:
+                    menu = QMenu(self)
+                    for entry, sample in zip(group.entries, group.values, strict=True):
+                        menu.addAction(
+                            f"{entry.path.name} · {value(sample)} {self.unit}",
+                            lambda checked=False, path=entry.path: self.picked.emit(path),
+                        )
+                    menu.aboutToHide.connect(menu.deleteLater)
+                    menu.popup(event.globalPosition().toPoint())
+                    return
                 self.picked.emit(self.points[index][0].path)
                 return
         super().mousePressEvent(event)
@@ -184,7 +234,12 @@ class Trend(QWidget):
 
         p.setPen(QPen(QColor(BLUE), 2))
         for i, point in self.locations.items():
-            if i - 1 in self.locations and self.points[i - 1][2] and self.points[i][2]:
+            if (
+                i - 1 in self.locations
+                and not self.groups[i - 1].reasons
+                and not self.groups[i].reasons
+                and self.groups[i - 1].series_id == self.groups[i].series_id
+            ):
                 p.drawLine(self.locations[i - 1], point)
         for i, point in self.locations.items():
             color = QColor(TEAL if self.points[i][2] else ERROR)

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from tt_topology import Link
-from tt_trace.artifacts import DEFAULT_RUNS, resolve_run, resolve_suite
+from tt_trace.artifacts import DEFAULT_RUNS, resolve_run, resolve_suite, saved_suite
 from tt_trace.traffic import DEFAULT_CAPACITY
 
 
@@ -66,8 +66,9 @@ def open_run(args):
     path = None
     if args.run_id:
         if (Path(args.run_id) / "suite.json").is_file() or (
-            args.output / "suites" / args.run_id / "suite.json"
-        ).is_file():
+            Path(args.run_id).name == args.run_id
+            and (saved_suite(args.output, args.run_id) / "suite.json").is_file()
+        ):
             path = resolve_suite(args.output, args.run_id)
             if args.view or args.link or args.step is not None or args.phase or args.module:
                 raise ValueError("Choose an individual capture for trace filters")
@@ -79,10 +80,10 @@ def open_run(args):
                 base = entry.meta.get("baseline")
                 baseline = None
                 # A moved archive can outlive its original baseline. Only follow
-                # sibling IDs in the store, never paths supplied by a manifest.
+                # sibling IDs in registered stores, never paths supplied by a manifest.
                 if isinstance(base, str) and base and Path(base).name == base and base != "..":
-                    sibling = path.parent / base
-                    if (sibling / "suite.json").is_file():
+                    sibling = saved_suite(path.parent.parent, base)
+                    if sibling.resolve() == sibling and (sibling / "suite.json").is_file():
                         baseline = read_entry(sibling)
                 export_history([entry], args.export, baseline)
                 return 0

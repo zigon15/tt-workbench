@@ -17,6 +17,22 @@
 - Keep summaries brief, lowercase and imperative. Omit trailing punctuation.
 - Examples: `doc: add capture guide`, `feat(profile): support inference`.
 
+# Development worktrees
+
+- Use the [registered worktrees](docs/setup.md#grouped-worktrees). Develop
+  Workbench, Explorer and repository tooling on `main`. Develop and evaluate
+  compiler patches on the persistent `candidate` branch in `../candidate`.
+  Use its own environment, local compiler and `output/experiments/`.
+- Launch official milestones and required standard-build checks from `main`
+  in managed `bench` (`output/runs/`). Mark targeted integration captures
+  `--purpose verification`. Check the revision and destination before launch.
+  Never develop in `bench`, edit installed upstream trees or share writable
+  compiler installations, caches or virtual environments.
+- After the [decision](#patch-decisions), merge the complete approved change
+  or documented archive into `main`. Keep unrelated development and unfinished
+  candidates out of the merge. Synchronise `candidate` with `main` between
+  investigations. Preserve commits used by captures and paused campaigns.
+
 # Documentation
 
 - Keep all documentation concise and current. Give each topic one home;
@@ -123,11 +139,15 @@ visible and excluded from performance rankings regardless of attribution.
 
 ## Benchmark investigations
 
-- Prefer fast, meaningful investigations. Reuse valid, matched controls and
-  results before launching TT-Sim. For each new capture, identify an unresolved
-  question that could change the decision. Stop when the evidence supports
-  a decision. Repeat checks only if the evidence is invalid or confirmation
-  is required.
+- Every simulation must answer a question that could change the decision.
+  Inspect sources, IR and saved results in both stores first. Reuse valid
+  matched controls. Prefer host regressions, FileCheck, mock constraints
+  and L1 checks. Before launching, state the question, why existing evidence
+  falls short, workload, settings, capture count and runtime estimate (or
+  unknown). Target zero new captures for compiler-only issues, one cold
+  check for narrow fixes and one or two captures for device, precision or
+  performance investigations with a reusable control. Justify additional
+  captures. Stop when the question is answered.
 - Keep the investigation focused on the original defect. Record independent
   defects separately with their reproducers. Once the original question is
   answered, pursue another defect only if it blocks the decision or the user
@@ -138,13 +158,19 @@ visible and excluded from performance rankings regardless of attribution.
 - Follow the [current benchmark priority](docs/roadmaps/next_steps.md)
   when selecting modes. Pass `--inference-only` for inference benchmarks.
   Keep BF16, HiFi4 and FP32 accumulation for standard comparisons.
-- Use [quick correctness checks](benchmarks/README.md#quick-correctness-checks)
-  for patch iteration and **Focus** for performance measurements. Follow the
-  [benchmark tiers](benchmarks/README.md#benchmark-tiers) for wider comparisons.
-- After evaluating a group of related changes, run **Tune** on the strongest
-  passing candidates. Reserve **Full** for a milestone after several iterations
-  to verify accumulated changes on both frontends. Follow the approval rules
-  below. Compare each frontend against its own matched control.
+- Use [targeted checks](benchmarks/README.md#quick-correctness-checks) during
+  development. Time the smallest affected workload when cost matters; record
+  detailed NoC only for a specific question or required confirmation.
+  Repeat only for invalid evidence, required confirmation or integration
+  risk. Verify promoted fixes on the standard build without repeating the
+  whole investigation.
+- Group accepted changes into [benchmark milestones](benchmarks/README.md#benchmark-tiers).
+  Use **Focus** after meaningful changes and **Tune** after several promising
+  improvements. Both are currently inference-only. Reserve **Full** for
+  explicitly approved milestones, always inference and training. Select
+  TT-XLA, TT-Crank or both; compare each against its own matched control.
+  Track the 95% cycle reduction goal per Focus workload against Performance
+  level 0. Use level 1 as the working inference baseline.
 - Use one compiler configuration across all models in each trial. Never
   select benchmark defaults by model identity, input size or per-model winner.
   Verify each mode separately before claiming gains in both. Keep
@@ -275,7 +301,7 @@ visible and excluded from performance rankings regardless of attribution.
   correctness checks and trade-offs. Ask the user whether to test the
   promising patches on all benchmark models. Wait for explicit approval
   before launching the full suite.
-- Run a baseline suite with `--no-patches`, then reuse its configuration for
+- Reuse a matched `--no-patches` baseline or capture one if missing. Use its configuration for
   a [separate patched suite](patches/README.md#isolated-builds)
   with the selected sets in dependency order.
 - Isolate each patch's effect where possible. For dependent patches, compare
@@ -343,6 +369,12 @@ visible and excluded from performance rankings regardless of attribution.
   the discarded files.
 
 ## Chart changes
+
+Keep official benchmarks as the default history on `main` and experiments
+accessible separately. Group eligible repetitions by revision and configuration,
+never by equal values. Keep inference, training and incompatible inputs
+separate. Preserve individual capture identity, failures, missing measurements
+and regressions. Export grouping, membership and exclusions alongside raw data.
 
 When changing Trace Explorer charts, include every plotted metric and series
 in both JSON and CSV performance exports, even when hidden. Test chart and

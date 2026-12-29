@@ -37,10 +37,20 @@ def resource_summary(sample):
     )
 
 
-def store_path(output, kind, name):
+def store_path(output, kind, name, *, linked=False):
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
         raise ValueError(f"Invalid {kind} ID")
     path = Path(output).resolve() / kind / name
+    if linked:
+        from .layout import read_stores
+
+        matches = [
+            root / kind / name for root in read_stores(output) if (root / kind / name).is_dir()
+        ]
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous {kind} ID: {name}")
+        if matches:
+            path = matches[0]
     if path.resolve() != path or not path.is_dir():
         raise ValueError(f"Unknown {kind} ID: {name}")
     return path

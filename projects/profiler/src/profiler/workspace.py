@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tt_trace.artifacts import DEFAULT_RUNS, WORKSPACE, load, save
-from tt_trace.layout import grouped, output_paths
+from tt_trace.layout import grouped, managed_default, output_paths
 
 from .provenance import git, repository
 
@@ -26,7 +26,7 @@ def options(parser):
     location.add_argument(
         "--isolated",
         action="store_true",
-        help="use the managed benchmark worktree (default for grouped TT runs)",
+        help="use the managed benchmark worktree (group default outside candidate)",
     )
     location.add_argument(
         "--local", action="store_true", help="use this checkout and its own compiler installation"
@@ -38,7 +38,17 @@ def options(parser):
 
 def isolated_default():
     """Only opt configured groups in. Old checkouts and installed CLIs keep local defaults."""
-    return grouped(WORKSPACE) and (WORKSPACE / ".git").exists()
+    return managed_default(WORKSPACE)
+
+
+def destination(output, *, managed=False):
+    """Describe the actual executing checkout, including a detached benchmark."""
+    revision = rev_parse(WORKSPACE, "HEAD") if (WORKSPACE / ".git").exists() else "unknown"
+    return f"{'bench' if managed else WORKSPACE.name} @ {revision} → {output.resolve()}"
+
+
+def origin():
+    return _session.get("branch") if _session else None
 
 
 def use_managed(args):
@@ -247,7 +257,13 @@ class Workspace:
         return sha
 
     def status(self):
-        state = {"path": str(self.path), "development": rev_parse(self.root, "HEAD")}
+        state = {
+            "path": str(self.path),
+            "development": rev_parse(self.root, "HEAD"),
+            "launcher": self.root.name,
+            "store": str(DEFAULT_RUNS.resolve()),
+            "execution": "isolated" if managed_default(self.root) else "local",
+        }
         if self.lock.exists():
             with self.lock.open() as lock:
                 try:
@@ -298,6 +314,7 @@ class Workspace:
                 "info": info,
                 "store": str(output),
                 "caller": str(self.root),
+                "branch": git(self.root, "branch", "--show-current").decode().strip() or None,
                 "cwd": str(Path.cwd()),
             }
             command = [self.python, "-I", "-m", "profiler", *argv]

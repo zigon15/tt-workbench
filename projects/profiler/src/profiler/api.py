@@ -141,6 +141,8 @@ def run_profile(
     on_progress: Callable[[Event], None] = lambda event: None,
     cancelled: Cancellation | None = None,
     allow_dirty: bool = False,
+    purpose: str | None = None,
+    investigation: str | None = None,
 ) -> Result:
     """Run synchronously. Suite callbacks may originate on parallel worker threads."""
     from .jobs import run_job
@@ -156,4 +158,6 @@ def run_profile(
             suite=job.suite,
             allow_dirty=allow_dirty,
             rerun=target,
+            purpose=purpose,
+            investigation=investigation,
         )

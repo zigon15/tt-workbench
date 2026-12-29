@@ -470,6 +470,13 @@ def parser():
     run = subs.add_parser("run", parents=[run], help="capture a training or inference experiment")
     run.add_argument("experiment", choices=MODELS, nargs="?")
     run.add_argument("--reference", help="reuse a CPU run's fixture, seed and shape")
+    for capture in (run, suite):
+        capture.add_argument(
+            "--purpose",
+            choices=("candidate", "diagnostic", "verification"),
+            help="label a targeted capture in history",
+        )
+        capture.add_argument("--investigation", help="group related checks under a common name")
     diff = subs.add_parser("compare", help="compare tensors from two runs")
     diff.add_argument("reference")
     diff.add_argument("candidate")
@@ -727,6 +734,8 @@ def run_experiment(args):
             request,
             output=args.output,
             on_progress=emit,
+            purpose=args.purpose,
+            investigation=args.investigation,
             cancelled=cancelled,
             allow_dirty=args.allow_dirty,
         ).code
@@ -833,6 +842,10 @@ def main(argv=None):
         if args.command is None:
             cli.print_help()
             return 0
+        if args.command in ("run", "suite") or (
+            args.command in ("benchmark", "campaign") and args.action in ("run", "validate")
+        ):
+            print(workspace.destination(args.output), file=sys.stderr, flush=True)
         if args.command == "benchmark":
             from .tiers import dispatch
 
@@ -930,7 +943,7 @@ def main(argv=None):
         if args.command == "cancel":
             from .scheduler import request_cancel
 
-            request_cancel(resolve_suite(args.output, args.suite_id), args.models)
+            request_cancel(resolve_suite(args.output, args.suite_id, linked=False), args.models)
             print("Cancellation requested:", ", ".join(args.models))
             return 0
         if args.command == "best":

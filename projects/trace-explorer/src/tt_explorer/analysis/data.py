@@ -12,6 +12,7 @@ from tt_memory import read_pools, tensor_rows
 from tt_trace.artifacts import METAL, READABLE_FORMATS, load, run_files, sort_key
 from tt_trace.checks import read_checks, read_failure_comparisons, select_checks
 from tt_trace.cycles import read_kernel_cycles
+from tt_trace.layout import read_stores
 from tt_trace.noc import clock_mhz, read_traffic, topology_for_run
 from tt_trace.traces import (
     graph_nodes,
@@ -36,7 +37,8 @@ def ir_priority(site):
 
 
 def run_choices(output):
-    for file in sorted(run_files(output), key=lambda p: sort_key(p.parent), reverse=True):
+    files = (file for store in read_stores(output) for file in run_files(store))
+    for file in sorted(files, key=lambda p: sort_key(p.parent), reverse=True):
         try:
             meta = load(file)
             if meta.get("format") in READABLE_FORMATS:

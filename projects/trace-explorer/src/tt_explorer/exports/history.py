@@ -6,9 +6,11 @@ from tt_trace.benchmarks import METRICS
 from tt_trace.checks import read_checks
 
 
-def export_history(entries, destination, baseline=None, threshold=5):
+def export_history(entries, destination, baseline=None, threshold=5, *, grouped=True):
     entries = list(entries)
-    rows = list(history_rows(entries, baseline, threshold))
+    if len({e.path.name for e in entries}) != len(entries):
+        raise ValueError("Duplicate run IDs across stores. Export the selections separately.")
+    rows = list(history_rows(entries, baseline, threshold, grouped=grouped))
     if not rows:
         raise ValueError("No runs match the selected filters")
     samples = [
@@ -27,6 +29,7 @@ def export_history(entries, destination, baseline=None, threshold=5):
     ]
     report = {
         "version": 1,
+        "grouped": grouped,
         "threshold_pct": threshold,
         "metrics": rows,
         "samples": samples,

@@ -151,7 +151,7 @@ def report(folder, baseline_id=None, *, refresh=False):
     baseline = None
     prior_spec = None
     if baseline_id:
-        other = store_path(folder.parents[1], "campaigns", baseline_id)
+        other = store_path(folder.parents[1], "campaigns", baseline_id, linked=True)
         prior = read_campaign(other)
         prior_spec = configuration(other, prior)
         if (
