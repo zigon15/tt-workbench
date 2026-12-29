@@ -34,6 +34,27 @@ checks and patch fingerprints still separate compiler configurations.
 checkout has its own `.venv`. Without the marker the original
 checkout-local layout applies. `--output` overrides the run store only.
 
+## Compiler cache retention
+
+`tt-profile cache` previews optional TT-XLA builds idle for at least seven
+days in this checkout. Select the aligned stack with `--stack aligned` or
+the managed checkout with `--isolated`. The run store supplies the suite
+and campaign references. Use the same store for all builds in one cache.
+
+`--days N --yes` applies a one-off cleanup. `--auto-days N --yes` instead
+stores an opt-in policy for that stack and run store. It runs under the
+build lock before patched preparation; zero disables it. Automatic decisions
+are recorded in `cache/retention-last.json`. A different store skips the policy.
+
+Active and paused campaigns protect pending patches as well as prepared
+builds. Missing snapshots, changed sources or unverifiable references block
+cleanup. Eligible trees move from `cache/performance/` to `cache/retained/`
+before removing only ignored compiler build and installation directories.
+Git repositories, patch snapshots, build manifests, Python environments,
+standard stacks and captures remain. Later reuse requires a fresh build.
+The preview counts allocated bytes; shared filesystem blocks may reduce
+actual savings.
+
 ## Bootstrap
 
 ```bash

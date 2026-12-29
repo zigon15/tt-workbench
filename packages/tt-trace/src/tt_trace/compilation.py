@@ -104,6 +104,8 @@ def row(run, meta, excluded):
         "eager_sha256": meta.get("eager_sha256"),
         "peak_host_rss_bytes": meta.get("peak_host_rss_bytes"),
         "reservation_gib": info.get("reservation_gib"),
+        "async_reports": info.get("async_reports", False),
+        "report_peak_bytes": meta.get("host_rss_by_stage", {}).get("report"),
         "memory_budget_gib": info.get("memory_budget_gib"),
         "adaptive_workers": info.get("adaptive_workers", False),
         "ram_target": info.get("ram_target"),

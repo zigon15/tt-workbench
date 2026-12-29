@@ -77,10 +77,28 @@ keeps its own suite, provenance, patch snapshot, measurements and exports.
 Eligible inference captures run first; lightweight training fills spare
 capacity within the common RAM budget. ResNet-18 and AlexNet training run
 alone at the end. TT-Crank coverage follows separately. Report processing
-retains the capture's worker slot and RAM reservation.
+normally retains the capture's worker slot and RAM reservation.
+
+Add `--async-reports` to `--overlap` (custom campaign: `"async_reports": true`)
+to release the simulation slot after a successful execution checkpoint.
+One reporter processes these captures in order of handoff. Waiting and
+running reports retain their full RAM reservations until publication.
+Exclusive training still runs alone through reporting. Unverified and
+failed executions report inline. [Pause and recovery](#report-recovery)
+use the same checkpoint checks. Asynchronous and inline schedules have
+separate comparison identities.
+
+`benchmark report ID --json` includes `schedules` for new fixed queues.
+Elapsed time runs from queue setup through the last publication, excluding
+compiler preparation and exports. Slot utilization measures occupied worker
+time divided by elapsed time and the worker cap. The first passing inference
+time includes its report. `report_overlap` records overlapping reporter and
+worker intervals. `compilation ID --json` separates report queue time
+(`report_wait_s`), processing (`report_s`) and peak RSS (`report_peak_bytes`).
 
 The combined estimate uses the same queue and requires historical durations
-for all captures. It excludes build setup. On interruption, resume uses
+for all captures, including report times for asynchronous schedules. It
+excludes build setup and models the single reporter separately. On interruption, resume uses
 the individual stage journals and finishes outstanding work in stage order.
 Shared and ordinary scheduling have separate ranking identities. Compare
 device cycles with the same scheduling policy and cap on both builds.

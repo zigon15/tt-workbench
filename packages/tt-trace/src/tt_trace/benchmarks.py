@@ -148,6 +148,8 @@ def compare_metric(before, after, phase, key, threshold):
     ):
         reasons.append("sdpa_precision")
     first, second = (m.get("provenance", {}) for m in (before, after))
+    if first.get("async_reports", False) != second.get("async_reports", False):
+        reasons.append("asynchronous reporting")
     if (first.get("shared_queue") or second.get("shared_queue")) and any(
         first.get(k) != second.get(k) for k in ("shared_queue", "workers")
     ):

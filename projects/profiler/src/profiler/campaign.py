@@ -155,7 +155,16 @@ def validate_spec(spec, output, directory):
         not isinstance(spec, dict)
         or spec.get("version") != 1
         or spec.keys()
-        - {"version", "name", "stages", "min_free_gib", "build_free_gib", "overlap", *SCHEDULING}
+        - {
+            "version",
+            "name",
+            "stages",
+            "min_free_gib",
+            "build_free_gib",
+            "overlap",
+            "async_reports",
+            *SCHEDULING,
+        }
     ):
         raise ValueError("Expected a version 1 campaign")
     if not isinstance(spec.get("name"), str) or not spec["name"].strip():
@@ -254,6 +263,9 @@ def validate_spec(spec, output, directory):
         raise ValueError("Campaign stages must share one TT frontend and stack")
     if type(spec.get("overlap", False)) is not bool:
         raise ValueError("overlap must be a boolean")
+    async_reports = spec.pop("async_reports", False)
+    if type(async_reports) is not bool or (async_reports and not spec.get("overlap")):
+        raise ValueError("async_reports requires overlap and a boolean value")
     if spec.get("overlap"):
         caps = {data["workers"] for data in estimates.values()}
         profiles = [p for data in estimates.values() for p in resolve_job(data, output).profiles]
@@ -276,6 +288,8 @@ def validate_spec(spec, output, directory):
         if workers < 2:
             raise ValueError("Overlap requires at least two eligible workers")
         spec["overlap"] = {"workers": workers}
+        if async_reports:
+            spec["overlap"]["async_reports"] = True
         for stage in spec["stages"]:
             stage["shared_queue"] = True
     return spec, estimates

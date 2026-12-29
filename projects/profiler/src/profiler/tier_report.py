@@ -169,6 +169,10 @@ def report(folder, baseline_id=None, *, refresh=False):
         "frontend": benchmark_frontend(spec),
         "status": state["status"],
         "baseline": baseline_id,
+        "schedules": {
+            **({"shared": state["shared_schedule"]} if state.get("shared_schedule") else {}),
+            **{s["id"]: s["schedule"] for s in state["stages"] if s.get("schedule")},
+        },
         "comparisons": comparisons(
             spec, captures(folder, state, refresh=refresh), baseline, baseline_spec=prior_spec
         ),
@@ -182,6 +186,13 @@ def summary(result):
     lines = [f"{result['tier'].title()} · {result['id']} · {result['status']}"]
     if result["baseline"]:
         lines.append(f"Baseline: {result['baseline']}")
+    for name, schedule in result.get("schedules", {}).items():
+        lines.append(
+            f"{name} · scheduled {schedule['elapsed_s']:.2f}s "
+            f"(estimate {number(schedule['estimated_s'])}s) · "
+            f"slot utilization {number(schedule['slot_utilization_pct'])}% · "
+            f"peak reserved {schedule['peak_reserved_gib']:.2f}/{schedule['memory_budget_gib']:.2f} GiB"
+        )
     if any(not row["noc"] for row in result["comparisons"]):
         lines.append("Cycle-only results are provisional. Verify gains with matched full traces.")
     for row in result["comparisons"]:

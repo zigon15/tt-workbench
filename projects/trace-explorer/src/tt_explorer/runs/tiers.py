@@ -104,6 +104,12 @@ class BenchmarkDialog(QDialog):
         )
         form.addRow("Scheduling", self.overlap)
         self.overlap.toggled.connect(self.refresh)
+        self.async_reports = QCheckBox("Use a separate report worker")
+        self.async_reports.setToolTip(
+            "Release simulation slots during reporting. RAM stays reserved until publication."
+        )
+        form.addRow("Reporting", self.async_reports)
+        self.async_reports.toggled.connect(self.refresh)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
         main.addWidget(self.preview, 1)
@@ -182,6 +188,7 @@ class BenchmarkDialog(QDialog):
             and not sweep
             and not (search and self.confirm.currentData())
         )
+        self.async_reports.setEnabled(self.overlap.isEnabled() and self.overlap.isChecked())
         self.tt_mode.setEnabled(xla and (sweep != "executor" or self.mode.currentData() == "both"))
         hint = XLA_MODE_HINTS[self.tt_mode.currentData()]
         if sweep == "executor":
@@ -196,6 +203,7 @@ class BenchmarkDialog(QDialog):
                 "frontend": frontend,
                 "mode": mode,
                 "overlap": self.overlap.isEnabled() and self.overlap.isChecked(),
+                "async_reports": self.async_reports.isEnabled() and self.async_reports.isChecked(),
                 "workers": self.workers.currentData() if xla else None,
                 "stack": self.stack.currentText() if xla else None,
                 "tt_mode": self.tt_mode.currentData() if xla else None,
@@ -228,6 +236,8 @@ class BenchmarkDialog(QDialog):
         args = [request["tier"]]
         if request["overlap"]:
             args.append("--overlap")
+        if request["async_reports"]:
+            args.append("--async-reports")
         modes = {
             "both": "--include-inference",
             "backward": "--backward-only",

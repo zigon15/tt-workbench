@@ -70,6 +70,7 @@ def workload(meta):
         "device_timing": meta.get("device_timing", bool(meta.get("noc"))),
         "workers": info.get("workers", 1),
         **({"shared_queue": True} if info.get("shared_queue") else {}),
+        **({"async_reports": True} if info.get("async_reports") else {}),
         **(
             {"adaptive_workers": True, "ram_target": info.get("ram_target")}
             if info.get("adaptive_workers")

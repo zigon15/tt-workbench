@@ -5,7 +5,8 @@ import json
 import subprocess
 import sys
 import time
-from dataclasses import asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 
 from tt_experiments import MODELS
 from tt_trace.artifacts import RUN_FORMAT, load, run_id, save
@@ -94,6 +95,13 @@ def publish_report(run, notify, cancelled):
     )
 
 
+@dataclass(frozen=True)
+class PendingReport:
+    """A checkpointed capture whose worker has exited and released its slot."""
+
+    finish: Callable[[], int]
+
+
 def capture(profile, notify, cancelled, *, run, provenance, tracy, pause=None):
     path = run / "manifest.json"
     monitor = Monitor(run, notify, cancelled)
@@ -153,6 +161,16 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy, pause=None):
     ):
         cfg["execution_sha256"] = checksum
     save(path, cfg)
+    if cfg.get("execution_sha256") and provenance.get("async_reports"):
+        queued = time.monotonic()
+        notify(Progress("Waiting for report worker"))
+        return PendingReport(lambda: finish_report(run, cfg, monitor, pause, queued))
+    return finish_report(run, cfg, monitor, pause)
+
+
+def finish_report(run, cfg, monitor, pause, queued=None):
+    path = run / "manifest.json"
+    notify, cancelled = monitor.event, monitor.poll
     worker_error = cfg.get("error")
     started = time.monotonic()
     try:
@@ -164,6 +182,8 @@ def capture(profile, notify, cancelled, *, run, provenance, tracy, pause=None):
             raise KeyboardInterrupt
         publish_report(run, notify, stop_report)
         cfg = load(path)
+        if queued is not None:
+            cfg["compilation"]["report_wait_s"] = started - queued
         cfg["compilation"].update(
             report_s=time.monotonic() - started, capture_s=time.monotonic() - monitor.start
         )

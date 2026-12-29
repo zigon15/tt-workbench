@@ -26,8 +26,10 @@ and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
 and custom campaigns. Full can run either frontend independently or both.
 Select **Isolated worktree** for [pinned execution](../docs/campaigns.md#isolated-execution)
 in a source installation. Review the pinned preview before launch. The
-[shared worker queue](../docs/campaigns.md#overlapping-captures) is optional
-for independent TT-XLA stages.
+[shared worker queue](../docs/campaigns.md#overlapping-captures) and separate
+report worker are optional for independent TT-XLA stages. **Preview cache**
+shows [compiler retention](../docs/setup.md#compiler-cache-retention) eligibility
+and protection reasons for the selected checkout and stack.
 **Compare** accepts a completed benchmark of the same tier with a shared
 frontend as a baseline.
 The [TT-XLA execution mode](../benchmarks/README.md#benchmark-tiers) is on

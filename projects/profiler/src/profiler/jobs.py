@@ -81,6 +81,7 @@ class SharedQueue:
     """Prepared under a single TT lock; no workers start during setup."""
 
     workers: int
+    async_reports: bool = False
     builds: dict = field(default_factory=dict)
     batches: list = field(default_factory=list)
 
@@ -143,6 +144,8 @@ def run_job(
         if not campaign or not suite or crank or rerun or adaptive or suite.get("fail_fast"):
             raise ValueError("Shared scheduling requires independent static campaign suites")
         provenance["shared_queue"] = True
+        if queue.async_reports:
+            provenance["async_reports"] = True
     if not suite:
         provenance["reservation_gib"] = scheduler.reservation(profiles[0])
     if tt:
@@ -209,8 +212,14 @@ def run_job(
                 raise ValueError(f"Missing TT sources. Run {setup}. " + "; ".join(missing))
             patches = None
             if suite and suite.get("performance_patches"):
+                from .build_cache import automatic
+                from .patches import CACHE
+                from .provenance import ALIGNED_ROOT
+
                 kinds = {}
                 patches = archive(suite, output, folder, kinds=kinds)
+                cache = ALIGNED_ROOT / "cache/performance" if source_stack == "aligned" else CACHE
+                automatic(cache, output, patches["sha256"], notify)
                 # Metadata stays outside the build inputs so moving a set keeps its build ID.
                 provenance["patch_categories"] = kinds
                 provenance["performance_patches"] = patches

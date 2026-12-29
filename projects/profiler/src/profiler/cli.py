@@ -123,6 +123,11 @@ def benchmark_commands(subs):
             help="share workers and RAM across independent fixed TT-XLA stages, prioritising inference",
         )
         p.add_argument(
+            "--async-reports",
+            action="store_true",
+            help="with --overlap, release simulation slots while one reporter retains reserved RAM",
+        )
+        p.add_argument(
             "tier",
             nargs="?",
             choices=TIERS,
@@ -259,6 +264,15 @@ def parser():
     options = subs.add_parser("options", help="describe available profile settings as JSON")
     sets = subs.add_parser("patches", help="list standard fixes and optional patch sets by purpose")
     sets.add_argument("--json", action="store_true")
+    cache = subs.add_parser("cache", help="preview or trim unused patched TT-XLA build products")
+    workspace.options(cache)
+    cache.add_argument("--output", type=Path, default=argparse.SUPPRESS)
+    cache.add_argument("--stack", choices=("reference", "aligned"), default="reference")
+    retention = cache.add_mutually_exclusive_group()
+    retention.add_argument("--days", type=positive, default=7, help="minimum idle age (default 7)")
+    retention.add_argument("--auto-days", type=int, help="set automatic retention; 0 disables")
+    cache.add_argument("--yes", action="store_true", help="apply cleanup or change policy")
+    cache.add_argument("--json", action="store_true")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     workspace.options(build)
     build.add_argument("target", choices=BUILDS)
@@ -822,6 +836,10 @@ def main(argv=None):
             return dispatch(args)
         if args.command == "leaderboard":
             return leaderboard_command(args)
+        if args.command == "cache":
+            from .build_cache import command
+
+            return command(args)
         if args.command == "compilation":
             from tt_trace.compilation import rows, summary
 

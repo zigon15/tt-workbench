@@ -13,7 +13,7 @@ from tt_trace.archive import disk_usage
 from tt_trace.artifacts import append, load, new_run, run_id, save
 
 from . import resources
-from .capture import CAPTURE_ERRORS, capture
+from .capture import CAPTURE_ERRORS, PendingReport, capture
 from .config import ADAPTIVE_WORKERS, DEFAULT_RAM_TARGET, DEFAULT_WORKERS, Profile
 from .events import STATUS, Failure, ModelStatus, Resources
 
@@ -121,19 +121,26 @@ def estimate_seconds(profiles, workers, budget, durations, *, running=None):
     return estimate_queue(pending, costs, workers, budget, durations, running)
 
 
-def estimate_queue(pending, costs, workers, budget, durations, running=None):
+def estimate_queue(pending, costs, workers, budget, durations, running=None, *, report_times=None):
     finish = dict(running or {})
+    reporting = {}
     pending = [p for p in pending if p.key not in finish]
     elapsed = 0
-    while pending or finish:
+    while pending or finish or reporting:
         while pending and len(finish) < workers:
-            p = next_profile(pending, costs, budget, finish)
+            p = next_profile(pending, costs, budget, (*finish, *reporting))
             if p is None:
                 break
             pending.remove(p)
-            finish[p.key] = elapsed + durations[p.key]
-        elapsed = min(finish.values())
-        finish = {k: end for k, end in finish.items() if end > elapsed}
+            report = report_times[p.key] if report_times else 0
+            finish[p.key] = elapsed + durations[p.key] - report
+        elapsed = min((*finish.values(), *reporting.values()))
+        reporting = {k: end for k, end in reporting.items() if end > elapsed}
+        for key in list(finish):
+            if finish[key] <= elapsed:
+                del finish[key]
+                if report_times:
+                    reporting[key] = max(reporting.values(), default=elapsed) + report_times[key]
     return round(elapsed)
 
 
@@ -183,6 +190,12 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
     provenance = state["provenance"]
     active = {}
     slots = list(range(max(b.state["provenance"]["workers"] for b in batches)))
+    worker_cap = len(slots)
+    schedule_start = time.monotonic()
+    worker_intervals = []
+    report_intervals = []
+    max_reserved = 0
+    first_inference = None
     budget = min(b.state["provenance"].get("memory_budget_gib") or memory_budget() for b in batches)
     pending, costs = combined_queue(
         [(b.folder.name, b.profiles, b) for b in batches], len(slots), budget
@@ -204,6 +217,13 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
     def stopped(item):
         name = item.profile.key
         return cancelled(name) or (item.batch.folder / f"cancel-{name}").exists()
+
+    def timed(intervals, operation, *args):
+        start = time.monotonic()
+        try:
+            return operation(*args)
+        finally:
+            intervals.append((start, time.monotonic()))
 
     def worker(item, slot, run):
         batch, profile = item.batch, item.profile
@@ -236,6 +256,7 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
         batch.notify(ModelStatus(model=name, status=status, **data))
 
     def launch(p):
+        nonlocal max_reserved
         pending.remove(p)
         if stopped(p):
             update(p, "cancelled")
@@ -243,7 +264,9 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
         slot = slots.pop(0)
         run = new_run(output, p.profile.key, p.profile.backend, suite=p.batch.folder)
         update(p, "running", run_id=run_id(run))
-        active[pool.submit(worker, p, slot, run)] = (p, slot, run, time.monotonic())
+        start = time.monotonic()
+        active[pool.submit(timed, worker_intervals, worker, p, slot, run)] = (p, slot, run, start)
+        max_reserved = max(max_reserved, sum(costs[w.key] for w, *_ in active.values()))
         return True
 
     def publish(sample, now):
@@ -259,7 +282,12 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
         append(folder / "resources.jsonl", sample)
         notify(Resources(sample))
 
-    with ThreadPoolExecutor(max_workers=len(slots)) as pool:
+    # A reporting future stays in active (and charged to the RAM budget)
+    # until publication. Only simulation futures own a numbered worker slot.
+    with (
+        ThreadPoolExecutor(max_workers=len(slots)) as pool,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="report") as reports,
+    ):
         while active or pending:
             for p in pending.copy():
                 if stopped(p):
@@ -304,11 +332,16 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
                 continue
             for future in wait(active, return_when=FIRST_COMPLETED, timeout=timeout).done:
                 p, slot, run, start = active.pop(future)
-                slots.append(slot)
+                if slot is not None:
+                    slots.append(slot)
                 job = p.batch.state["models"][p.profile.key]
                 data = {"elapsed_s": round(time.monotonic() - start, 3)}
                 try:
                     code = future.result()
+                    if isinstance(code, PendingReport):
+                        future = reports.submit(timed, report_intervals, code.finish)
+                        active[future] = (p, None, run, start)
+                        continue
                     if (run / "manifest.json").is_file():
                         meta = load(run / "manifest.json")
                         for key in ("compilation", "peak_host_rss_bytes", "error"):
@@ -321,6 +354,8 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
                     data["error"] = "Capture cancelled" if code == 130 else str(exc)
                     p.batch.notify(Failure(data["error"], model=p.profile.key))
                 status = STATUS[code] if code else "passed"
+                if not code and first_inference is None and p.profile.backward == "none":
+                    first_inference = time.monotonic() - schedule_start
                 try:
                     job["bytes"] = disk_usage(run)
                 except OSError:
@@ -331,6 +366,27 @@ def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None)
         now = time.monotonic()
         _, final = controller.decide([], {}, now, resources.sample())
         publish({**final, "reason": "Queue drained"}, now)
+    elapsed = time.monotonic() - schedule_start
+    if not controller and provenance.get("campaign_id"):
+        slot_seconds = sum(end - start for start, end in worker_intervals)
+        concurrent_reports = any(
+            start < report_end and report_start < end
+            for report_start, report_end in report_intervals
+            for start, end in worker_intervals
+        )
+        for batch in batches:
+            batch.state["scheduling"] = {
+                "workers": worker_cap,
+                "elapsed_s": elapsed,
+                "slot_utilization_pct": 100 * slot_seconds / (elapsed * worker_cap)
+                if elapsed
+                else None,
+                "first_passing_inference_s": first_inference,
+                "peak_reserved_gib": max_reserved,
+                "memory_budget_gib": budget,
+                "async_reports": bool(provenance.get("async_reports")),
+                "report_overlap": concurrent_reports,
+            }
 
 
 def result_code(state, cancelled):

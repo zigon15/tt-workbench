@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
@@ -61,6 +62,7 @@ class CampaignDialog(QDialog):
         header.addWidget(self.dirty)
         button(header, "New benchmark…", lambda: self.action("benchmark"))
         button(header, "Custom campaign…", lambda: self.action("run"))
+        button(header, "Preview cache…", lambda: self.action("cache"))
         self.summary = label("")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -226,9 +228,8 @@ class CampaignDialog(QDialog):
             raise ValueError("A workspace request is already pending")
         if getattr(sys, "frozen", False):
             raise ValueError("Use the source installation of Trace Explorer for isolation")
-        self.launch_status.setText(
-            "Validating revision…" if "validate" in args else "Starting campaign…"
-        )
+        message = "Validating revision…" if "validate" in args else "Starting campaign…"
+        self.launch_status.setText("Inspecting compiler cache…" if args[0] == "cache" else message)
         process = self.process = QProcess(self)
 
         def finish(code):
@@ -243,7 +244,9 @@ class CampaignDialog(QDialog):
                     raise ValueError(message[-1500:] or process.errorString())
                 done(json.loads(bytes(process.readAllStandardOutput())))
             except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
-                QMessageBox.warning(self, "Isolated campaign", str(exc))
+                QMessageBox.warning(
+                    self, "Compiler cache" if args[0] == "cache" else "Isolated campaign", str(exc)
+                )
 
         process.finished.connect(lambda code, _: finish(code))
         process.errorOccurred.connect(
@@ -293,8 +296,38 @@ class CampaignDialog(QDialog):
             validate.extend(["--revision", revision])
         self.invoke(validate, confirm)
 
+    def preview_cache(self):
+        stack, accepted = QInputDialog.getItem(
+            self, "Compiler cache", "TT-XLA stack", ["reference", "aligned"], 0, False
+        )
+        if not accepted:
+            return
+        args = ["cache", "--stack", stack]
+        if self.isolated.isChecked():
+            args.append("--isolated")
+            if revision := self.revision.text().strip():
+                args.extend(["--revision", revision])
+
+        def show(rows):
+            box = QMessageBox(self)
+            box.setWindowTitle(f"Compiler cache · {stack}")
+            size = sum(r["bytes"] for r in rows if r["action"] == "eligible")
+            box.setText(f"{size / 2**30:.2f} GiB eligible after seven idle days. No files removed.")
+            if rows:
+                box.setDetailedText(
+                    "\n".join(
+                        f"{r['key']} · {r['action']} · {r.get('reason') or str(r['bytes']) + ' bytes'}"
+                        for r in rows
+                    )
+                )
+            box.exec()
+
+        self.invoke(args, show)
+
     def action(self, name):
         try:
+            if name == "cache":
+                return self.preview_cache()
             if name == "open":
                 path = store_path(self.output, "suites", self.stages.currentItem().text(4))
                 self.accept()

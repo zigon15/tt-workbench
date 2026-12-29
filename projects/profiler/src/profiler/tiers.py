@@ -97,6 +97,7 @@ def plan(
     frontend=None,
     workers=None,
     overlap=False,
+    async_reports=False,
     sweep=None,
     patches=(),
     settings=None,
@@ -108,6 +109,8 @@ def plan(
     """Return frozen inputs and projected suites. No source checkout or device needed."""
     rows = workloads(tier, mode)
     full = tier == "full"
+    if async_reports and not overlap:
+        raise ValueError("--async-reports requires --overlap")
     if frontend is None:
         frontend = "both" if full else "xla"
     if frontend not in FRONTEND_LABELS:
@@ -199,6 +202,7 @@ def plan(
         spec = {"version": 1, "name": name, "stages": group}
         if overlap and group[0]["id"].startswith("xla-"):
             spec["overlap"] = True
+            spec["async_reports"] = async_reports
         return campaign.validate_spec(spec, output, PRESETS)
 
     spec, suites = validate(groups[0])
@@ -242,7 +246,9 @@ def preview(output, spec, suites, *, history=None):
         )
     times = [s["estimate"]["seconds"] for s in stages if s["id"] not in pooled]
     if pooled:
-        times.append(shared_estimate(output, pooled, spec["overlap"]["workers"], budget, history))
+        times.append(
+            shared_estimate(output, pooled, budget=budget, history=history, **spec["overlap"])
+        )
     return {
         "tier": spec["tier"],
         **({"isolation": workspace.current()} if workspace.current() else {}),
@@ -280,6 +286,8 @@ def describe(preview):
         lines.append(
             f"Shared TT-XLA queue · {shared['workers']} workers total · inference first · heavy training alone"
         )
+        if shared.get("async_reports"):
+            lines.append("One separate report worker · RAM held through report publication")
     if preview["xla_only"]:
         lines.append("XLA-only changes: Crank runs its standard build for coverage only.")
     if preview["settings"]:
@@ -330,6 +338,7 @@ def dispatch(args):
         frontend=args.frontend,
         workers=args.workers,
         overlap=args.overlap,
+        async_reports=args.async_reports,
         sweep=args.compiler_sweep,
         patches=args.patch or [],
         settings={k: v for k, v in vars(args).items() if k in OPTIONS and v is not None},

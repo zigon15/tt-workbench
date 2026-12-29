@@ -149,11 +149,13 @@ def test_isolated_benchmark_uses_explicit_cli_selection(tmp_path):
     dialog.frontend.setCurrentIndex(dialog.frontend.findData("xla"))
     dialog.options["fx_fusion"].setCurrentIndex(dialog.options["fx_fusion"].findData(False))
     dialog.overlap.setChecked(True)
+    dialog.async_reports.setChecked(True)
+    assert dialog.projected["overlap"]["async_reports"]
     assert dialog.projected["overlap"]["workers"] == 6
     assert dialog.run.isEnabled() and "Local preview" in dialog.preview.toPlainText()
     args = parser().parse_args(["benchmark", "validate", *dialog.arguments(), "--isolated"])
     assert args.isolated and args.frontend == "xla" and args.mode == "both"
-    assert args.overlap
+    assert args.overlap and args.async_reports
     assert args.fx_fusion is False and args.crank_execution is None
     launched = []
     monitor.invoke = lambda command, done: launched.append(command)

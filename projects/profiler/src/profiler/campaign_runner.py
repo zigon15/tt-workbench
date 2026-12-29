@@ -169,7 +169,11 @@ def estimate_history(output):
     for meta, job in resources.history(output):
         if job.get("elapsed_s"):
             size = job.get("bytes") or meta.get("archive", {}).get("before_bytes")
-            history.setdefault(estimate_key(meta), []).append((job["elapsed_s"], size))
+            stats = meta.get("compilation", {})
+            elapsed = job["elapsed_s"] - stats.get("report_wait_s", 0)
+            history.setdefault(estimate_key(meta), []).append(
+                (elapsed, size, stats.get("report_s"))
+            )
     return history
 
 
@@ -183,8 +187,8 @@ def estimates(output, profiles, workers, *, budget=None, durations=None, history
             estimate_key({**vars(p), "measured_steps": p.steps, "warmup_steps": p.warmup}), []
         )
         if samples:
-            times[p.key] = median(t for t, _ in samples)
-            if known := [n for _, n in samples if n]:
+            times[p.key] = median(sample[0] for sample in samples)
+            if known := [sample[1] for sample in samples if sample[1]]:
                 sizes.append(median(known))
     if budget is None:
         budget = scheduler.memory_budget()
@@ -201,19 +205,31 @@ def estimates(output, profiles, workers, *, budget=None, durations=None, history
     }
 
 
-def shared_estimate(output, groups, workers, budget, history):
+def shared_estimate(output, groups, workers, budget, history, *, async_reports=False):
     """Estimate the combined queue once, including exclusive training at the end."""
     durations = {}
+    reports = {}
     for key, profiles in groups.items():
         times = {}
         estimates(output, profiles, workers, budget=budget, durations=times, history=history)
         if len(times) != len(profiles):
             return None
         durations.update({(key, name): value for name, value in times.items()})
+        if async_reports:
+            for p in profiles:
+                samples = history[
+                    estimate_key({**vars(p), "measured_steps": p.steps, "warmup_steps": p.warmup})
+                ]
+                measured = [s[2] for s in samples if len(s) > 2 and s[2] is not None]
+                if not measured:
+                    return None
+                reports[key, p.key] = min(times[p.key], median(measured))
     pending, costs = scheduler.combined_queue(
         [(key, profiles, None) for key, profiles in groups.items()], workers, budget
     )
-    return scheduler.estimate_queue(pending, costs, workers, budget, durations)
+    return scheduler.estimate_queue(
+        pending, costs, workers, budget, durations, report_times=reports
+    )
 
 
 def recover(folder, stage, runner=None):
@@ -542,7 +558,7 @@ class Runner(Cancellation):
         # Use the normal resume path, retaining every completed capture.
         if not pairs or any(stage.get("suite") for _, stage in pairs):
             return set()
-        queue = SharedQueue(self.spec["overlap"]["workers"])
+        queue = SharedQueue(**self.spec["overlap"])
         with build_lock(True, self.waiting):
             try:
                 for spec, stage in pairs:
@@ -581,12 +597,19 @@ class Runner(Cancellation):
                     b.state["provenance"]["campaign_stage"]: b.profiles for b in queue.batches
                 }
                 seconds = shared_estimate(
-                    self.output, groups, queue.workers, budget, estimate_history(self.output)
+                    self.output,
+                    groups,
+                    queue.workers,
+                    budget,
+                    estimate_history(self.output),
+                    async_reports=queue.async_reports,
                 )
                 self.checkpoint(
                     current="shared", shared_estimate={"seconds": seconds, "as_of": now()}
                 )
                 scheduler.schedule_batches(self.output, queue.batches, self, pause=self.pause)
+                if stats := queue.batches[0].state.get("scheduling"):
+                    self.checkpoint(shared_schedule={**stats, "estimated_s": seconds})
             finally:
                 for batch in queue.batches:
                     for job_state in batch.state["models"].values():
@@ -626,6 +649,11 @@ class Runner(Cancellation):
                     data = self.start_stage(spec, stage, previous)
                     path = self.capture(data, path)
                 suite = load(path / "suite.json")
+                if key not in shared and not stage.get("shared_queue") and suite.get("scheduling"):
+                    stage["schedule"] = {
+                        **suite["scheduling"],
+                        "estimated_s": stage.get("estimate", {}).get("seconds"),
+                    }
                 if (
                     suite.get("error")
                     or suite.get("source_changed")
