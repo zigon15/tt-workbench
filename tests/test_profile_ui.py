@@ -17,7 +17,7 @@ from tt_explorer.ui.style import AMBER, ERROR, TEAL
 from tt_explorer.views.compare_dialog import CompareDialog
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import saved_profile
-from tt_trace.patches import ALIGNED_PORTS
+from tt_trace.patches import ALIGNED_PROMOTED
 
 
 @pytest.fixture(scope="module")
@@ -29,13 +29,7 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     fields = dialog.fields
     assert dialog.value("stack") == "reference"
-    items = dialog.patches.sets
-    ports = [
-        items.item(row)
-        for row in range(items.count())
-        if items.item(row).data(Qt.ItemDataRole.UserRole) in ALIGNED_PORTS
-    ]
-    assert len(ports) == len(ALIGNED_PORTS) and all(item.isHidden() for item in ports)
+    assert ALIGNED_PROMOTED.isdisjoint(dialog.patches.available)
     standard = dialog.patches.standard.toolTip().splitlines()
     assert "tt-metal/06-matmul-tiles.patch" in standard
     for repo, number, name in (
@@ -50,7 +44,6 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert f"{repo}/{number}-{name}.patch" in standard
         assert name not in dialog.patches.available
     select(fields["stack"], "aligned")
-    assert all(not item.isHidden() for item in ports)
     for multi in (True, False):
         dialog.multi.setChecked(multi)
         data = dialog.validated()
@@ -62,15 +55,16 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert fixes == catalog()["aligned_fixes"]
         assert "tt-mlir/04-save-population-variance.patch" in fixes
         assert "tt-metal/04-pool-ties.patch" in fixes
-        assert "tt-mlir/04-sdpa-config.patch" not in fixes
+        assert "tt-mlir/04-sdpa-config.patch" in fixes
         assert "tt-xla/02-tracy-env-init.patch" not in fixes
-        assert "tt-mlir/09-conv-padding-order.patch" not in fixes
+        assert "tt-mlir/09-conv-padding-order.patch" in fixes
+        assert "tt-metal/07-reduction-shards.patch" in fixes
         assert "tt-mlir/10-conv-halo-capacity.patch" not in fixes
         assert "tt-metal/08-conv-sliced-weight-packing.patch" not in fixes
     select(fields["frontend"], "crank")
     assert not dialog.patches.standard.toolTip()
     assert dialog.warning.toolTip().splitlines() == catalog()["crank_fixes"]
-    assert "9 shared backend fixes" in dialog.warning.text()
+    assert "12 shared backend fixes" in dialog.warning.text()
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
     select(fields["backend"], "cpu")

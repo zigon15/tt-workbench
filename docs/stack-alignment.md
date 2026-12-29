@@ -17,7 +17,7 @@ measurements and CNN gradient checks are still required before promotion.
 | Tracy | 0.13.3 | 0.14.1 | 0.14.1 |
 | SFPI requested by Metal | 7.72.0 | 7.79.0 | 7.79.0 |
 | Worker PyTorch | 2.11.0 | 2.11.0 | 2.10.0 |
-| [Standard entries](../patches/fixes/series.json) | 21 | 9 backend + wheel adapter | 9 backend |
+| [Standard entries](../patches/fixes/series.json) | 21 | 12 backend + wheel adapter | 12 backend |
 
 Use **New run → TT-Sim → Frontend → Compiler stack**. TT-XLA defaults to
 Reference. Crank uses Aligned. CPU runs have no stack setting. Keep each
@@ -97,8 +97,8 @@ path, environment and simulator descriptor local to each stack.
 ## Fix audit
 
 The [component library](../patches/fixes/README.md) preserves both selections.
-Offline `scripts/bootstrap.py --check` reproduced both existing TT-XLA
-trees before and after consolidation and verified the new Crank build:
+The initial consolidation reproduced these builds before the
+[three backend ports](#backend-ports) became standard:
 
 | Selection | TT-XLA | TT-MLIR | TT-Metal | PyTorch/XLA source |
 |---|---|---|---|---|
@@ -111,8 +111,8 @@ verification. Its TT-MLIR tree `6db993b31359`, TT-Metal tree `f0b2e57d3c08`
 and Blackhole simulator SHA-256 `8432cd36f4d8…` match aligned TT-XLA.
 The installations use separate native libraries and Python environments.
 
-Of 21 reference fixes, seven are already selected on aligned TT-XLA,
-eight more apply unchanged, three have [opt-in ports](#backend-ports), two have known aligned
+Of 21 reference fixes, ten are now selected on aligned TT-XLA,
+eight more apply unchanged, two have known aligned
 regressions and one targets a source build absent from the aligned lock.
 No complete upstream replacement was established. **Applies** means the
 diff passed `git apply --cached --whitespace=error` individually in temporary
@@ -128,12 +128,12 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-MLIR 01 · scatter | Shared | Unpatched StableHLO conversion missed leading and interleaved permutations. `scatter_op.mlir` passed with 01 alone. Crank starts at TTIR. |
 | TT-MLIR 02 · FP32 convolution | Exclude | Control omitted L1 accumulation. All eight `conv2d*.mlir` tests passed with 02, including explicit disable, but the block gained two mask errors. |
 | TT-MLIR 03 · BatchNorm | Shared | Runtime IR verified separate writable statistics buffers. |
-| TT-MLIR 04 · SDPA | Candidate | The op lacks a compute config and the runtime passes `std::nullopt`. The port drops the patch-context dependency on rejected convolution arithmetic. |
+| TT-MLIR 04 · SDPA | Shared | Carries compute config to TT-NN without enabling rejected convolution arithmetic. |
 | TT-MLIR 05 · residual guard | Applies | `ConvAddBias` still accepts a matching dynamic shape without checking parameter provenance. Check dynamic adds and constant folds. |
 | TT-MLIR 06 · BF16 round trip | Applies | TTIR's conservative folding is conditional. TTNN still merges casts. Check narrowing and lossless widening in both dialects. |
 | TT-MLIR 07 · readback | Applies | The tilize workaround leaves unaligned sharded untilize to host uncovered. Check partial widths and aligned controls. |
 | TT-MLIR 08 · shard grid | Applies | Metal provides `can_shape_fits_shard_grid`; the reshard query lacks the early rejection. Check both grid axes and subsequent valid queries. |
-| TT-MLIR 09 · Conv2d padding | Candidate | `toGeluVariant` changed the insertion context. Lowering already swaps bottom and left; queries still repeat the swap via `reorderPool2dPadding`. |
+| TT-MLIR 09 · Conv2d padding | Shared | Query geometry matches the runtime without repeating the bottom/left swap. |
 | TT-MLIR 10 · halo capacity | Applies | No corresponding batch split found in TTIR decomposition. Check the halo limit, single-image control and [filter gradient](optimisations.md#sliced-convolution-verification). |
 | TT-Metal 01 · reader | Shared | Reader pages needed 132 and 68 bytes with 64 reserved. Both tests passed with 01 alone. |
 | TT-Metal 02 · block count | Shared | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
@@ -141,7 +141,7 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-Metal 04 · pool ties | Shared | `test_maxpool_first_maximum` went from 0/3 to 3/3. Values and indices matched exactly at widths 3, 5 and 7. |
 | TT-Metal 05 · singleton mean | Shared, adapted context | Original applies on the clean pin but conflicts after the variance helper. The shorter context yields the same reference tree. BF16 midpoint and FP32 running-variance controls passed. [Input-gradient mismatch remains](optimisations.md#aligned-singleton-batchnorm). |
 | TT-Metal 06 · matmul tiles | Applies | The auto-picker still divides by per-core counts clamped to `Mt` and `Nt`. Check empty tile counts and valid tiled controls. |
-| TT-Metal 07 · reduction shards | Candidate | Reduce H checks L1 residency and supports H slicing. Its local writer still assumes matching owners. The port keeps those upstream checks and preserves padded rank-one views. |
+| TT-Metal 07 · reduction shards | Shared | Local writes require matching tile ownership. The port keeps L1 and split-height checks and preserves rank-one padding. |
 | TT-Metal 08 · sliced packing | Applies | `padded_slice` still outputs row-major shards. Conv2d weight preparation retains the original input layout for multiple slices. Check the [one-hot control](../patches/fixes/tt-metal/tests/test_conv_halo_single.py). |
 
 The three additional aligned entries are [TT-MLIR saved statistics](../patches/fixes/tt-mlir/04-save-population-variance/README.md),
@@ -166,19 +166,17 @@ the defects. The projection is an unaffected reader control.
 
 ## Backend ports
 
-The [three candidates](../patches/candidates/README.md) apply individually
-to the verified TT-MLIR and TT-Metal trees on both frontends. Workbench
-selects optional sets on aligned TT-XLA only. The [host regression](../tests/test_backend_ports.py)
-checks this boundary and preserves the reference regressions. Each port was
-tested independently on [experiment snapshot](campaigns.md#isolated-execution)
-`06425f1523ef`. The Transformer pair also uses `attention-permute` in both
-builds to trigger fusion. No standard selection changed.
+All three ports are standard on aligned TT-XLA and TT-Crank. Each was
+tested independently on aligned TT-XLA [experiment snapshot](campaigns.md#isolated-execution)
+`06425f1523ef`. The Transformer pair used `attention-permute` in both
+builds to trigger fusion. The [host regression](../tests/test_backend_ports.py)
+checks the original snapshot IDs, file hashes, ordering and embedded tests.
 
-| Candidate | Correctness | Performance and memory | Recommendation |
+| Fix | Correctness | Performance and memory | Promotion scope |
 |---|---|---|---|
-| [SDPA precision](../patches/candidates/sdpa-precision-config/README.md) | Simple Transformer inference passes. The fused dispatch changed from HiFi2 without FP32 to the requested HiFi4/FP32. | 40 calls and 270,336 B tracked peak unchanged. No timing. | Recommend promotion for fused inference. No training or Crank device claim. |
-| [Conv2d padding](../patches/candidates/conv-padding-queries/README.md) | Blackhole mock 4/5 → 5/5. Level 2 ResNet-18 stride-2 convolution recovered backward and passed strict CPU checks. Both gradients matched the level 1 control exactly. | 37 calls, 204,601,160 B tracked peak at level 2. No timing; failed control. | Recommend promotion for query geometry. Other grid overflows remain possible. |
-| [Height reduction](../patches/candidates/reduce-height-ownership/README.md) | TT-Sim 12/36 → 36/36. Strict classifier training passes; 865 bias-gradient errors resolved, no others changed. | 33 calls and 50,890,704 B tracked peak unchanged. No timing. | Recommend promotion for the verified aligned TT-NN paths, pending approval. Cross-grid routing verified at operator level only. |
+| [SDPA precision](../patches/fixes/tt-mlir/04-sdpa-config/README.md#fused-transformer-inference) | Simple Transformer inference passes. The fused dispatch changed from HiFi2 without FP32 to the requested HiFi4/FP32. | 40 calls and 270,336 B tracked peak unchanged. No timing. | Fused inference. No training or Crank device claim. |
+| [Conv2d padding](../patches/fixes/tt-mlir/09-conv-padding-order/README.md#aligned-validation) | Blackhole mock 4/5 → 5/5. Level 2 ResNet-18 stride-2 convolution recovered backward and passed strict CPU checks. Both gradients matched the level 1 control exactly. | 37 calls, 204,601,160 B tracked peak at level 2. No timing; failed control. | Conv2d query geometry. Other grid overflows remain possible. |
+| [Height reduction](../patches/fixes/tt-metal/07-reduction-shards/README.md#aligned-operator-validation) | TT-Sim 12/36 → 36/36. Strict classifier training passes; 865 bias-gradient errors resolved, no others changed. | 33 calls and 50,890,704 B tracked peak unchanged. No timing. | TT-NN height reduction and rank-one views. Cross-grid routing verified at operator level only. |
 
 ## Shared backend verification
 

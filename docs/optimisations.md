@@ -954,7 +954,7 @@ each recommendation to the paths tested.
 
 See [shared backend verification](stack-alignment.md#shared-backend-verification)
 for the subsequent Crank integration and [backend ports](stack-alignment.md#backend-ports)
-for the separate opt-in correctness checks. The measurements below predate both.
+for the three additional standard fixes. The measurements below predate both.
 
 `e77e89f` promoted the first six files of the [aligned series](../patches/fixes/series.json)
 on aligned TT-XLA only. Build `d72190393a9d` uses TT-MLIR `ed855b9814c7`

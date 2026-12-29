@@ -18,21 +18,17 @@ ALIGNED_PROMOTED = frozenset(
         "aligned-conv-reader",
         "aligned-conv-blocks",
         "aligned-batch-mean",
+        "sdpa-precision-config",
+        "conv-padding-queries",
+        "reduce-height-ownership",
     }
 )
-ALIGNED_PORTS = frozenset(
-    {"sdpa-precision-config", "conv-padding-queries", "reduce-height-ownership"}
-)
-ALIGNED_CANDIDATES = (
-    ALIGNED_PROMOTED
-    | ALIGNED_PORTS
-    | frozenset(
-        {
-            "aligned-cnn",  # Saved pre-split suites.
-            "aligned-conv-fp32",
-            "aligned-conv-partials",
-        }
-    )
+ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
+    {
+        "aligned-cnn",  # Saved pre-split suites.
+        "aligned-conv-fp32",
+        "aligned-conv-partials",
+    }
 )
 
 
@@ -72,7 +68,7 @@ def fix_library(root):
             if stack == "reference" and int(stem[:2]) != counts[repo]:
                 raise ValueError(f"Expected a regular {counts[repo]:02d}-description in {repo}")
             folder = root / repo / stem
-            # A context-only port can have the same historical ID but different bytes.
+            # A backend port can have the same historical ID but different bytes.
             original = series["reference"].get(key, expected)
             suffix = ".aligned.patch" if original != expected else ".patch"
             patch = folder / (stem + suffix)

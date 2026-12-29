@@ -2,8 +2,8 @@
 
 One component library supplies both TT-XLA builds. The [manifest](series.json)
 pins the exact order and SHA-256 of each selection: 21 reference entries
-and 10 aligned. [TT-Crank](../../docs/crank.md#build-and-run) consumes all
-nine aligned backend entries in the same order, excluding the XLA wheel adapter.
+and 13 aligned. [TT-Crank](../../docs/crank.md#build-and-run) consumes all
+12 aligned backend entries in the same order, excluding the XLA wheel adapter.
 See the [compatibility audit](../../docs/stack-alignment.md#fix-audit)
 and [aligned verification](../../docs/optimisations.md#aligned-standard-verification).
 [Candidate fixes](../candidates/README.md) are opt-in.
@@ -35,8 +35,9 @@ Store `NN-description.patch` and `README.md` together under
 regressions in `<repo>/tests/`. The catalogue and `fixes.json` use
 `<repo>/NN-description.patch` as the stable ID. Shared entries use the same
 file. When hashes differ, the aligned series reads `NN-description.aligned.patch`
-beside it. Only [mean rounding](tt-metal/05-batch-mean/README.md) needs this
-context change. Candidate snapshots retain their own bytes and order.
+beside it. This preserves the tested bytes of [mean rounding](tt-metal/05-batch-mean/README.md)
+and the [three backend ports](../../docs/stack-alignment.md#backend-ports).
+Candidate snapshots retain their own bytes and order.
 
 Each guide links its regression, embedded in the patch or supplied here
 for standalone checks. Run it on the locked and corrected

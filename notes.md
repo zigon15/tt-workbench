@@ -55,9 +55,6 @@ See [training prerequisites](docs/roadmaps/next_steps.md#future-opportunity-redu
 
 ## Backend verification and migration
 
-- [ ] Review [backend ports](docs/stack-alignment.md#backend-ports) individually
-  before changing either standard build. Keep the rejected FP32 changes
-  out of the aligned series.
 - [ ] Validate the applicable [shared fixes](patches/fixes/README.md) on
   both frontends, including affected training paths as Crank supports them.
 - [ ] Verify matched inference and investigate outstanding CNN gradient

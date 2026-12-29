@@ -22,11 +22,9 @@ by the original matmul from the one expected by SDPA. Here `B` is batch,
 | Fused SDPA | `[B,H,S,D]` |
 
 The pass validates the proposed key type before rewriting the graph.
-Shape, mask and single-use checks still apply. The reference build
-includes [TT-MLIR 04](../../fixes/tt-mlir/04-sdpa-config/README.md) for precision.
-On aligned TT-XLA the matcher alone dispatched HiFi2 without FP32. The
-[precision candidate](../../candidates/sdpa-precision-config/README.md#fused-transformer-inference)
-restored HiFi4/FP32 in the Transformer check.
+Shape, mask and single-use checks still apply. Both TT-XLA builds include
+[TT-MLIR 04](../../fixes/tt-mlir/04-sdpa-config/README.md#fused-transformer-inference)
+to preserve the requested precision. The matcher remains opt-in.
 
 ## Performance
 

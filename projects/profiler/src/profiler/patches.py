@@ -74,7 +74,7 @@ def retired_ids():
 def check_active(names):
     if aligned := ALIGNED_PROMOTED.intersection(names):
         raise ValueError(
-            f"{min(aligned)} is now a standard aligned TT-XLA fix; omit the optional set"
+            f"{min(aligned)} is now a standard aligned backend fix; omit the optional set"
         )
     if split := SPLIT.intersection(map(patch_id, names)):
         raise ValueError(

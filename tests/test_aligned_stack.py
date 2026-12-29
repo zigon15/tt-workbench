@@ -18,7 +18,6 @@ from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
 from tt_trace.patches import (
     ALIGNED_CANDIDATES,
-    ALIGNED_PORTS,
     ALIGNED_PROMOTED,
     aligned_fixes,
     fix_library,
@@ -149,12 +148,15 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-mlir/01-scatter.patch",
         "tt-mlir/03-batch-norm.patch",
         "tt-mlir/04-save-population-variance.patch",
+        "tt-mlir/04-sdpa-config.patch",
+        "tt-mlir/09-conv-padding-order.patch",
         "tt-metal/01-save-population-variance.patch",
         "tt-metal/01-conv-reader.patch",
         "tt-metal/04-pool-ties.patch",
         "tt-metal/02-conv-blocks.patch",
         "tt-metal/03-test-projection-gradient.patch",
         "tt-metal/05-batch-mean.patch",
+        "tt-metal/07-reduction-shards.patch",
     ]
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
@@ -163,7 +165,7 @@ def test_component_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
     library = fix_library(root)
     reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 10
+    assert len(reference) == 21 and len(aligned) == 13
     assert list(reference) == patches.patch_catalog()["standard_fixes"]
     assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
     assert len(set(reference.values()) & set(aligned.values())) == 6
@@ -248,7 +250,7 @@ def test_projection_timing_uses_passing_dependencies_only(tmp_path):
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
-    assert active.intersection(ALIGNED_CANDIDATES) == ALIGNED_PORTS
+    assert not active.intersection(ALIGNED_CANDIDATES)
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
     root = WORKSPACE / "patches/archive/candidates"
@@ -466,7 +468,9 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
         list(patches.referenced_fixes(path))
 
 
-@pytest.mark.parametrize("stack,root", [("reference", OUTPUT), ("aligned", ALIGNED_ROOT)])
+@pytest.mark.parametrize(
+    "stack,root", [("reference", OUTPUT), ("aligned", ALIGNED_ROOT), ("crank", CRANK_ROOT)]
+)
 def test_promoted_series_against_actual_sources(stack, root):
     if not (root / "upstream/tt-metal/.git").exists():
         pytest.skip(f"requires {stack} bootstrap")

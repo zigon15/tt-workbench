@@ -1,4 +1,4 @@
-"""Check isolated backend ports and their relationship to the reference fixes."""
+"""Check shared backend ports and the exact archived candidate selections."""
 
 import subprocess
 
@@ -6,9 +6,9 @@ import pytest
 
 from profiler import patches
 from profiler.api import ProfileRequest, resolve_job
-from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT
-from tt_trace.artifacts import WORKSPACE
-from tt_trace.patches import ALIGNED_PORTS
+from profiler.provenance import digest
+from tt_trace.artifacts import WORKSPACE, save
+from tt_trace.patches import ALIGNED_PROMOTED, aligned_fixes
 
 PORTS = {
     "sdpa-precision-config": ("tt-mlir", "04-sdpa-config"),
@@ -18,28 +18,26 @@ PORTS = {
 
 
 def port(name):
-    repo, _ = PORTS[name]
-    return WORKSPACE / "patches/candidates" / name / repo / f"01-{name}.patch"
+    repo, stem = PORTS[name]
+    return aligned_fixes(WORKSPACE / "patches/fixes")[f"{repo}/{stem}.patch"]
 
 
 @pytest.mark.parametrize("name", PORTS)
-def test_port_selection_and_snapshot(tmp_path, name):
-    assert PORTS.keys() == ALIGNED_PORTS
-    assert name in patches.available("candidate")
+def test_port_is_standard_only(tmp_path, name):
+    assert name in ALIGNED_PROMOTED
+    assert name not in patches.available("candidate")
+    assert not (WORKSPACE / "patches/candidates" / name).exists()
+    repo, stem = PORTS[name]
+    assert f"{repo}/{stem}.patch" in patches.patch_catalog()["crank_fixes"]
+    assert port(name).name == f"{stem}.aligned.patch"
+    with pytest.raises(ValueError, match="standard aligned"):
+        patches.import_patch(name, repo, port(name))
     profile = ProfileRequest(backend="ttsim", stack="aligned").preset()
     suite = {"version": 1, "profiles": [profile], "patches": [name]}
-    assert resolve_job(suite, tmp_path).suite["performance_patches"] == [name]
-    kinds = {}
-    info, files = patches.read_series(suite, tmp_path, kinds=kinds)
-    assert kinds == {name: "candidate"}
-    assert info["sets"] == [name]
-    assert list(files.values()) == [port(name).read_bytes()]
-    profile["stack"] = "reference"
-    with pytest.raises(ValueError, match="requires --stack aligned"):
-        resolve_job(suite, tmp_path)
-    profile.update(stack="aligned", frontend="crank")
-    with pytest.raises(ValueError, match="Optional patches require"):
-        resolve_job(suite, tmp_path)
+    for stack in ("reference", "aligned"):
+        profile["stack"] = stack
+        with pytest.raises(ValueError, match="standard aligned"):
+            resolve_job(suite, tmp_path)
 
 
 def edits(path):
@@ -78,13 +76,43 @@ def test_port_preserves_regressions_and_unaffected_code(tmp_path, name):
     assert current == original
 
 
-@pytest.mark.parametrize("name", PORTS)
-@pytest.mark.parametrize("root", [ALIGNED_ROOT, CRANK_ROOT], ids=["xla", "crank"])
-def test_port_applies_independently(root, name):
+@pytest.mark.parametrize(
+    "name,sha",
+    [
+        (
+            "sdpa-precision-config",
+            "0ed279cc9ec5504459e084b09595fc8710bf01ad706bc82084e26bd9e7b8f03e",
+        ),
+        (
+            "conv-padding-queries",
+            "7e4e7b6c7013bd0b240ab244bb85bb1bbe9f509885c3e05e9da949fa898905b2",
+        ),
+        (
+            "reduce-height-ownership",
+            "6991d083b63286e15aba3ce5f2f66784e1e1bc75f8dc79cfd4974a65c6d30a37",
+        ),
+    ],
+)
+def test_saved_port_selection(tmp_path, monkeypatch, name, sha):
+    # 073d948f used the key matcher first. 88ccbdd4 and a1e09390 ran individually.
+    folder = tmp_path / "suites/original"
+    kinds = {}
+    files = {}
+    if name == "sdpa-precision-config":
+        _, files = patches.read_series({"patches": ["attention-permute"]}, tmp_path, kinds=kinds)
+    kinds[name] = "candidate"
     repo, _ = PORTS[name]
-    source = root / "upstream" / repo
-    if not (source / ".git").is_dir():
-        pytest.skip("requires bootstrapped backend sources")
-    head = patches.git(source, "rev-parse", "HEAD")
-    tree = patches.check_series(source, head, [port(name)])
-    assert tree != patches.git(source, "rev-parse", "HEAD^{tree}")
+    files[f"{name}/{repo}/01-{name}.patch"] = port(name).read_bytes()
+    manifest = []
+    for path, data in files.items():
+        owner, relative = path.split("/", 1)
+        dest = patches.snapshot_directory(folder, owner, kinds[owner]) / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        manifest.append({"path": path, "sha256": digest(dest)})
+    info = {"sets": list(kinds), "sha256": sha, "files": manifest}
+    provenance = {"performance_patches": info, "patch_categories": kinds}
+    save(folder / "suite.json", {"suite_id": "original", "provenance": provenance})
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "missing/performance")
+    suite = {"patches": list(kinds), "patch_snapshot": {"suite": "original", "sha256": sha}}
+    assert patches.read_series(suite, tmp_path) == (info, files)

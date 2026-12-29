@@ -27,11 +27,14 @@
     "tt-mlir/01-scatter.patch": "8a9d762ef1b017a8e836c56c6af6f4a7e5900edb881d45c422bd62786f18862d",
     "tt-mlir/03-batch-norm.patch": "cebcf7a1a62e6169d28f660cd1da1b653b67a09264a68a3626a1731c9efdce8e",
     "tt-mlir/04-save-population-variance.patch": "47f6fea8e097e8fedadcfeac3f221b189b79962ef54836d0573dbf4c7e7e69f2",
+    "tt-mlir/04-sdpa-config.patch": "7a7b6dcaa4b8209006c6de6aaea6f6dff1f357f68b22c9785fe166787086446c",
+    "tt-mlir/09-conv-padding-order.patch": "aff617b82c20ff4944bf20a7acb8b609ed6dce143ad7d8c02a4fe1269ba36140",
     "tt-metal/01-save-population-variance.patch": "0f7ac2f706de86ebb24cdb4ade81a95b9bbf5446e9a76820a23f148c8c3e9138",
     "tt-metal/01-conv-reader.patch": "2582e45b9147aaddf74977cc10207ec1ed9880026a0bb09db52fcd3e3dd128a4",
     "tt-metal/04-pool-ties.patch": "ba6bf2f49e6ab6e5b18f7ec6916a2591e592fa14b893fc61f0bb249d4e790f24",
     "tt-metal/02-conv-blocks.patch": "93831c55d8c1b41c39f58265a2e44ed535b8fcaeb9e31223ef5289be16a7a6cf",
     "tt-metal/03-test-projection-gradient.patch": "49216f14b079ae7f02845bd282f3f12803797b33f0099013fc0d550d3a262117",
-    "tt-metal/05-batch-mean.patch": "bcef2ac9d4b14efdd5830946128092c6961a9cf15e2938013d484af4245cca42"
+    "tt-metal/05-batch-mean.patch": "bcef2ac9d4b14efdd5830946128092c6961a9cf15e2938013d484af4245cca42",
+    "tt-metal/07-reduction-shards.patch": "d383e751ad68506848e642315050b0a514ec7ee5eeb6af46452ed5c7b72a3fb3"
   }
 }

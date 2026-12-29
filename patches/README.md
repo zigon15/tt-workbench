@@ -69,7 +69,7 @@ key or `patches` once per suite. Older archives stored every category under
 `patches/performance/`. Keep the source suite and base revisions: `patch_snapshot`
 pins the original bytes and hashes for retries and reruns, including the
 `p2-residual-guard` ID. Reproduce saved comparisons on their recorded base.
-The current reference build rejects double application of promoted fixes.
+Both standard selections reject double application of promoted fixes.
 
 Saved names remain reserved. Omit the following sets from new runs:
 
@@ -80,6 +80,7 @@ Saved names remain reserved. Omit the following sets from new runs:
 | `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](fixes/tt-xla/02-tracy-env-init/README.md) and [TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md) |
 | `conv-halo-capacity`, `conv-sliced-weight-packing` | [Reference TT-MLIR 10](fixes/tt-mlir/10-conv-halo-capacity/README.md) and [TT-Metal 08](fixes/tt-metal/08-conv-sliced-weight-packing/README.md) |
 | Aligned CNN selections | [Standard series](fixes/series.json) and [historical snapshot](archive/candidates/aligned-cnn/README.md) |
+| `sdpa-precision-config`, `conv-padding-queries`, `reduce-height-ownership` | Aligned [TT-MLIR 04](fixes/tt-mlir/04-sdpa-config/README.md), [TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md) and [TT-Metal 07](fixes/tt-metal/07-reduction-shards/README.md) |
 
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.
