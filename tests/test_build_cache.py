@@ -77,7 +77,7 @@ def stack(tmp_path, monkeypatch):
 
 
 def test_preview_trim_and_policy(stack, tmp_path, capsys):
-    args = ["--output", str(tmp_path), "cache"]
+    args = ["--output", str(tmp_path), "cache", "--local"]
     assert main([*args, "--json"]) == 0
     assert "eligible" in capsys.readouterr().out
     assert stack.exists()

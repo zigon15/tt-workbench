@@ -24,8 +24,8 @@ TT-Sim supports [reference and aligned TT-XLA](../docs/stack-alignment.md)
 and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)
 and custom campaigns. Full can run either frontend independently or both.
-Select **Isolated worktree** for [pinned execution](../docs/campaigns.md#isolated-execution)
-in a source installation. Review the pinned preview before launch. The
+**Isolated worktree** defaults on for [grouped worktrees](../docs/setup.md#grouped-worktrees).
+Review the [pinned preview](../docs/campaigns.md#isolated-execution) before launch. The
 [shared worker queue](../docs/campaigns.md#overlapping-captures) and separate
 report worker are optional for independent TT-XLA stages. **Preview cache**
 shows [compiler retention](../docs/setup.md#compiler-cache-retention) eligibility

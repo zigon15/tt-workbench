@@ -7,7 +7,17 @@ share a worker pool.
 
 ## Isolated execution
 
-Use `--isolated` to keep developing during a long capture. Workbench manages
+In [grouped worktrees](setup.md#grouped-worktrees), launch from `main` or
+`dev`. Benchmarks, new campaigns and their previews use `bench` by default.
+TT-Sim runs, suites, smoke tests, compiler builds and cache management use
+the same default. Trace Explorer selects isolation for new benchmarks and
+campaigns and streams individual TT-Sim captures from `bench`. CPU profiles
+stay local. Reports, status and existing campaign resumes use the saved store
+and execution identity.
+
+Use `--local` for a checkout's private installation. `--allow-dirty` also
+selects local execution and records local changes. In other layouts,
+request `--isolated` explicitly. Workbench manages
 one detached sibling of the primary checkout (`<repo>-bench`, or `bench`
 for [grouped worktrees](setup.md#grouped-worktrees)), shared by
 linked Git worktrees. It pins a commit before waiting for the workspace,
@@ -20,12 +30,12 @@ uv run tt-profile workspace verify
 uv run tt-profile benchmark validate full --frontend xla --isolated
 ```
 
-The default is a clean `HEAD`. With local edits, specify `--revision HEAD`
+Isolation defaults to a clean `HEAD`. With local edits, specify `--revision HEAD`
 to explicitly exclude them. Use the preview's full SHA with `--revision` to
 run exactly that version. Isolation requires a revision with workspace
 support and rejects `--allow-dirty`. Campaign files and suite presets must
 be committed inside the checkout; their paths are resolved in the pinned
-tree. Normal launches keep their existing behaviour.
+tree. Interactive profile settings can also be passed as JSON on stdin.
 
 The launcher's `--output` remains the run store. It defaults to the shared
 store for grouped worktrees and `output/runs` in the launch directory

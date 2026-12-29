@@ -23,9 +23,24 @@ class CaptureThread(QThread):
         self.error = None
 
     def run(self):
+        from profiler import workspace
         from profiler.api import run_profile
 
         try:
+            if not self.allow_dirty and workspace.isolated_default():
+                values = (
+                    self.request.configuration(self.output)
+                    if isinstance(self.request, SuiteRerun)
+                    else self.request
+                )
+                if any(p.get("backend") == "ttsim" for p in values.get("profiles", [values])):
+                    from profiler.interactive import run_managed
+
+                    result = run_managed(
+                        self.request, self.output, self.update.emit, self.cancelled
+                    )
+                    self.code = result.code
+                    return
             result = run_profile(
                 self.request,
                 output=self.output,

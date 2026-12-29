@@ -16,10 +16,10 @@ uv run tt-profile suite --models tiny_cnn tiny_mlp --backend cpu --workers 2
 uv run tt-explorer-ui
 ```
 
-Start from a clean Git checkout. `--allow-dirty` permits local changes for
-one invocation. Review saved diffs before sharing. Use
-[isolated execution](docs/campaigns.md#isolated-execution) to continue
-developing during captures.
+Start from a clean Git checkout. [Grouped worktrees](docs/setup.md#grouped-worktrees)
+default to [isolated execution](docs/campaigns.md#isolated-execution) in `bench`
+for benchmarks and TT-Sim. `--allow-dirty` permits local changes for one
+invocation in the current checkout. Review saved diffs before sharing.
 
 ## Guides
 

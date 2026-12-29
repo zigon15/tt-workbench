@@ -207,6 +207,44 @@ workers and 246 s with six requested (five active), all at 378,085 cycles.
 All 25 passed (0.906% relative L2, zero fallbacks). Peak RSS was 4.17 GiB.
 These results used static scheduling. Adaptive throughput remains unmeasured.
 
+### Worktree and reporting verification
+
+Reference TT-XLA Performance, standard fixes, BF16, HiFi4, FP32 accumulation,
+seed 7, level 1. The original Tiny MLP 128 control `144a6be8` and isolated
+`3a5107cd` used one worker, one warm-up and three measured inference steps
+with NoC. All outputs matched exactly, all three steps were timed, and both
+recorded 32 events, 18,687 median cycles and zero fallbacks. Fixture, CPU
+reference, model and all ten artifact hashes matched. Only the stack script
+differed in the build records (`fd72f991da84` → `4dd05fa2ba63`).
+Peak RSS exceeded 3 GiB reserved: 3.26 and 3.24 GiB.
+
+On `7dc306e`, two-worker [Focus](../benchmarks/README.md#benchmark-tiers)
+with `--include-inference` used one warm-up and one measured step without
+NoC. Ordered `4b173aeb` and `--overlap --async-reports` `378be9fb` passed
+all six checks each, including native gradients, with zero fallbacks and
+complete device timing. Both recorded these spans:
+
+| Model | Inference cycles | Training cycles | Max RSS / reserved GiB, inference · training |
+|---|---:|---:|---|
+| Tiny MLP 128 | 16,846 | 83,219 | 3.26 / 3 · 3.28 / 3 |
+| Residual CNN 16×16 | 36,436 | 198,063 | 3.26 / 3 · 3.32 / 5 |
+| Simple Transformer 32×64 | 45,434 | 594,703 | 3.74 / 4 · 3.77 / 4 |
+
+The ordered queues took 33.5 and 70.6 s (estimates 16 and 33 s), at
+90.3% and 66.8% slot utilization. The shared queue took 43.2 s (estimate
+41 s) at 81.0%, with verified report overlap. First passing inference
+arrived after 19.8 vs 8.9 s of scheduling. Campaigns took 153 vs 72 s
+including setup. Only the second had 100% JIT and fixture hits. The wall
+times cannot isolate the scheduler's effect. Rankings separate these modes.
+
+An offline replay of ResNet-18 training `653fd93c` (level 2, NoC) on
+`601de6f` used 4.25 GiB peak process RSS vs 31.32 GiB originally (29.34 GiB
+reserved). Elapsed time was 14m42s vs 34m43s. Replay used one CPU math
+thread, a 16 GiB cgroup limit and zero swap. The manifest, 11,790 events
+and NoC values matched. Gradient cosines and norm ratios differed in
+the last digits; all pass/fail decisions were unchanged. Gradient failure
+and incomplete timing still exclude this capture.
+
 ## Correctness and training
 
 ### Focus training baseline

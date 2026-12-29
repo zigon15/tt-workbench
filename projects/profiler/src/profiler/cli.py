@@ -621,7 +621,12 @@ def request_from_args(args):
             raise ValueError("Use --rerun SUITE_ID with --models and no configuration overrides")
         return SuiteRerun(args.rerun, tuple(args.models))
     if args.config:
-        data = json.load(sys.stdin) if str(args.config) == "-" else load(args.config)
+        if str(args.config) == "-":
+            data = (
+                json.loads(args.stdin_json) if hasattr(args, "stdin_json") else json.load(sys.stdin)
+            )
+        else:
+            data = load(args.config)
         if not isinstance(data, dict):
             raise ValueError("Expected a JSON object in --config")
     if "format" in data and "run_id" in data:
@@ -820,6 +825,8 @@ def main(argv=None):
             return workspace.delegate(argv)
         cli = parser()
         args = cli.parse_args(argv)
+        if workspace.use_managed(args):
+            return workspace.delegate(argv, stdin_json=getattr(args, "stdin_json", None))
         routed = workspace.route(args)
         if routed is not None:
             return routed

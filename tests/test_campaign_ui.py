@@ -137,9 +137,13 @@ def test_monitor_reads_cli_campaign(tmp_path):
 
 
 def test_isolated_benchmark_uses_explicit_cli_selection(tmp_path):
+    from profiler.workspace import isolated_default
+
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     host = Viewer(tmp_path)
     monitor = CampaignDialog(host.runs_page)
+    assert monitor.isolated.isChecked() == isolated_default()
+    monitor.isolated.setChecked(False)
     monitor.dirty.setChecked(True)
     monitor.isolated.setChecked(True)
     assert monitor.revision.isEnabled() and not monitor.dirty.isEnabled()

@@ -220,9 +220,9 @@ class ProfileDialog(QDialog):
         self.patch_tab = self.tabs.addTab(self.patches, "Optional patches")
         self.patch_button.clicked.connect(lambda: self.tabs.setCurrentIndex(self.patch_tab))
         self.patches.changed.connect(self.patch_summary)
-        self.allow_dirty = QCheckBox("Allow dirty working trees for this run")
+        self.allow_dirty = QCheckBox("Run locally and allow dirty working trees once")
         self.allow_dirty.setToolTip(
-            "Saves tracked diffs and fingerprints of untracked files. Check patches before sharing."
+            "Grouped TT-Sim captures default to bench. This uses the current checkout and records local changes."
         )
         root.addWidget(self.allow_dirty)
         self.message = QLabel()

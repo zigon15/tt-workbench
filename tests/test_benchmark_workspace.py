@@ -5,12 +5,13 @@ import json
 import shutil
 import sysconfig
 import venv
+from io import StringIO
 
 import pytest
 
 from profiler import build, workspace
 from profiler.campaign_cli import launch
-from profiler.cli import main
+from profiler.cli import main, parser, request_from_args
 from profiler.provenance import git
 from tt_trace.artifacts import WORKSPACE, load, save
 from tt_trace.campaigns import configuration, read_campaign
@@ -243,6 +244,74 @@ def test_cli_rejects_ambiguous_execution(capsys):
     assert "requires --isolated" in capsys.readouterr().err
     assert main(["benchmark", "run", "--isolated", "--allow-dirty"]) == 1
     assert "committed sources" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("managed", ["grouped"], indirect=True)
+def test_default_grouped_benchmark_routes_to_pinned_cli(managed, tmp_path, monkeypatch, capfd):
+    ws, sha = managed
+    monkeypatch.setattr(workspace, "WORKSPACE", ws.root)
+    monkeypatch.setattr(workspace, "Workspace", lambda: ws)
+    cmd = ["--output", str(tmp_path / "output/runs"), "benchmark", "validate", "focus", "--json"]
+    assert main(cmd) == 0
+    assert json.loads(capfd.readouterr().out)["isolation"]["commit"] == sha
+    (ws.root / "dirty").touch()
+    assert main(cmd) == 1
+    assert "Uncommitted" in capfd.readouterr().err
+    assert main([*cmd, "--revision", sha]) == 0
+    assert json.loads(capfd.readouterr().out)["isolation"]["commit"] == sha
+    assert main([*cmd, "--local"]) == 0
+    assert "isolation" not in json.loads(capfd.readouterr().out)
+
+
+def test_automatic_location_only_for_new_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(workspace, "isolated_default", lambda: True)
+    cli = parser()
+
+    def managed(*args):
+        return workspace.use_managed(cli.parse_args(args))
+
+    assert managed("benchmark", "run")
+    assert managed("campaign", "run", "campaign.json")
+    assert managed("run", "tiny_mlp", "--backend", "ttsim")
+    assert managed("build", "stack") and managed("smoke") and managed("cache")
+    assert not managed("benchmark", "report", "saved")
+    assert not managed("campaign", "resume", "saved")
+    assert not managed("campaign", "list")
+    assert not managed("run", "tiny_mlp")
+    assert not managed("run", "tiny_mlp", "--backend", "ttsim", "--local")
+    assert not managed("suite", "--backend", "ttsim", "--allow-dirty")
+    path = tmp_path / "suite.json"
+    save(path, {"profiles": [{"backend": "ttsim"}]})
+    assert managed("suite", "--config", str(path))
+    assert not managed("suite", "--config", str(path), "--backend", "cpu")
+    monkeypatch.setattr("sys.stdin", StringIO('{"version": 1, "backend": "cpu"}'))
+    args = cli.parse_args(["run", "--config", "-"])
+    assert not workspace.use_managed(args)
+    assert request_from_args(args)["backend"] == "cpu"
+    monkeypatch.setattr("sys.stdin", StringIO('{"version": 1, "backend": "ttsim"}'))
+    assert managed("run", "--config", "-")
+    monkeypatch.setattr(workspace, "isolated_default", lambda: False)
+    assert not managed("benchmark", "run")
+
+
+@pytest.mark.parametrize("managed", ["grouped"], indirect=True)
+def test_desktop_event_bridge(managed, tmp_path, monkeypatch):
+    from profiler.events import Cancellation, RunStarted, SuiteStarted
+    from profiler.interactive import run_managed
+
+    ws, sha = managed
+    monkeypatch.setattr(workspace, "Workspace", lambda: ws)
+    updates = []
+    store = tmp_path / "output/runs"
+    request = {"version": 1, "experiment": "tiny_mlp", "steps": 1}
+    result = run_managed(request, store, updates.append, Cancellation())
+    assert result.code == 0 and any(isinstance(e, RunStarted) for e in updates)
+    assert load(result.path / "manifest.json")["provenance"]["isolation"]["commit"] == sha
+    result = run_managed(
+        {"version": 1, "profiles": [request]}, store, updates.append, Cancellation()
+    )
+    assert result.code == 0 and any(isinstance(e, SuiteStarted) for e in updates)
+    assert load(result.path / "suite.json")["provenance"]["isolation"]["commit"] == sha
 
 
 def test_tt_lock_shared_between_worktrees(managed, monkeypatch):

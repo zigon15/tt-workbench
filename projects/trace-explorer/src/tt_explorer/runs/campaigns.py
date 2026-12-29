@@ -22,8 +22,10 @@ from PySide6.QtWidgets import (
 )
 
 from tt_explorer.ui.controls import label
+from tt_trace.artifacts import WORKSPACE
 from tt_trace.campaigns import campaigns, resource_summary, store_path
 from tt_trace.compilation import summary
+from tt_trace.layout import grouped
 from tt_trace.patches import selection_label
 
 from .dashboard import button, table
@@ -59,6 +61,7 @@ class CampaignDialog(QDialog):
         self.dirty = QCheckBox("Allow dirty sources once")
         self.isolated.toggled.connect(self.dirty.setDisabled)
         self.isolated.toggled.connect(lambda _: self.dirty.setChecked(False))
+        self.isolated.setChecked(grouped(WORKSPACE) and (WORKSPACE / ".git").exists())
         header.addWidget(self.dirty)
         button(header, "New benchmark…", lambda: self.action("benchmark"))
         button(header, "Custom campaign…", lambda: self.action("run"))
@@ -307,6 +310,8 @@ class CampaignDialog(QDialog):
             args.append("--isolated")
             if revision := self.revision.text().strip():
                 args.extend(["--revision", revision])
+        else:
+            args.append("--local")
 
         def show(rows):
             box = QMessageBox(self)

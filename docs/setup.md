@@ -22,7 +22,6 @@ checkout and `bench` for managed isolation. For example:
 main
 dev
 bench
-crank
 ```
 
 These checkouts share the parent's `output/runs/` and `output/diagnostics/`.
@@ -30,15 +29,18 @@ The primary checkout keeps its compiler installation under `output/`;
 each linked checkout uses `output/builds/<directory>/` for writable
 sources, build records, toolchains and caches. Stack directories, revision
 checks and patch fingerprints still separate compiler configurations.
-`python3 scripts/workspace.py` prints the current build root. Each
+`python3 scripts/workspace.py` prints the current checkout's build root. Each
 checkout has its own `.venv`. Without the marker the original
 checkout-local layout applies. `--output` overrides the run store only.
+For grouped checkouts, use [isolated stack setup](#isolated-stack) so
+bootstrap and TT-Sim use `bench`. Running `scripts/bootstrap.py` directly
+prepares a local installation for `--local`.
 
 ## Compiler cache retention
 
 `tt-profile cache` previews optional TT-XLA builds idle for at least seven
-days in this checkout. Select the aligned stack with `--stack aligned` or
-the managed checkout with `--isolated`. The run store supplies the suite
+days. Grouped worktrees target `bench` by default; use `--local` for the
+launching checkout. Select the aligned stack with `--stack aligned`. The run store supplies the suite
 and campaign references. Use the same store for all builds in one cache.
 
 `--days N --yes` applies a one-off cleanup. `--auto-days N --yes` instead

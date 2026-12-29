@@ -77,7 +77,10 @@ def test_training_tiers_and_modes(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(scheduler, "memory_budget", lambda: 30)
 
     def validate(*args):
-        assert main(["benchmark", "validate", *args, "--output", str(tmp_path), "--json"]) == 0
+        assert (
+            main(["benchmark", "validate", "--local", *args, "--output", str(tmp_path), "--json"])
+            == 0
+        )
         return json.loads(capsys.readouterr().out)
 
     result = validate()
@@ -120,7 +123,9 @@ def test_training_tiers_and_modes(tmp_path, capsys, monkeypatch):
         assert validate(tier, "--include-inference")["captures"] == 2 * count
     assert validate("--backward-only")["captures"] == 3
     for flag in ("--backward-only", "--inference-only"):
-        assert main(["--output", str(tmp_path), "benchmark", "validate", "full", flag]) == 1
+        assert (
+            main(["--output", str(tmp_path), "benchmark", "validate", "--local", "full", flag]) == 1
+        )
         assert "Full always runs inference and native training" in capsys.readouterr().err
     full = validate("full")
     assert full["captures"] == 32 and full["frontend"] == "both"
@@ -133,7 +138,7 @@ def test_training_tiers_and_modes(tmp_path, capsys, monkeypatch):
 
 
 def test_full_single_frontend_options(tmp_path, capsys):
-    args = ["--output", str(tmp_path), "benchmark", "validate", "full"]
+    args = ["--output", str(tmp_path), "benchmark", "validate", "--local", "full"]
     xla = ["--frontend", "xla", "--patch", "compiler-controls", "--optimization-level", "2"]
     assert main([*args, *xla, "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
@@ -141,7 +146,7 @@ def test_full_single_frontend_options(tmp_path, capsys):
     for control, patched in zip(result["stages"][:2], result["stages"][2:], strict=True):
         assert control["profiles"] == patched["profiles"]
         assert control["patches"] == [] and patched["patches"] == ["compiler-controls"]
-    assert main(["--output", str(tmp_path), "benchmark", "run", "full", *xla]) == 1
+    assert main(["--output", str(tmp_path), "benchmark", "run", "--local", "full", *xla]) == 1
     assert "--approve-full" in capsys.readouterr().err
     assert main([*args, "--frontend", "crank", "--crank-execution", "regional", "--json"]) == 0
     crank = json.loads(capsys.readouterr().out)
@@ -167,7 +172,7 @@ def test_full_single_frontend_options(tmp_path, capsys):
     ],
 )
 def test_incompatible_frontend_options(tmp_path, args, capsys):
-    assert main(["--output", str(tmp_path), "benchmark", "validate", *args]) == 1
+    assert main(["--output", str(tmp_path), "benchmark", "validate", "--local", *args]) == 1
     assert "TT-" in capsys.readouterr().err
 
 
@@ -218,7 +223,16 @@ def test_full_scheduling_and_approval(tmp_path, monkeypatch, capsys):
                 assert p["tt_mode"] == "default"
     assert (
         main(
-            ["--output", str(tmp_path), "benchmark", "run", "full", "--patch", "compiler-controls"]
+            [
+                "--output",
+                str(tmp_path),
+                "benchmark",
+                "run",
+                "--local",
+                "full",
+                "--patch",
+                "compiler-controls",
+            ]
         )
         == 1
     )
@@ -240,7 +254,7 @@ def test_full_scheduling_and_approval(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(("cap", "expected"), [("1", 1), ("3", 3), ("auto", 2)])
 def test_full_worker_override(tmp_path, capsys, monkeypatch, cap, expected):
     monkeypatch.setattr(scheduler.os, "sched_getaffinity", lambda _: set(range(4)))
-    args = ["--output", str(tmp_path), "benchmark", "validate", "full"]
+    args = ["--output", str(tmp_path), "benchmark", "validate", "--local", "full"]
     assert main([*args, "--workers", cap, "--patch", "compiler-controls", "--json"]) == 0
     stages = json.loads(capsys.readouterr().out)["stages"]
     assert {s["id"]: s["workers"] for s in stages} == {

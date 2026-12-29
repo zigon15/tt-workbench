@@ -22,12 +22,61 @@ _session = None
 
 
 def options(parser):
-    parser.add_argument(
-        "--isolated", action="store_true", help="use the managed benchmark worktree"
+    location = parser.add_mutually_exclusive_group()
+    location.add_argument(
+        "--isolated",
+        action="store_true",
+        help="use the managed benchmark worktree (default for grouped TT runs)",
+    )
+    location.add_argument(
+        "--local", action="store_true", help="use this checkout and its own compiler installation"
     )
     parser.add_argument(
-        "--revision", help="trusted committed revision for --isolated (default HEAD)"
+        "--revision", help="trusted committed revision for managed execution (default HEAD)"
     )
+
+
+def isolated_default():
+    """Only opt configured groups in. Old checkouts and installed CLIs keep local defaults."""
+    return grouped(WORKSPACE) and (WORKSPACE / ".git").exists()
+
+
+def use_managed(args):
+    """Route new work only. Resume always follows the saved campaign identity."""
+    if current() or not hasattr(args, "isolated") or args.local or args.allow_dirty:
+        return False
+    if not isolated_default():
+        return False
+    if args.command in ("benchmark", "campaign", "smoke", "cache"):
+        return True
+    if args.command == "build":
+        return args.target not in ("viewer", "packages")
+    if args.command in ("run", "suite"):
+        if args.backend:
+            return args.backend == "ttsim"
+        if args.config:
+            if str(args.config) == "-":
+                # Consume the stream once, then forward the original input if
+                # the request belongs to the pinned interpreter.
+                args.stdin_json = sys.stdin.read()
+                config = json.loads(args.stdin_json)
+            else:
+                config = load(args.config)
+            if not isinstance(config, dict):
+                raise ValueError("Expected a JSON object in --config")
+            return any(
+                isinstance(row, dict) and row.get("backend") == "ttsim"
+                for row in config.get("profiles", [config])
+            )
+        if args.command == "suite":
+            if args.confirm:
+                return True
+            if name := args.rerun or args.retry:
+                from tt_trace.artifacts import resolve_suite
+
+                config = load(resolve_suite(args.output, name) / "configuration.json")
+                return any(row.get("backend") == "ttsim" for row in config["profiles"])
+    return False
 
 
 def add_commands(subs):
@@ -216,7 +265,7 @@ class Workspace:
             "commit": sha,
         }
 
-    def execute(self, argv, output, revision=None, *, saved=None):
+    def execute(self, argv, output, revision=None, *, saved=None, stream=None, stdin_json=None):
         if saved:
             commit = saved["commit"]
             if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
@@ -228,7 +277,7 @@ class Workspace:
         output = output.resolve()
         if output.is_relative_to(self.path):
             raise ValueError("Choose a shared run store outside the managed worktree")
-        with self.acquire(wait="validate" not in argv) as fd:
+        with self.acquire(wait=stream is None and "validate" not in argv) as fd:
             self.prepare(commit)
             info = {
                 "mode": "worktree",
@@ -251,11 +300,18 @@ class Workspace:
                 "caller": str(self.root),
                 "cwd": str(Path.cwd()),
             }
+            command = [self.python, "-I", "-m", "profiler", *argv]
+            options = {
+                "cwd": self.path,
+                "env": {**environment(self.path), LEASE: json.dumps(lease)},
+                "pass_fds": (fd,),
+            }
+            if stream is not None:
+                return stream(command, **options)
             return subprocess.run(
-                [self.python, "-I", "-m", "profiler", *argv],
-                cwd=self.path,
-                env={**environment(self.path), LEASE: json.dumps(lease)},
-                pass_fds=(fd,),
+                command,
+                **options,
+                input=stdin_json.encode() if stdin_json is not None else None,
                 check=False,
                 stdout=subprocess.DEVNULL if saved else None,
             ).returncode
@@ -328,7 +384,7 @@ def pinned_file(path):
     return path
 
 
-def delegate(argv):
+def delegate(argv, *, stdin_json=None):
     # Only parse routing flags here. Models, patches and defaults belong to
     # the target revision, which may have a different catalogue.
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
@@ -338,7 +394,7 @@ def delegate(argv):
     args, _ = parser.parse_known_args(argv)
     if args.allow_dirty:
         raise ValueError("Isolated execution requires committed sources; omit --allow-dirty")
-    return Workspace().execute(argv, args.output, args.revision)
+    return Workspace().execute(argv, args.output, args.revision, stdin_json=stdin_json)
 
 
 def route(args):
@@ -347,6 +403,8 @@ def route(args):
             raise ValueError("Isolated execution requires committed sources")
         args.output = Path(_session["store"])
         if getattr(args, "config", None) is not None:
+            if args.command in ("run", "suite") and str(args.config) == "-":
+                return None  # JSON settings from the interactive capture form.
             file = Path(_session["cwd"]) / args.config
             try:
                 relative = Path(os.path.abspath(file)).relative_to(_session["caller"])

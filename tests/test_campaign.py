@@ -231,7 +231,7 @@ def test_campaign_pause_resume_and_export_only(tmp_path, monkeypatch):
 def test_cpu_campaign_cli(tmp_path, capsys):
     path = spec(tmp_path, {"id": "first", "config": cpu()})
     cli = ["--output", str(tmp_path), "campaign"]
-    assert main([*cli, "validate", str(path), "--json"]) == 0
+    assert main([*cli, "validate", str(path), "--local", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"first": 1}
     assert main([*cli, "run", str(path), "--allow-dirty", "--json"]) == 0
     state = json.loads(capsys.readouterr().out)
