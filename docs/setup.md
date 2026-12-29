@@ -20,9 +20,11 @@ checkout and `bench` for managed isolation. For example:
 
 ```text
 main
-dev
 bench
 ```
+
+Add a temporary feature worktree's directory name to the marker while
+using it, then remove its entry when the worktree is removed.
 
 These checkouts share the parent's `output/runs/` and `output/diagnostics/`.
 The primary checkout keeps its compiler installation under `output/`;

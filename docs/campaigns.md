@@ -8,7 +8,8 @@ share a worker pool.
 ## Isolated execution
 
 In [grouped worktrees](setup.md#grouped-worktrees), launch from `main` or
-`dev`. Benchmarks, new campaigns and their previews use `bench` by default.
+a registered feature worktree. Benchmarks, new campaigns and their previews
+use `bench` by default.
 TT-Sim runs, suites, smoke tests, compiler builds and cache management use
 the same default. Trace Explorer selects isolation for new benchmarks and
 campaigns and streams individual TT-Sim captures from `bench`. CPU profiles
