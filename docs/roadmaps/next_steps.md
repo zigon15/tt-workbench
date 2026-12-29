@@ -72,8 +72,9 @@ target against Performance level 0.
 - With the [aligned fixes](../stack-alignment.md#aligned-candidate-decisions)
   now standard, isolate the remaining singleton
   BatchNorm input-gradient discrepancy before resuming full training.
-- Resolve the [binary activation mismatch](../optimisations.md#fusion-experiments)
-  and level 2 Transformer gradient failure before using those settings for training.
+- Investigate [transposed block-sharded matmul](notes.md#level-2-transformer-training-failure)
+  in ViT and Simple Transformer. Track the
+  [binary activation mismatch](../optimisations.md#fusion-experiments) separately.
 
 ## Later validation
 

@@ -261,6 +261,8 @@ five fewer reshape calls. Level 2 added memory conversions to Tiny MLP
 (25 → 38 dispatches), rejected the CNN's 32×16 physical shard and failed
 Transformer gradients (cosine 0.90690, norm ratio 0.90931, 344/346 calls
 timed per step). Neither failure had a fallback or a usable step span.
+The [level 2 gradient investigation](roadmaps/notes.md#level-2-transformer-training-failure)
+traces the failing Transformer contraction and related ViT dispatches.
 
 ### Focus native option searches
 

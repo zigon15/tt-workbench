@@ -47,6 +47,8 @@ profile or suite; they are excluded from Focus, Tune and Full.
 | `resnet18_final_batchnorm` | ResNet-18 `layer4.1.bn2` | 2×512×1×1 or 2×512×2×2 |
 | `resnet18_maxpool` | ResNet-18 `maxpool` | 2×64×16×16 or 2×64×32×32 |
 | `decoder_upsample` | Encoder-decoder CNN `decoder.0` | 1×32×S×S, S = 8, 16 or 32 |
+| `transformer_mlp` | Simple Transformer `block.mlp` | 1×32×64 |
+| `vit_mlp` | ViT `blocks.1.mlp` | 1×64×64 |
 | `resnet18_block` | ResNet-18 `layer1.0` | 2×64×8×8 or 2×64×16×16 |
 | `resnet18_transition` | ResNet-18 `layer3.0` including the stride-2 shortcut | 2×128×8×8 |
 | `resnet18_transition_conv` | ResNet-18 `layer3.0.conv1` before BatchNorm and ReLU | 2×128×8×8 |

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "Transformer MLP · native weight gradients",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {
+      "version": 1, "experiment": "transformer_mlp", "size": 64,
+      "backend": "ttsim", "tt_mode": "default", "backward": "native",
+      "precision": "bfloat16", "math_fidelity": "hifi4", "fp32_acc": true,
+      "optimization_level": 2, "seed": 7, "warmup": 0, "steps": 1,
+      "device_timing": false, "noc": false
+    },
+    {
+      "version": 1, "experiment": "vit_mlp", "size": 64,
+      "backend": "ttsim", "tt_mode": "default", "backward": "native",
+      "precision": "bfloat16", "math_fidelity": "hifi4", "fp32_acc": true,
+      "optimization_level": 2, "seed": 7, "warmup": 0, "steps": 1,
+      "device_timing": false, "noc": false
+    }
+  ]
+}

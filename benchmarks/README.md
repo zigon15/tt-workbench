@@ -33,6 +33,11 @@ that reproduces the issue. Follow the [correctness fix promotion criteria](../AG
 for operator, layer and whole-model coverage. Add timing only once the
 numerical comparison is valid.
 
+For Transformer weight gradients, use the [level 2 MLP preset](presets/transformer-mlp.json)
+with `--no-patches`. Repeat with `--no-permute-matmul-fusion` to isolate
+transpose folding. Check the emitted matmul attributes and input layouts
+against the [full-model dispatches](../docs/roadmaps/notes.md#level-2-transformer-training-failure).
+
 ## Benchmark tiers
 
 Use **Focus** for most training experiments. Each training capture runs
