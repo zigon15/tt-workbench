@@ -2,6 +2,24 @@
 
 ## TT-XLA results
 
+After [promotion](stack-alignment.md#layout-and-filter-promotion), the
+combined evidence covers **24/24 strict inference passes and 9/24 strict
+training passes**, with all eight original execution failures recovered
+including the extra 224×224 case. These results combine the original
+controls and targeted verification. The full matrix was not repeated.
+
+| Remaining native training issues | Level 0 | Level 1 | Level 2 |
+|---|---|---|---|
+| [ResNet-18 64×64](#resnet-18-resolution-checks) · parameter cosine | 0.8114 | 0.8508 | 0.8538 |
+| [AlexNet 224×224](#alexnet-training) · worst parameter cosine | 0.9150 | 0.9326 | 0.9531 |
+| [Three small CNNs](#small-cnn-gradients) | Strict mismatch | Strict mismatch | Same tensors as level 1 |
+
+Tiny MLP, Simple Transformer and ViT passed both modes at all three
+levels. Extra ResNet-18 level 1 training checks failed direction at
+32×32 and 224×224. See [Crank](#tt-crank-results) for separate frontend gaps.
+
+### Original matrix
+
 Across **48 default-size checks**, 31 passed all CPU checks, 10 completed
 with numerical mismatches and seven failed to execute. No completed check
 reported a fallback. This table preserves the original results before the
@@ -23,11 +41,8 @@ Direction failures are strict mismatches that also failed the provisional
 gradient rating. The smaller CNNs retained good direction and magnitude.
 The [layout candidates](#layout-candidate-decisions) recovered five
 cases: two inference passes and three pre-existing training mismatches.
-With the two additional convolution candidates, both remaining AlexNet
-training runs and the extra 224×224 ResNet-18 run completed. Across the
-48 default-size checks, substituting only the seven recovered cells gives
-**33 strict passes, 15 numerical mismatches and no crashes**. This combines
-evidence from several builds; it is not a full rerun of the four candidates.
+With the two additional convolution fixes, both remaining AlexNet
+training runs and the extra 224×224 ResNet-18 run completed.
 
 ## TT-Crank results
 
@@ -36,6 +51,8 @@ Compiled level 0, `dd14b0d6` / suite `d317cfad`, build `f162827f0921`:
 Each failure was a Crank `NotImplementedError`; no gradients were returned
 for those training runs. No completed check reported a fallback. Failed
 workers did not publish final fallback lists.
+These checks predate the layout and filter promotion. The failures
+occurred in the frontend before the affected backend paths.
 
 | Model | Inference · output cosine | Native training · first blocker |
 |---|---|---|
@@ -177,10 +194,10 @@ All five original failing cases completed on the [combined build](optimisations.
 Neither guard changes arithmetic. Results are untimed and the original
 failures prevent valid before/after cycle comparisons.
 
-| Candidate | Evidence | Cost and limits | Recommendation |
+| Tested selection | Evidence | Cost and limits | Decision |
 |---|---|---|---|
-| `aligned-matmul-tiles` | Incomplete M and N direct controls crashed; both now reject cleanly. Both AlexNet inference levels pass. | Host validation; Tiny MLP calls and memory unchanged. Invalid row-major inputs require a legal alternative. | **Promote** for program selection. |
-| `aligned-sharded-readback` | Three backward crashes resolved. All gradients and outputs exactly match level 1, including strict failures. Five compiler regressions pass. | One or two DRAM copies per affected model. Timing and incremental memory unknown. Only unaligned height-sharded host readback. | **Promote** for readback. |
+| `aligned-matmul-tiles` | Incomplete M and N direct controls crashed; both now reject cleanly. Both AlexNet inference levels pass. | Host validation; Tiny MLP calls and memory unchanged. Invalid row-major inputs require a legal alternative. | **Promoted** for program selection. |
+| `aligned-sharded-readback` | Three backward crashes resolved. All gradients and outputs exactly match level 1, including strict failures. Five compiler regressions pass. | One or two DRAM copies per affected model. Timing and incremental memory unknown. Only unaligned height-sharded host readback. | **Promoted** for readback. |
 
 ## ResNet-18 resolution checks
 
@@ -295,12 +312,12 @@ gradient was returned.
 
 ## Convolution candidate decisions
 
-| Candidate | Evidence | Cost and limits | Recommendation |
+| Tested selection | Evidence | Cost and limits | Decision |
 |---|---|---|---|
-| `aligned-sliced-packing` | One-hot errors 6,493 → 0. Packing alone restored AlexNet filter weight cosine 0.032223 → 0.999961. | 49 calls unchanged, 217,776 fewer tracked peak bytes. Five new and five worsened errors versus mispacked data; none versus the working row-major control. | **Promote** for multi-slice weight packing. |
-| `aligned-conv-halo` | 103,040-page failure resolved, both FileCheck modes pass, ResNet-18 gradients match independent layer control. | 59 ResNet-18 layer calls, 80,396,248 peak bytes. Split also triggered on AlexNet where native slicing sufficed. Cycles unknown. | **Promote with packing** for capacity; track excess splitting separately. |
+| `aligned-sliced-packing` | One-hot errors 6,493 → 0. Packing alone restored AlexNet filter weight cosine 0.032223 → 0.999961. | 49 calls unchanged, 217,776 fewer tracked peak bytes. Five new and five worsened errors versus mispacked data; none versus the working row-major control. | **Promoted** for multi-slice weight packing. |
+| `aligned-conv-halo` | 103,040-page failure resolved, both FileCheck modes pass, ResNet-18 gradients match independent layer control. | 59 ResNet-18 layer calls, 80,396,248 peak bytes. Split also triggered on AlexNet where native slicing sufficed. Cycles unknown. | **Promoted with packing** for capacity. |
 
-All four candidates remain opt-in. The [whole-model checks](optimisations.md#aligned-input-filters)
+All four fixes are standard on aligned TT-XLA and TT-Crank. The [whole-model checks](optimisations.md#aligned-input-filters)
 establish that execution recovers. They do not establish training
 convergence, strict agreement for the full networks or a speedup.
 

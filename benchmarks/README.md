@@ -96,7 +96,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|
-| [Aligned layout recovery](campaigns/aligned-layout-recovery.json) | Both AlexNet inference crashes, three level 2 CNN backward failures and a passing Tiny MLP control against [the aligned matrix](../docs/model-correctness.md). |
+| [Aligned layout recovery](campaigns/aligned-layout-recovery.json) | Standard-build checks for both AlexNet inference crashes, three level 2 CNN readback failures and a passing Tiny MLP control. See [the aligned matrix](../docs/model-correctness.md). |
 | Model correctness · [aligned XLA](campaigns/model-correctness-xla.json) and [Crank](campaigns/model-correctness-crank.json) | One cold BF16 step per [workload and mode](presets/model-correctness.json), seed 7, no timing or NoC. XLA fills 46 default-size cells plus three ResNet-18 size checks; supply level 2 Transformer and ViT training from the [reader checks](../docs/optimisations.md#sharded-matmul-readers) and level 1 ResNet-18 32×32 training from `702d8467`. Crank runs all 16 cells compiled at level 0. |
 | [ResNet-18 SDPA checks](campaigns/resnet18-sdpa.json) and [Focus SDPA](campaigns/focus-xla-sdpa.json) | Standard build vs fusion at shared HiFi4/FP32. Both include [attention precision propagation](../patches/fixes/sdpa-config/README.md). |
 | [ResNet-18 fusion checks](campaigns/resnet18-fusion.json) and [Focus fusion](campaigns/focus-xla-fusion.json) | Standard build, [matmul and attention patches](../patches/performance/README.md#activation-and-attention-fusion), then binary activation fusion on the same isolated build. Check ResNet-18 first. |

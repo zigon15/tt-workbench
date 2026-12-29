@@ -112,8 +112,8 @@ verification. Its TT-MLIR tree `6db993b31359`, TT-Metal tree `f0b2e57d3c08`
 and Blackhole simulator SHA-256 `8432cd36f4d8…` match aligned TT-XLA.
 The installations use separate native libraries and Python environments.
 
-Of 21 reference fixes, ten are now selected on aligned TT-XLA,
-eight more apply unchanged, two have known aligned
+Of 21 reference entries, fourteen are selected on aligned TT-XLA,
+four more apply unchanged, two have known aligned
 regressions and one targets a source build absent from the aligned lock.
 No complete upstream replacement was established. **Applies** means the
 diff passed `git apply --cached --whitespace=error` individually in temporary
@@ -132,18 +132,18 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-MLIR 04 · SDPA | Shared | Carries compute config to TT-NN without enabling rejected convolution arithmetic. |
 | TT-MLIR 05 · residual guard | Applies | `ConvAddBias` still accepts a matching dynamic shape without checking parameter provenance. Check dynamic adds and constant folds. |
 | TT-MLIR 06 · BF16 round trip | Applies | TTIR's conservative folding is conditional. TTNN still merges casts. Check narrowing and lossless widening in both dialects. |
-| TT-MLIR 07 · readback | [Candidate](../patches/candidates/aligned-sharded-readback/README.md) | The tilize workaround leaves unaligned sharded untilize to host uncovered. Three CNNs fail at widths 8 and 16. |
+| TT-MLIR 07 · readback | [Shared](../patches/fixes/sharded-readback/README.md) | Three CNN backward paths recovered at widths 8 and 16. All tensors match level 1. |
 | TT-MLIR 08 · shard grid | Applies | Metal provides `can_shape_fits_shard_grid`; the reshard query lacks the early rejection. Check both grid axes and subsequent valid queries. |
 | TT-MLIR 09 · Conv2d padding | Shared | Query geometry matches the runtime without repeating the bottom/left swap. |
-| TT-MLIR 10 · halo capacity | [Candidate](../patches/candidates/aligned-conv-halo/README.md) | No corresponding batch split found in TTIR decomposition. ResNet-18's 224×224 filter gradient exceeded the page limit. |
+| TT-MLIR 10 · halo capacity | [Shared](../patches/fixes/conv-halo-capacity/README.md) | ResNet-18 224×224 backward recovered. Requires sliced packing for the tested DRAM path. |
 | TT-Metal 01 · reader | Shared | Reader pages needed 132 and 68 bytes with 64 reserved. Both tests passed with 01 alone. |
 | TT-Metal 02 · block count | Shared | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
 | TT-Metal 03 · partial sums | Exclude | Factory and kernel hunks conflict even after 02. The [archived port](../patches/archive/candidates/aligned-conv-partials/README.md) fixed three cancellation failures and passed asymmetric, depthwise and live L1 checks, but introduced five block mask errors. |
 | TT-Metal 04 · pool ties | Shared | `test_maxpool_first_maximum` went from 0/3 to 3/3. Values and indices matched exactly at widths 3, 5 and 7. |
 | TT-Metal 05 · singleton mean | Shared, adapted context | Original applies on the clean pin but conflicts after the variance helper. The shorter context yields the same reference tree. BF16 midpoint and FP32 running-variance controls passed. [Input-gradient mismatch remains](optimisations.md#aligned-singleton-batchnorm). |
-| TT-Metal 06 · matmul tiles | [Candidate](../patches/candidates/aligned-matmul-tiles/README.md) | The auto-picker divides by per-core counts clamped to `Mt` and `Nt`. AlexNet crashes at levels 1 and 2. |
+| TT-Metal 06 · matmul tiles | [Shared](../patches/fixes/matmul-tiles/README.md) | Empty M and N tiles rejected; AlexNet levels 1 and 2 recovered. |
 | TT-Metal 07 · reduction shards | Shared | Local writes require matching tile ownership. The port keeps L1 and split-height checks and preserves rank-one padding. |
-| TT-Metal 08 · sliced packing | [Candidate](../patches/candidates/aligned-sliced-packing/README.md) | `padded_slice` still outputs row-major shards. Conv2d weight preparation retains the original input layout for multiple slices. |
+| TT-Metal 08 · sliced packing | [Shared](../patches/fixes/conv-sliced-weight-packing/README.md) | Weight preparation now matches row-major slices. All 6,493 one-hot errors resolved. |
 
 Aligned-only entries include both components of [saved statistics](../patches/fixes/save-population-variance/README.md),
 the [projection regression](../patches/fixes/conv-blocks/README.md) and
@@ -200,9 +200,20 @@ Crank shared the source changes without a separate execution check at
 that milestone.
 
 The [three additional reader guards](optimisations.md#sharded-matmul-readers)
-append the ordered `71104856f048` selection from `4ebff851`. The expected
-TT-Metal tree is `a363ddba4f99` for both aligned frontends. The TT-MLIR
-tree and reference stack are unchanged.
+append the ordered `71104856f048` selection from `4ebff851`. The resulting
+TT-Metal tree was `a363ddba4f99` for both aligned frontends. The TT-MLIR
+tree and reference stack stayed unchanged.
+
+## Layout and filter promotion
+
+The standard aligned series appends TT-Metal 06, TT-MLIR 07, TT-MLIR 10
+and TT-Metal 08 in the order tested in `f9246e30` and `077d3928`.
+All four files share the reference bytes. Offline reconstruction on both
+aligned stacks matched the private build exactly: TT-MLIR `949393734a9a`
+and TT-Metal `08b68be55901`. See [layout checks](optimisations.md#aligned-layout-recovery)
+and [filter checks](optimisations.md#aligned-input-filters). The [Crank
+matrix](model-correctness.md#tt-crank-results) predates these four changes;
+the missing operations are in Crank's frontend.
 
 ## Shared backend verification
 

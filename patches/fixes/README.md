@@ -2,9 +2,9 @@
 
 Each directory contains one fix, its repository patches and a shared guide.
 The [manifest](series.json) pins the order and SHA-256 of each file.
-Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 17 (21 entries)
+Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 21 (25 entries)
 and [TT-Crank](../../docs/crank.md#build-and-run) the same aligned backend
-without the XLA wheel adapter, 16 sets (20 entries).
+without the XLA wheel adapter, 20 sets (24 entries).
 See the [compatibility audit](../../docs/stack-alignment.md#fix-audit)
 and [aligned verification](../../docs/optimisations.md#aligned-standard-verification).
 [Candidate fixes](../candidates/README.md) are opt-in.
@@ -14,8 +14,8 @@ and [aligned verification](../../docs/optimisations.md#aligned-standard-verifica
 | All stacks | [Scatter ordering](scatter/README.md), [BatchNorm buffers](batch-norm/README.md), [mean rounding](batch-mean/README.md), [pool ties](pool-ties/README.md), [SDPA precision](sdpa-config/README.md), [reduction routing](reduction-shards/README.md) |
 | All stacks · convolution | [Reader sizing](conv-reader/README.md), [block counting and projection regression](conv-blocks/README.md), [padding order](conv-padding-order/README.md) |
 | TT-XLA | [Running variance](batch-norm-running-var/README.md) |
-| Reference | [Tracy startup](tracy-env-init/README.md), [residual guard](residual-guard/README.md), [BF16 rounding](bf16-roundtrip/README.md), [empty matmul tiles](matmul-tiles/README.md), [readback](sharded-readback/README.md), [shard grid](shard-grid/README.md) |
-| Reference · convolution | [FP32 accumulation and partial sums](conv-fp32/README.md), [halo capacity](conv-halo-capacity/README.md), [sliced weight packing](conv-sliced-weight-packing/README.md) |
+| All stacks · layout and slicing | [Empty matmul tiles](matmul-tiles/README.md), [readback](sharded-readback/README.md), [halo capacity](conv-halo-capacity/README.md), [sliced weight packing](conv-sliced-weight-packing/README.md) |
+| Reference | [Tracy startup](tracy-env-init/README.md), [residual guard](residual-guard/README.md), [BF16 rounding](bf16-roundtrip/README.md), [shard grid](shard-grid/README.md), [FP32 convolution accumulation and partial sums](conv-fp32/README.md) |
 | Aligned TT-XLA and TT-Crank | [Saved BatchNorm statistics](save-population-variance/README.md), [transpose fixes](#aligned-transpose-fixes) |
 
 See [sliced convolution verification](../../docs/optimisations.md#sliced-convolution-verification),

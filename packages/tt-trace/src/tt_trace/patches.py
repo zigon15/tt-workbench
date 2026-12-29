@@ -27,14 +27,14 @@ ALIGNED_PROMOTED = frozenset(
         "matmul-reuse-transpose-a",
         "matmul-reuse-transpose-b",
         "matmul-mcast-transpose-b",
-    }
-)
-ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
-    {
         "aligned-matmul-tiles",
         "aligned-sharded-readback",
         "aligned-conv-halo",
         "aligned-sliced-packing",
+    }
+)
+ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
+    {
         "aligned-cnn",  # Saved pre-split suites.
         "aligned-conv-fp32",
         "aligned-conv-partials",

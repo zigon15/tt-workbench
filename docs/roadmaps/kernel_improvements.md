@@ -34,7 +34,7 @@ alternative layout and retain one-tile, untransposed and interleaved controls.
 
 ### Convolution halo capacity
 
-**Reference TT-XLA · standard; [aligned TT-XLA](../../patches/candidates/aligned-conv-halo/README.md) · opt-in.** The
+**All stacks · standard.** The
 [halo rewrite](../../patches/fixes/conv-halo-capacity/README.md#performance)
 splits images and concatenates results when a tile spans more than 65,535
 input pages. Six padded slices consumed 751,173 cycles in `dc6cf370`;
@@ -54,7 +54,7 @@ Check boundary-crossing tiles, single images and oversized inputs.
 
 ### Unaligned sharded readback
 
-**Reference TT-XLA · standard; [aligned TT-XLA](../../patches/candidates/aligned-sharded-readback/README.md) · opt-in.** The
+**All stacks · standard.** The
 [readback fix](../../patches/fixes/sharded-readback/README.md) copies tiled
 L1 shards to interleaved DRAM before row-major conversion. The
 [Residual CNN copy](../optimisations.md#shard-fix-device-costs) took 274

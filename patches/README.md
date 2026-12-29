@@ -86,6 +86,8 @@ Saved names remain reserved. Omit the following sets from new runs:
 | `sdpa-precision-config`, `conv-padding-queries`, `reduce-height-ownership` | Aligned [TT-MLIR 04](fixes/sdpa-config/README.md), [TT-MLIR 09](fixes/conv-padding-order/README.md) and [TT-Metal 07](fixes/reduction-shards/README.md) |
 | `matmul-transpose-shards`, `conv-transpose-weight-dtype`, `conv-transpose-shard-consistency` | [Aligned transpose fixes](fixes/README.md#aligned-transpose-fixes) |
 | `matmul-reuse-transpose-a`, `matmul-reuse-transpose-b`, `matmul-mcast-transpose-b` | [Aligned matmul readers](fixes/README.md#aligned-transpose-fixes) |
+| `aligned-matmul-tiles`, `aligned-sharded-readback` | [Empty tile validation](fixes/matmul-tiles/README.md) and [gradient readback](fixes/sharded-readback/README.md) |
+| `aligned-conv-halo`, `aligned-sliced-packing` | [Halo capacity](fixes/conv-halo-capacity/README.md) and [sliced weight packing](fixes/conv-sliced-weight-packing/README.md) |
 
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.

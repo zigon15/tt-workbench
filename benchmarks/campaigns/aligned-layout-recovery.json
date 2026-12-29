@@ -7,7 +7,7 @@
     {
       "id": "infer-1", "config": "../presets/model-correctness.json",
       "where": {"experiment": "alexnet", "backward": "none"},
-      "patches": ["aligned-matmul-tiles", "aligned-sharded-readback"],
+      "patches": [],
       "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
     },
     {
@@ -22,7 +22,7 @@
           {"version": 1, "experiment": "encoder_decoder_cnn", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1}
         ]
       },
-      "patches": ["aligned-matmul-tiles", "aligned-sharded-readback"],
+      "patches": [],
       "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
     }
   ]

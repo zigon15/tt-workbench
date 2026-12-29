@@ -1,6 +1,6 @@
 # Sliced convolution weight packing
 
-**Standard · [reference TT-XLA](../../../revisions.lock).** Pack weights
+**Standard · TT-NN · both TT-XLA stacks and TT-Crank.** Pack weights
 for the layout consumed by a sliced convolution. No optional dependencies.
 
 ## Problem
@@ -27,6 +27,15 @@ layout because `run_sliced_op` passes the input directly to the L1 operation.
 No device kernel, input conversion or compiler default changes.
 
 ## Validation
+
+### Aligned backend
+
+The [aligned one-hot and native checks](../../../docs/optimisations.md#aligned-input-filters)
+recovered all 6,493 incorrect samples. With packing alone, AlexNet's
+first filter weight cosine rose from 0.032223 to 0.999961. All remaining
+723 elementwise failures matched the independent row-major path exactly.
+This verifies packing; [whole-model gradient errors](../../../docs/model-correctness.md#alexnet-training)
+remain open.
 
 ### Host packing
 
@@ -78,6 +87,10 @@ the Blackhole simulator environment and TT-NN Python bindings active,
 run `TEST_TTNN_HALO=1 python -m pytest -q test_conv_halo_single.py`.
 
 ## Performance
+
+On aligned TT-XLA, packing alone retained 49 calls while reducing packed
+rows from 96,800 to 24,640 and peak live bytes from 47,408,176 to 47,190,400.
+Cycle cost is unknown; **low risk** from changed weight storage and L1 use.
 
 **Isolated cost unmeasured · low estimated risk.** The change adds no dispatches in the
 source. For the tested 64-output BF16 matrix, packed data occupies

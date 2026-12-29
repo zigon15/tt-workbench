@@ -1,6 +1,6 @@
 # Unaligned gradient readback
 
-**Standard · reference TT-XLA.** Read narrow gradients back to the host
+**Standard · TT-MLIR · both TT-XLA stacks and TT-Crank.** Read narrow gradients back to the host
 without constructing an invalid shard.
 
 ## Problem
@@ -24,6 +24,12 @@ interleaved inputs avoid the copy. The existing tilize workaround is unchanged.
 
 ## Validation
 
+On [aligned TT-XLA](../../../docs/optimisations.md#aligned-layout-recovery),
+FileCheck reproduced missing conversions at widths 8, 16 and 47. All five
+layout files passed with the fix. Tiny CNN, Residual CNN and encoder-decoder
+completed level 2 backward. All 16 tensors matched level 1 exactly, including
+the [pre-existing strict mismatches](../../../docs/model-correctness.md#small-cnn-gradients).
+
 On TT-MLIR `3ef204e5`, `sharded_readback.mlir` failed at
 widths 8 and 16 on the control. With only this guard, all five
 `DecomposeLayouts` files passed FileCheck using the default descriptor.
@@ -46,6 +52,10 @@ Use the [native backward preset](../../../benchmarks/presets/sharded-readback.js
 with `--no-patches` to verify the reference build.
 
 ## Performance
+
+Aligned Tiny CNN and Residual CNN each used one additional DRAM copy;
+encoder-decoder used two. **Moderate risk** from extra traffic and temporary
+storage. Aligned cycles and incremental peak memory are unknown.
 
 The [extra DRAM copy](../../../docs/optimisations.md#shard-fix-device-costs)
 took a median 274 cycles. Residual CNN 16×16 native training took 202,601

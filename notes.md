@@ -9,17 +9,13 @@
 
 ### Active correctness work
 
-- [ ] **Urgent: approval pending** for the [two layout guards](docs/model-correctness.md#layout-candidate-decisions)
-  and [two convolution fixes](docs/model-correctness.md#convolution-candidate-decisions).
-  All eight standard XLA execution failures recovered in candidate checks
-  (`c12453a8`, `077d3928`). Standard aligned builds still fail.
-- [ ] **Urgent: ResNet-18 training direction.** The [four candidates](docs/optimisations.md#aligned-input-filters)
+- [ ] **Urgent: ResNet-18 training direction.** The [promoted fixes](docs/stack-alignment.md#layout-and-filter-promotion)
   recover the 224×224 page overflow but parameter cosine is 0.9074 and
   worst tensor 0.8309 (`077d3928`). At 64×64 [all levels](docs/model-correctness.md#resnet-18-resolution-checks)
   fail direction (0.811–0.854). Check where activations and gradients diverge;
   defer expensive rounding changes.
-- [ ] **Urgent: AlexNet training direction.** Levels 1 and 2 now complete
-  on the candidates. [First filter cosine](docs/model-correctness.md#alexnet-training)
+- [ ] **Urgent: AlexNet training direction.** Levels 1 and 2 now complete.
+  [First filter cosine](docs/model-correctness.md#alexnet-training)
   is 0.915–0.953 across levels despite 0.999961 in isolation. Inspect the
   hidden classifier gradients before attributing this to the filter.
 
@@ -41,7 +37,7 @@
 - ResNet-18 32×32 level 1 training (`702d8467`): severe [direction failure](docs/optimisations.md#native-backward-diagnostics).
   Suspect BF16 amplification with two samples per channel in five final
   BatchNorm layers. Keep as an edge case; prioritise larger inputs.
-- Tiny CNN, Residual CNN and encoder-decoder at XLA levels 0–1 fail strict
+- Tiny CNN, Residual CNN and encoder-decoder at XLA levels 0–2 fail strict
   gradients but retain direction and magnitude. Likely BF16 rounding and
   changed ReLU masks; see the [individual results](docs/model-correctness.md#small-cnn-gradients).
 - The isolated input filters retain identical strict errors on independent

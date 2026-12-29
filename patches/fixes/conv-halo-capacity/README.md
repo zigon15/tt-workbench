@@ -1,6 +1,6 @@
 # Convolution halo capacity
 
-**Standard · [reference TT-XLA](../../../revisions.lock).** Split a batch
+**Standard · TT-MLIR · both TT-XLA stacks and TT-Crank.** Split a batch
 when one output tile spans too many input pages. The verified DRAM path
 requires [TT-Metal 08](../conv-sliced-weight-packing/README.md)
 for correct weight packing.
@@ -50,6 +50,11 @@ used fixed tensor dimensions. This fix uses window geometry and capacity.
 
 ## Performance
 
+On [aligned TT-XLA](../../../docs/optimisations.md#aligned-input-filters)
+the split AlexNet layer used 77 calls versus 49 with packing alone at the
+same tracked peak. Native slicing already worked for that filter with
+corrected packing. Aligned cycle cost remains unknown.
+
 **Combined cost only · high risk.** Splitting images adds launches,
 copies and temporary outputs. With sliced weight packing, one cold
 `alexnet_filter` training step took **7,141,228 device span cycles**.
@@ -78,6 +83,15 @@ total includes the input gradient. These are measured operation costs;
 the overhead of splitting cannot be isolated from this trace.
 
 ## Validation
+
+### Aligned backend
+
+ResNet-18 224×224 required 103,040 pages for the first filter gradient.
+Its 49 output positions per image permit a 32-position tile to cross an
+image boundary. One padded 229×229 image fits in 52,441 pages. Both
+FileCheck modes passed. The [isolated gradients](../../../docs/optimisations.md#aligned-input-filters)
+matched unpatched level 0 exactly, including 700 strict weight errors.
+The full network completed backward with [poor direction](../../../docs/model-correctness.md#resnet-18-resolution-checks).
 
 ### Operator and memory constraints
 

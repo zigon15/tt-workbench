@@ -43,6 +43,10 @@
     "tt-metal/02-test-dram-config.patch": "d03e96910cb484b76a22bb1030558c2bb67a23c7f8e52a3c7a482c9ac586cf73",
     "tt-metal/01-check-reuse-transpose-a.patch": "670ca77954c7aab553017f81c315fc752e4b75b140ad865e4e5219fbf8f337a6",
     "tt-metal/01-check-reuse-transpose-b.patch": "097eb9866dc3fb1ebd29e8749de1708ad61cc7860c9e6d312efb63d921b8695f",
-    "tt-metal/01-check-mcast-transpose-b.patch": "bed77c0b96ab452a5ea6b1645a932ca4c761e6f4e85570621a9a1400e2788d88"
+    "tt-metal/01-check-mcast-transpose-b.patch": "bed77c0b96ab452a5ea6b1645a932ca4c761e6f4e85570621a9a1400e2788d88",
+    "tt-metal/06-matmul-tiles.patch": "0904e50447fdf355f23b159f90a06613b22cfc19eb4ab619978ad73d9e930f2b",
+    "tt-mlir/07-sharded-readback.patch": "b6be2b54e309d2d4088842ec088432a00653f5aeb49b2eb3ad90a45ec6dc3e8e",
+    "tt-mlir/10-conv-halo-capacity.patch": "19526c607d2626312694893c3fc0ce61c9a1aa842f2bb9e86c26c7319aba817c",
+    "tt-metal/08-conv-sliced-weight-packing.patch": "e6e8247780727da212326db2369609fd25624e7469b3c12dc69c2ce02a0cf470"
   }
 }

@@ -75,14 +75,16 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert "tt-xla/02-tracy-env-init.patch" not in fixes
         assert "tt-mlir/09-conv-padding-order.patch" in fixes
         assert "tt-metal/07-reduction-shards.patch" in fixes
-        assert "tt-mlir/10-conv-halo-capacity.patch" not in fixes
-        assert "tt-metal/08-conv-sliced-weight-packing.patch" not in fixes
+        assert "tt-metal/06-matmul-tiles.patch" in fixes
+        assert "tt-mlir/07-sharded-readback.patch" in fixes
+        assert "tt-mlir/10-conv-halo-capacity.patch" in fixes
+        assert "tt-metal/08-conv-sliced-weight-packing.patch" in fixes
     select(fields["frontend"], "crank")
     assert not dialog.patches.standard.toolTip()
     assert listing.isHidden()
     assert "conv-transpose-shard-consistency · tt-metal, tt-mlir" in dialog.warning.toolTip()
     assert "batch-norm-running-var" not in dialog.warning.toolTip()
-    assert "16 shared backend fixes" in dialog.warning.text()
+    assert "20 shared backend fixes" in dialog.warning.text()
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
     select(fields["backend"], "cpu")

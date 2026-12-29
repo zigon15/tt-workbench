@@ -258,10 +258,11 @@ and incomplete timing still exclude this capture.
 The [model matrix](model-correctness.md#aligned-tt-xla-execution-failures)
 exposed two layout problems on aligned TT-XLA `134bcef`. The
 [recovery campaign](../benchmarks/campaigns/aligned-layout-recovery.json)
-selects [empty tile validation](../patches/candidates/aligned-matmul-tiles/README.md)
-and [narrow readback](../patches/candidates/aligned-sharded-readback/README.md)
-on a single private build. Both pin unchanged reference fixes. Failed
-controls have no usable timing baseline.
+tested [empty tile validation](../patches/fixes/matmul-tiles/README.md)
+and [narrow readback](../patches/fixes/sharded-readback/README.md)
+on a single private build. Both are now [standard](stack-alignment.md#layout-and-filter-promotion).
+The campaign uses the standard selection for new checks. Failed controls
+have no usable timing baseline.
 
 Campaign `c12453a8`, commit `349798b`, snapshot `0c7af6cc9ca9`, private
 build `6a85e0810fd6`, selection `72003bc8689e`. Aligned TT-XLA Performance
@@ -298,9 +299,9 @@ DRAM dispatches: Tiny CNN `1000448`, Residual CNN `3100672`, encoder-decoder
 ### Aligned input filters
 
 The [224×224 filter checks](../benchmarks/presets/aligned-input-filters.json)
-isolate the first convolution of ResNet-18 and AlexNet. The [halo candidate](../patches/candidates/aligned-conv-halo/README.md)
-reuses the reference TTIR batch split. The [packing candidate](../patches/candidates/aligned-sliced-packing/README.md)
-matches the actual row-major L1 slices. Neither changes the CPU reference.
+isolate the first convolution of ResNet-18 and AlexNet. The [halo guard](../patches/fixes/conv-halo-capacity/README.md)
+reuses the reference TTIR batch split. [Weight packing](../patches/fixes/conv-sliced-weight-packing/README.md)
+matches the actual row-major L1 slices. Both are now standard on the aligned backend.
 
 `6a41524d` (standard `40f15703f4c6`) → `f9246e30` (private `dc89762a1ecd`)
 used snapshot `7266da0ce5ea` (`64ae27f`), one worker, seed 7, aligned TT-XLA
@@ -391,7 +392,8 @@ Level 2 native BF16 training, HiFi4/FP32, one worker and seed 7. Model,
 fixture and eager hashes matched within pairs. No source changes or CPU
 fallbacks. Cold checks used one step without device timing. The timed pair
 used one warm-up and three measured steps without NoC. TT-XLA 02 and
-TT-MLIR 09 are now standard on the reference stack only.
+TT-MLIR 09 were promoted on the reference stack. The [padding fix](stack-alignment.md#backend-ports)
+also has an aligned implementation.
 
 | Candidate / workload | Strict CPU checks | Median device span cycles | Peak host GiB (reserved) | Decision |
 |---|---|---|---|---|
@@ -505,7 +507,8 @@ implementations. Its CPU error was 22.043% → 22.039%; neither version
 had elementwise failures there. See [graph evidence](../patches/fixes/conv-halo-capacity/README.md#full-alexnet-backward).
 
 **Decision:** promoted TT-Metal 08 for sliced input packing and TT-MLIR 10
-for cross-image halo capacity on reference TT-XLA only. The tested halo
+for cross-image halo capacity on reference TT-XLA and subsequently on
+[both aligned frontends](stack-alignment.md#layout-and-filter-promotion). The tested halo
 path requires both. Attribution of the whole-model mismatch against the
 pre-promotion standard build remains inconclusive.
 

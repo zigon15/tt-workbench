@@ -165,6 +165,10 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-metal/01-check-reuse-transpose-a.patch",
         "tt-metal/01-check-reuse-transpose-b.patch",
         "tt-metal/01-check-mcast-transpose-b.patch",
+        "tt-metal/06-matmul-tiles.patch",
+        "tt-mlir/07-sharded-readback.patch",
+        "tt-mlir/10-conv-halo-capacity.patch",
+        "tt-metal/08-conv-sliced-weight-packing.patch",
     ]
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
@@ -173,10 +177,10 @@ def test_named_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
     library = fix_library(root)
     reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 21
+    assert len(reference) == 21 and len(aligned) == 25
     assert list(reference) == patches.patch_catalog()["standard_fixes"]
     assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
-    assert len(set(reference.values()) & set(aligned.values())) == 6
+    assert len(set(reference.values()) & set(aligned.values())) == 10
     assert patches.patch_catalog()["crank_fixes"] == [
         key for key in aligned if key.startswith(("tt-mlir/", "tt-metal/"))
     ]
@@ -187,7 +191,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
             assert path.name in (filename, filename.replace(".patch", ".aligned.patch"))
 
     groups = patches.patch_catalog()["fix_sets"]
-    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 17, "crank": 16}
+    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 21, "crank": 20}
     assert groups["reference"]["batch-norm-running-var"] == [
         "pytorch-xla/01-batch-norm-running-var.patch",
         "tt-xla/01-batch-norm-wheel.patch",
@@ -293,15 +297,29 @@ READER_FIXES = {
 }
 
 
+LAYOUT_FIXES = {
+    "aligned-matmul-tiles": ["tt-metal/06-matmul-tiles.patch"],
+    "aligned-sharded-readback": ["tt-mlir/07-sharded-readback.patch"],
+}
+PACKING_FIX = {"aligned-sliced-packing": ["tt-metal/08-conv-sliced-weight-packing.patch"]}
+FILTER_FIXES = {"aligned-conv-halo": ["tt-mlir/10-conv-halo-capacity.patch"]} | PACKING_FIX
+
+
 @pytest.mark.parametrize(
     "selection,sha",
     [
         # 085c8084 predates the test-only L1_SMALL fixture correction.
         (TRANSPOSE_FIXES, "3c87af5f468153e69a794644bd3097404f530119fc550f17721c1dc321b53274"),
         (READER_FIXES, "71104856f0483f0f2281f3e4c8bc75392baf1e1b98908c8e615d8c863ec6fcad"),
+        (LAYOUT_FIXES, "72003bc8689e2adb611779063790805984706830a8e9439f8cf9460a1afabfe2"),
+        (
+            LAYOUT_FIXES | FILTER_FIXES,
+            "224d37e51869999fd55ebc251853d23d927eec72a86656f3a45297484848e5f0",
+        ),
+        (PACKING_FIX, "615b61dc3e3972760346f917561342838918825fbd24acf8050a381389fad12a"),
     ],
 )
-def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch, selection, sha):
+def test_aligned_promotion_preserves_saved_selection(tmp_path, monkeypatch, selection, sha):
     library = fix_library(WORKSPACE / "patches/fixes")
     files = {}
     folder = tmp_path / "suites/original"
@@ -312,10 +330,13 @@ def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch, 
         with pytest.raises(ValueError, match="standard aligned"):
             patches.read_series({"patches": [name]}, tmp_path)
         for key in ids:
-            assert key not in library["reference"]
             source = library["aligned"][key]
             relative = f"{name}/{key}"
-            assert source == WORKSPACE / "patches/fixes" / relative
+            if name in LAYOUT_FIXES or name in FILTER_FIXES:
+                assert source == library["reference"][key]
+            else:
+                assert key not in library["reference"]
+                assert source == WORKSPACE / "patches/fixes" / relative
             files[relative] = source.read_bytes()
             dest = folder / "patches/candidates" / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -332,41 +353,6 @@ def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch, 
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "missing/performance")
     saved = {"patches": names, "patch_snapshot": {"suite": "original", "sha256": sha}}
     assert patches.read_series(saved, tmp_path) == (info, files)
-
-
-LAYOUT_CANDIDATES = {
-    "aligned-matmul-tiles": "tt-metal/06-matmul-tiles.patch",
-    "aligned-sharded-readback": "tt-mlir/07-sharded-readback.patch",
-}
-
-
-FILTER_CANDIDATES = {
-    "aligned-conv-halo": "tt-mlir/10-conv-halo-capacity.patch",
-    "aligned-sliced-packing": "tt-metal/08-conv-sliced-weight-packing.patch",
-}
-
-
-@pytest.mark.parametrize("name,key", (LAYOUT_CANDIDATES | FILTER_CANDIDATES).items())
-def test_aligned_candidates_pin_reference_patches(tmp_path, name, key):
-    profile = ProfileRequest(backend="ttsim", experiment="tiny_mlp").preset()
-    suite = {"version": 1, "profiles": [profile], "patches": [name]}
-    with pytest.raises(ValueError, match="requires --stack aligned"):
-        resolve_job(suite, tmp_path)
-    profile["stack"] = "aligned"
-    assert resolve_job(suite, tmp_path).suite["performance_patches"] == [name]
-    library = fix_library(WORKSPACE / "patches/fixes")
-    assert key not in library["aligned"]
-    source = library["reference"][key]
-    folder = tmp_path / "suites/original"
-    kinds = {}
-    info = patches.archive(suite, tmp_path, folder, kinds=kinds)
-    relative = f"{name}/{key}"
-    assert kinds == {name: "candidate"}
-    assert info["files"] == [{"path": relative, "sha256": digest(source)}]
-    provenance = {"performance_patches": info, "patch_categories": kinds}
-    save(folder / "suite.json", {"suite_id": "original", "provenance": provenance})
-    saved = {**suite, "patch_snapshot": {"suite": "original", "sha256": info["sha256"]}}
-    assert patches.read_series(saved, tmp_path) == (info, {relative: source.read_bytes()})
 
 
 def test_layout_recovery_matches_matrix(tmp_path):
@@ -390,16 +376,14 @@ def test_layout_recovery_matches_matrix(tmp_path):
     assert len(expected) == 6
     assert [p for suite in stages.values() for p in suite["profiles"]] == expected
     for suite in stages.values():
-        assert suite["performance_patches"] == list(LAYOUT_CANDIDATES)
+        assert not suite["performance_patches"]
         assert not suite["fail_fast"] and suite["workers"] == 4
 
 
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
-    assert active.intersection(ALIGNED_CANDIDATES) == set(LAYOUT_CANDIDATES) | set(
-        FILTER_CANDIDATES
-    )
+    assert not active.intersection(ALIGNED_CANDIDATES)
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
     root = WORKSPACE / "patches/archive/candidates"
