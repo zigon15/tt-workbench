@@ -308,14 +308,52 @@ Both experiments used committed snapshot `6d79f11859a1` (`e8be9a0`), build
 
 All 8 and 26 applicable dispatches respectively used HiFi4/FP32. The filter
 matched `15e4defb` exactly. The two fixes restore execution and correct
-the isolated gradient. No valid standard backward timing exists.
+the isolated gradient.
 
-**Full model:** forward and both final classifier gradients passed.
-`classifier.5.bias.grad` matched CPU exactly. Dispatch `42203136` used
-the local sharded writer, so this verifies the result on this layout only.
-The 14 other parameter gradients and `x.grad` exceeded the 4% relative L2
-limit. Parameter cosine was 0.998580, norm ratio 0.999039, quality warning.
-Keep this capture excluded from performance rankings.
+**Standard verification:** `6063becc`, committed snapshot `118c273e6ce9`
+(`5ac4203`), build `c94b2f3b965e`, TT-MLIR `b2311a2a`, TT-Metal `bb88f3fe`,
+no optional sets. Both compiler trees matched the tested patch trees.
+The `alexnet_filter` profile, model, fixture and CPU reference matched
+`dc6cf370`. Strict checks passed and `tt-profile compare` found zero
+difference in all four tensors. The standard build repeated the 7,141,228
+cycle span, 82/82 timed calls, 47,778,048 B tracked live peak and zero
+fallbacks. Peak host RSS was 3.44/10.13 GiB. This verifies integration;
+the pre-fix build could not execute backward for a speed comparison.
+
+#### AlexNet backward errors
+
+`5284537d` passed forward (0.312% relative L2). The first failing saved
+gradients in backward order belong to `classifier.3`. Relative L2 measures
+the norm of the difference divided by the CPU tensor's norm. Each tensor
+must meet both the 4% limit and the elementwise tolerance.
+
+| Backward order | Weight error | Bias error |
+|---|---:|---:|
+| `classifier.5` · output | 0.45% | 0% |
+| `classifier.3` | 4.63% | 4.61% |
+| `classifier.1` | 5.67% | 5.65% |
+| `features.10` | 8.84% | 7.90% |
+| `features.8` | 11.78% | 11.22% |
+| `features.6` | 13.26% | 12.60% |
+| `features.3` | 13.94% | 12.30% |
+| `features.0` · input filter | 22.04% | 14.60% |
+
+The input gradient (`x.grad`) also failed at 22.07%. Only four individual
+elements exceeded the elementwise tolerance, all in the two hidden classifier
+biases. The other 13 failures were relative L2 alone. Parameter cosine
+was 0.998580 and norm ratio 0.999039 (quality warning). The capture stays
+excluded from rankings.
+
+In backward TTIR the output bias `%5` sums the supplied output gradient.
+Its local sharded writer (`42203136`) returned the exact CPU result.
+The next bias `%11` instead sums the result of a matrix multiply `%9`
+(`42212352`) gated by the last hidden ReLU `%10`. With one image the
+batch sum should preserve that vector. A small forward difference near
+zero can switch a ReLU gradient between zero and its full incoming value.
+This could amplify an error even when logits agree closely. The capture
+lacks activation probes, so it cannot distinguish a changed mask from a
+matmul or reduction error. Both hidden gradients are computed before
+the input filter's weight gradient.
 
 **Attribution:** standard `ba0caf44` and `5284537d` had identical backward
 TTIR and saved first forward output. The standard build stopped before
@@ -1190,7 +1228,8 @@ Peak RSS was 9.64/27.50 GiB for ResNet-18 training and ≤1.01/5 GiB elsewhere.
 - [Large filter `04a2a544`](../patches/archive/candidates/large-filter-gradient/README.md#validation-results):
   AlexNet native backward completed with no fallbacks, but gradient cosine was
   0.81678 and norm ratio 0.81737. Both models missed a backward timing.
-  The exact-shape rewrite was archived; the original buffer limit remains unresolved.
+  The exact-shape rewrite was archived. The later [sliced convolution fixes](#sliced-convolution-verification)
+  restored execution on the reference stack.
 - [Forward precision `1be19d7b`](../patches/precision/training-forward/README.md#results):
   combined cast preservation and ordered sums matched all 17 ResNet-18 ReLU
   outputs. Parameter cosine rose from 0.89458 to 0.999892, but nine tensors
