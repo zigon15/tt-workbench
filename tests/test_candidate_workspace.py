@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from profiler import build_cache, jobs, workspace
+from profiler import build_cache, jobs, patches, workspace
 from profiler.cli import parser
 from tt_trace.artifacts import resolve_run, resolve_suite, save
 from tt_trace.campaigns import store_path
@@ -96,6 +96,9 @@ def test_store_selection_without_sibling_checkouts(stores, tmp_path, monkeypatch
     with pytest.raises(ValueError, match="official"):
         workspace.store_for(runs, True, explicit=True)
     monkeypatch.setattr(workspace, "_session", {"explicit": False})
-    assert workspace.selected_store(runs, [{"patches": ["conv-halo-capacity"]}]) == experiments
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "patches/performance")
+    (tmp_path / "patches/candidates/test-fix").mkdir(parents=True)
+    (tmp_path / "patches/performance/compiler-controls").mkdir(parents=True)
+    assert workspace.selected_store(runs, [{"patches": ["test-fix"]}]) == experiments
     assert workspace._session["store"] == str(experiments)
     assert workspace.selected_store(runs, [{"patches": ["compiler-controls"]}]) == runs

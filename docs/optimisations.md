@@ -265,14 +265,14 @@ TT-MLIR 09 are now standard on the reference stack only.
 |---|---|---|---|---|
 | [Tracy setup](../patches/fixes/tt-xla/02-tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promoted for import ordering only. The crash rate is unknown. |
 | [Conv2d padding](../patches/fixes/tt-mlir/09-conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promoted for query geometry. Mock runtime-cost tests remain inconclusive. |
-| [Halo capacity](../patches/candidates/conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Halo alone exposes the TT-NN packing defect. See [combined verification](#sliced-convolution-verification). |
+| [Halo capacity](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Halo alone exposes the TT-NN packing defect. See [combined verification](#sliced-convolution-verification). |
 
-**Independent operator check:** [Sliced weight packing](../patches/candidates/conv-sliced-weight-packing/README.md)
+**Independent operator check:** [Sliced weight packing](../patches/fixes/tt-metal/08-conv-sliced-weight-packing/README.md)
 corrected TT-NN's weight block sizes in all six failing P150 mock cases
 and preserved six controls. On Blackhole TT-Sim, 55×55 one-hot errors
 fell from 6,493/7,744 to zero. The 3×3 control remained exact. Untimed.
 
-**[Combined layer verification](../patches/candidates/conv-halo-capacity/README.md#combined-layer-verification):**
+**[Combined layer verification](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md#combined-layer-verification):**
 `15e4defb` passed all strict `alexnet_filter` checks with both candidates.
 Weight-gradient relative L2 error fell from 110.06% to 0.139% versus CPU.
 Dispatch count and tracked peak live memory were unchanged. Untimed.
@@ -303,7 +303,7 @@ Both experiments used committed snapshot `6d79f11859a1` (`e8be9a0`), build
 
 | Workload | Strict CPU result | Device span | Calls | Tracked peak live bytes | Peak host / reserved GiB |
 |---|---|---:|---:|---:|---:|
-| [Input filter](../patches/candidates/conv-halo-capacity/README.md#performance) `dc6cf370` | Pass, 4/4 tensors | 7,141,228 cycles | 82/82 timed | 47,778,048 | 3.41 / 10.71 |
+| [Input filter](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md#performance) `dc6cf370` | Pass, 4/4 tensors | 7,141,228 cycles | 82/82 timed | 47,778,048 | 3.41 / 10.71 |
 | AlexNet `5284537d` | Mismatch, 15 gradients failed | Untimed | 401 | 1,648,611,092 | 3.19 / 10.80 |
 
 All 8 and 26 applicable dispatches respectively used HiFi4/FP32. The filter
@@ -332,13 +332,12 @@ worsened elementwise failures. Four existing classifier bias discrepancies
 were unchanged; 866 in the final classifier bias cleared. The other changed
 tensor, `features.0.weight.grad`, differed by 0.143% relative L2 between
 implementations. Its CPU error was 22.043% → 22.039%; neither version
-had elementwise failures there. See [graph evidence](../patches/candidates/conv-halo-capacity/README.md#full-alexnet-backward).
+had elementwise failures there. See [graph evidence](../patches/fixes/tt-mlir/10-conv-halo-capacity/README.md#full-alexnet-backward).
 
-**Recommendation:** promote the packing fix for the verified sliced input
-layout and the capacity fix with packing present for the verified halo
-geometry. Both remain opt-in pending approval. Whole-model attribution
-against the standard build remains inconclusive; no training accuracy or
-speedup claim extends beyond the layer.
+**Decision:** promoted TT-Metal 08 for sliced input packing and TT-MLIR 10
+for cross-image halo capacity on reference TT-XLA only. The tested halo
+path requires both. Attribution of the whole-model mismatch against the
+pre-promotion standard build remains inconclusive.
 
 ### Focus training baseline
 
@@ -1415,8 +1414,9 @@ Tiny MLP matched standard level 2 exactly. Residual CNN, the AlexNet
 classifier and the ResNet-18 stride-2 convolution matched their respective
 [isolated fixes](#shard-fix-timing-controls) exactly, including gradients.
 Peak host RSS / reserved GiB in that order: 0.77/3, 0.80/5, 0.89/29.94 and
-1.09/8. The classifier check covers the affected layer; whole AlexNet
-backward remains limited by the [convolution halo buffer](../patches/candidates/conv-halo-capacity/README.md).
+1.09/8. The classifier check covers the affected layer. The later
+[sliced convolution checks](#sliced-convolution-verification) recovered
+whole AlexNet backward with remaining strict gradient failures.
 See [startup and convolution checks](#startup-and-convolution-candidate-checks)
 for the independent padding, halo and Tracy results.
 

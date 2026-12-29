@@ -35,6 +35,8 @@ PROMOTED = frozenset(
             "reduction-shards",
             "tracy-env-init",
             "conv-padding-order",
+            "conv-halo-capacity",
+            "conv-sliced-weight-packing",
         ),
     )
 )

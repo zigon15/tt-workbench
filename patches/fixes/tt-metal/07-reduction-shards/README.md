@@ -97,7 +97,8 @@ uses the isolated classifier with both fixes.
 
 The [combined build](../../../../docs/optimisations.md#combined-shard-promotion-evidence)
 matched the reduction-only classifier on the output, input gradient
-and both parameter gradients. Whole-network backward remains unverified.
+and both parameter gradients. The [later whole-network check](../../../../docs/optimisations.md#sliced-convolution-verification)
+returned the exact output bias gradient on a local writer. Other gradients failed.
 
 ## Performance
 

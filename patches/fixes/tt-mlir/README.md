@@ -12,3 +12,4 @@ See [aligned TT-MLIR](../aligned/tt-mlir/README.md) for its separate series.
 - [07 · Unaligned gradient readback](07-sharded-readback/README.md)
 - [08 · Reject overflowing shard grids](08-shard-grid/README.md)
 - [09 · Preserve Conv2d padding order in op-model queries](09-conv-padding-order/README.md)
+- [10 · Split convolutions that exceed cross-image halo capacity](10-conv-halo-capacity/README.md)

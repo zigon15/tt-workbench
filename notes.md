@@ -8,8 +8,7 @@ independently against matched controls and strict CPU outputs and gradients.
 
 ### Correctness
 
-- [ ] Review [both convolution promotion recommendations](docs/optimisations.md#sliced-convolution-verification).
-- [ ] Isolate the remaining AlexNet gradient errors upstream of the input
+- [ ] Isolate the [remaining AlexNet gradient errors](docs/optimisations.md#sliced-convolution-verification) upstream of the input
   filter, starting with the intermediate classifier layers.
 - [ ] [Transformer gradients](#level-2-transformer-training-failure):
   isolate the block-sharded matmul reader.

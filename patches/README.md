@@ -78,6 +78,7 @@ Saved names remain reserved. Omit the following sets from new runs:
 | `sdpa-config`, `residual-guard` / `p2-residual-guard`, `bf16-roundtrip` | [TT-MLIR 04–06](fixes/tt-mlir/README.md) |
 | `layout-safety`, `matmul-tiles`, `reduction-shards`, `sharded-readback`, `shard-grid` | [TT-Metal 06–07](fixes/tt-metal/README.md) and [TT-MLIR 07–08](fixes/tt-mlir/README.md) |
 | `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](fixes/tt-xla/02-tracy-env-init/README.md) and [TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md) |
+| `conv-halo-capacity`, `conv-sliced-weight-packing` | [Reference TT-MLIR 10](fixes/tt-mlir/10-conv-halo-capacity/README.md) and [TT-Metal 08](fixes/tt-metal/08-conv-sliced-weight-packing/README.md) |
 | Aligned CNN selections | [Aligned manifest](fixes/aligned/README.md) and [historical snapshot](candidates/aligned-cnn/README.md) |
 
 Older `training-forward` snapshots can include the cast guard. The current

@@ -40,16 +40,18 @@ matches the bytes from `8a493567` (`f3386818592f`). It requires exact
 sizes, without checking device capacity. The CPU indexing test and both
 FileCheck modes passed again on the current reference pins in isolation.
 These checks cannot qualify a shape-specific compiler rule. The failed control
-has no backward tensors to attribute the model errors. The page limit
-still requires a generic solution.
+has no backward tensors to attribute the model errors.
+
+[TT-MLIR 10](../../../fixes/tt-mlir/10-conv-halo-capacity/README.md)
+and [TT-Metal 08](../../../fixes/tt-metal/08-conv-sliced-weight-packing/README.md)
+now address the tested geometry on reference TT-XLA. Revisit contraction
+only with generic capacity checks and validated native gradients.
 
 ## Validation
 
 The [CPU test](../../../../tests/test_large_filter_gradient.py) checks `unfold`
 indexing and convolution autograd in double precision. FileCheck covers
-the rewrite, alternate padding and CPU fallback isolation. There is no
-generic replacement. Revisit with a geometry- and capacity-based solution
-that passes boundary, unaffected and native gradient checks. The
+the rewrite, alternate padding and CPU fallback isolation. The
 [standard reproducer](../../../../benchmarks/campaigns/large-filter-validation.json)
 retains only the control. For historical replay, use the snapshot in
 `8a493567` with its recorded base, residual guard and layout fixes.

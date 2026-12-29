@@ -31,4 +31,4 @@ cache-dir = ".venv/cache/ruff"
 
 [tool.pytest.ini_options]
 cache_dir = ".venv/cache/pytest"
-testpaths = ["models/tests", "projects", "packages", "tests", "patches/candidates"]
+testpaths = ["models/tests", "projects", "packages", "tests", "patches/candidates", "patches/fixes"]

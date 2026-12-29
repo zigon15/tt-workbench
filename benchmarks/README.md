@@ -114,7 +114,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 | [Shard costs](campaigns/shard-costs.json) | Compare standard levels 1 and 2 on the [affected workloads](presets/shard-costs.json), with one Tiny MLP level 2 control. See [historical isolated costs](../docs/optimisations.md#shard-fix-device-costs). |
 | [CNN correctness](campaigns/cnn-correctness.json) | Standard CNN workloads. Use [quick checks](#quick-correctness-checks) for iteration. |
 | [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare standard-build [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
-| [Large filter](campaigns/large-filter-validation.json) | Standard control for the [AlexNet buffer limit](../patches/archive/candidates/large-filter-gradient/README.md). Full training can fail. |
+| [Large filter](campaigns/large-filter-validation.json) | Standard training and inference checks. [AlexNet backward](../docs/optimisations.md#sliced-convolution-verification) completes with remaining strict gradient failures. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | One untimed native step on the isolated AlexNet classifier with standard TT-Metal 07. |
 | [Training forward](campaigns/training-forward-validation.json) | `standard` → `precise` adds optional arithmetic with BF16 rounding preserved in both builds. Probes only. |
 | [Native gradients](campaigns/native-gradient-validation.json) | ResNet-18 `standard` → `forward` → combined `ordered`, with timing and no probes. AlexNet requires the retired filter workaround. |

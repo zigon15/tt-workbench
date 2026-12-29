@@ -67,8 +67,7 @@ target against Performance level 0.
 - Resolve weight type propagation and shard compatibility on the
   [isolated projection](../optimisations.md#resnet-18-projection) before
   full ResNet-18 confirmation.
-- Review the [sliced convolution decisions](../optimisations.md#sliced-convolution-verification).
-  Isolate the remaining AlexNet gradient errors upstream of the input
+- Isolate the [remaining AlexNet gradient errors](../optimisations.md#sliced-convolution-verification) upstream of the input
   filter. Investigate convolution rounding
   and [ReLU mask differences](../optimisations.md#native-backward-diagnostics).
 - With the [aligned fixes](../stack-alignment.md#aligned-candidate-decisions)

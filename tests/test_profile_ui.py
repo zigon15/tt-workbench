@@ -36,6 +36,8 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         ("tt-metal", "07", "reduction-shards"),
         ("tt-xla", "02", "tracy-env-init"),
         ("tt-mlir", "09", "conv-padding-order"),
+        ("tt-mlir", "10", "conv-halo-capacity"),
+        ("tt-metal", "08", "conv-sliced-weight-packing"),
     ):
         assert f"{repo}/{number}-{name}.patch" in standard
         assert name not in dialog.patches.available
@@ -54,6 +56,8 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert "tt-mlir/04-sdpa-config.patch" not in fixes
         assert "tt-xla/02-tracy-env-init.patch" not in fixes
         assert "tt-mlir/09-conv-padding-order.patch" not in fixes
+        assert "tt-mlir/10-conv-halo-capacity.patch" not in fixes
+        assert "tt-metal/08-conv-sliced-weight-packing.patch" not in fixes
     select(fields["frontend"], "crank")
     assert not dialog.patches.standard.toolTip()
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"

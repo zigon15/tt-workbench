@@ -61,6 +61,8 @@ def test_native_guard_matrix(tmp_path):
         *SHARD_FIXES,
         "tracy-env-init",
         "conv-padding-order",
+        "conv-halo-capacity",
+        "conv-sliced-weight-packing",
     ],
 )
 def test_promoted_names_require_original_snapshot(name, tmp_path):
@@ -88,6 +90,7 @@ def test_standard_guards_include_regressions(tmp_path):
         ("tt-metal/07-reduction-shards.patch", "test_squeeze_tiled_width_shards"),
         ("tt-xla/02-tracy-env-init.patch", "test_stablehlo_before_pjrt_load"),
         ("tt-mlir/09-conv-padding-order.patch", "OpModelTest, Conv2dPaddingOrder"),
+        ("tt-mlir/10-conv-halo-capacity.patch", "halo_batch.mlir"),
     ):
         assert file in fixes
         patch = patches.standard_fix(*file.split("/"))
@@ -240,12 +243,38 @@ def shard_snapshot_files():
             "01-preserve-conv-padding.patch",
             "a40f13cd5cf74ac576fbe343b498769fd890885b9e266997ff18aea2dffe3e60",
         ),
+        (
+            "conv-halo-capacity",
+            "tt-mlir",
+            "10-conv-halo-capacity.patch",
+            "01-split-cross-image-halos.patch",
+            "17b6b5779eb6218667a341f81f098e8a02398f395aa91eb44707e2dc0d540987",
+        ),
     ],
 )
 def test_promoted_candidate_snapshot(tmp_path, name, repo, standard, original, series_hash):
     data = patches.standard_fix(repo, standard).read_bytes()
     files = {f"{name}/{repo}/{original}": data}
     check_snapshot(tmp_path, [name], files, False, series_hash)
+
+
+def test_sliced_convolution_preserves_timed_snapshot(tmp_path):
+    # dc6cf370 and 5284537d used this order and identical patch bytes.
+    files = {
+        "conv-halo-capacity/tt-mlir/01-split-cross-image-halos.patch": patches.standard_fix(
+            "tt-mlir", "10-conv-halo-capacity.patch"
+        ).read_bytes(),
+        "conv-sliced-weight-packing/tt-metal/01-sliced-input-layout.patch": patches.standard_fix(
+            "tt-metal", "08-conv-sliced-weight-packing.patch"
+        ).read_bytes(),
+    }
+    check_snapshot(
+        tmp_path,
+        ["conv-halo-capacity", "conv-sliced-weight-packing"],
+        files,
+        False,
+        "b5ed951bf596b0e4480fe27ae9a65ec1571d2a19b31bf9ae1beb9ea23d425536",
+    )
 
 
 @pytest.mark.parametrize(

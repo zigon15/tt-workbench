@@ -10,3 +10,4 @@ See [aligned TT-Metal](../aligned/tt-metal/README.md) for its separate series.
 - [05 · BatchNorm mean rounding](05-batch-mean/README.md)
 - [06 · Empty matmul tiles](06-matmul-tiles/README.md)
 - [07 · Height reductions across width shards](07-reduction-shards/README.md)
+- [08 · Pack convolution weights for the sliced input layout](08-conv-sliced-weight-packing/README.md)

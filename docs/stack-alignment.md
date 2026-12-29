@@ -112,7 +112,7 @@ path, environment and simulator descriptor local to each stack.
 | TT-Metal 05 | With 05 alone, `test_batch_norm_spatial_singleton_midpoints` corrected the failing BF16 mean. The FP32 `test_batch_norm_running_var_bessel_correction` control passed. |
 | TT-Metal 06 | Reference only. The former matmul candidate applied on aligned pins; device behaviour remains unverified. |
 | TT-Metal 07 | Reference only. Sharded reduction routing and rank-one padding have no aligned validation. |
-| Large filter gradient | [Archived](../patches/archive/candidates/large-filter-gradient/README.md) because the rewrite required exact dimensions. The AlexNet buffer limit remains open. |
+| Large filter gradient | The [fixed-shape rewrite](../patches/archive/candidates/large-filter-gradient/README.md) is archived. [Reference TT-MLIR 10 and TT-Metal 08](optimisations.md#sliced-convolution-verification) address capacity and packing. Aligned behaviour is unverified. |
 
 The [original aligned CNN checks](../patches/candidates/aligned-cnn/README.md) used
 the [reference regressions](../patches/fixes/README.md#reproducing-and-retiring-fixes)

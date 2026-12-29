@@ -34,7 +34,7 @@ int main() {
     check(config, 11, 11, 98960);  // TTNN Conv2d: top, bottom, left, right.
     auto reordered = config;
     reordered.padding = {2, 2, 1, 1};
-    check(reordered, 12, 10, 98528);  // Current op-model query.
+    check(reordered, 12, 10, 98528);  // Historical query before TT-MLIR 09.
 
     config.batch_size = 1;
     config.num_cores_nhw = 4;

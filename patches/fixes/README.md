@@ -8,12 +8,13 @@ the available regression and performance evidence.
 
 | Repository | Coverage |
 |---|---|
-| [TT-MLIR](tt-mlir/README.md) | Lowering, fusion, precision, saved statistics, shard layouts and Conv2d padding |
-| [TT-Metal](tt-metal/README.md) | Convolution, pooling, BatchNorm, matmul validation and sharded reductions |
+| [TT-MLIR](tt-mlir/README.md) | Lowering, fusion, precision, saved statistics, shard layouts, Conv2d padding and halo capacity |
+| [TT-Metal](tt-metal/README.md) | Convolution readers, partial sums and packing, pooling, BatchNorm, matmul validation and sharded reductions |
 | [PyTorch/XLA](pytorch-xla/README.md) | Running variance in source builds |
 | [TT-XLA](tt-xla/README.md) | Running variance with the pinned wheel and Tracy startup ordering |
 
-See [startup and padding checks](../../docs/optimisations.md#startup-and-convolution-candidate-checks),
+See [sliced convolution verification](../../docs/optimisations.md#sliced-convolution-verification),
+[startup and padding checks](../../docs/optimisations.md#startup-and-convolution-candidate-checks),
 [combined shard checks](../../docs/optimisations.md#combined-shard-promotion-evidence)
 and [historical layout results](layout-safety.md).
 
@@ -30,7 +31,8 @@ The catalogue and `fixes.json` use `<repo>/NN-description.patch` as the
 stable identifier. Candidate snapshots retain these paths and the original
 patch bytes. README edits do not change patch hashes or compiler builds.
 
-Each patch includes its regression. Run it on the locked and corrected
+Each guide links its regression, embedded in the patch or supplied here
+for standalone checks. Run it on the locked and corrected
 trees. For MLIR, run the file's `RUN` lines with `ttmlir-opt` and `FileCheck`.
 Use the component's test environment and affected architecture for device tests.
 Related upstream reports can use different reproducers.

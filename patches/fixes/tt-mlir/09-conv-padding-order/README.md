@@ -18,8 +18,8 @@ In `ba0caf44:alexnet` backward:
 | TTNN `%173` · top, bottom, left, right | `[2,1,2,1]` | 11×11 |
 | Old query · bottom and left exchanged again | `[2,2,1,1]` | 12×10 |
 
-Both exceed the [halo capacity](../../../candidates/conv-halo-capacity/README.md) for
-the affected geometry. This patch alone cannot resolve that failure.
+Both geometries exceed the halo capacity. [TT-MLIR 10](../10-conv-halo-capacity/README.md)
+handles the cross-image overflow separately.
 
 ## Solution
 
