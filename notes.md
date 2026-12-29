@@ -9,23 +9,32 @@
 
 ### Active correctness work
 
-- [ ] **Urgent: ResNet-18 training direction.** Aligned TT-XLA 32×32 level 1,
-  seed 7 (`702d8467`): backward completes without fallback, but output cosine
-  is 0.82178 and parameter cosine 0.12948 (norm ratio 0.98667, 41.91% sign
-  disagreement). Worst: `bn1.bias.grad` (cosine −0.20829). Possible BF16
-  amplification at [five 1×1 BatchNorm layers](docs/optimisations.md#native-backward-diagnostics);
-  attribution unconfirmed. Compare larger inputs before investigating precision.
+- [ ] **Urgent: AlexNet 224×224 inference crashes** on aligned TT-XLA
+  levels 1 and 2 (`4288398c`, `42f8f88b`). SIGFPE during compilation;
+  level 0 passes. Check the [empty-tile divisor](patches/fixes/matmul-tiles/README.md)
+  first. The native crash site is unconfirmed.
+- [ ] **Urgent: level 2 training readback fails** on aligned TT-XLA
+  (`c256a61c`). Tiny CNN (32×8), Residual CNN and encoder-decoder (32×16)
+  all pass forward, then return no gradients. Check the reference
+  [readback guard](patches/fixes/sharded-readback/README.md).
 - [ ] Add [TT-Crank](docs/crank.md#choose-execution) levels 1 and 2.
-  Reproduce the upstream level 1 simulator crash on a minimal graph, verify
-  level 2 independently and check emitted settings, outputs and native
-  gradients against level 0 before enabling either option.
+  Exercise upstream `CompileOption.OPT_LEVEL` on a minimal graph. Reproduce
+  the reported level 1 simulator crash, verify level 2 independently and
+  check emitted settings, outputs and native gradients against level 0
+  before exposing the levels in Workbench.
 
 ### Deferred precision checks
 
-Likely BF16 rounding and changed ReLU masks in Tiny CNN, encoder-decoder
-and isolated residual blocks; AlexNet activation divergence and singleton
-BatchNorm precision remain under review. Keep strict failures visible.
-See [numerical evidence and reopen criteria](docs/roadmaps/next_steps.md#deferred-numerical-issues).
+- ResNet-18 32×32 level 1 training (`702d8467`): severe [direction failure](docs/optimisations.md#native-backward-diagnostics).
+  Suspect BF16 amplification with two samples per channel in five final
+  BatchNorm layers. Keep as an edge case; prioritise 224×224 and use
+  64×64 to check sensitivity.
+- Tiny CNN, Residual CNN and encoder-decoder at XLA levels 0–1 fail strict
+  gradients but retain direction and magnitude. Likely BF16 rounding and
+  changed ReLU masks; see the [individual results](docs/model-correctness.md#small-cnn-gradients).
+- AlexNet activation divergence and singleton BatchNorm precision remain
+  under review. Keep strict failures visible. See [numerical evidence and
+  reopen criteria](docs/roadmaps/next_steps.md#deferred-numerical-issues).
 
 ## Inference optimisation
 

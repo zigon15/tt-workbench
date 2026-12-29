@@ -132,7 +132,7 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-MLIR 04 · SDPA | Shared | Carries compute config to TT-NN without enabling rejected convolution arithmetic. |
 | TT-MLIR 05 · residual guard | Applies | `ConvAddBias` still accepts a matching dynamic shape without checking parameter provenance. Check dynamic adds and constant folds. |
 | TT-MLIR 06 · BF16 round trip | Applies | TTIR's conservative folding is conditional. TTNN still merges casts. Check narrowing and lossless widening in both dialects. |
-| TT-MLIR 07 · readback | Applies | The tilize workaround leaves unaligned sharded untilize to host uncovered. Check partial widths and aligned controls. |
+| TT-MLIR 07 · readback | [Candidate](../patches/candidates/aligned-sharded-readback/README.md) | The tilize workaround leaves unaligned sharded untilize to host uncovered. Three CNNs fail at widths 8 and 16. |
 | TT-MLIR 08 · shard grid | Applies | Metal provides `can_shape_fits_shard_grid`; the reshard query lacks the early rejection. Check both grid axes and subsequent valid queries. |
 | TT-MLIR 09 · Conv2d padding | Shared | Query geometry matches the runtime without repeating the bottom/left swap. |
 | TT-MLIR 10 · halo capacity | Applies | No corresponding batch split found in TTIR decomposition. Check the halo limit, single-image control and [filter gradient](optimisations.md#sliced-convolution-verification). |
@@ -141,7 +141,7 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-Metal 03 · partial sums | Exclude | Factory and kernel hunks conflict even after 02. The [archived port](../patches/archive/candidates/aligned-conv-partials/README.md) fixed three cancellation failures and passed asymmetric, depthwise and live L1 checks, but introduced five block mask errors. |
 | TT-Metal 04 · pool ties | Shared | `test_maxpool_first_maximum` went from 0/3 to 3/3. Values and indices matched exactly at widths 3, 5 and 7. |
 | TT-Metal 05 · singleton mean | Shared, adapted context | Original applies on the clean pin but conflicts after the variance helper. The shorter context yields the same reference tree. BF16 midpoint and FP32 running-variance controls passed. [Input-gradient mismatch remains](optimisations.md#aligned-singleton-batchnorm). |
-| TT-Metal 06 · matmul tiles | Applies | The auto-picker still divides by per-core counts clamped to `Mt` and `Nt`. Check empty tile counts and valid tiled controls. |
+| TT-Metal 06 · matmul tiles | [Candidate](../patches/candidates/aligned-matmul-tiles/README.md) | The auto-picker divides by per-core counts clamped to `Mt` and `Nt`. AlexNet crashes at levels 1 and 2. |
 | TT-Metal 07 · reduction shards | Shared | Local writes require matching tile ownership. The port keeps L1 and split-height checks and preserves rank-one padding. |
 | TT-Metal 08 · sliced packing | Applies | `padded_slice` still outputs row-major shards. Conv2d weight preparation retains the original input layout for multiple slices. Check the [one-hot control](../patches/fixes/conv-sliced-weight-packing/tt-metal/tests/test_conv_halo_single.py). |
 

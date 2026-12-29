@@ -334,10 +334,64 @@ def test_transpose_promotion_preserves_combined_snapshot(tmp_path, monkeypatch, 
     assert patches.read_series(saved, tmp_path) == (info, files)
 
 
+LAYOUT_CANDIDATES = {
+    "aligned-matmul-tiles": "tt-metal/06-matmul-tiles.patch",
+    "aligned-sharded-readback": "tt-mlir/07-sharded-readback.patch",
+}
+
+
+@pytest.mark.parametrize("name,key", LAYOUT_CANDIDATES.items())
+def test_layout_candidates_pin_reference_patches(tmp_path, name, key):
+    profile = ProfileRequest(backend="ttsim", experiment="tiny_mlp").preset()
+    suite = {"version": 1, "profiles": [profile], "patches": [name]}
+    with pytest.raises(ValueError, match="requires --stack aligned"):
+        resolve_job(suite, tmp_path)
+    profile["stack"] = "aligned"
+    assert resolve_job(suite, tmp_path).suite["performance_patches"] == [name]
+    library = fix_library(WORKSPACE / "patches/fixes")
+    assert key not in library["aligned"]
+    source = library["reference"][key]
+    folder = tmp_path / "suites/original"
+    kinds = {}
+    info = patches.archive(suite, tmp_path, folder, kinds=kinds)
+    relative = f"{name}/{key}"
+    assert kinds == {name: "candidate"}
+    assert info["files"] == [{"path": relative, "sha256": digest(source)}]
+    provenance = {"performance_patches": info, "patch_categories": kinds}
+    save(folder / "suite.json", {"suite_id": "original", "provenance": provenance})
+    saved = {**suite, "patch_snapshot": {"suite": "original", "sha256": info["sha256"]}}
+    assert patches.read_series(saved, tmp_path) == (info, {relative: source.read_bytes()})
+
+
+def test_layout_recovery_matches_matrix(tmp_path):
+    root = WORKSPACE / "benchmarks/campaigns"
+    control, original = validate(root / "model-correctness-xla.json", tmp_path)
+    spec, stages = validate(root / "aligned-layout-recovery.json", tmp_path)
+    assert spec["overlap"] == control["overlap"]
+    expected = [
+        p
+        for p in original["level-1"]["profiles"]
+        if p["experiment"] == "alexnet" and p["backward"] == "none"
+    ]
+    expected.extend(
+        p for p in original["level-2-infer"]["profiles"] if p["experiment"] == "alexnet"
+    )
+    expected.extend(
+        p
+        for p in original["level-2-train"]["profiles"]
+        if p["experiment"] not in ("resnet18", "alexnet")
+    )
+    assert len(expected) == 6
+    assert [p for suite in stages.values() for p in suite["profiles"]] == expected
+    for suite in stages.values():
+        assert suite["performance_patches"] == list(LAYOUT_CANDIDATES)
+        assert not suite["fail_fast"] and suite["workers"] == 4
+
+
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
-    assert not active.intersection(ALIGNED_CANDIDATES)
+    assert active.intersection(ALIGNED_CANDIDATES) == set(LAYOUT_CANDIDATES)
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
     root = WORKSPACE / "patches/archive/candidates"

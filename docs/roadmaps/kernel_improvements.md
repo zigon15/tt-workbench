@@ -48,11 +48,12 @@ oversized inputs. Verify AlexNet filter gradients with sliced weight packing.
 
 ### Unaligned sharded readback
 
-**Reference TT-XLA · check existing support first.** The
+**Reference TT-XLA · standard; [aligned TT-XLA](../../patches/candidates/aligned-sharded-readback/README.md) · opt-in.** The
 [readback fix](../../patches/fixes/sharded-readback/README.md) copies tiled
 L1 shards to interleaved DRAM before row-major conversion. The
 [Residual CNN copy](../optimisations.md#shard-fix-device-costs) took 274
-median cycles.
+median cycles. The [aligned controls](../model-correctness.md#aligned-tt-xla-execution-failures)
+failed before returning gradients; aligned cycle and traffic costs are unknown.
 
 Check whether TT-MLIR can use TT-NN's `untilize_with_unpadding` directly
 from height-sharded input to interleaved output. Verify widths 8, 16 and

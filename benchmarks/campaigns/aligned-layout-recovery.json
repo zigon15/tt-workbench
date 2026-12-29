@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "name": "Aligned TT-XLA · matmul and readback recovery",
+  "workers": 4,
+  "overlap": true,
+  "stages": [
+    {
+      "id": "infer-1", "config": "../presets/model-correctness.json",
+      "where": {"experiment": "alexnet", "backward": "none"},
+      "patches": ["aligned-matmul-tiles", "aligned-sharded-readback"],
+      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "level-2",
+      "config": {
+        "version": 1, "fail_fast": false,
+        "profiles": [
+          {"version": 1, "experiment": "alexnet", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+          {"version": 1, "experiment": "tiny_mlp", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+          {"version": 1, "experiment": "tiny_cnn", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+          {"version": 1, "experiment": "residual_cnn", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+          {"version": 1, "experiment": "encoder_decoder_cnn", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1}
+        ]
+      },
+      "patches": ["aligned-matmul-tiles", "aligned-sharded-readback"],
+      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
+    }
+  ]
+}

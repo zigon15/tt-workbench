@@ -253,6 +253,16 @@ and incomplete timing still exclude this capture.
 
 ## Correctness and training
 
+### Aligned layout recovery
+
+The [model matrix](model-correctness.md#aligned-tt-xla-execution-failures)
+exposed two layout problems on aligned TT-XLA `134bcef`. The
+[recovery campaign](../benchmarks/campaigns/aligned-layout-recovery.json)
+selects [empty tile validation](../patches/candidates/aligned-matmul-tiles/README.md)
+and [narrow readback](../patches/candidates/aligned-sharded-readback/README.md)
+on a single private build. Both pin unchanged reference fixes. Failed
+controls have no usable timing baseline.
+
 ### Startup and convolution candidate checks
 
 Independent reference-stack trials on Blackhole TT-Sim, before promotion: TT-XLA
