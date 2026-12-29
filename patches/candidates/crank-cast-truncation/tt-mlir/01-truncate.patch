@@ -1,0 +1,71 @@
+diff --git a/lib/Conversion/TTIRToLinalg/EltwiseUnary.cpp b/lib/Conversion/TTIRToLinalg/EltwiseUnary.cpp
+index 9e25f3e29..fa8442b21 100644
+--- a/lib/Conversion/TTIRToLinalg/EltwiseUnary.cpp
++++ b/lib/Conversion/TTIRToLinalg/EltwiseUnary.cpp
+@@ -20,6 +20,7 @@
+ #include "mlir/Transforms/DialectConversion.h"
+ 
+ #include <cstdint>
++#include <type_traits>
+ 
+ namespace mlir::tt::ttir_to_linalg {
+ 
+@@ -60,6 +61,23 @@ public:
+ 
+     Value input = broadcastToShape(adaptor.getInput(), resultType.getShape(),
+                                    op.getLoc(), rewriter);
++    if constexpr (std::is_same_v<TTIROpTy, ttir::TypecastOp>) {
++      // TOSA rounds float-to-integer casts to nearest even. TTIR and
++      // PyTorch truncate towards zero. Preserve TOSA's range handling
++      // after removing the fractional part, excluding boolean casts.
++      auto src = cast<RankedTensorType>(input.getType());
++      auto dst = dyn_cast<IntegerType>(resultType.getElementType());
++      if (isa<FloatType>(src.getElementType()) && dst && dst.getWidth() > 1) {
++        auto loc = op.getLoc();
++        auto zero = createTosaConst(rewriter, loc, src.getElementType(),
++                                    src.getRank(), 0.0);
++        auto mask = RankedTensorType::get(src.getShape(), rewriter.getI1Type());
++        auto positive = rewriter.create<tosa::GreaterOp>(loc, mask, input, zero);
++        auto down = rewriter.create<tosa::FloorOp>(loc, src, input);
++        auto up = rewriter.create<tosa::CeilOp>(loc, src, input);
++        input = rewriter.create<tosa::SelectOp>(loc, src, positive, down, up);
++      }
++    }
+     auto result = rewriter.create<TosaOpTy>(op.getLoc(), resultType, input);
+ 
+     rewriter.replaceOp(op, result);
+diff --git a/test/ttmlir/Conversion/TTIRToLinalg/typecast.mlir b/test/ttmlir/Conversion/TTIRToLinalg/typecast.mlir
+index 1d616bda2..f4c5f5e79 100644
+--- a/test/ttmlir/Conversion/TTIRToLinalg/typecast.mlir
++++ b/test/ttmlir/Conversion/TTIRToLinalg/typecast.mlir
+@@ -31,6 +31,10 @@ module {
+   // Test f32 to i32 cast
+   func.func @typecast_f32_to_i32(%arg0: tensor<2x3xf32>) -> tensor<2x3xi32> {
+     // CHECK-LABEL: func.func @typecast_f32_to_i32
++    // CHECK: tosa.greater
++    // CHECK: tosa.floor
++    // CHECK: tosa.ceil
++    // CHECK: tosa.select
+     // CHECK: tosa.cast
+     // CHECK-NOT: ttir.typecast
+     %0 = "ttir.typecast"(%arg0) : (tensor<2x3xf32>) -> tensor<2x3xi32>
+diff --git a/tt-crank/tests/python/test_cast_truncation.py b/tt-crank/tests/python/test_cast_truncation.py
+new file mode 100644
+index 000000000..667f1c9f7
+--- /dev/null
++++ b/tt-crank/tests/python/test_cast_truncation.py
+@@ -0,0 +1,14 @@
++# SPDX-License-Identifier: Apache-2.0
++import torch
++from tt_crank.torch.testing import OPT_MODES, strict_no_fallback
++
++
++def test_signed_fractional_constant_indices():
++    def offsets(x):
++        i = torch.arange(32, dtype=torch.float32, device=x.device) - 16.0
++        return x + (i * 0.5).to(torch.int32)
++
++    x = torch.zeros(32, dtype=torch.int32)
++    with strict_no_fallback():
++        compiled = torch.compile(offsets, backend="tt", fullgraph=True, options=OPT_MODES["compile-opt0"])
++        torch.testing.assert_close(compiled(x.to("tt")).cpu(), offsets(x), atol=0, rtol=0)

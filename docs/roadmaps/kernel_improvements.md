@@ -92,10 +92,12 @@ updates, saved population variance and backward gradients.
 
 ### BF16 rounding fusion
 
-**Reference TT-XLA · defer until a workload shows material cost.** The
+**Reference TT-XLA and Crank candidate · defer until a workload shows material cost.** The
 [rounding guard](../../patches/fixes/bf16-roundtrip/README.md#performance)
 retains explicit narrowing. Diagnostic calls rose from 9 to 11 in inference
 and 18 to 22 in training. Measured ResNet-18 cycles were unchanged.
+[Crank BatchNorm](../crank.md#batchnorm-saved-statistics) added five to
+seven calls and 1,024–8,192 tracked peak bytes. Cycle cost is unknown.
 
 Investigate folding the rounding operation into an adjacent kernel while
 preserving its exact position and ties-to-even semantics. Check the

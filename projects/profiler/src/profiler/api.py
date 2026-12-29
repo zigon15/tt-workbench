@@ -110,6 +110,13 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
         suite = None
     patches = (suite or {}).get("performance_patches", [])
     if (
+        "crank-pool-indices" in patches
+        and "crank-spatial-index" not in patches[: patches.index("crank-pool-indices")]
+    ):
+        raise ValueError(
+            "Choose crank-spatial-index before crank-pool-indices for scatter accumulation"
+        )
+    if (
         "sdpa-precision" in patches
         and "sdpa-config" not in patches[: patches.index("sdpa-precision")]
     ):

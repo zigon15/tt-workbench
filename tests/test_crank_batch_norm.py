@@ -1,0 +1,92 @@
+"""Check the Crank training expression independently of device code generation."""
+
+import ast
+import copy
+import shutil
+import subprocess
+
+import pytest
+import torch
+from functorch.compile import aot_function, make_boxed_func
+from torch._decomp import core_aten_decompositions
+
+from profiler.gradients import GradientStats
+from profiler.provenance import CRANK_ROOT
+from tt_trace.artifacts import WORKSPACE
+
+
+@pytest.fixture
+def training_expression(tmp_path):
+    path = "tt-crank/python/tt_crank/torch/_compile.py"
+    source = CRANK_ROOT / "upstream/tt-mlir" / path
+    if not source.exists():
+        pytest.skip("requires a bootstrapped TT-Crank checkout")
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    shutil.copyfile(source, target)
+    patch = WORKSPACE / "patches/candidates/crank-batch-norm/tt-mlir/01-training.patch"
+    subprocess.run(["git", "apply", "--include", path, patch], cwd=tmp_path, check=True)
+    # The other functions require Crank's native extension and a simulator.
+    module = ast.parse(target.read_text())
+    module.body = [
+        node
+        for node in module.body
+        if getattr(node, "name", "") in ("_training_batch_norm", "_TrainingBatchNorm")
+    ]
+    namespace = {"torch": torch}
+    exec(compile(module, str(target), "exec"), namespace)  # noqa: S102 - trusted patch under test
+    return namespace["_training_batch_norm"]
+
+
+@pytest.mark.parametrize("size", [1, 8])
+@pytest.mark.parametrize("aot", [False, True])
+def test_training_expression(training_expression, size, aot):
+    if aot:
+
+        def compile_graph(gm, inputs):
+            return make_boxed_func(gm.forward)
+
+        training_expression = aot_function(
+            training_expression,
+            fw_compiler=compile_graph,
+            bw_compiler=compile_graph,
+            decompositions=core_aten_decompositions(),
+        )
+    torch.manual_seed(0)
+    ref = torch.nn.BatchNorm2d(32, momentum=0.25).bfloat16().train()
+    candidate = copy.deepcopy(ref)
+    for shift in (0, 2):
+        x = (torch.randn(2, 32, size, size) + shift).bfloat16().requires_grad_()
+        other = x.detach().clone().requires_grad_()
+        dy = torch.randn_like(x)
+        ref.zero_grad(set_to_none=True)
+        candidate.zero_grad(set_to_none=True)
+        y = ref(x)
+        out = training_expression(
+            other,
+            candidate.running_mean,
+            candidate.running_var,
+            candidate.weight,
+            candidate.bias,
+            True,
+            candidate.momentum,
+            candidate.eps,
+        )
+        y.backward(dy)
+        out.backward(dy)
+        for name, expected, actual in (
+            ("output", y, out),
+            ("input gradient", x.grad, other.grad),
+            ("weight gradient", ref.weight.grad, candidate.weight.grad),
+            ("bias gradient", ref.bias.grad, candidate.bias.grad),
+            ("running mean", ref.running_mean, candidate.running_mean),
+            ("running variance", ref.running_var, candidate.running_var),
+        ):
+            metrics = GradientStats.measure(expected.detach(), actual.detach()).metrics()
+            torch.testing.assert_close(
+                actual,
+                expected,
+                atol=0.125,
+                rtol=0.05,
+                msg=lambda msg, label=f"{name} shift={shift}: {metrics}": f"{label}: {msg}",
+            )

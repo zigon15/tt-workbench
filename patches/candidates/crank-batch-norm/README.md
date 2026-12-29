@@ -1,0 +1,46 @@
+# Training BatchNorm in compiled Crank graphs
+
+**Candidate · TT-Crank / TT-MLIR · aligned level 0.** Expose training arithmetic to autograd.
+
+## Problem
+
+Crank implements inference BatchNorm. The compiled ResNet-18 training
+graph requires a functional training operation with running buffer updates.
+
+## Solution
+
+[Expand functional training BatchNorm](tt-mlir/01-training.patch) before
+AOTAutograd. Reduce in FP32, round the saved statistics at the parameter
+dtype and use ATen's BatchNorm backward decomposition. Match CPU centring:
+channels-last tensors (including 1×1) use the rounded mean for variance,
+while contiguous spatial tensors use the accumulator. Only running
+variance receives the sample correction. Inference is unchanged.
+For tracked statistics include [scalar results](../crank-scalar-results/README.md)
+so AOT can write back the batch counter.
+Use [BF16 rounding](../crank-bf16-roundtrip/README.md) to preserve the
+explicit casts when the saved statistics are consumed in FP32.
+
+## Validation
+
+`test_training_batch_norm.py` checks two updates, activations, running
+buffers and gradients for singleton and spatial inputs. See the
+[compiled controls](../../../docs/model-correctness.md#tt-crank-results).
+The [initial combined layer check](../../../docs/crank.md#compiled-operator-checks)
+passed spatial output and gradients, but a separate 1×1 test exposed
+incorrect cancellation. The [host regression](../../../tests/test_crank_batch_norm.py)
+checks the expression against eager CPU across two updates.
+With both dependencies, the two direct cases and all 12 layer tensors
+pass. See [saved statistics](../../../docs/crank.md#batchnorm-saved-statistics)
+for the device checks and costs.
+[ResNet-18](../../../docs/crank.md#native-training-integration) still fails
+gradient quality. The combined revision worsened the weakest cosine.
+
+## Performance
+
+**Untimed · high risk.** Multiple reductions and FP32 intermediates can
+increase dispatch count and live memory.
+
+## Limitations
+
+Targets `torch.nn.functional.batch_norm` in compiled static NCHW graphs
+with BF16 or FP32 operands. Eager training is unchanged.

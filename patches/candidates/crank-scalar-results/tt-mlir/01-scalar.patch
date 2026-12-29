@@ -1,0 +1,39 @@
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index b28bf3999..e07e54640 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -1696,6 +1696,10 @@ def _lower_and_compile(
+                 "tt-crank compile: tuple-valued graph output not supported (use getitem first)"
+             )
+         none_mask.append(False)
++        # Scalar constants broadcast as [1] inside the builder. Restore
++        # FX's rank-zero result before AOT copies a mutated scalar buffer.
++        if fx_node.meta["val"].ndim == 0 and list(v.shape) == [1]:
++            v = mb.reshape(v, [])
+         outputs.append(v)
+         output_dtypes.append(_to_runtime_dtype(fx_node.meta["val"].dtype))
+ 
+diff --git a/tt-crank/tests/python/test_scalar_results.py b/tt-crank/tests/python/test_scalar_results.py
+new file mode 100644
+index 000000000..0b594df63
+--- /dev/null
++++ b/tt-crank/tests/python/test_scalar_results.py
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: Apache-2.0
++import torch
++from tt_crank.torch.testing import OPT_MODES, strict_no_fallback
++
++
++def test_scalar_update_preserves_rank():
++    def step(counter, vector):
++        counter.add_(1)
++        return counter + 1, vector + 1
++
++    counter = torch.tensor(1, dtype=torch.int64).to("tt")
++    vector = torch.tensor([1], dtype=torch.int64).to("tt")
++    with strict_no_fallback():
++        compiled = torch.compile(step, backend="tt", fullgraph=True, options=OPT_MODES["compile-opt0"])
++        scalar, actual = compiled(counter, vector)
++        torch.testing.assert_close(counter.cpu(), torch.tensor(2))
++        torch.testing.assert_close(scalar.cpu(), torch.tensor(3))
++        torch.testing.assert_close(actual.cpu(), torch.tensor([2]))

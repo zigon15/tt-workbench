@@ -8,7 +8,55 @@ import pytest
 from profiler import build, crank_stack, patches
 from profiler.api import resolve_job
 from profiler.provenance import digest
-from tt_trace.artifacts import load, save
+from tt_trace.artifacts import WORKSPACE, load, save
+
+
+def test_compiled_crank_candidates(tmp_path):
+    preset = load(WORKSPACE / "benchmarks/presets/crank-lowerings.json")
+    names = [
+        "crank-cast-truncation",
+        "crank-scalar-results",
+        "crank-bf16-roundtrip",
+        "crank-spatial-index",
+        "crank-pool-indices",
+        "crank-batch-norm",
+        "crank-conv-backward",
+        "crank-erf",
+    ]
+    control = resolve_job(preset, tmp_path)
+    assert control.suite["workers"] == 1 and not control.suite.get("performance_patches")
+    assert len(control.profiles) == 5
+    for p in control.profiles:
+        assert (p.frontend, p.execution, p.backward) == ("crank", "compiled", "native")
+        assert p.steps == 1 and p.seed == 7 and p.precision == "bfloat16"
+        assert not p.warmup and not p.device_timing and not p.noc
+    job = resolve_job({**preset, "patches": names}, tmp_path)
+    assert job.profiles == control.profiles
+    for missing in (["crank-pool-indices"], ["crank-pool-indices", "crank-spatial-index"]):
+        with pytest.raises(ValueError, match="crank-spatial-index before"):
+            resolve_job({**preset, "patches": missing}, tmp_path)
+    kinds = {}
+    info, files = patches.read_series(job.suite, tmp_path, kinds=kinds)
+    assert info["sets"] == names
+    assert kinds == dict.fromkeys(names, "candidate")
+    assert len(files) == len(names)
+    for path, data in files.items():
+        assert path.split("/")[1] == "tt-mlir"
+        if path.startswith("crank-bf16-roundtrip/"):
+            assert (
+                data
+                == (WORKSPACE / "patches/fixes/bf16-roundtrip" / path.split("/", 1)[1]).read_bytes()
+            )
+            assert b"preserve_bf16_roundtrip.mlir" in data
+        else:
+            assert b"diff --git a/tt-crank/tests/python/" in data
+    repo = crank_stack.CRANK_ROOT / "upstream/tt-mlir"
+    if (repo / ".git").is_dir():
+        head = patches.git(repo, "rev-parse", "HEAD")
+        paths = [WORKSPACE / "patches/candidates" / key for key in files]
+        for path in paths:
+            patches.check_series(repo, head, [path])
+        patches.check_series(repo, head, paths)
 
 
 def test_private_crank_copy_and_replay(tmp_path, monkeypatch):

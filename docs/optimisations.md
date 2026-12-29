@@ -185,6 +185,38 @@ regional training (`f461f466`) crossed a Python `.item()` graph break and
 passed gradient checks with zero fallbacks. All 27 dispatches had timing and
 NoC data but lacked verified source links. Fusion remains unverified.
 
+The [Crank correctness candidates](crank.md#compiled-operator-checks)
+extend graph lowering at level 0. [Native training checks](crank.md#native-training-integration)
+recovered all seven previously blocked training models on the initial
+combined build. These untimed checks establish execution and record
+strict numerical failures. They provide no speed comparison.
+
+### Native Crank optimisation levels
+
+The [pinned Crank backend](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/src/engine/compile.cpp)
+passes `CompileOption.OPT_LEVEL` into TT-MLIR and hashes the resolved
+pipeline options into the compilation key. The aligned Crank build has
+`TTMLIR_ENABLE_OPMODEL=ON` and `TTMLIR_DISABLE_MOCK_DEVICE=OFF`.
+[TT-MLIR](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/include/ttmlir/Dialect/TTNN/Pipelines/TTNNPipelines.h)
+enables the optimiser and convolution/multiply fusion at levels 1 and 2.
+Level 2 adds memory layout analysis. Above level 0, unset math fidelity
+and FP32 accumulation defer to TT-NN. Crank exposes `MATH_FIDELITY`
+and `FP32_DEST_ACC_EN` for explicit overrides.
+
+[Upstream tests](crank.md#choose-execution) skip level 1 on TT-Sim.
+Both higher levels open the compiler's mock device. The
+[grid check](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/lib/OpModel/TTNN/SingletonDeviceContext.cpp)
+aborts on disagreement with the runtime system descriptor. Crank
+`42b91d40:tiny_cnn` records a 13×10 grid (TTNN `grid = 10x13`).
+The stock P150 mock removes two of 14 columns. Aligned XLA
+`4288398c:tiny_cnn--train` uses the same simulator and SoC hashes and
+logs 13×10 in slow dispatch with the [verified descriptor](setup.md#compatibility).
+Crank resets `TT_METAL_RUNTIME_ROOT` at import, and its worker currently
+binds only the profiler firmware override. Grid mismatch is a plausible
+cause; neither higher level has been verified locally on Crank.
+
+### TT-XLA performance experiments
+
 See [active performance sets](../patches/performance/README.md) and the
 [retired experiment log](../patches/archive/README.md) for implementation
 details, replacements and reasons for retirement.

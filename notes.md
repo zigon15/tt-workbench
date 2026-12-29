@@ -7,16 +7,16 @@ and check [known issues](docs/known_issues.md) before adding work.
 
 ### TT-Crank
 
-- [ ] **Urgent: compiled level 0** (`d317cfad`, [failure map](docs/model-correctness.md#tt-crank-results)).
-  Encoder-decoder fails both modes on spatial `aten.index.Tensor`. Training
-  also needs convolution backward (Tiny and Residual CNN), GELU backward
-  `erf` (Transformer and ViT), training BatchNorm (ResNet-18) and actual
-  max-pool indices (AlexNet). Keep fallback detection strict.
-- [ ] Add [TT-Crank](docs/crank.md#choose-execution) levels 1 and 2.
-  Exercise upstream `CompileOption.OPT_LEVEL` on a minimal graph. Reproduce
-  the reported level 1 simulator crash, verify level 2 independently and
-  check emitted settings, outputs and native gradients against level 0
-  before exposing the levels in Workbench.
+- [ ] **Compiled level 0:** review the [candidate decisions](docs/crank.md#candidate-decisions)
+  for the eight [standard failures](docs/model-correctness.md#tt-crank-results).
+  All eight execute with the candidates. Cast truncation and BF16 rounding
+  affect shared TT-MLIR code.
+- [ ] Isolate the [ResNet-18 gradient regression](docs/crank.md#native-training-integration)
+  (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
+  The BatchNorm revision and rounding guard pass layer checks but reduce
+  `layer1.1.bn2.bias.grad` cosine from 0.726 to 0.675 in the full graph.
+- [ ] Verify the suspected compiler mock grid mismatch and add
+  [TT-Crank levels 1 and 2](docs/roadmaps/next_steps.md#tt-crank-levels-1-and-2).
 
 ## Inference optimisation
 

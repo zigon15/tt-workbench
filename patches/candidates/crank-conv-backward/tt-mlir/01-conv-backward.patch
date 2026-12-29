@@ -1,0 +1,162 @@
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index 8311308c9..0183bab3f 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -269,6 +269,22 @@ def _(mb, input):
+     return mb.relu(input)
+ 
+ 
++@_lowering(_aten.convolution_backward.default)
++def _(mb, grad, x, weight, bias_sizes, stride, padding, dilation, transposed,
++      output_padding, groups, output_mask):
++    if (len(x.shape) != 4 or transposed or groups != 1 or any(output_padding)
++            or list(dilation) != [1, 1]):
++        raise NotImplementedError("tt-crank: expected ungrouped, undilated Conv2d backward")
++    dx = dw = db = None
++    if output_mask[0]:
++        dx = mb.conv2d_grad(grad, weight, list(x.shape), list(stride), list(padding), False)
++    if output_mask[1]:
++        dw = mb.conv2d_grad(x, grad, list(weight.shape), list(stride), list(padding), True)
++    if output_mask[2]:
++        db = mb.sum(grad, [0, 2, 3], False)
++    return dx, dw, db
++
++
+ @_lowering(_aten.convolution.default)
+ def _(
+     mb,
+diff --git a/tt-crank/src/engine/ttir_module_builder.cpp b/tt-crank/src/engine/ttir_module_builder.cpp
+index e76bd2eee..67c466fa9 100644
+--- a/tt-crank/src/engine/ttir_module_builder.cpp
++++ b/tt-crank/src/engine/ttir_module_builder.cpp
+@@ -1657,6 +1657,55 @@ mlir::Value build_conv1d(ModuleBuilder &mb, mlir::Value input, mlir::Value weigh
+     return build_permute(mb, nlc_result, {0, 2, 1});
+ }
+ 
++mlir::Value build_conv2d_grad(ModuleBuilder &mb, mlir::Value lhs, mlir::Value rhs,
++                              llvm::ArrayRef<int64_t> result_shape, llvm::ArrayRef<int64_t> stride,
++                              llvm::ArrayRef<int64_t> padding, bool weight_grad) {
++    auto lt = mlir::cast<mlir::RankedTensorType>(lhs.getType());
++    auto rt = mlir::cast<mlir::RankedTensorType>(rhs.getType());
++    TT_FATAL(lt.getRank() == 4 && rt.getRank() == 4 && result_shape.size() == 4 &&
++             stride.size() == 2 && padding.size() == 2 && stride[0] > 0 && stride[1] > 0,
++             "Invalid 2D convolution gradient geometry");
++    auto &b = mb.attrs();
++    auto s = b.getDenseI32ArrayAttr({as<int32_t>(stride[0]), as<int32_t>(stride[1])});
++    auto one = b.getDenseI32ArrayAttr({1, 1});
++    auto ph = as<int32_t>(padding[0]), pw = as<int32_t>(padding[1]);
++    // Residual pixels omitted by floor division in the forward output size.
++    auto remainder = [&](size_t d) {
++        auto input = weight_grad ? lt.getShape()[d] : result_shape[d];
++        auto kernel = weight_grad ? result_shape[d] : rt.getShape()[d];
++        return as<int32_t>((input + 2 * padding[d - 2] - kernel) % stride[d - 2]);
++    };
++    auto rh = remainder(2), rw = remainder(3);
++    if (!weight_grad) {
++        if (stride[0] == 1 && stride[1] == 1 && ph < rt.getDimSize(2) && pw < rt.getDimSize(3)) {
++            auto flipped = rhs;
++            if (rt.getDimSize(2) != 1 || rt.getDimSize(3) != 1) {
++                flipped = mb.create<mlir::tt::ttir::ReverseOp>(rt, rhs, b.getDenseI64ArrayAttr({2, 3})).getResult();
++            }
++            return build_conv2d(mb, lhs, build_permute(mb, flipped, {1, 0, 2, 3}), {}, {1, 1},
++                                {rt.getDimSize(2) - 1 - ph, rt.getDimSize(3) - 1 - pw}, {1, 1}, 1);
++        }
++        auto result = mlir::RankedTensorType::get(result_shape, lt.getElementType());
++        return mb.create<mlir::tt::ttir::ConvTranspose2dOp>(
++            result, lhs, rhs, mlir::Value{}, s, b.getDenseI32ArrayAttr({ph, pw, ph, pw}),
++            b.getDenseI32ArrayAttr({rh, rw}), one, 1u, 0u, 2u, 3u, 1u).getResult();
++    }
++    // Input channels become independent images. Forward stride becomes
++    // dilation. Crop unused pixels when trailing padding would be negative.
++    if (rh > ph || rw > pw) {
++        lhs = build_slice(mb, lhs, {0, 0, 0, 0},
++                          {lt.getDimSize(0), lt.getDimSize(1), lt.getDimSize(2) - std::max(0, rh - ph),
++                           lt.getDimSize(3) - std::max(0, rw - pw)}, {1, 1, 1, 1});
++    }
++    auto pad = b.getDenseI32ArrayAttr({ph, pw, std::max(0, ph - rh), std::max(0, pw - rw)});
++    auto result = mlir::RankedTensorType::get(
++        {result_shape[1], result_shape[0], result_shape[2], result_shape[3]}, lt.getElementType());
++    auto dw = mb.create<mlir::tt::ttir::Conv2dOp>(
++        result, build_permute(mb, lhs, {1, 0, 2, 3}), build_permute(mb, rhs, {1, 0, 2, 3}),
++        mlir::Value{}, one, pad, s, 1u, 0u, 2u, 3u, 1u).getResult();
++    return build_permute(mb, dw, {1, 0, 2, 3});
++}
++
+ mlir::Value build_conv2d(ModuleBuilder &mb, mlir::Value input, mlir::Value weight, mlir::Value bias,
+                          llvm::ArrayRef<int64_t> stride, llvm::ArrayRef<int64_t> padding,
+                          llvm::ArrayRef<int64_t> dilation, int64_t groups) {
+diff --git a/tt-crank/src/engine/ttir_module_builder.hpp b/tt-crank/src/engine/ttir_module_builder.hpp
+index ef61cfc42..69ef2d898 100644
+--- a/tt-crank/src/engine/ttir_module_builder.hpp
++++ b/tt-crank/src/engine/ttir_module_builder.hpp
+@@ -316,6 +316,11 @@ TT_CRANK_API mlir::Value build_conv1d(ModuleBuilder &mb, mlir::Value input, mlir
+                                       llvm::ArrayRef<int64_t> stride, llvm::ArrayRef<int64_t> padding,
+                                       llvm::ArrayRef<int64_t> dilation, int64_t groups);
+ 
++// Input or weight gradient for ordinary, ungrouped NCHW convolution.
++TT_CRANK_API mlir::Value build_conv2d_grad(ModuleBuilder &mb, mlir::Value lhs, mlir::Value rhs,
++                                         llvm::ArrayRef<int64_t> result_shape, llvm::ArrayRef<int64_t> stride,
++                                         llvm::ArrayRef<int64_t> padding, bool weight_grad);
++
+ // Emit TTIR for a 2D convolution (non-transposed). Input and output use NCHW
+ // layout (batch_dim=0, channel_dim=1, height_dim=2, width_dim=3). Weight is
+ // in OIHW layout matching PyTorch's ATen convention. `bias` may be null (no
+diff --git a/tt-crank/src/torch/_native.cpp b/tt-crank/src/torch/_native.cpp
+index 07ad640a1..c8d06074f 100644
+--- a/tt-crank/src/torch/_native.cpp
++++ b/tt-crank/src/torch/_native.cpp
+@@ -199,6 +199,12 @@ public:
+                                 groups);
+     }
+ 
++    mlir::Value conv2d_grad(mlir::Value lhs, mlir::Value rhs, std::vector<int64_t> shape,
++                            std::vector<int64_t> stride, std::vector<int64_t> padding, bool weight_grad) {
++        assert_builder();
++        return ::tt::crank::build_conv2d_grad(*mb_, lhs, rhs, shape, stride, padding, weight_grad);
++    }
++
+     mlir::Value conv2d(mlir::Value input, mlir::Value weight, std::optional<mlir::Value> bias_opt,
+                        std::vector<std::int64_t> stride, std::vector<std::int64_t> padding,
+                        std::vector<std::int64_t> dilation, int64_t groups) {
+@@ -923,6 +929,7 @@ NB_MODULE(_native, m) {
+              "mean"_a, "variance"_a, "eps"_a)
+         .def("conv1d", &PyModuleBuilder::conv1d, "input"_a, "weight"_a, "bias"_a, "stride"_a, "padding"_a, "dilation"_a,
+              "groups"_a)
++        .def("conv2d_grad", &PyModuleBuilder::conv2d_grad)
+         .def("conv2d", &PyModuleBuilder::conv2d, "input"_a, "weight"_a, "bias"_a, "stride"_a, "padding"_a, "dilation"_a,
+              "groups"_a)
+         .def("conv3d", &PyModuleBuilder::conv3d, "input"_a, "weight"_a, "bias"_a, "stride"_a, "padding"_a, "dilation"_a,
+diff --git a/tt-crank/tests/python/test_conv2d_backward.py b/tt-crank/tests/python/test_conv2d_backward.py
+new file mode 100644
+index 000000000..b828b50a0
+--- /dev/null
++++ b/tt-crank/tests/python/test_conv2d_backward.py
+@@ -0,0 +1,28 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++from tt_crank.torch.testing import OPT_MODES, strict_no_fallback
++
++
++@pytest.mark.parametrize("kernel,stride,pad", [(1, 1, 0), (3, 1, 1), (1, 2, 0), (3, 2, 1)])
++def test_conv_gradients(kernel, stride, pad):
++    def fn(x, w, b):
++        return torch.nn.functional.conv2d(x, w, b, stride, pad)
++
++    # Exact sparse products cover flips, stride remainders, channels and bias.
++    x = (torch.arange(2 * 32 * 8 * 8).reshape(2, 32, 8, 8) % 7).bfloat16()
++    w = torch.zeros(32, 32, kernel, kernel, dtype=x.dtype)
++    w[torch.arange(32), torch.arange(32), 0, -1] = 1
++    cpu = [t.requires_grad_() for t in (x, w, torch.zeros(32, dtype=x.dtype))]
++    device = [t.detach().to("tt").requires_grad_() for t in cpu]
++    y = fn(*cpu)
++    dy = torch.zeros_like(y)
++    dy[:, :, 1, 2] = 1
++    y.backward(dy)
++    with strict_no_fallback():
++        compiled = torch.compile(fn, backend="tt", fullgraph=True, options=OPT_MODES["compile-opt0"])
++        z = compiled(*device)
++        z.backward(dy.to("tt"))
++        torch.testing.assert_close(z.cpu(), y, atol=0, rtol=0)
++        for a, b in zip(cpu, device):
++            torch.testing.assert_close(b.grad.cpu(), a.grad, atol=0, rtol=0)

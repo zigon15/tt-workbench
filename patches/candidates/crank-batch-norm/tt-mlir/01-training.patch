@@ -1,0 +1,122 @@
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index b8aa4ff21..838a6401d 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -1791,6 +1791,67 @@ def _build_decomposition_table():
+ _TT_DECOMPOSITIONS = _build_decomposition_table()
+ 
+ 
++class _TrainingBatchNorm(torch.autograd.Function):
++    @staticmethod
++    def forward(ctx, x, weight, bias, mean, invstd, eps):
++        ctx.save_for_backward(x, weight, mean, invstd)
++        ctx.has_bias = bias is not None
++        ctx.eps = eps
++        scale = invstd.float()
++        if weight is not None:
++            scale = scale * weight.float()
++        offset = -mean.float() * scale
++        if bias is not None:
++            offset = offset + bias.float()
++        return (x.float() * scale.reshape(1, -1, 1, 1) + offset.reshape(1, -1, 1, 1)).to(x.dtype)
++
++    @staticmethod
++    def backward(ctx, dy):
++        x, weight, mean, invstd = ctx.saved_tensors
++        # Use ATen's existing AOT decomposition, including promotion of
++        # the rounded saved statistics before the projection.
++        dx, dw, db = torch.ops.aten.native_batch_norm_backward.default(
++            dy, x, weight, None, None, mean, invstd, True, ctx.eps,
++            [True, weight is not None, ctx.has_bias]
++        )
++        return dx, dw, db, None, None, None
++
++
++def _training_batch_norm(input, running_mean, running_var, weight=None, bias=None,
++                         training=False, momentum=0.1, eps=1e-5):
++    # Expose the differentiable expression before AOTAutograd. The native
++    # PrivateUse1 batch_norm kernel only implements inference.
++    if not training:
++        return torch.nn.functional.batch_norm(input, running_mean, running_var, weight,
++                                              bias, False, momentum, eps)
++    if input.ndim != 4 or input.dtype not in (torch.bfloat16, torch.float32):
++        raise NotImplementedError("tt-crank: training BatchNorm requires BF16 or FP32 NCHW")
++    count = input.numel() // input.shape[1]
++    if count <= 1:
++        raise ValueError("BatchNorm training requires more than one value per channel")
++    # CPU channels-last statistics (including NC11) centre on the
++    # rounded mean. The contiguous spatial kernel uses its FP32 accumulator.
++    dtype = weight.dtype if weight is not None else input.dtype
++    x = input.detach().float()
++    center = x.mean((0, 2, 3), keepdim=True)
++    if input.is_contiguous(memory_format=torch.channels_last):
++        center = center.to(dtype).float()
++    centered = x - center
++    var_sum = (centered * centered).sum((0, 2, 3)).to(dtype).float()
++    mean = center.reshape(-1).to(dtype)
++    invstd = torch.rsqrt(var_sum / count + eps).to(dtype)
++    result = _TrainingBatchNorm.apply(input, weight, bias, mean, invstd, eps)
++    # Only the running variance receives the sample correction.
++    if running_mean is not None:
++        updated = running_mean.float() * (1 - momentum) + mean.float() * momentum
++        running_mean.copy_(updated.to(running_mean.dtype))
++    if running_var is not None:
++        corrected = var_sum / (count - 1)
++        updated = running_var.float() * (1 - momentum) + corrected * momentum
++        running_var.copy_(updated.to(running_var.dtype))
++    return result
++
++
+ def tt_backend(
+     gm: torch.fx.GraphModule,
+     example_inputs: list[torch.Tensor],
+@@ -1798,6 +1859,16 @@ def tt_backend(
+     options: dict[CompileOption, str | int | bool] | None = None,
+ ):
+     """Top-level dynamo backend. Delegates to aot_module_simplified."""
++    changed = False
++    for node in gm.graph.nodes:
++        if node.op == "call_function" and node.target is torch.nn.functional.batch_norm:
++            training = node.args[5] if len(node.args) > 5 else node.kwargs.get("training", False)
++            if training is True:
++                node.target = _training_batch_norm
++                changed = True
++    if changed:
++        gm.recompile()
++
+     lower_and_compile = functools.partial(
+         _lower_and_compile, options=_compile_options(options)
+     )
+diff --git a/tt-crank/tests/python/test_training_batch_norm.py b/tt-crank/tests/python/test_training_batch_norm.py
+new file mode 100644
+index 000000000..7c173e8d8
+--- /dev/null
++++ b/tt-crank/tests/python/test_training_batch_norm.py
+@@ -0,0 +1,27 @@
++# SPDX-License-Identifier: Apache-2.0
++import copy
++import pytest
++import torch
++from tt_crank.torch.testing import OPT_MODES, strict_no_fallback
++
++
++@pytest.mark.parametrize("size", [1, 8])
++def test_training_stats_and_gradients(size):
++    model = torch.nn.BatchNorm2d(32, momentum=0.25).bfloat16().train()
++    other = copy.deepcopy(model).to("tt")
++    compiled = torch.compile(other, backend="tt", fullgraph=True, options=OPT_MODES["compile-opt0"])
++    for shift in [0, 2]:
++        x = (torch.randn(2, 32, size, size) + shift).bfloat16().requires_grad_()
++        tt = x.detach().to("tt").requires_grad_()
++        dy = torch.randn_like(x)
++        model.zero_grad(set_to_none=True)
++        other.zero_grad(set_to_none=True)
++        expected = model(x)
++        expected.backward(dy)
++        with strict_no_fallback():
++            actual = compiled(tt)
++            actual.backward(dy.to("tt"))
++        for ref, got in [(expected, actual), (x.grad, tt.grad), (model.weight.grad, other.weight.grad),
++                         (model.bias.grad, other.bias.grad), (model.running_mean, other.running_mean),
++                         (model.running_var, other.running_var), (model.num_batches_tracked, other.num_batches_tracked)]:
++            torch.testing.assert_close(got.cpu(), ref, atol=0.125, rtol=0.05)

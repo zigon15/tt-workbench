@@ -127,6 +127,9 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 For individual experiments, pass a JSON file to `tt-profile suite --config`.
 Campaigns reference these paths relative to the campaign file.
 
+- [TT-Crank lowerings](presets/crank-lowerings.json): one compiled level 0
+  backward step per failing operation. Use the [candidate selection](../docs/crank.md#candidate-fixes)
+  or `--no-patches` for the standard control.
 - ResNet-18: [inference](presets/resnet18-inference.json), [native backward](presets/resnet18-native.json),
   [precision](presets/resnet18-precision.json), [compiler options](presets/resnet18-options.json),
   [cache peers](presets/resnet18-cache-peers.json).

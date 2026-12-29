@@ -49,6 +49,11 @@ training runs and the extra 224×224 ResNet-18 run completed.
 
 ## TT-Crank results
 
+The [opt-in Crank checks](crank.md#compiled-operator-checks) subsequently
+recovered encoder-decoder inference and all seven previously blocked
+training paths. See the [training results](crank.md#native-training-integration)
+for strict checks and limitations. The following is the standard control.
+
 Compiled level 0, `dd14b0d6` / suite `d317cfad`, build `f162827f0921`:
 **7/8 inference and 1/8 training checks passed**. All 16 recorded level 0.
 Each failure was a Crank `NotImplementedError`; no gradients were returned

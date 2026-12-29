@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "TT-Crank · compiled training operators",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {"version": 1, "experiment": "decoder_upsample", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "resnet18_maxpool", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "resnet18_batchnorm", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "tiny_cnn", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "simple_transformer", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "backward": "native", "steps": 1}
+  ]
+}

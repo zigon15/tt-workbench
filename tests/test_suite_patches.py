@@ -86,21 +86,24 @@ def test_patch_editor_and_import(tmp_path, monkeypatch):
     app.processEvents()
 
 
-@pytest.mark.parametrize("kind", ["performance", "precision"])
+@pytest.mark.parametrize("kind", ["performance", "precision", "candidate"])
 def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "library")
     file = tmp_path / "change.patch"
     file.write_text("original")
-    patches.import_patch("speed", "tt-metal", file, kind=kind)
+    name = "crank-test" if kind == "candidate" else "speed"
+    patches.import_patch(name, "tt-metal", file, kind=kind)
     folder = tmp_path / "suites/example"
     row = {"version": 1, "experiment": "tiny_mlp", "backend": "ttsim"}
-    suite = {"version": 1, "profiles": [row], "performance_patches": ["speed"]}
+    if kind == "candidate":
+        row.update(frontend="crank", execution="compiled")
+    suite = {"version": 1, "profiles": [row], "performance_patches": [name]}
     kinds = {}
     info = patches.archive(suite, tmp_path, folder, kinds=kinds)
     suite["patch_snapshot"] = {"suite": folder.name, "sha256": info["sha256"]}
     provenance = {"performance_patches": info}
-    if kind == "precision":
+    if kind != "performance":
         provenance["patch_categories"] = kinds
     save(
         folder / "suite.json",
@@ -114,7 +117,8 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
     meta = {**row, "provenance": provenance, "status": "completed"}
     (folder / "models/tiny_mlp").mkdir(parents=True)
     save(folder / "models/tiny_mlp/manifest.json", meta)
-    (patches.libraries()[kind] / "speed/tt-metal/01-imported.patch").write_text("replacement")
+    local = patches.libraries()[kind] / name
+    (local / "tt-metal/01-imported.patch").write_text("replacement")
     dialog = ProfileDialog(None, catalog(), tmp_path, suite)
     assert "original" in dialog.patches.preview.toPlainText()
     assert dialog.validated()["patch_snapshot"] == suite["patch_snapshot"]
@@ -123,10 +127,10 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
     assert "patch_snapshot" not in dialog.validated()
     retired = tmp_path / "archive" / patches.SECTIONS[kind]
     retired.mkdir(parents=True)
-    (patches.libraries()[kind] / "speed").rename(retired / "speed")
+    local.rename(retired / name)
     dialog.close()
     dialog = ProfileDialog(None, catalog(), tmp_path, suite)
-    assert "speed" not in dialog.patches.available
+    assert name not in dialog.patches.available
     assert not dialog.patches.local.isEnabled()
     assert "original" in dialog.patches.preview.toPlainText()
     assert dialog.validated()["patch_snapshot"] == suite["patch_snapshot"]
@@ -138,11 +142,12 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
     app.processEvents()
 
     entry = read_entry(folder)
-    assert f"{kind.title()} · speed" in entry.patch_label and entry.matches("speed", "suite", False)
-    fields = settings(SimpleNamespace(meta=meta))
-    assert fields["performance_patches"] == "speed"
-    assert fields["patch_categories"] == {"speed": kind}
-    assert fields["patch.speed/tt-metal/01-imported.patch"] == info["files"][0]["sha256"]
+    label = "Candidate fix" if kind == "candidate" else kind.title()
+    assert f"{label} · {name}" in entry.patch_label and entry.matches(name, "suite", False)
+    fields = settings(SimpleNamespace(meta=meta, occupancy=None))
+    assert fields["performance_patches"] == name
+    assert fields["patch_categories"] == {name: kind}
+    assert fields[f"patch.{name}/tt-metal/01-imported.patch"] == info["files"][0]["sha256"]
     path = tmp_path / "history.zip"
     export_history([entry], path)
     with ZipFile(path) as archive:
@@ -151,9 +156,7 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
         assert rows and len(rows) == len(csv_rows)
         for row, csv_row in zip(rows, csv_rows, strict=True):
             assert (
-                row["performance_patches"]
-                == json.loads(csv_row["performance_patches"])
-                == ["speed"]
+                row["performance_patches"] == json.loads(csv_row["performance_patches"]) == [name]
             )
             assert (
                 row["performance_patch_sha256"]
@@ -161,9 +164,7 @@ def test_snapshot_preview_and_history(tmp_path, monkeypatch, kind):
                 == info["sha256"]
             )
             assert (
-                row["patch_categories"]
-                == json.loads(csv_row["patch_categories"])
-                == {"speed": kind}
+                row["patch_categories"] == json.loads(csv_row["patch_categories"]) == {name: kind}
             )
 
 

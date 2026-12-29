@@ -1,0 +1,162 @@
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index 0183bab3f..b8aa4ff21 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -315,13 +315,18 @@ def _(
+ 
+ 
+ @_lowering(_aten.max_pool2d_with_indices.default)
+-def _(mb, x, kernel_size, stride, padding=0, dilation=1, ceil_mode=False):
++def _(mb, x, kernel_size, stride=(), padding=0, dilation=1, ceil_mode=False, *, indices_live=False):
+     if isinstance(padding, int):
+         padding = [padding, padding]
+     if isinstance(dilation, int):
+         dilation = [dilation, dilation]
+     if not stride:
+         stride = list(kernel_size)
++    if indices_live:
++        if (len(x.shape) != 4 or ceil_mode or list(dilation) != [1, 1]
++                or not all(len(v) == 2 for v in (kernel_size, stride, padding))):
++            raise NotImplementedError("tt-crank: indexed pooling requires NCHW, floor mode and unit dilation")
++        return mb.indexed_pool(x, list(kernel_size), list(stride), list(padding), list(dilation), False)
+     result = mb.max_pool2d(
+         x,
+         list(kernel_size),
+@@ -333,6 +338,19 @@ def _(mb, x, kernel_size, stride, padding=0, dilation=1, ceil_mode=False):
+     return (result, None)
+ 
+ 
++@_lowering(_aten.max_pool2d_with_indices_backward.default)
++@_skip_prepare(_aten.max_pool2d_with_indices_backward.default)
++def _(mb, grad, x, kernel_size, stride, padding, dilation, ceil_mode, indices):
++    # Indices are per-channel spatial offsets. Overlapping windows can
++    # share a maximum, so accumulate their contributions in NHWC order.
++    n, c, h, w = x.shape
++    pooled = [n, grad.shape[2] * grad.shape[3], 1, c]
++    index = mb.reshape(mb.permute(indices, [0, 2, 3, 1]), pooled)
++    values = mb.reshape(mb.permute(grad, [0, 2, 3, 1]), pooled)
++    dx = mb.scatter_sum(mb.zeros_like(x, [n, h * w, 1, c]), index, values, 1)
++    return mb.permute(mb.reshape(dx, [n, h, w, c]), [0, 3, 1, 2])
++
++
+ @_lowering(_aten._native_batch_norm_legit_no_training.default)
+ def _(mb, input, weight, bias, running_mean, running_var, momentum, eps):
+     if weight is None or bias is None:
+@@ -1593,6 +1611,10 @@ class _TTIRInterpreter(torch.fx.Interpreter):
+             val = next(v for v in val if v is not None)
+         target_dtype = _to_runtime_dtype(val.dtype)
+         args = _prepare_op_args(self.mb, args, target_dtype, target)
++        if target == _aten.max_pool2d_with_indices.default:
++            # Leave value-only graphs on the original path.
++            live = any(u.target != operator.getitem or u.args[1] != 0 for u in self._current_node.users)
++            return fn(self.mb, *args, **kwargs, indices_live=live)
+         return fn(self.mb, *args, **kwargs)
+ 
+     def _call_operator(self, target, args, kwargs):
+diff --git a/tt-crank/src/engine/ttir_module_builder.cpp b/tt-crank/src/engine/ttir_module_builder.cpp
+index 67c466fa9..6fe752dfd 100644
+--- a/tt-crank/src/engine/ttir_module_builder.cpp
++++ b/tt-crank/src/engine/ttir_module_builder.cpp
+@@ -584,7 +584,7 @@ mlir::Value build_permute(ModuleBuilder &mb, mlir::Value input, llvm::ArrayRef<i
+ 
+ mlir::Value build_max_pool2d(ModuleBuilder &mb, mlir::Value input, llvm::ArrayRef<int64_t> kernel_size,
+                              llvm::ArrayRef<int64_t> stride, llvm::ArrayRef<int64_t> padding,
+-                             llvm::ArrayRef<int64_t> dilation, bool ceil_mode) {
++                             llvm::ArrayRef<int64_t> dilation, bool ceil_mode, mlir::Value *indices) {
+     auto nchw_type = mlir::cast<mlir::RankedTensorType>(input.getType());
+     auto shape = nchw_type.getShape(); // [N, C, H, W]
+     auto elem_type = nchw_type.getElementType();
+@@ -613,6 +613,16 @@ mlir::Value build_max_pool2d(ModuleBuilder &mb, mlir::Value input, llvm::ArrayRe
+         mb.attrs().getDenseI32ArrayAttr({as<int32_t>(pH), as<int32_t>(pW), as<int32_t>(pH), as<int32_t>(pW)});
+     auto ceil_mode_attr = mb.attrs().getBoolAttr(ceil_mode);
+ 
++    if (indices) {
++        auto index_type = mlir::RankedTensorType::get(nhwc_out_type.getShape(), mb.attrs().getI32Type());
++        auto out = mb.create<mlir::tt::ttir::EmptyOp>(nhwc_out_type).getResult();
++        auto index = mb.create<mlir::tt::ttir::EmptyOp>(index_type).getResult();
++        auto pool = mb.create<mlir::tt::ttir::MaxPool2dWithIndicesOp>(
++            nhwc_out_type, index_type, nhwc_input, mlir::ValueRange{out, index},
++            kernel_attr, stride_attr, dilation_attr, padding_attr, ceil_mode_attr);
++        *indices = build_permute(mb, pool.getResultIndices(), {0, 3, 1, 2});
++        return build_permute(mb, pool.getResult(), {0, 3, 1, 2});
++    }
+     auto nhwc_result = mb.create<mlir::tt::ttir::MaxPool2dOp>(nhwc_out_type, nhwc_input, kernel_attr, stride_attr,
+                                                               dilation_attr, padding_attr, ceil_mode_attr)
+                            .getResult();
+diff --git a/tt-crank/src/engine/ttir_module_builder.hpp b/tt-crank/src/engine/ttir_module_builder.hpp
+index 69ef2d898..82968309b 100644
+--- a/tt-crank/src/engine/ttir_module_builder.hpp
++++ b/tt-crank/src/engine/ttir_module_builder.hpp
+@@ -299,12 +299,13 @@ TT_CRANK_API mlir::Value scale_tensor(ModuleBuilder &mb, mlir::Value tensor, dou
+ // source dimension index for output dimension `i`.
+ TT_CRANK_API mlir::Value build_permute(ModuleBuilder &mb, mlir::Value input, llvm::ArrayRef<int64_t> permutation);
+ 
+-// Emit TTIR for 2D max pooling (no indices). Input is NCHW; the emitter
++// Emit TTIR for 2D max pooling, optionally returning indices. Input is NCHW; the emitter
+ // inserts NCHW→NHWC and NHWC→NCHW permutes around MaxPool2dOp internally.
+ // `stride`, `padding`, and `dilation` are [H, W]; `padding` is applied symmetrically.
+ TT_CRANK_API mlir::Value build_max_pool2d(ModuleBuilder &mb, mlir::Value input, llvm::ArrayRef<int64_t> kernel_size,
+                                           llvm::ArrayRef<int64_t> stride, llvm::ArrayRef<int64_t> padding,
+-                                          llvm::ArrayRef<int64_t> dilation, bool ceil_mode);
++                                          llvm::ArrayRef<int64_t> dilation, bool ceil_mode,
++                                          mlir::Value *indices = nullptr);
+ 
+ // Emit TTIR for a 1D convolution (non-transposed). Input/output are NCW and
+ // weight is OIK, matching ATen. `bias` may be null; when present it must be 1D
+diff --git a/tt-crank/src/torch/_native.cpp b/tt-crank/src/torch/_native.cpp
+index c8d06074f..3b59ea50b 100644
+--- a/tt-crank/src/torch/_native.cpp
++++ b/tt-crank/src/torch/_native.cpp
+@@ -221,6 +221,15 @@ public:
+                                 groups);
+     }
+ 
++    std::pair<mlir::Value, mlir::Value> indexed_pool(mlir::Value input, std::vector<int64_t> kernel,
++                                                     std::vector<int64_t> stride, std::vector<int64_t> padding,
++                                                     std::vector<int64_t> dilation, bool ceil_mode) {
++        assert_builder();
++        mlir::Value indices;
++        auto y = tk::build_max_pool2d(*mb_, input, kernel, stride, padding, dilation, ceil_mode, &indices);
++        return {y, indices};
++    }
++
+     mlir::Value max_pool2d(mlir::Value input, std::vector<std::int64_t> kernel_size, std::vector<std::int64_t> stride,
+                            std::vector<std::int64_t> padding, std::vector<std::int64_t> dilation, bool ceil_mode) {
+         assert_builder();
+@@ -934,6 +943,7 @@ NB_MODULE(_native, m) {
+              "groups"_a)
+         .def("conv3d", &PyModuleBuilder::conv3d, "input"_a, "weight"_a, "bias"_a, "stride"_a, "padding"_a, "dilation"_a,
+              "groups"_a)
++        .def("indexed_pool", &PyModuleBuilder::indexed_pool)
+         .def("max_pool2d", &PyModuleBuilder::max_pool2d, "input"_a, "kernel_size"_a, "stride"_a, "padding"_a,
+              "dilation"_a, "ceil_mode"_a = false)
+         .def("scalar", &PyModuleBuilder::scalar, "dtype"_a, "value"_a)
+diff --git a/tt-crank/tests/python/test_indexed_pool.py b/tt-crank/tests/python/test_indexed_pool.py
+new file mode 100644
+index 000000000..1185b1645
+--- /dev/null
++++ b/tt-crank/tests/python/test_indexed_pool.py
+@@ -0,0 +1,23 @@
++# SPDX-License-Identifier: Apache-2.0
++import torch
++from tt_crank.torch.testing import OPT_MODES, strict_no_fallback
++
++
++def test_overlapping_maxima_and_ties():
++    def pool(x):
++        return torch.nn.functional.max_pool2d(x, 3, 2, 1, return_indices=True)
++
++    x = torch.zeros(2, 32, 16, 16, dtype=torch.bfloat16)
++    x[:, :, 1, 1:3] = 1
++    cpu = x.requires_grad_()
++    device = x.detach().to("tt").requires_grad_()
++    y, indices = pool(cpu)
++    dy = torch.ones_like(y)
++    y.backward(dy)
++    with strict_no_fallback():
++        compiled = torch.compile(pool, backend="tt", fullgraph=True, options=OPT_MODES["compile-opt0"])
++        z, winners = compiled(device)
++        z.backward(dy.to("tt"))
++        torch.testing.assert_close(z.cpu(), y, atol=0, rtol=0)
++        torch.testing.assert_close(winners.cpu(), indices, atol=0, rtol=0)
++        torch.testing.assert_close(device.grad.cpu(), cpu.grad, atol=0, rtol=0)

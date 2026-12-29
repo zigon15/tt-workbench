@@ -79,6 +79,189 @@ copy at the original build paths. Smoke and workers use the selected tree
 read-only. Replay retains the archived patch bytes. Crank copies are
 outside automatic TT-XLA cache trimming.
 
+The [operator preset](../benchmarks/presets/crank-lowerings.json) exercises the
+five [compiled level 0 blockers](model-correctness.md#tt-crank-results).
+
+```sh
+uv run tt-profile suite --experiment --config benchmarks/presets/crank-lowerings.json \
+  --candidate crank-cast-truncation --candidate crank-scalar-results \
+  --candidate crank-bf16-roundtrip \
+  --candidate crank-spatial-index --candidate crank-pool-indices \
+  --candidate crank-batch-norm --candidate crank-conv-backward --candidate crank-erf
+```
+
+### Compiled operator checks
+
+Blackhole TT-Sim v1.10.8, aligned TT-MLIR `1781b252eafd`, TT-Metal
+`d30a3538c186`. One cold BF16 step with native backward at level 0,
+seed 7, one worker, no timing or NoC. Control `98a88675` (build
+`2e13c18afb1d`) reproduced all five [original blockers](model-correctness.md#tt-crank-results)
+after the shared backend update. Peak RSS ≤0.56 GiB within 4–5 GiB
+reservations, partial because the controls stopped early.
+
+`1cb83490` (snapshot `31857f1f98f6`, build `a2ca8ab82e27`) used the five
+initial candidates, without scalar result restoration or cast truncation.
+Model, fixture and CPU hashes matched within pairs. All reached the
+previously missing operations. Two exposed additional issues.
+
+| Native training | Strict result | Calls | Tracked peak bytes |
+|---|---|---:|---:|
+| Simple Transformer 64 | Pass, 18/18 parameters; cosine 0.999983, norm ratio 0.998851 | 202 | 421,888 |
+| ResNet-18 max-pool 16×16 | Pass, exact output, input cosine 0.999999 | 35 | 3,720,608 |
+| Tiny CNN 8×8 | Pre-existing mismatch, all four tensors identical to level 0 XLA `c556bd88` | 57 | 8,822,944 |
+| Decoder upsampling 8×8 | Wrong coordinates: output cosine 0.593232 and input gradient cosine 0.568724 | 39 | 512,000 |
+| ResNet-18 BatchNorm 8×8 | AOT counter writeback failed: `[1]` instead of `[]` | — | — |
+
+Forward outputs of Tiny CNN and Simple Transformer matched the available
+controls exactly. Neither control returned gradients. The four completed
+captures reported zero fallbacks. Peak host RSS ≤0.60 GiB within 4–5 GiB
+reservations. Failed controls give no speed baseline. The direct Crank
+tests passed eight cases, including exact convolution gradients, repeated
+integer indices and tied maxima. Both BatchNorm sizes failed writeback.
+
+`af279aea` (snapshot `3e02a5028a81`, build `c69957bfc4c6`) added cast
+truncation and scalar rank restoration. All three checks passed without
+fallbacks. Peak host RSS was at most 0.59 GiB within 3–5 GiB reservations.
+
+| Check | Strict result | Calls | Tracked peak bytes |
+|---|---|---:|---:|
+| Decoder upsampling | Exact output and input gradient; 3,271 and 1,835 failing elements resolved | 39 | 512,000 |
+| ResNet-18 BatchNorm | All four tensors pass; parameter cosine 0.999998, norm ratio 1.000099 | 84 | 4,757,504 |
+| Encoder-decoder inference 32×32 | Output cosine 0.999979, identical to XLA level 0 | 33 | 812,896 |
+
+LLVM IR now truncates fractional coordinates before the rounding cast.
+BatchNorm forward TTIR restores the counter to `tensor<i64>` before
+AOT writes back the updated buffers. Neither correction changes strict
+limits or the reference fixture.
+
+Direct tests on `c69957bfc4c6` passed 17/18 cases including the six
+upstream controls. The singleton BatchNorm input gradient failed at
+one of 64 elements. Replaying the original expression on CPU reproduced
+the same error (maximum 0.163086 at `[1,31,0,0]`), with cosine 0.503806
+and norm ratio 0.02437. Differentiating the unrounded FP32 expression
+lost the effect of BF16 saved statistics. The [revised candidate](../patches/candidates/crank-batch-norm/README.md)
+preserves those boundaries and uses ATen's backward.
+
+### BatchNorm saved statistics
+
+Both the eager and AOT [host regressions](../tests/test_crank_batch_norm.py)
+passed two updates at 1×1 and 8×8. On TT-Sim, `c30ebd48` (snapshot
+`02e8d68a373d`, build `7b803d3a2ea5`) used the revised arithmetic.
+The 32-channel singleton test passed the first update but missed one
+input-gradient element by 0.4375 on the second. The 512-channel 1×1
+layer failed strict output and input-gradient checks despite input
+cosine 0.999643 and norm ratio 1.003065. Both parameter gradients passed.
+The 2×2 and 8×8 controls passed all tensors. Peak host RSS ≤0.61 GiB
+within 5 GiB, no fallbacks.
+
+The singleton forward graph shows where rounding disappeared:
+
+| Stage | Value subtracted from the input |
+|---|---|
+| TTIR | `%5` after `mean → bf16 → f32` |
+| TTNN without guard | `%10`, the original FP32 mean |
+| TTNN with guard | `%12`, after narrowing `%10` to BF16 and widening again |
+
+TTIR allows consecutive casts to fold when `conservative_folding` is
+false. TTNN also has a separate consecutive-cast rewrite. The layout
+conversion guard does not apply to either case. The
+[rounding candidate](../patches/candidates/crank-bf16-roundtrip/README.md)
+uses the reference guard unchanged in both dialects. On `7b803d3a2ea5`,
+`ttmlir-opt --canonicalize` returned the original input in both narrowing
+tests. On `9d8688011452`, FileCheck confirmed that both pairs survive
+and the reverse, lossless TTIR pair still folds.
+
+`1e63fb2b` (snapshot `30ca06b33a5e`, build `9d8688011452`) added only
+that guard to `c30ebd48`. All 12 tensors passed. Eleven matched CPU
+exactly; singleton input-gradient maximum error fell from 4.125 to
+4.77×10⁻⁷. `tt-profile compare` found six output and nine input-gradient
+failures resolved, none new or persistent. Fixture and CPU hashes matched,
+no fallbacks, peak host RSS ≤0.62 GiB within 5 GiB per capture.
+
+| BF16 training, batch two | Strict tensors, before → after | Calls | Tracked peak bytes |
+|---|---:|---:|---:|
+| 512 channels, 1×1 | 2 → 4 | 86 → 93 | 29,773,824 → 29,782,016 |
+| 512 channels, 2×2 | 4 → 4 | 86 → 91 | 29,773,824 → 29,782,016 |
+| 64 channels, 8×8 | 4 → 4 | 86 → 91 | 3,746,816 → 3,747,840 |
+
+The final private build passed all 18 direct tests: 12 candidate cases,
+three upstream indexing controls, two value-only pool controls and
+inference BatchNorm. Both 32-channel BatchNorm sizes passed two updates,
+including running buffers and the scalar counter.
+
+### Native training integration
+
+`42b91d40` exercised all seven previously blocked models on the same
+`c69957bfc4c6` build as `af279aea`, before the BatchNorm revision.
+All seven returned native gradients, with no fallbacks. The controls
+`d317cfad` predate the [shared backend promotion](stack-alignment.md#layout-and-filter-promotion).
+Use `98a88675` for the matched first failures. All captures were untimed.
+
+| Model | CPU checks | Parameter cosine / norm ratio | Calls | Peak live bytes | Host RSS GiB / reserved |
+|---|---|---:|---:|---:|---:|
+| Tiny CNN | 2/4 strict; pre-existing mismatch | 0.999480 / 0.998818 | 57 | 8,822,944 | 0.57 / 5 |
+| Residual CNN | 3/4 strict; pre-existing mismatch | 0.999860 / 0.999847 | 82 | 9,115,504 | 0.57 / 5 |
+| Encoder-decoder | 2/8 strict; pre-existing mismatch | 0.999659 / 0.999166 | 161 | 6,974,332 | 0.60 / 5 |
+| Simple Transformer | Pass | 0.999983 / 0.998851 | 202 | 421,888 | 0.56 / 4 |
+| ViT | Pass | 0.999989 / 0.999331 | 390 | 1,538,048 | 0.57 / 4 |
+| AlexNet 224×224 | 3/18 strict; pre-existing direction failure | 0.993492 / 1.003835 | 357 | 1,333,474,340 | 2.62 / 31.57 |
+| ResNet-18 64×64 | 1/64 strict; direction failure, attribution inconclusive | 0.810273 / 1.051562 | 2,468 | 5,894,367,348 | 7.27 / 31.57 |
+
+`tt-profile compare` found all 16 small CNN tensors identical to level 0
+XLA `c556bd88`. ViT forward matched the original Crank control exactly.
+Backward TTIR contains one `erf` in Simple Transformer and two in ViT.
+AlexNet emitted three indexed pools and three sum scatters. All 18
+AlexNet tensors agreed within tolerance with XLA level 0 `077d3928`,
+including exact input and convolution gradients. All 15 elementwise
+failures were unchanged, with none new or worse. The weakest weight
+cosine against CPU was 0.914961 in the first filter. ResNet-18 used
+indexed pooling and seven transposed convolutions. Its output and
+gradients differed from XLA `118cd5b6`; matching overall trends alone
+cannot establish a pre-existing mismatch.
+
+`8434e53a` repeated **only** ResNet-18 64×64 with the revised BatchNorm
+and rounding guard (`9d8688011452`). Same model, fixture and CPU hashes,
+20 forward `rsqrt` operations, no fallbacks. The combined revision
+**regressed gradient direction** against `42b91d40` despite the isolated
+layer passes. Attribution to either change alone is inconclusive.
+
+| Measurement | Initial → revised |
+|---|---:|
+| Strict tensors passing | 1/64 → 1/64 |
+| Output relative L2 | 0.057439 → 0.056938 |
+| Parameter cosine / norm ratio | 0.810273 / 1.051562 → 0.806842 / 1.036621 |
+| Weakest cosine, `layer1.1.bn2.bias.grad` | 0.726402 → 0.674820 |
+| Calls / tracked peak bytes | 2,468 / 5,894,367,348 → 2,604 / 5,797,572,724 |
+| Host RSS GiB / reserved | 7.27 / 31.57 → 7.17 / 31.89 |
+
+For `conv1.weight.grad`, `tt-profile compare` found 456 new failing
+elements, 415 resolved and 4,279 worsened. The revised gradients also
+differ from XLA `118cd5b6` (cross-frontend cosine 0.833380). This fails
+the no-worsening requirement for attributing the result to a known issue.
+
+### Candidate decisions
+
+All sets remain opt-in. Recommendations cover compiled Crank level 0
+only. Calls and peak bytes above describe the combined builds. Risk
+estimates below cover unmeasured device cost; none of the failed standard
+controls supplies a timing baseline.
+
+Six sets touch only `tt-crank/`. Cast truncation and BF16 rounding
+change shared TT-MLIR code. Both aligned frontends have the same source
+tree (`949393734a9a`) and the patches apply to both. FileCheck covers
+the shared rewrites. No aligned XLA capture used these candidates.
+
+| Candidate | Evidence and scope | Cost and memory risk | Recommendation |
+|---|---|---|---|
+| [Spatial indexing](../patches/candidates/crank-spatial-index/README.md) | Exact gather and repeated-update gradients, including negative indices. Static suffix only. | Moderate: broadcast indices and scatter buffers | Promote |
+| [Cast truncation](../patches/candidates/crank-cast-truncation/README.md) | Signed halves and TTIR-to-Linalg FileCheck pass. Exact decoder with spatial indexing. | Low: host floor, ceil and select temporaries | Promote for tested constant evaluation |
+| [Pool indices](../patches/candidates/crank-pool-indices/README.md) | Ties, overlap, value-only controls and isolated layer pass. Requires spatial indexing. | Moderate: saved indices, permutations and scatter | Promote |
+| [Scalar results](../patches/candidates/crank-scalar-results/README.md) | Counter writeback and vector control pass. | Low: possible reshape | Promote |
+| [Convolution backward](../patches/candidates/crank-conv-backward/README.md) | Four exact gradient cases and three small CNN comparisons. Ungrouped, unit dilation. | Moderate: permutations and filter intermediates | Promote for ordinary Conv2d |
+| [erf](../patches/candidates/crank-erf/README.md) | Both direct derivatives and all 59 Transformer and ViT tensors pass. | Low: unary dispatch and output | Promote |
+| [BF16 rounding](../patches/candidates/crank-bf16-roundtrip/README.md) | TTIR and TTNN FileCheck and all three BatchNorm sizes pass. Full-model attribution inconclusive. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Investigate the combined regression |
+| [Training BatchNorm](../patches/candidates/crank-batch-norm/README.md) | Both updates and all 12 layer tensors pass with scalar results and BF16 rounding. ResNet-18 gradient direction regressed. | High: FP32 reductions and temporaries, 91–93 calls per layer | Investigate further |
+
 ### Exercise a graph break
 
 `dynamic_mlp` reads an input mean with `.item()` and chooses whether to

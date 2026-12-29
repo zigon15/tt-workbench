@@ -131,7 +131,7 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-MLIR 03 · BatchNorm | Shared | Runtime IR verified separate writable statistics buffers. |
 | TT-MLIR 04 · SDPA | Shared | Carries compute config to TT-NN without enabling rejected convolution arithmetic. |
 | TT-MLIR 05 · residual guard | Applies | `ConvAddBias` still accepts a matching dynamic shape without checking parameter provenance. Check dynamic adds and constant folds. |
-| TT-MLIR 06 · BF16 round trip | Applies | TTIR's conservative folding is conditional. TTNN still merges casts. Check narrowing and lossless widening in both dialects. |
+| TT-MLIR 06 · BF16 round trip | Crank candidate | TTIR's conservative folding is conditional. TTNN still merges casts. [Crank BatchNorm](crank.md#batchnorm-saved-statistics) exposes the loss of rounding. |
 | TT-MLIR 07 · readback | [Shared](../patches/fixes/sharded-readback/README.md) | Three CNN backward paths recovered at widths 8 and 16. All tensors match level 1. |
 | TT-MLIR 08 · shard grid | Applies | Metal provides `can_shape_fits_shard_grid`; the reshard query lacks the early rejection. Check both grid axes and subsequent valid queries. |
 | TT-MLIR 09 · Conv2d padding | Shared | Query geometry matches the runtime without repeating the bottom/left swap. |

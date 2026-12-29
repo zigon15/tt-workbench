@@ -1,0 +1,91 @@
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index a193beab2..98bc67cd7 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -363,6 +363,11 @@ def _(mb, x):
+     return mb.log(x)
+ 
+ 
++@_lowering(_aten.erf.default)
++def _(mb, x):
++    return mb.erf(x)
++
++
+ @_lowering(_aten.exp.default)
+ def _(mb, x):
+     return mb.exp(x)
+diff --git a/tt-crank/src/engine/ttir_module_builder.cpp b/tt-crank/src/engine/ttir_module_builder.cpp
+index 5b0c63c2e..40e32e2d2 100644
+--- a/tt-crank/src/engine/ttir_module_builder.cpp
++++ b/tt-crank/src/engine/ttir_module_builder.cpp
+@@ -646,6 +646,11 @@ mlir::Value build_log(ModuleBuilder &mb, mlir::Value input) {
+     return mb.create<mlir::tt::ttir::LogOp>(result_type, input).getResult();
+ }
+ 
++mlir::Value build_erf(ModuleBuilder &mb, mlir::Value input) {
++    auto result_type = mlir::cast<mlir::RankedTensorType>(input.getType());
++    return mb.create<mlir::tt::ttir::ErfOp>(result_type, input).getResult();
++}
++
+ mlir::Value build_exp(ModuleBuilder &mb, mlir::Value input) {
+     auto result_type = mlir::cast<mlir::RankedTensorType>(input.getType());
+     return mb.create<mlir::tt::ttir::ExpOp>(result_type, input).getResult();
+diff --git a/tt-crank/src/engine/ttir_module_builder.hpp b/tt-crank/src/engine/ttir_module_builder.hpp
+index b119d4531..9688ec778 100644
+--- a/tt-crank/src/engine/ttir_module_builder.hpp
++++ b/tt-crank/src/engine/ttir_module_builder.hpp
+@@ -351,6 +351,7 @@ TT_CRANK_API mlir::Value build_log(ModuleBuilder &mb, mlir::Value input);
+ 
+ // Emit TTIR for element-wise natural exponential.
+ TT_CRANK_API mlir::Value build_exp(ModuleBuilder &mb, mlir::Value input);
++TT_CRANK_API mlir::Value build_erf(ModuleBuilder &mb, mlir::Value input);
+ 
+ // Emit TTIR for element-wise log(1 + x). Stays accurate for |x| near zero,
+ // where log(1 + x) computed in two steps loses the small addend to rounding.
+diff --git a/tt-crank/src/torch/_native.cpp b/tt-crank/src/torch/_native.cpp
+index d2bc9ba61..5c6ed8cde 100644
+--- a/tt-crank/src/torch/_native.cpp
++++ b/tt-crank/src/torch/_native.cpp
+@@ -302,6 +302,10 @@ public:
+         assert_builder();
+         return tk::build_log(*mb_, input);
+     }
++    mlir::Value erf(mlir::Value input) {
++        assert_builder();
++        return ::tt::crank::build_erf(*mb_, input);
++    }
+     mlir::Value exp(mlir::Value input) {
+         assert_builder();
+         return tk::build_exp(*mb_, input);
+@@ -936,6 +940,7 @@ NB_MODULE(_native, m) {
+         .def("neg", &PyModuleBuilder::neg, "input"_a)
+         .def("log", &PyModuleBuilder::log, "input"_a)
+         .def("exp", &PyModuleBuilder::exp, "input"_a)
++        .def("erf", &PyModuleBuilder::erf, "input"_a)
+         .def("log1p", &PyModuleBuilder::log1p, "input"_a)
+         .def("sqrt", &PyModuleBuilder::sqrt, "input"_a)
+         .def("tanh", &PyModuleBuilder::tanh, "input"_a)
+diff --git a/tt-crank/tests/python/test_erf_lowering.py b/tt-crank/tests/python/test_erf_lowering.py
+new file mode 100644
+index 000000000..c1dcce2ae
+--- /dev/null
++++ b/tt-crank/tests/python/test_erf_lowering.py
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++from tt_crank.torch.testing import OPT_MODES, strict_no_fallback
++
++
++@pytest.mark.parametrize("shape", [(32, 32), (2, 33, 64)])
++def test_erf_and_gelu_backward(shape):
++    x = torch.linspace(-4, 4, torch.Size(shape).numel()).reshape(shape).bfloat16()
++    dy = torch.randn_like(x)
++    cpu = x.requires_grad_()
++    device = x.detach().to("tt").requires_grad_()
++    gelu = torch.nn.functional.gelu
++    gelu(cpu).backward(dy)
++    with strict_no_fallback():
++        compiled = torch.compile(gelu, backend="tt", fullgraph=True, options=OPT_MODES["compile-opt0"])
++        compiled(device).backward(dy.to("tt"))
++        torch.testing.assert_close(device.grad.cpu(), cpu.grad, atol=0.02, rtol=0.02)

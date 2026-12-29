@@ -1,0 +1,152 @@
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index 98bc67cd7..8311308c9 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -24,6 +24,7 @@ Pipeline::
+ from __future__ import annotations
+ 
+ import functools
++import math
+ import operator
+ from collections.abc import Callable
+ from enum import StrEnum
+@@ -778,10 +779,43 @@ def _normalize_neg_index(mb, idx, size):
+     return mb.where(mb.lt(idx, zero), from_end, idx)
+ 
+ 
+-# Advanced indexing x[..., idx, ...] (aten.index.Tensor). `indices` is a per-dim
+-# list of index tensors or None. Two supported shapes: a single index tensor
+-# (gather along that dim), or index tensors covering all leading dims (flatten to
+-# a 1-D linear-index gather).
++def _suffix_indices(mb, x, indices):
++    """Broadcast contiguous trailing integer indices within each prefix row."""
++    shape = list(x.shape)
++    first = next((i for i, idx in enumerate(indices) if idx is not None), len(shape))
++    if len(indices) != len(shape) or first == len(shape) or any(
++        i is None for i in indices[first:]
++    ):
++        raise NotImplementedError("tt-crank: expected a contiguous indexed suffix")
++    prefix, suffix = shape[:first], shape[first:]
++    out = _numpy_broadcast_shape([list(i.shape) for i in indices[first:]])
++    rows, cols, count = math.prod(prefix), math.prod(suffix), math.prod(out)
++    if not out or min(rows, cols, count) <= 0 or cols > 2**31 - 1:
++        raise NotImplementedError("tt-crank: unsupported gather extent")
++    linear = None
++    for size, index in zip(suffix, indices[first:]):
++        i = mb.typecast(index, _native.DataType.Int32)
++        i = _broadcast_to(mb, _normalize_neg_index(mb, i, size), out)
++        if linear is None:
++            linear = i
++        else:
++            linear = mb.add(mb.mul(linear, mb.scalar_like(linear, float(size))), i)
++    index = _broadcast_to(mb, mb.reshape(linear, [1, count]), [rows, count])
++    return mb.reshape(x, [rows, cols]), index, prefix + out
++
++
++@_lowering(_aten.index_put.default)
++@_skip_prepare(_aten.index_put.default)
++def _(mb, x, indices, values, accumulate=False):
++    # Autograd scatters into the original spatial extent. Repeated nearest
++    # neighbours must add their gradients rather than overwrite one another.
++    if not accumulate:
++        raise NotImplementedError("tt-crank: only accumulating index_put supported")
++    base, index, shape = _suffix_indices(mb, x, indices)
++    source = mb.reshape(_broadcast_to(mb, values, shape), list(index.shape))
++    return mb.reshape(mb.scatter_sum(base, index, source, 1), list(x.shape))
++
++
+ @_lowering(_aten.index.Tensor)
+ @_skip_prepare(_aten.index.Tensor)
+ def _(mb, x, indices):
+@@ -808,6 +842,9 @@ def _(mb, x, indices):
+ 
+     dims = [d for d, _ in non_none]
+     k = len(non_none)
++    if k > 1 and dims[0] > 0:
++        base, index, shape = _suffix_indices(mb, x, indices)
++        return mb.reshape(mb.gather(base, index, 1), shape)
+     if dims != list(range(k)) or k != len(in_shape):
+         raise NotImplementedError(
+             "tt-crank compile: aten.index.Tensor supports a single index, or index "
+diff --git a/tt-crank/src/engine/ttir_module_builder.cpp b/tt-crank/src/engine/ttir_module_builder.cpp
+index 40e32e2d2..e76bd2eee 100644
+--- a/tt-crank/src/engine/ttir_module_builder.cpp
++++ b/tt-crank/src/engine/ttir_module_builder.cpp
+@@ -1028,6 +1028,14 @@ mlir::Value build_embedding_backward(ModuleBuilder &mb, mlir::Value indices, mli
+     return result;
+ }
+ 
++mlir::Value build_scatter_sum(ModuleBuilder &mb, mlir::Value input, mlir::Value index,
++                              mlir::Value source, int64_t dim) {
++    auto reduce = mlir::tt::ttcore::ReduceTypeAttr::get(mb.attrs().getContext(), mlir::tt::ttcore::ReduceType::Sum);
++    auto indices = mb.insert_typecast(index, mb.attrs().getI32Type());
++    return mb.create<mlir::tt::ttir::ScatterOp>(input.getType(), input, indices, source,
++                                               mb.attrs().getI32IntegerAttr(as<int32_t>(dim)), reduce).getResult();
++}
++
+ mlir::Value build_gather(ModuleBuilder &mb, mlir::Value input, mlir::Value index, int64_t dim) {
+     // torch.gather semantics (ttir.gather): `index` has the same rank as
+     // `input`; the result has `index`'s shape and `input`'s element type.
+diff --git a/tt-crank/src/engine/ttir_module_builder.hpp b/tt-crank/src/engine/ttir_module_builder.hpp
+index 9688ec778..ef61cfc42 100644
+--- a/tt-crank/src/engine/ttir_module_builder.hpp
++++ b/tt-crank/src/engine/ttir_module_builder.hpp
+@@ -479,6 +479,8 @@ TT_CRANK_API mlir::Value build_embedding_backward(ModuleBuilder &mb, mlir::Value
+ // Emit TTIR for torch.gather along `dim` (ttir.gather): `index` has the same rank
+ // as `input`; the result takes `index`'s shape and `input`'s element type.
+ TT_CRANK_API mlir::Value build_gather(ModuleBuilder &mb, mlir::Value input, mlir::Value index, int64_t dim);
++TT_CRANK_API mlir::Value build_scatter_sum(ModuleBuilder &mb, mlir::Value input, mlir::Value index,
++                                            mlir::Value source, int64_t dim);
+ 
+ // Emit TTIR for N-D matrix multiplication. Handles batched matmul for rank >= 3
+ // inputs. Inputs must share element type — callers must promote first.
+diff --git a/tt-crank/src/torch/_native.cpp b/tt-crank/src/torch/_native.cpp
+index 5c6ed8cde..07ad640a1 100644
+--- a/tt-crank/src/torch/_native.cpp
++++ b/tt-crank/src/torch/_native.cpp
+@@ -394,6 +394,10 @@ public:
+         assert_builder();
+         return tk::build_clamp(*mb_, input, min_val, max_val);
+     }
++    mlir::Value scatter_sum(mlir::Value input, mlir::Value index, mlir::Value source, int64_t dim) {
++        assert_builder();
++        return ::tt::crank::build_scatter_sum(*mb_, input, index, source, dim);
++    }
+     mlir::Value gather(mlir::Value input, mlir::Value index, int64_t dim) {
+         assert_builder();
+         return tk::build_gather(*mb_, input, index, dim);
+@@ -963,6 +967,7 @@ NB_MODULE(_native, m) {
+         .def("logical_not", &PyModuleBuilder::logical_not, "input"_a)
+         .def("clamp", &PyModuleBuilder::clamp, "input"_a, "min"_a, "max"_a)
+         .def("gather", &PyModuleBuilder::gather, "input"_a, "index"_a, "dim"_a)
++        .def("scatter_sum", &PyModuleBuilder::scatter_sum, "input"_a, "index"_a, "source"_a, "dim"_a)
+         .def("gelu", &PyModuleBuilder::gelu, "input"_a)
+         .def("div", &PyModuleBuilder::div, "lhs"_a, "rhs"_a)
+         .def("pow", &PyModuleBuilder::pow, "lhs"_a, "rhs"_a)
+diff --git a/tt-crank/tests/python/test_spatial_index.py b/tt-crank/tests/python/test_spatial_index.py
+new file mode 100644
+index 000000000..c522ba6c9
+--- /dev/null
++++ b/tt-crank/tests/python/test_spatial_index.py
+@@ -0,0 +1,21 @@
++# SPDX-License-Identifier: Apache-2.0
++import torch
++from tt_crank.torch.testing import OPT_MODES, strict_no_fallback
++
++
++def test_suffix_index_broadcast_and_repeated_gradient():
++    def select(x, rows, cols):
++        return x[:, :, rows, cols]
++
++    x = (torch.arange(2 * 32 * 8 * 16) % 127).reshape(2, 32, 8, 16).bfloat16().requires_grad_()
++    rows = torch.tensor([[0], [1], [1], [-1]])
++    cols = torch.tensor([0, 5, 15, -2])
++    expected = select(x, rows, cols)
++    expected.sum().backward()
++    device = x.detach().to("tt").requires_grad_()
++    with strict_no_fallback():
++        compiled = torch.compile(select, backend="tt", fullgraph=True, options=OPT_MODES["compile-opt0"])
++        actual = compiled(device, rows.to("tt"), cols.to("tt"))
++        actual.backward(torch.ones_like(expected).to("tt"))
++        torch.testing.assert_close(actual.cpu(), expected, atol=0, rtol=0)
++        torch.testing.assert_close(device.grad.cpu(), x.grad, atol=0, rtol=0)
