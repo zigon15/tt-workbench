@@ -7,6 +7,7 @@ from tt_trace.campaigns import store_path
 from tt_trace.leaderboard import pins
 from tt_trace.ranking import fingerprint, matches, winners
 
+from . import workspace
 from .api import resolve_job
 from .config import SCHEDULING, TOLERANCES, default_workers, validate_scheduling
 from .jobs import now
@@ -196,7 +197,7 @@ def validate_spec(spec, output, directory):
         if "config" in stage:
             data = stage["config"]
             if isinstance(data, str):
-                data = load(directory / data)
+                data = load(workspace.pinned_file(directory / data))
             if isinstance(data, dict) and "workers" not in data and "adaptive_workers" in stage:
                 data = {**data, "workers": default_workers(stage)}
             stage["config"] = normalize(data, output)
@@ -269,9 +270,17 @@ def freeze(spec, previews, output, *, allow_dirty=False):
     )
     sources = {}
     for stack in stacks or [None]:
+        workspace.check_stack(stack)
         sources[stack] = inspect_sources(stack, output)[0]
         require_clean(sources[stack], allow_dirty)
     stack = next(iter(sources))
+    isolation = workspace.current()
+    if isolation:
+        if allow_dirty or any(
+            src["workbench"]["commit"] != isolation["commit"] for src in sources.values()
+        ):
+            raise ValueError("Benchmark workspace changed before freeze")
+        spec = {**spec, "isolation": isolation}
     stages = []
     if (output / "campaigns").is_symlink():
         raise ValueError("Invalid campaign store")
@@ -299,6 +308,8 @@ def freeze(spec, previews, output, *, allow_dirty=False):
             }
         )
     folder = new_folder(output, "campaigns", spec["name"])
+    if isolation:
+        workspace.pin_campaign(folder)
     for name in ("presets", "exports"):
         (folder / name).mkdir()
     save(folder / "configuration.json", spec)
@@ -311,6 +322,7 @@ def freeze(spec, previews, output, *, allow_dirty=False):
             "created_at": now(),
             "configuration_sha256": fingerprint(spec),
             **({"tier": spec["tier"]} if "tier" in spec else {}),
+            **({"isolation": isolation} if isolation else {}),
             **({"frontend": spec["frontend"]} if "frontend" in spec else {}),
             **({"stack_sources": sources} if len(sources) > 1 else {}),
             "sources": sources[stack],

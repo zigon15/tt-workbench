@@ -26,6 +26,25 @@ Save divergent work first. Rerun bootstrap after changing a standard fix.
 `--check` verifies origins, revisions, patched trees and submodules offline.
 [Optional patches](../patches/README.md#isolated-builds) use isolated builds.
 
+## Isolated stack
+
+The [managed worktree](campaigns.md#isolated-execution) needs its own
+compiler installation for TT-Sim. CPU runs and benchmark previews only
+require the isolated Python environment. From the development checkout:
+
+```bash
+uv run tt-profile workspace init --stack reference
+uv run tt-profile build simulator --isolated
+uv run tt-profile build tracy --isolated
+uv run tt-profile smoke --isolated
+```
+
+Use `--stack aligned` for the aligned stack. Use `build crank --isolated`
+and `smoke --frontend crank --isolated` for TT-Crank. Allow space for
+independent builds. Existing installations are left in place. On a change
+of compiler pins or standard fixes, check the required revision and repeat
+the relevant setup before capturing or resuming.
+
 ## Ubuntu 24.04 source build
 
 ```bash

@@ -4,6 +4,47 @@ A [campaign](../benchmarks/README.md#campaigns) freezes an ordered sequence of
 suites. Validation projects trial counts; measured results determine which
 trials advance. Each stage uses one build and worker pool.
 
+## Isolated execution
+
+Use `--isolated` to keep developing during a long capture. Workbench manages
+one detached sibling of the primary checkout (`<repo>-bench`), shared by
+linked Git worktrees. It pins a commit before waiting for the workspace,
+syncs a separate Python environment from `uv.lock` and runs the selected
+revision's CLI. Only use trusted revisions: even validation runs their code.
+
+```bash
+uv run tt-profile workspace init
+uv run tt-profile workspace verify
+uv run tt-profile benchmark validate full --frontend xla --isolated
+```
+
+The default is a clean `HEAD`. With local edits, specify `--revision HEAD`
+to explicitly exclude them. Use the preview's full SHA with `--revision` to
+run exactly that version. Isolation requires a revision with workspace
+support and rejects `--allow-dirty`. Campaign files and suite presets must
+be committed inside the checkout; their paths are resolved in the pinned
+tree. Normal launches keep their existing behaviour.
+
+The launcher's `--output` (default `output/runs` in its working directory)
+remains the run store. Use the same store for status, reports, Trace Explorer
+and resume. Compiler sources, writable builds, caches and the virtual
+environment stay in the managed checkout. See [stack setup](setup.md#isolated-stack).
+Do not link `output/` or `.venv` between checkouts.
+
+`workspace status` shows the checkout and revision. Captures wait for a busy
+workspace; validation and management commands report contention immediately.
+The workspace lock passes to the background coordinator. A separate TT lock
+serialises builds and TT jobs across linked worktrees of this repository.
+Independent clones and direct invocations of upstream tools lack that lock.
+
+Pause, cancel and resume use the normal campaign ID. Resume verifies the
+local `refs/tt-workbench/campaigns/<ID>` pin, restores the recorded revision
+and checks the environment and sources again. Keep these refs for recovery.
+Changes in the development checkout do not affect execution. Changes inside
+the managed worktree can invalidate captures; Workbench refuses to overwrite
+local edits, a manually moved HEAD or an unregistered directory. An interrupted
+capture still follows the existing retry rules.
+
 ## Tier comparisons
 
 [Benchmark tiers](../benchmarks/README.md#benchmark-tiers) use the same

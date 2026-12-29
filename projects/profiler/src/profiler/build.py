@@ -8,12 +8,13 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from tt_trace.artifacts import METAL, OUTPUT, SIMULATOR, TOOLCHAINS, WORKSPACE, load, save
 
+from . import workspace
 from .config import resolve
 from .events import Progress
 from .optimizations import ALL_OPTIONS, supported
@@ -80,19 +81,32 @@ def build_lock(tt, wait=None):
     if not tt:
         yield
         return
-    BUILD_RECORD.parent.mkdir(parents=True, exist_ok=True)
-    with BUILD_RECORD.with_suffix(".lock").open("a") as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if wait is None:
-                    raise ValueError(
-                        "Another TT build or profiling job is using this stack"
-                    ) from None
-                wait()
-                time.sleep(0.25)
+    local = BUILD_RECORD.with_suffix(".lock")
+    paths = [local]
+    if (WORKSPACE / ".git").exists():
+        common = workspace.common_dir(WORKSPACE)
+        paths.insert(0, common / "tt-workbench-stack.lock")
+        # A coordinator in the primary checkout may predate worktree support.
+        primary = common.parent / "output/build/profile-stack.lock"
+        if workspace.current() and primary != local and primary.exists():
+            paths.insert(1, primary)
+    with ExitStack() as locks:
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                raise ValueError("Linked TT stack lock")
+            lock = locks.enter_context(path.open("a"))
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if wait is None:
+                        raise ValueError(
+                            "Another TT build or profiling job is using this stack"
+                        ) from None
+                    wait()
+                    time.sleep(0.25)
         yield
 
 
@@ -143,6 +157,7 @@ def ensure_stack(folder, repos, notify, cancelled, patches=None, *, aligned=Fals
             image="sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4",
         )
     else:
+        workspace.check_stack("reference")
         inputs = build_inputs(repos)
     if patches:
         root, trees = prepare_sources(folder, inputs, patches, notify, cancelled)

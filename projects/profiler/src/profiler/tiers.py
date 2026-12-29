@@ -7,7 +7,7 @@ from tt_trace.artifacts import WORKSPACE, load
 from tt_trace.benchmarks import XLA_MODES
 from tt_trace.campaigns import benchmark_frontend
 
-from . import campaign, scheduler
+from . import campaign, scheduler, workspace
 from .api import resolve_job
 from .campaign_runner import estimate_history, estimates
 from .config import DEFAULT_WORKERS
@@ -235,6 +235,7 @@ def preview(output, spec, suites, *, history=None):
     times = [s["estimate"]["seconds"] for s in stages]
     return {
         "tier": spec["tier"],
+        **({"isolation": workspace.current()} if workspace.current() else {}),
         "frontend": benchmark_frontend(spec),
         "stages": stages,
         "captures": sum(s["captures"] for s in stages),
@@ -262,6 +263,8 @@ def describe(preview):
             f"estimated {duration(preview['seconds'])} · RAM budget {preview['memory_budget_gib']:.1f} GiB"
         )
     ]
+    if info := preview.get("isolation"):
+        lines.append(f"Isolated worktree · {info['commit']}")
     if preview["xla_only"]:
         lines.append("XLA-only changes: Crank runs its standard build for coverage only.")
     if preview["settings"]:

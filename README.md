@@ -17,7 +17,9 @@ uv run tt-explorer-ui
 ```
 
 Start from a clean Git checkout. `--allow-dirty` permits local changes for
-one invocation. Review saved diffs before sharing.
+one invocation. Review saved diffs before sharing. Use
+[isolated execution](docs/campaigns.md#isolated-execution) to continue
+developing during captures.
 
 ## Guides
 

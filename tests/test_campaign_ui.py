@@ -1,6 +1,7 @@
 from PySide6.QtWidgets import QApplication
 
 from profiler.campaign import create
+from profiler.cli import parser
 from tt_explorer.runs.campaigns import CampaignDialog
 from tt_explorer.runs.tiers import BenchmarkDialog
 from tt_explorer.window import Viewer
@@ -131,5 +132,33 @@ def test_monitor_reads_cli_campaign(tmp_path):
     assert dialog.actions["resume"].isEnabled()
     dialog.close()
     assert status(folder)["status"] == "queued"
+    host.close()
+    app.processEvents()
+
+
+def test_isolated_benchmark_uses_explicit_cli_selection(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    host = Viewer(tmp_path)
+    monitor = CampaignDialog(host.runs_page)
+    monitor.dirty.setChecked(True)
+    monitor.isolated.setChecked(True)
+    assert monitor.revision.isEnabled() and not monitor.dirty.isEnabled()
+    assert not monitor.dirty.isChecked()
+    dialog = BenchmarkDialog(monitor)
+    dialog.tier.setCurrentIndex(dialog.tier.findData("full"))
+    dialog.frontend.setCurrentIndex(dialog.frontend.findData("xla"))
+    dialog.options["fx_fusion"].setCurrentIndex(dialog.options["fx_fusion"].findData(False))
+    assert dialog.run.isEnabled() and "Local preview" in dialog.preview.toPlainText()
+    args = parser().parse_args(["benchmark", "validate", *dialog.arguments(), "--isolated"])
+    assert args.isolated and args.frontend == "xla" and args.mode == "both"
+    assert args.fx_fusion is False and args.crank_execution is None
+    launched = []
+    monitor.invoke = lambda command, done: launched.append(command)
+    monitor.revision.setText("HEAD~1")
+    monitor.launch_isolated("benchmark", dialog.arguments())
+    assert launched[0][:3] == ["benchmark", "validate", "full"]
+    assert launched[0][-3:] == ["--isolated", "--revision", "HEAD~1"]
+    dialog.close()
+    monitor.close()
     host.close()
     app.processEvents()

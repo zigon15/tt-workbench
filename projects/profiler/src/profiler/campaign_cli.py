@@ -20,6 +20,7 @@ from tt_trace.campaigns import (
 )
 from tt_trace.patches import selection_label
 
+from . import workspace
 from .campaign import create, validate
 from .campaign_runner import Runner, export
 
@@ -42,6 +43,7 @@ def add_commands(subs):
         p.add_argument("--output", type=Path, default=argparse.SUPPRESS)
         p.add_argument("--json", action="store_true")
         if action in ("run", "validate"):
+            workspace.options(p)
             p.add_argument("config", type=Path)
         elif action == "status":
             p.add_argument("id", nargs="?")
@@ -77,8 +79,22 @@ def request(folder, action):
 
 
 def launch(folder, *, allow_dirty=False, retry=False, background=True, resume=True):
-    if active(folder) or read_campaign(folder)["status"] in ("completed", "cancelled"):
+    state = read_campaign(folder)
+    if active(folder) or state["status"] in ("completed", "cancelled"):
         raise ValueError("Choose an inactive, unfinished campaign")
+    if state.get("isolation") and not workspace.current():
+        if allow_dirty:
+            raise ValueError("Isolated campaigns require committed sources")
+        command = ["campaign", "resume", folder.name]
+        if background:
+            command.append("--background")
+        if retry:
+            command.append("--retry-failed")
+        return workspace.Workspace().execute(
+            command, folder.parents[1], saved={**state["isolation"], "id": folder.name}
+        )
+    if state.get("isolation") != workspace.current():
+        raise ValueError("Campaign workspace identity changed")
     if resume:
         (folder / "pause").unlink(missing_ok=True)
     if background:
@@ -99,6 +115,7 @@ def launch(folder, *, allow_dirty=False, retry=False, background=True, resume=Tr
         with (folder / "logs/runner.log").open("ab") as log:
             proc = subprocess.Popen(
                 args,
+                **workspace.child_options(),
                 start_new_session=True,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
@@ -130,6 +147,8 @@ def display(state, as_json):
     print(
         f"{state['id']} · {state['status']} · {state.get('reason') or ''} · ETA {str(eta) + 's' if eta is not None else 'unknown'}"
     )
+    if info := state.get("isolation"):
+        print(f"  Isolated worktree · {info['commit']}")
     for stage in state["stages"]:
         counts = stage.get("counts") or dict(
             Counter(m.get("status", "queued") for m in stage.get("models", {}).values())
@@ -154,11 +173,22 @@ def dispatch(args):
     if action == "validate":
         _, previews = validate(args.config, output)
         counts = {k: len(v["profiles"]) for k, v in previews.items()}
-        print(
-            json.dumps(counts)
-            if args.json
-            else f"Valid campaign · preview before selection: {counts}"
-        )
+        if args.json:
+            if info := workspace.current():
+                from .patches import read_series
+
+                patches = {
+                    key: read_series(data, output)[0]["sets"]
+                    for key, data in previews.items()
+                    if data.get("performance_patches")
+                }
+                print(json.dumps({"isolation": info, "stages": counts, "patches": patches}))
+            else:
+                print(json.dumps(counts))
+        else:
+            if info := workspace.current():
+                print(f"Isolated worktree · {info['commit']}")
+            print(f"Valid campaign · preview before selection: {counts}")
         return 0
     if action == "list" or (action == "status" and not args.id):
         entries = list(campaigns(output))

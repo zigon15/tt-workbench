@@ -25,6 +25,7 @@ from tt_trace.artifacts import (
 from tt_trace.campaigns import resource_summary
 from tt_trace.patches import selection_label
 
+from . import workspace
 from .api import PROFILE_KEYS, Cancellation, SuiteRerun, catalog, run_profile
 from .build import build_lock
 from .config import ADAPTIVE_WORKERS, CHOICES, DEFAULT_WORKERS, SCHEDULING, default_workers
@@ -114,6 +115,7 @@ def benchmark_commands(subs):
                 help="add missing CPU output cosines from retained tensors in a completed benchmark",
             )
             continue
+        workspace.options(p)
         p.add_argument(
             "tier",
             nargs="?",
@@ -213,6 +215,7 @@ def parser():
     from .campaign_cli import add_commands
 
     add_commands(subs)
+    workspace.add_commands(subs)
     benchmark_commands(subs)
     compilation = subs.add_parser(
         "compilation", help="inspect capture, suite or campaign cache statistics"
@@ -251,14 +254,17 @@ def parser():
     sets = subs.add_parser("patches", help="list standard fixes and optional patch sets by purpose")
     sets.add_argument("--json", action="store_true")
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
+    workspace.options(build)
     build.add_argument("target", choices=BUILDS)
     build.add_argument("--stack", choices=CHOICES["stack"])
     smoke = subs.add_parser("smoke", help="run a Blackhole addition using the simulator")
+    workspace.options(smoke)
     smoke.add_argument("--frontend", choices=("xla", "crank"), default="xla")
     smoke.add_argument("--stack", choices=CHOICES["stack"])
     smoke.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     run = argparse.ArgumentParser(add_help=False)
+    workspace.options(run)
     run.add_argument(
         "--config", type=Path, help="read a preset or run manifest (flags override fields)"
     )
@@ -783,9 +789,20 @@ def leaderboard_command(args):
 
 
 def main(argv=None):
-    cli = parser()
-    args = cli.parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
     try:
+        workspace.attach()
+        if (
+            "--isolated" in argv
+            and not workspace.current()
+            and not {"--help", "-h"}.intersection(argv)
+        ):
+            return workspace.delegate(argv)
+        cli = parser()
+        args = cli.parse_args(argv)
+        routed = workspace.route(args)
+        if routed is not None:
+            return routed
         if args.command is None:
             cli.print_help()
             return 0

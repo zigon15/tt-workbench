@@ -30,6 +30,7 @@ class BenchmarkDialog(QDialog):
         from profiler.patches import patch_catalog
 
         self.output = parent.output
+        self.isolated = parent.isolated.isChecked()
         self.history = tiers.estimate_history(self.output)
         self.setWindowTitle("New benchmark")
         self.resize(830, 650)
@@ -131,6 +132,8 @@ class BenchmarkDialog(QDialog):
         actions.addStretch()
         button(actions, "Cancel", self.reject)
         self.run = button(actions, "Run benchmark…", self.approve)
+        if self.isolated:
+            self.run.setText("Validate pinned revision…")
         for box in (
             self.tier,
             self.frontend,
@@ -175,32 +178,68 @@ class BenchmarkDialog(QDialog):
         self.xla_hint.setText(hint)
         self.patches.set_stack(self.stack.currentText() == "aligned")
         try:
-            self.plan = tiers.plan(
-                self.output,
-                tier,
-                frontend=frontend,
-                mode=mode,
-                workers=self.workers.currentData() if xla else None,
-                stack=self.stack.currentText() if xla else None,
-                tt_mode=self.tt_mode.currentData() if xla else None,
-                sweep=sweep,
-                confirm=self.confirm.currentData() if search else None,
-                crank_execution=self.execution.currentText() if frontend != "xla" else None,
-                patches=self.patches.configuration().get("performance_patches", []) if xla else [],
-                settings={
+            self.request = {
+                "tier": tier,
+                "frontend": frontend,
+                "mode": mode,
+                "workers": self.workers.currentData() if xla else None,
+                "stack": self.stack.currentText() if xla else None,
+                "tt_mode": self.tt_mode.currentData() if xla else None,
+                "sweep": sweep,
+                "confirm": self.confirm.currentData() if search else None,
+                "crank_execution": self.execution.currentText() if frontend != "xla" else None,
+                "patches": self.patches.configuration().get("performance_patches", [])
+                if xla
+                else [],
+                "settings": {
                     k: box.currentData()
                     for k, box in self.options.items()
                     if xla and box.currentIndex()
                 },
-            )
+            }
+            self.plan = tiers.plan(self.output, **self.request)
             self.projected = tiers.preview(self.output, *self.plan, history=self.history)
-            self.preview.setPlainText(tiers.describe(self.projected))
+            prefix = (
+                "Local preview. Review the pinned plan before launch.\n" if self.isolated else ""
+            )
+            self.preview.setPlainText(prefix + tiers.describe(self.projected))
             self.run.setEnabled(True)
         except (OSError, KeyError, ValueError, TypeError) as exc:
             self.preview.setPlainText(str(exc))
             self.run.setEnabled(False)
 
+    def arguments(self):
+        """Forward the selection, so the pinned profiler builds its own plan."""
+        request = self.request
+        args = [request["tier"]]
+        modes = {
+            "both": "--include-inference",
+            "backward": "--backward-only",
+            "inference": "--inference-only",
+        }
+        if request["mode"] in modes:
+            args.append(modes[request["mode"]])
+        for key in ("frontend", "workers", "stack", "tt_mode", "crank_execution", "sweep"):
+            if request[key] is not None:
+                flag = "compiler-sweep" if key == "sweep" else key.replace("_", "-")
+                args.extend(["--" + flag, str(request[key])])
+        if request["confirm"] is not None:
+            args.append("--confirm" if request["confirm"] else "--screen")
+        for patch in request["patches"]:
+            args.extend(["--patch", patch])
+        for name, value in request["settings"].items():
+            flag = name.replace("_", "-")
+            if isinstance(value, bool):
+                args.append(("--" if value else "--no-") + flag)
+            else:
+                args.extend(["--" + flag, str(value)])
+        return args
+
     def approve(self):
+        if self.isolated:
+            # The final confirmation uses the selected revision's validated plan.
+            self.accept()
+            return
         text = self.preview.toPlainText().splitlines()[0]
         if self.projected["tier"] == "full" and any(s["patches"] for s in self.projected["stages"]):
             text += "\nApprove Full with XLA patches after reviewing the ResNet-18 results?"

@@ -25,7 +25,7 @@ from tt_trace.ranking import candidates, fingerprint, winners
 from tt_trace.reports import bundle
 from tt_trace.retention import superseded
 
-from . import resources, scheduler
+from . import resources, scheduler, workspace
 from .api import resolve_job
 from .campaign import checked_suite, identity, materialize
 from .events import Cancellation, ModelStatus, Resources, SuiteStarted
@@ -482,6 +482,11 @@ class Runner(Cancellation):
             if self.state["status"] in ("completed", "cancelled"):
                 raise ValueError("Campaign is finished")
             self.spec = configuration(self.folder, self.state)
+            if (
+                self.spec.get("isolation") != workspace.current()
+                or self.state.get("isolation") != workspace.current()
+            ):
+                raise ValueError("Run the campaign in its pinned workspace")
             for name in ("presets", "exports"):
                 if (self.folder / name).is_symlink():
                     raise ValueError("Linked campaign output directory")

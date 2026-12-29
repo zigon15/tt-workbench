@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from tt_trace.artifacts import load, model_path, new_folder, new_run, save
 
-from . import scheduler
+from . import scheduler, workspace
 from .build import BUILD_RECORD, build_lock, prepare_stack, stack_root
 from .capture import CAPTURE_ERRORS, capture, record_failure
 from .config import DEFAULT_RAM_TARGET, default_workers
@@ -97,6 +97,10 @@ def run_job(
         "workers": workers,
         "started_at": now(),
     }
+    if isolation := workspace.current():
+        if allow_dirty or repos["workbench"]["commit"] != isolation["commit"]:
+            raise ValueError("Isolated capture source revision changed")
+        provenance["isolation"] = isolation
     if adaptive:
         provenance.update(
             adaptive_workers=True, ram_target=suite.get("ram_target", DEFAULT_RAM_TARGET)
