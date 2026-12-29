@@ -25,6 +25,9 @@ Valid tiled inputs keep the same selection logic. Independent of the
 The embedded `test_matmul_rejects_incomplete_output_tiles` checks both
 axes and valid tiled controls. [Model checks](../../../benchmarks/campaigns/aligned-layout-recovery.json)
 cover both failing levels (`4288398c`, `42f8f88b`) and Tiny MLP training.
+Both direct controls crashed with SIGFPE. All operator and AlexNet inference
+checks passed on [the combined build](../../../docs/optimisations.md#aligned-layout-recovery).
+Tiny MLP returned identical tensors with unchanged calls and tracked peak.
 The [reference evidence](../../fixes/matmul-tiles/README.md#validation)
 uses a different backend revision.
 

@@ -103,6 +103,17 @@ The [earlier ReLU probes](optimisations.md#native-backward-diagnostics)
 support a rounding explanation for Tiny CNN and encoder-decoder. These
 captures lack probes, so precise attribution remains open.
 
+## Layout candidate decisions
+
+All five original failing cases completed on the [combined build](optimisations.md#aligned-layout-recovery).
+Neither guard changes arithmetic. Results are untimed and the original
+failures prevent valid before/after cycle comparisons.
+
+| Candidate | Evidence | Cost and limits | Recommendation |
+|---|---|---|---|
+| `aligned-matmul-tiles` | Incomplete M and N direct controls crashed; both now reject cleanly. Both AlexNet inference levels pass. | Host validation; Tiny MLP calls and memory unchanged. Invalid row-major inputs require a legal alternative. | **Promote** for program selection. |
+| `aligned-sharded-readback` | Three backward crashes resolved. All gradients and outputs exactly match level 1, including strict failures. Five compiler regressions pass. | One or two DRAM copies per affected model. Timing and incremental memory unknown. Only unaligned height-sharded host readback. | **Promote** for readback. |
+
 ## ResNet-18 resolution checks
 
 Inference passed at 32, 64 and 224 pixels at level 1 (cosines 0.999947,

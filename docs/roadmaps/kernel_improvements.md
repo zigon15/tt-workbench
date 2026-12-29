@@ -55,7 +55,9 @@ oversized inputs. Verify AlexNet filter gradients with sliced weight packing.
 L1 shards to interleaved DRAM before row-major conversion. The
 [Residual CNN copy](../optimisations.md#shard-fix-device-costs) took 274
 median cycles. The [aligned controls](../model-correctness.md#aligned-tt-xla-execution-failures)
-failed before returning gradients; aligned cycle and traffic costs are unknown.
+failed before returning gradients. The [combined build](../optimisations.md#aligned-layout-recovery)
+inserted one DRAM copy in Tiny CNN and Residual CNN and two in encoder-decoder.
+Aligned cycle and traffic costs are unknown.
 
 Check whether TT-MLIR can use TT-NN's `untilize_with_unpadding` directly
 from height-sharded input to interleaved output. Verify widths 8, 16 and

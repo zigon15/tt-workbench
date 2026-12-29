@@ -263,6 +263,40 @@ and [narrow readback](../patches/candidates/aligned-sharded-readback/README.md)
 on a single private build. Both pin unchanged reference fixes. Failed
 controls have no usable timing baseline.
 
+Campaign `c12453a8`, commit `349798b`, snapshot `0c7af6cc9ca9`, private
+build `6a85e0810fd6`, selection `72003bc8689e`. Aligned TT-XLA Performance
+on Blackhole TT-Sim, seed 7, four-worker cap, one cold BF16 step without
+timing or NoC. HiFi4 and FP32 accumulation verified on 41/41 applicable
+dispatches. No fallbacks. Base pins, model, inputs and eager CPU hashes
+matched the corresponding standard checks (`a76102df`).
+
+| Workload · level | Standard → combined | Calls | Peak live bytes | Host RSS GiB / reserved |
+|---|---|---:|---:|---:|
+| AlexNet 224 inference · 1 | SIGFPE → pass, output cosine 0.999986 | 50 | 267,294,028 | 1.48 / 9 |
+| AlexNet 224 inference · 2 | SIGFPE → pass, output cosine 0.999992 | 46 | 264,082,764 | 1.52 / 9 |
+| Tiny CNN 8 training · 2 | Readback failure → pre-existing mismatch | 59 | 10,617,372 | 0.79 / 5 |
+| Residual CNN 16 training · 2 | Readback failure → pre-existing mismatch | 70 | 10,941,308 | 0.81 / 5 |
+| Encoder-decoder 32 training · 2 | Readback failure → pre-existing mismatch | 215 | 28,885,020 | 0.95 / 5 |
+| Tiny MLP 128 training · 2 | Strict pass → exact match | 40 → 40 | 681,216 → 681,216 | 0.78 → 0.75 / 3 |
+
+`588db6d6` and `1e399f76` recovered both AlexNet outputs; both also
+passed against level 0 `c556bd88`. `tt-profile compare` found exact
+agreement with all three available CNN outputs from `c256a61c`. That
+control lacks all gradients. Independently, all 16 CNN outputs and native
+gradients matched `4288398c` level 1 exactly, including [every strict
+failure](model-correctness.md#small-cnn-gradients). All six Tiny MLP
+tensors matched level 2. The failed controls cannot establish speedups.
+
+The unpatched direct matmul tests both died with SIGFPE on incomplete M
+and N tiles. Both passed on the patched build, including valid tiled
+products. `sharded_readback.mlir` failed at widths 8, 16 and 47 before
+the fix. All five `DecomposeLayouts` files passed FileCheck after it.
+TTNN IR inserts `to_memory_config` before untilizing. Sharded-to-interleaved
+DRAM dispatches: Tiny CNN `1000448`, Residual CNN `3100672`, encoder-decoder
+`12087296` and `12130304`. Operator logs: `output/diagnostics/layout-recovery.Y8jPV4Wv/`.
+
+### Aligned input filters
+
 The [224×224 filter checks](../benchmarks/presets/aligned-input-filters.json)
 isolate the first convolution of ResNet-18 and AlexNet. The [halo candidate](../patches/candidates/aligned-conv-halo/README.md)
 reuses the reference TTIR batch split. The [packing candidate](../patches/candidates/aligned-sliced-packing/README.md)

@@ -23,13 +23,16 @@ of the [matmul candidate](../aligned-matmul-tiles/README.md).
 
 The embedded `sharded_readback.mlir` covers widths 8, 16 and 47, aligned
 widths 32 and 64 and an interleaved input. [Model checks](../../../benchmarks/campaigns/aligned-layout-recovery.json)
-cover all three backward failures. Compare their recovered gradients
-individually against CPU and the completed level 0 and 1 controls.
+cover all three backward failures. All five FileCheck files passed on
+[the combined build](../../../docs/optimisations.md#aligned-layout-recovery).
+Native gradients returned; all 16 CNN tensors matched level 1 exactly.
+Strict CPU mismatches remain visible and pre-existing.
 
 ## Performance
 
-**Untimed · moderate risk.** Desharding can add a copy, temporary DRAM
-storage and NoC traffic. The [reference timing](../../fixes/sharded-readback/README.md#performance)
+**Untimed · moderate risk.** Desharding added one DRAM copy for Tiny CNN
+and Residual CNN and two for encoder-decoder. Temporary memory and NoC
+traffic can increase. The [reference timing](../../fixes/sharded-readback/README.md#performance)
 does not measure the aligned build.
 
 ## Limitations

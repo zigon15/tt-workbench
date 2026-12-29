@@ -9,14 +9,11 @@
 
 ### Active correctness work
 
-- [ ] **Urgent: AlexNet 224×224 compilation crashes** on aligned TT-XLA
-  levels 1 and 2 inference and level 1 training (`4288398c`, `42f8f88b`).
-  Level 0 inference passes. Check the [empty-tile guard](patches/candidates/aligned-matmul-tiles/README.md)
-  against the SIGFPE.
-- [ ] **Urgent: level 2 training readback fails** on aligned TT-XLA
-  (`c256a61c`). Tiny CNN (32×8), Residual CNN and encoder-decoder (32×16)
-  all pass forward, then return no gradients. Check the
-  [readback guard](patches/candidates/aligned-sharded-readback/README.md).
+- [ ] **Urgent: approval pending** for the [two layout guards](docs/model-correctness.md#layout-candidate-decisions).
+  AlexNet inference at levels 1 and 2 and all three level 2 CNN backward
+  crashes recovered (`c12453a8`). Standard aligned builds still fail.
+- [ ] **Urgent: AlexNet training** also hit SIGFPE at level 1 (`4288398c`).
+  Check native backward after the layout and convolution guards.
 - [ ] **Urgent: ResNet-18 224×224 training** (`763f9c74`): forward passes,
   backward exceeds the 65,535-page limit. Verify the [halo split](patches/candidates/aligned-conv-halo/README.md)
   and [weight packing](patches/candidates/aligned-sliced-packing/README.md)
