@@ -83,6 +83,11 @@ def capture_steps(run, cfg, graphs, runtime, emit):
     fixture = read_tensors(run / "inputs/fixture.pt")
     model = make_model(cfg["experiment"], cfg["size"])
     model.load_state_dict({k: fixture[k] for k in model.state_dict()})
+    if cfg.get("probe_batchnorm"):
+        from .probes import BatchNormProbes
+
+        graphs.batchnorm = BatchNormProbes(model, cfg["probe_batchnorm"])
+        save(run / "graphs/batchnorm.json", graphs.batchnorm.eps)
     dtype = getattr(torch, cfg["precision"])
     training = cfg.get("backward") != "none"
     model.to(dtype=dtype).to(device).train(training)
@@ -140,6 +145,8 @@ def capture_steps(run, cfg, graphs, runtime, emit):
                 results.update(model.statistics(observations))
             if graphs.probes:
                 results.update(graphs.probes.collect())
+            if graphs.batchnorm:
+                results.update(graphs.batchnorm.collect())
             torch.save(
                 {k: v.detach().cpu().clone() for k, v in results.items() if v is not None},
                 run / f"tensors/{step}_{phase}.pt",

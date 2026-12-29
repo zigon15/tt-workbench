@@ -110,6 +110,11 @@ def guidance(catalog, experiment, backend, precision, backward, reference):
             "layer4.*. Adds graph outputs to check activations, masks and gradients. "
             "Diagnostic runs are excluded from rankings."
         ),
+        "probe_batchnorm": (
+            "Compiled TT-Crank training only. Enter * or a module pattern. "
+            "Local checks use the device layer input and incoming gradient on CPU. "
+            "Model checks retain the original CPU reference. Excluded from rankings."
+        ),
         "precision": (
             "Input precision also applies to model weights and any supplied output gradient. "
             "BF16 has fewer significant bits than FP32 and looser default error limits."

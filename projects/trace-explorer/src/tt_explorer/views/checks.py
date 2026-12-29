@@ -189,6 +189,8 @@ class ChecksView(QWidget):
             title += f"   /   {len(rows)} shown"
         if meta.get("probe_relu"):
             title += f"   /   ReLU diagnostics: {meta['probe_relu']} · excluded from rankings"
+        if meta.get("probe_batchnorm"):
+            title += f"   /   BatchNorm diagnostics: {meta['probe_batchnorm']} · local: uses device inputs"
         self.check_title.setText(title)
         status = results["training_quality"]
         self.quality.setVisible(bool(steps))

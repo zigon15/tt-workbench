@@ -110,11 +110,12 @@ def capture_summary(cfg, traffic):
         lines.append(f"- Peak host RSS: {peak / 1024**2:.1f} MiB (largest individual stage)")
     if cfg.get("training_quality"):
         lines.append(f"- Training quality (provisional): **{cfg['training_quality']}**")
-    if cfg.get("probe_relu"):
-        lines.append(
-            f"- ReLU probes: `{cfg['probe_relu']}` · diagnostic only, excluded from rankings. "
-            f"Inspect with `tt-profile analyse {cfg['run_id']} --probes`."
-        )
+    for option, label in (("probe_relu", "ReLU"), ("probe_batchnorm", "BatchNorm")):
+        if cfg.get(option):
+            lines.append(
+                f"- {label} probes: `{cfg[option]}` · diagnostic only, excluded from rankings. "
+                f"Inspect with `tt-profile analyse {cfg['run_id']} --probes`."
+            )
     if packing := cfg.get("input_packing"):
         lines.append(f"- One-time host NHWC packing: {packing['host_ns']:,} ns before upload")
     for repo, info in cfg.get("provenance", {}).get("repositories", {}).items():

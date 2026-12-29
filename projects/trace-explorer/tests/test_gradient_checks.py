@@ -215,10 +215,20 @@ def test_saved_cpu_failure_counts_follow_filters_and_exports(app, trace, gradien
 @pytest.mark.parametrize("phase", [None, "forward", "backward"])
 def test_relu_probes_and_exports(app, trace, gradients, tmp_path, phase):
     manifest = trace / "manifest.json"
-    save(manifest, {**load(manifest), "probe_relu": "*"})
+    save(manifest, {**load(manifest), "probe_relu": "*", "probe_batchnorm": "*"})
     gradients["tensors"][0].update(probe="relu#1", role="output", mask_changes=3, elements=50)
     gradients["tensors"][1].update(
         probe="relu#1", role="grad_in", gate_errors=0, mask_error_pct=75.0
+    )
+    gradients["tensors"].append(
+        {
+            **gradients["tensors"][0],
+            "tensor": "local:bn1:output",
+            "module": "bn1",
+            "probe": "bn1",
+            "local_reference": True,
+            "mask_changes": None,
+        }
     )
     save(trace / "reports/comparison.json", gradients)
     state = Selection()
@@ -227,11 +237,14 @@ def test_relu_probes_and_exports(app, trace, gradients, tmp_path, phase):
     state.filter(phase=phase)
     view.display(True, True)
     assert "ReLU diagnostics" in view.check_title.text()
+    assert "BatchNorm diagnostics" in view.check_title.text()
     assert not view.checks.isColumnHidden(9)
     if phase != "backward":
         assert view.checks.item(0, 9).text() == "3"
     if phase != "forward":
-        index = 0 if phase else 1
+        index = next(
+            i for i in range(view.checks.rowCount()) if view.checks.item(i, 1).text() == "a.grad"
+        )
         assert view.checks.item(index, 10).text() == "0"
         assert view.checks.item(index, 11).text() == "75"
     path = tmp_path / "probes.zip"

@@ -103,7 +103,7 @@ def preset(data):
             valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
         elif key == "tt_python":
             raise ValueError("Remove tt_python from this preset to use the source-built TT stack")
-        elif key in ("reference", "name", "description", "probe_relu"):
+        elif key in ("reference", "name", "description", "probe_relu", "probe_batchnorm"):
             valid = isinstance(value, str) and value.strip() and "\0" not in value
         else:
             raise ValueError(f"Unknown preset field: {key}")
@@ -138,6 +138,7 @@ class Profile:
     variant: str | None = None
     jit_diagnostics: bool | None = None
     probe_relu: str | None = None
+    probe_batchnorm: str | None = None
     kernel_cache: str | None = None
     refresh_fixture: bool | None = None
 
@@ -225,9 +226,13 @@ def resolve(output, options):
     if values.get("probe_relu") and (
         backward != "native"
         or execution != "compiled"
-        or (tt and (frontend != "xla" or values["tt_mode"] != "metadata"))
+        or (frontend == "xla" and values["tt_mode"] != "metadata")
     ):
-        raise ValueError("ReLU probes require compiled native training on CPU or TT-XLA metadata")
+        raise ValueError("ReLU probes require compiled native training (TT-XLA needs metadata)")
+    if values.get("probe_batchnorm") and (
+        frontend != "crank" or execution != "compiled" or backward != "native"
+    ):
+        raise ValueError("BatchNorm probes require compiled TT-Crank native training")
     noc = values.get("noc", False)
     timing = values.get("device_timing", noc)
     if noc and not timing:
@@ -291,6 +296,7 @@ def resolve(output, options):
         variant=values.get("variant"),
         jit_diagnostics=values.get("jit_diagnostics"),
         probe_relu=values.get("probe_relu"),
+        probe_batchnorm=values.get("probe_batchnorm"),
         kernel_cache=values.get("kernel_cache"),
         refresh_fixture=values.get("refresh_fixture"),
         backend=backend,

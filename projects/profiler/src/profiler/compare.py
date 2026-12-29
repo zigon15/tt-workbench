@@ -8,8 +8,14 @@ from tt_trace.checks import FAILURE_COUNTS, worst_quality
 from .gradients import GRADIENT_LIMITS, GradientStats, GradientStep
 from .tensors import fingerprint, read_tensors
 
+PROBE_PREFIXES = ("probe:", "batchnorm:")
 
-def cpu_reference_issue(cfg, reference, meta, eager):
+
+def model_tensors(values):
+    return {k: v for k, v in values.items() if not k.startswith(PROBE_PREFIXES)}
+
+
+def cpu_reference_issue(cfg, reference, meta, eager, *, model_only=False):
     """Keep direct comparisons available even when CPU attribution is unsafe."""
     for key in (
         "model_sha256",
@@ -20,15 +26,20 @@ def cpu_reference_issue(cfg, reference, meta, eager):
         "tolerances",
         "backward",
     ):
+        if key == "eager_sha256" and model_only:
+            continue
         if not cfg.get(key) or meta.get(key) != cfg[key]:
             return f"missing or different {key}"
     if step_counts(cfg) != step_counts(meta):
         return "warm-up or measured steps differ"
-    if fingerprint(eager) != cfg["eager_sha256"]:
+    if fingerprint(eager) != cfg.get("eager_sha256"):
         return "candidate CPU tensors changed"
     path = reference / "inputs/eager.pt"
-    if not path.is_file() or fingerprint(read_tensors(path)) != cfg["eager_sha256"]:
+    control = read_tensors(path) if path.is_file() else {}
+    if not control or fingerprint(control) != meta.get("eager_sha256"):
         return "control CPU tensors missing or changed"
+    if model_only and fingerprint(model_tensors(control)) != fingerprint(model_tensors(eager)):
+        return "CPU model tensors differ"
     return None
 
 
@@ -121,7 +132,57 @@ def probe_check(row, ref, value, actual, masks):
         row["mask_error_pct"] = 100 * float(squared[changed].sum()) / total if total else None
 
 
-def compare(run, reference=None):
+def batchnorm_checks(step, eps, fixture, forward, backward, limits):
+    """Check each layer independently using device x and dy, never as the model oracle."""
+    for module, epsilon in eps.items():
+        prefix = f"batchnorm:{module}:"
+        key = f"{module}." if module else ""
+        x = forward.get(prefix + "input")
+        dy = backward.get(prefix + "grad_out")
+        if x is None or dy is None or x.shape != dy.shape:
+            yield {
+                "step": step,
+                "phase": "backward",
+                "tensor": f"local:{module}:input",
+                "probe": module or "<root>",
+                "module": module,
+                "role": "input",
+                "pass": False,
+                "reason": "missing or incompatible local BatchNorm inputs",
+            }
+            continue
+        weight = fixture[key + "weight"].to(x.dtype)
+        bias = fixture[key + "bias"].to(x.dtype)
+        y, mean, invstd = torch.ops.aten.native_batch_norm.default(
+            x, weight, bias, None, None, True, 0.1, epsilon
+        )
+        dx, dw, db = torch.ops.aten.native_batch_norm_backward.default(
+            dy, x, weight, None, None, mean, invstd, True, epsilon, [True, True, True]
+        )
+        for role, ref, value in (
+            ("output", y, forward.get(prefix + "output")),
+            ("grad_in", dx, backward.get(prefix + "grad_in")),
+            ("weight_gradient", dw, backward.get(key + "weight.grad")),
+            ("bias_gradient", db, backward.get(key + "bias.grad")),
+        ):
+            row = tensor_error(ref, value, limits, forward=role == "output")
+            if role != "output" and "reason" not in row:
+                row.update(GradientStats.measure(ref, value).metrics())
+            yield {
+                **row,
+                "step": step,
+                "phase": "forward" if role == "output" else "backward",
+                "tensor": f"local:{module}:{role}",
+                "probe": module or "<root>",
+                "module": module,
+                "role": role,
+                "local_reference": True,
+            }
+
+
+def compare(run, reference=None, *, model_only=False):
+    if model_only and not reference:
+        raise ValueError("Model-only comparisons require two captures")
     cfg = load(run / "manifest.json")
     if cfg.get("archive") or (reference and load(reference / "manifest.json").get("archive")):
         raise ValueError(
@@ -136,17 +197,38 @@ def compare(run, reference=None):
         for key in ("experiment", "fixture_sha256"):
             if meta[key] != cfg[key]:
                 raise ValueError(f"Incompatible runs: {key} differs")
-        if meta.get("probe_relu") != cfg.get("probe_relu"):
+        if not model_only and meta.get("probe_relu") != cfg.get("probe_relu"):
             raise ValueError("Incompatible runs: ReLU probes differ")
+        if not model_only and meta.get("probe_batchnorm") != cfg.get("probe_batchnorm"):
+            raise ValueError("Incompatible runs: BatchNorm probes differ")
         reference_id = meta["run_id"]
     eager = read_tensors(run / "inputs/eager.pt")
     attribution = {}
     if reference:
-        issue = cpu_reference_issue(cfg, reference, meta, eager)
+        issue = cpu_reference_issue(cfg, reference, meta, eager, model_only=model_only)
         if issue:
             attribution["cpu_comparison_unavailable"] = issue
         else:
-            attribution["cpu_reference_sha256"] = cfg["eager_sha256"]
+            attribution["cpu_reference_sha256"] = (
+                fingerprint(model_tensors(eager)) if model_only else cfg["eager_sha256"]
+            )
+    if model_only:
+        eager = model_tensors(eager)
+        attribution["model_only"] = True
+    local = cfg.get("probe_batchnorm") and not reference
+    if local:
+        fixture = read_tensors(run / "inputs/fixture.pt")
+        if fingerprint(fixture) != cfg["fixture_sha256"]:
+            raise ValueError("BatchNorm probe fixture changed")
+        path = run / "graphs/batchnorm.json"
+        eps = load(path) if path.is_file() else {}
+        selected = {
+            key.removeprefix("batchnorm:").removesuffix(":input")
+            for key in eager
+            if key.startswith("batchnorm:") and key.endswith(":input")
+        }
+        if not selected or eps.keys() != selected:
+            raise ValueError("Missing or mismatched BatchNorm probe metadata")
     rows = []
     gradient_steps = []
     phases = ("forward",) if cfg.get("backward") == "none" else ("forward", "backward")
@@ -155,13 +237,15 @@ def compare(run, reference=None):
         for phase in phases:
             path = f"tensors/{step}_{phase}.pt"
             actual = read_tensors(run / path) if (run / path).exists() else {}
+            if local and phase == "forward":
+                forward = actual
             names = [
                 key
                 for key in eager
                 if (
                     key == "y"
                     or key.startswith("bn:")
-                    or key.startswith("probe:")
+                    or key.startswith(PROBE_PREFIXES)
                     and key.endswith((":input", ":output"))
                 )
                 == (phase == "forward")
@@ -169,13 +253,15 @@ def compare(run, reference=None):
             expected = {key: eager[key] for key in names}
             if reference:
                 expected = read_tensors(reference / path) if (reference / path).exists() else {}
+            if model_only:
+                actual, expected = model_tensors(actual), model_tensors(expected)
             gradients = (
                 GradientStep(step, cfg["tolerances"]["atol"]) if phase == "backward" else None
             )
             # FX outputs retain execution order, including repeated calls to one ReLU.
             keys = dict.fromkeys([*actual, *names, *expected])
-            normal = sorted(key for key in keys if not key.startswith("probe:"))
-            probes = [key for key in keys if key.startswith("probe:")]
+            normal = sorted(key for key in keys if not key.startswith(PROBE_PREFIXES))
+            probes = [key for key in keys if key.startswith(PROBE_PREFIXES)]
             for name in normal + probes:
                 ref, value = expected.get(name), actual.get(name)
                 row = {
@@ -197,11 +283,20 @@ def compare(run, reference=None):
                     )
                 elif name.startswith("probe:"):
                     probe_check(row, ref, value, actual, masks)
+                elif name.startswith("batchnorm:"):
+                    module, role = name.removeprefix("batchnorm:").rsplit(":", 1)
+                    row.update(probe=module or "<root>", module=module, role=role)
+                    if phase == "backward" and "reason" not in row:
+                        row.update(GradientStats.measure(ref, value).metrics())
                 elif gradients is not None:
                     gradients.record(row, ref, value)
                 rows.append(row)
             if gradients is not None:
                 gradient_steps.append(gradients.summary())
+                if local:
+                    rows.extend(
+                        batchnorm_checks(step, eps, fixture, forward, actual, cfg["tolerances"])
+                    )
     return {
         **attribution,
         "reference": reference_id,
@@ -259,6 +354,8 @@ def comparison_table(result):
         f"Limits: `{result['tolerances']}`.",
         "",
     ]
+    if result.get("model_only"):
+        lines.insert(1, "Model tensors only. Probe values are excluded.")
     if result.get("gradient_steps"):
         lines += [
             f"Training quality (provisional): **{result['training_quality'] or 'unavailable'}**",

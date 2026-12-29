@@ -156,7 +156,23 @@ def session(run, cfg, graphs):
             if any(n.op == "placeholder" and n.name.startswith("tangents_") for n in gm.graph.nodes)
             else "forward"
         )
-        graphs.capture(gm, phase)
+        _, rows = graphs.capture(gm, phase)
+        return phase, rows
+
+    def compile_probed(gm, *args, **kwargs):
+        from ..probes import expose
+
+        phase, rows = post_aot(gm)
+
+        # Crank reads the FX output list during lowering. Add the probe
+        # outputs before that point, then strip them before AOTAutograd.
+        def execute(*inputs):
+            return runner(*inputs)
+
+        observers = [p for p in (graphs.probes, graphs.batchnorm) if p]
+        wrapped = expose(gm, rows, phase, observers, execute)
+        runner = lower(gm, *args, **kwargs)
+        return wrapped
 
     stats = {"synchronization": "output_readback"}
     try:
@@ -164,9 +180,15 @@ def session(run, cfg, graphs):
             observe = partial(eager_phase, run, cfg["model_source"])
             yield Runtime(device, readback, observe=observe, readback_fence=True)
         else:
+            # The worker selects BatchNorm modules after entering this session.
+            if graphs.probes or cfg.get("probe_batchnorm"):
+                lower = _compile._lower_and_compile
+                hook = patch.object(_compile, "_lower_and_compile", compile_probed)
+            else:
+                hook = patch.object(_compile, "_post_aot_fx_hook", post_aot)
             with (
                 _artifacts.collect_artifacts("workbench") as collection,
-                patch.object(_compile, "_post_aot_fx_hook", post_aot),
+                hook,
             ):
                 yield Runtime(
                     device, readback, compile_fx, fullgraph=mode == "compiled", readback_fence=True

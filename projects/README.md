@@ -96,7 +96,11 @@ and protection reasons for the selected store and stack.
 frontend as a baseline.
 The [TT-XLA execution mode](../benchmarks/README.md#benchmark-tiers) is on
 the Workloads tab for benchmarks and the Compiler tab for custom profiles.
-Custom profiles start in Diagnostics for source links and ReLU probes.
+Custom TT-XLA profiles start in Diagnostics for source links and ReLU probes.
+Compiled TT-Crank training supports [ReLU](../docs/campaigns.md#relu-probes)
+and [BatchNorm](../docs/campaigns.md#batchnorm-probes) probes under
+**Checks & runtime**. In **Checks**, `local:` rows compare BatchNorm
+with CPU on the device's layer inputs and incoming gradients.
 For [quick CNN checks](../benchmarks/README.md#quick-correctness-checks),
 load `benchmarks/presets/cnn-quick.json` or select an individual
 [layer](../models/README.md#layer-diagnostics) in the model list.

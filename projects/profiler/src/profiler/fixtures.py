@@ -29,7 +29,15 @@ def reference_tensors(reference, experiment, backward):
 
 
 def fixture_and_reference(
-    experiment, seed, size, reference=None, *, backward, precision="float32", probe_relu=None
+    experiment,
+    seed,
+    size,
+    reference=None,
+    *,
+    backward,
+    precision="float32",
+    probe_relu=None,
+    probe_batchnorm=None,
 ):
     training = backward != "none"
     torch.manual_seed(seed)
@@ -59,14 +67,20 @@ def fixture_and_reference(
         if not training:
             with torch.no_grad():
                 return fixture, {"y": model(x)}
-        probes = eager_probes(model, probe_relu) if probe_relu else {}
+        probes = (
+            eager_probes(model, probe_relu, probe_batchnorm)
+            if probe_relu or probe_batchnorm
+            else {}
+        )
         y = model(x)
         stats = {}
         if experiment == "batchnorm_check":
             y, observations = y
             stats = model.statistics(observations)
-        if probe_relu and not probes:
+        if probe_relu and not any(k.startswith("probe:") for k in probes):
             raise ValueError(f"No ReLU modules matched {probe_relu!r}")
+        if probe_batchnorm and not any(k.startswith("batchnorm:") for k in probes):
+            raise ValueError(f"No BatchNorm modules matched {probe_batchnorm!r}")
         if not reference and "dy" not in fixture:
             # Sampling directly in BF16 would change the seeded gradient.
             fixture["dy"] = torch.randn_like(y, dtype=torch.float32)
@@ -94,10 +108,11 @@ def recipe(cfg, reference):
         "generator": digest(Path(__file__)),
         **(
             {
-                "probe_relu": cfg["probe_relu"],
+                "probe_relu": cfg.get("probe_relu"),
+                "probe_batchnorm": cfg.get("probe_batchnorm"),
                 "probes": digest(Path(__file__).with_name("probes.py")),
             }
-            if cfg.get("probe_relu")
+            if cfg.get("probe_relu") or cfg.get("probe_batchnorm")
             else {}
         ),
         "tensors": digest(Path(__file__).with_name("tensors.py")),
@@ -139,6 +154,7 @@ def _generate(folder, target, spec, cfg, reference):
         backward=cfg["backward"],
         precision=cfg["precision"],
         probe_relu=cfg.get("probe_relu"),
+        probe_batchnorm=cfg.get("probe_batchnorm"),
     )
     meta = {"recipe": spec, "files": {}}
     with TemporaryDirectory(dir=folder) as tmp:

@@ -83,6 +83,7 @@ def saved_profile(meta):
         "device_timing",
         "jit_diagnostics",
         "probe_relu",
+        "probe_batchnorm",
         "kernel_cache",
         "refresh_fixture",
         "profiler_program_support_count",

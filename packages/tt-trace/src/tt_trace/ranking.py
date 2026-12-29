@@ -66,6 +66,7 @@ def workload(meta):
             else {}
         ),
         **({"probe_relu": meta["probe_relu"]} if meta.get("probe_relu") else {}),
+        **({"probe_batchnorm": meta["probe_batchnorm"]} if meta.get("probe_batchnorm") else {}),
         "steps": step_counts(meta),
         "device_timing": meta.get("device_timing", bool(meta.get("noc"))),
         "workers": info.get("workers", 1),
@@ -127,6 +128,8 @@ def failures(meta):
         reasons.append("gradient quality")
     if meta.get("probe_relu"):
         reasons.append("ReLU diagnostics")
+    if meta.get("probe_batchnorm"):
+        reasons.append("BatchNorm diagnostics")
     if meta.get("jit_diagnostics") or any(
         meta.get("optimizations", {}).get(k)
         for k in ("compiler_perf_metrics", "optimizer_decision_trace")

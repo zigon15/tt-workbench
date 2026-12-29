@@ -91,6 +91,7 @@ class Graphs:
         self.counts = {}
         self.pointwise = pointwise
         self.probes = ReluProbes(probe_relu) if probe_relu else None
+        self.batchnorm = None
 
     def capture(self, gm, phase):
         number = self.counts.get(phase, 0)

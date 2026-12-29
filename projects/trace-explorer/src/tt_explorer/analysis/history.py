@@ -61,7 +61,8 @@ class Entry:
         if self.tier in ("focus", "tune", "full"):
             return "benchmark"
         if info.get("campaign_id") or any(
-            m.get("probe_relu") or m.get("jit_diagnostics") for _, m in self.models.values()
+            m.get("probe_relu") or m.get("probe_batchnorm") or m.get("jit_diagnostics")
+            for _, m in self.models.values()
         ):
             return "diagnostic"
         if "verification" in self.title.lower():

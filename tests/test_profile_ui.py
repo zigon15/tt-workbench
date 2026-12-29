@@ -89,6 +89,16 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     assert "crank-batch-norm" not in groups["crank"]
     assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
+    assert not fields["probe_batchnorm"].isEnabled()
+    select(fields["execution"], "compiled")
+    assert fields["probe_batchnorm"].isEnabled() and fields["probe_relu"].isEnabled()
+    fields["probe_batchnorm"].setText("layer4.*")
+    fields["probe_relu"].setText("*")
+    data = dialog.validated()
+    assert data, dialog.message.text()
+    dialog.populate(data)
+    assert fields["probe_batchnorm"].text() == "layer4.*"
+    assert fields["probe_relu"].text() == "*"
     select(fields["backend"], "cpu")
     assert not dialog.warning.toolTip()
     assert "stack" not in dialog.configuration()

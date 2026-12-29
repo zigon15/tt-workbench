@@ -177,6 +177,7 @@ def _key(data, build, model):
                     "profiler_program_support_count",
                     "jit_diagnostics",
                     "probe_relu",
+                    "probe_batchnorm",
                     "kernel_cache",
                     "warmup_steps",
                     "measured_steps",

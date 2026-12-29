@@ -258,7 +258,7 @@ def parser():
     analysis.add_argument("--phase", choices=("forward", "backward"))
     analysis.add_argument("--module")
     analysis.add_argument(
-        "--probes", action="store_true", help="show saved ReLU checks in execution order"
+        "--probes", action="store_true", help="show saved ReLU and BatchNorm checks"
     )
     analysis.add_argument("--export", type=Path)
     analysis.add_argument("--output", type=Path, default=argparse.SUPPRESS)
@@ -337,6 +337,11 @@ def parser():
         "--kernel-cache",
         choices=CHOICES["kernel_cache"],
         help="TT-Metal cache scope: shared (default), isolated by slot, campaign or transient overlay control",
+    )
+    run.add_argument(
+        "--probe-batchnorm",
+        metavar="PATTERN",
+        help="check compiled Crank BatchNorm2d calls against CPU with matching local inputs and gradients",
     )
     run.add_argument(
         "--probe-relu",
@@ -497,6 +502,9 @@ def parser():
     diff = subs.add_parser("compare", help="compare tensors from two runs")
     diff.add_argument("reference")
     diff.add_argument("candidate")
+    diff.add_argument(
+        "--model-only", action="store_true", help="compare model tensors across probe selections"
+    )
     replay = subs.add_parser("replay", help="rebuild reports offline from a run ID or path")
     replay.add_argument("run_id")
     best = subs.add_parser("best", help="print the fastest passing standard build preset as JSON")
@@ -917,7 +925,7 @@ def main(argv=None):
                 from tt_trace.checks import read_checks
 
                 if args.baseline:
-                    raise ValueError("ReLU probes cannot be used for timing comparisons")
+                    raise ValueError("Probes cannot be used for timing comparisons")
                 checks = read_checks(path).get("tensors", [])
                 result = {
                     "probes": [
@@ -928,7 +936,9 @@ def main(argv=None):
                     ]
                 }
                 if not result["probes"]:
-                    raise ValueError("No matching ReLU checks. Capture with --probe-relu PATTERN")
+                    raise ValueError(
+                        "No matching checks. Capture with --probe-relu or --probe-batchnorm"
+                    )
             else:
                 result = inspect_capture(path, **filters)
             if args.baseline:
@@ -1021,9 +1031,10 @@ def main(argv=None):
 
             reference = resolve_run(args.output, args.reference)
             candidate = resolve_run(args.output, args.candidate)
-            result = compare(candidate, reference)
+            result = compare(candidate, reference, model_only=args.model_only)
             print(comparison_table(result))
-            save(candidate / "reports" / f"against-{run_id(reference)}.json", result)
+            suffix = "-model-only" if args.model_only else ""
+            save(candidate / "reports" / f"against-{run_id(reference)}{suffix}.json", result)
             return 0 if result["pass"] else 2
         from .report import report
 

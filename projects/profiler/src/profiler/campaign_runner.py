@@ -149,6 +149,7 @@ def estimate_key(meta):
             "size",
             "backward",
             "probe_relu",
+            "probe_batchnorm",
             "precision",
             "device_timing",
             "noc",

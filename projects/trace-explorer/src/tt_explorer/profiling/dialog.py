@@ -204,6 +204,7 @@ class ProfileDialog(QDialog):
             self.text(key, label)
         self.heading("Execution")
         self.text("probe_relu", "ReLU probes", "Off · module pattern, e.g. layer4.*")
+        self.text("probe_batchnorm", "BatchNorm probes", "Off · module pattern, e.g. layer4.*")
         self.text("timeout", "Timeout (seconds)", "Unlimited")
         self.text("profiler_program_support_count", "Profiler buffer (programs)", "Automatic")
         self.directory = QLabel(str(output.resolve()))
@@ -622,13 +623,13 @@ class ProfileDialog(QDialog):
         model, backend = self.value("experiment"), self.value("backend")
         reference = self.references.get(self.value("reference"))
         disabled = {}
-        if (
-            self.value("frontend") == "crank"
-            or self.value("execution") == "regional"
-            or (self.value("frontend") == "xla" and self.value("tt_mode") == "default")
+        if self.value("frontend") != "crank" or self.value("execution") != "compiled":
+            disabled["probe_batchnorm"] = "BatchNorm probes require compiled TT-Crank training."
+        if self.value("execution") != "compiled" or (
+            self.value("frontend") == "xla" and self.value("tt_mode") == "default"
         ):
             disabled["probe_relu"] = (
-                "ReLU probes require compiled CPU or TT-XLA Diagnostics (metadata)."
+                "ReLU probes require compiled training (TT-XLA needs Diagnostics)."
             )
         if backend == "cpu":
             disabled["frontend"] = "CPU captures use PyTorch."
@@ -737,7 +738,7 @@ class ProfileDialog(QDialog):
             text = field.text().strip()
             if not text and key not in ("steps", "seed"):
                 continue
-            if key in ("name", "description", "variant", "probe_relu"):
+            if key in ("name", "description", "variant", "probe_relu", "probe_batchnorm"):
                 result[key] = text
             elif key in ("atol", "rtol", "relative_l2"):
                 result[key] = float(text)

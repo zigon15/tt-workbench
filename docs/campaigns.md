@@ -278,13 +278,37 @@ The original CPU checks and rankings are unchanged.
 
 ### ReLU probes
 
-TT-Sim probes require native training and the metadata executor.
+Probes require compiled native training. TT-XLA needs the metadata
+executor. TT-Crank collects additional outputs at the AOT boundary
+and removes them before handing the original results back to autograd.
 For each call, the positive output mask must match the CPU reference.
 `grad_in` must equal `grad_out` exactly where the worker's own output is
 positive and zero elsewhere. `mask_error_pct` measures the share of squared
 `grad_in` error at changed mask positions. It is undefined for zero error
 and cannot establish causation. Probes stay outside the parameter aggregate.
 Probe runs are excluded from timing comparisons, rankings and automatic archiving.
+
+### BatchNorm probes
+
+On compiled TT-Crank training, `--probe-batchnorm PATTERN` records
+the layer input, output, incoming gradient and input gradient. It can
+run alongside `--probe-relu`. Use single-use, affine `BatchNorm2d`
+modules with independent parameters. Ambiguous graph boundaries fail
+the capture. `tt-profile analyse ID --probes` shows two distinct checks:
+
+- `batchnorm:` compares values along the original eager and device paths.
+- `local:` runs CPU BatchNorm on the captured device input and incoming
+  gradient, using the fixture's weight and bias and the layer's epsilon.
+  It checks the output, input gradient and both parameter gradients.
+  This isolates local arithmetic from differences arriving at the layer.
+  Running buffers are outside this check.
+
+The original model tensors keep their eager reference. Probe rows use
+the same strict limits and stay out of aggregate parameter statistics.
+Extra outputs can affect compilation. `tt-profile compare PLAIN PROBED
+--model-only` excludes diagnostic tensors and verifies the remaining CPU
+references before attributing changes in failures. This comparison does
+not change either run's strict result or ranking eligibility.
 
 ## Measurement limits
 

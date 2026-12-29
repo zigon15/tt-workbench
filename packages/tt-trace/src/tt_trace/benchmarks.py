@@ -156,6 +156,8 @@ def compare_metric(before, after, phase, key, threshold):
         reasons.append("shared queue scheduling")
     if before.get("probe_relu") or after.get("probe_relu"):
         reasons.append("ReLU diagnostics")
+    if before.get("probe_batchnorm") or after.get("probe_batchnorm"):
+        reasons.append("BatchNorm diagnostics")
     if (first.get("adaptive_workers") or second.get("adaptive_workers")) and any(
         first.get(k) != second.get(k) for k in ("adaptive_workers", "ram_target", "workers")
     ):

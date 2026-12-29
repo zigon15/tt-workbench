@@ -9,9 +9,13 @@ import pytest
 import torch
 from functorch.compile import aot_function, make_boxed_func
 from torch._decomp import core_aten_decompositions
+from torch._dynamo.backends.common import aot_autograd
 
 from profiler.gradients import GradientStats
+from profiler.graphs import Graphs
+from profiler.probes import BatchNormProbes, expose
 from profiler.provenance import CRANK_ROOT
+from tt_experiments import make_model
 from tt_trace.artifacts import WORKSPACE
 
 
@@ -36,6 +40,46 @@ def training_expression(tmp_path):
     namespace = {"torch": torch}
     exec(compile(module, str(target), "exec"), namespace)  # noqa: S102 - trusted patch under test
     return namespace["_training_batch_norm"]
+
+
+def test_decomposed_batchnorm_probes(training_expression, tmp_path):
+    """Exercise the two branches of a residual block after the real AOT split."""
+    (tmp_path / "graphs").mkdir()
+    model = make_model("resnet18_transition", 8).bfloat16().train()
+    graphs = Graphs(tmp_path, probe_relu="*")
+    norm = BatchNormProbes(model, "*")
+    observers = [graphs.probes, norm]
+
+    def build(phase):
+        def compiler(gm, inputs):
+            _, rows = graphs.capture(gm, phase)
+            return make_boxed_func(expose(gm, rows, phase, observers, gm))
+
+        return compiler
+
+    def backend(gm, inputs):
+        graphs.capture(gm, "fx")
+        for node in gm.graph.nodes:
+            if node.target is torch.nn.functional.batch_norm:
+                node.target = training_expression
+        gm.recompile()
+        return aot_autograd(
+            fw_compiler=build("forward"),
+            bw_compiler=build("backward"),
+            decompositions=core_aten_decompositions(),
+        )(gm, inputs)
+
+    x = torch.randn(2, 128, 8, 8).bfloat16().requires_grad_()
+    y = torch.compile(model, backend=backend, fullgraph=True)(x)
+    assert len(norm.collect()) == 6
+    assert len(graphs.probes.collect()) == 4
+    y.backward(torch.randn_like(y))
+    samples = norm.collect()
+    assert len(samples) == 6
+    assert len(graphs.probes.collect()) == 4
+    assert torch.equal(
+        samples["batchnorm:bn2:grad_out"], samples["batchnorm:downsample.1:grad_out"]
+    )
 
 
 @pytest.mark.parametrize("size", [1, 8])
