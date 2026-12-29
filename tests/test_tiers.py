@@ -16,6 +16,40 @@ from tt_trace.artifacts import WORKSPACE, load, save
 from tt_trace.campaigns import benchmark_frontend, status
 
 
+@pytest.mark.parametrize("frontend", ["xla", "crank"])
+def test_model_correctness_coverage(tmp_path, frontend):
+    path = WORKSPACE / f"benchmarks/campaigns/model-correctness-{frontend}.json"
+    spec, suites = campaign.validate(path, tmp_path)
+    levels = range(3) if frontend == "xla" else [0]
+    expected = {
+        (level, name, MODELS[name].sizes[0], mode)
+        for level in levels
+        for name in benchmark_names()
+        for mode in ("none", "native")
+    }
+    if frontend == "xla":
+        # Reuse the combined reader suite and the existing 32px training check.
+        expected -= {(2, "simple_transformer", 64, "native"), (2, "vit", 32, "native")}
+        expected.add((1, "resnet18", 32, "none"))
+        expected.update((1, "resnet18", 224, mode) for mode in ("none", "native"))
+        assert spec["overlap"]["workers"] == 4
+    for suite in suites.values():
+        assert not suite["fail_fast"] and not suite["performance_patches"]
+        for p in suite["profiles"]:
+            assert p["frontend"] == frontend and p["stack"] == "aligned"
+            assert p["execution"] == "compiled" and p["precision"] == "bfloat16"
+            assert (p["steps"], p["warmup"], p["seed"]) == (1, 0, 7)
+            assert not p["device_timing"] and not p["noc"]
+            if frontend == "xla":
+                assert p["tt_mode"] == "default" and p["math_fidelity"] == "hifi4" and p["fp32_acc"]
+            else:
+                assert suite["workers"] == 1 and "optimization_level" not in p
+            expected.remove(
+                (p.get("optimization_level", 0), p["experiment"], p["size"], p["backward"])
+            )
+    assert not expected
+
+
 def test_focus_training_level_campaign(tmp_path):
     _, suites = campaign.validate(
         WORKSPACE / "benchmarks/campaigns/focus-training-levels.json", tmp_path

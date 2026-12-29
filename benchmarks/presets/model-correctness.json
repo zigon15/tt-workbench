@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "All models · inference and native backward",
+  "fail_fast": false,
+  "profiles": [
+    {"version": 1, "experiment": "tiny_mlp", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "tiny_cnn", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "residual_cnn", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "encoder_decoder_cnn", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "simple_transformer", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "vit", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "resnet18", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "alexnet", "variant": "infer", "backend": "ttsim", "backward": "none", "steps": 1},
+    {"version": 1, "experiment": "tiny_mlp", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "tiny_cnn", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "residual_cnn", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "encoder_decoder_cnn", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "simple_transformer", "variant": "train-attention", "backend": "ttsim", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "vit", "variant": "train-attention", "backend": "ttsim", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "resnet18", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "alexnet", "variant": "train", "backend": "ttsim", "backward": "native", "steps": 1}
+  ]
+}
