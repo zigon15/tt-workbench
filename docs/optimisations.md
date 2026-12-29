@@ -203,7 +203,8 @@ Level 2 adds memory layout analysis. Above level 0, unset math fidelity
 and FP32 accumulation defer to TT-NN. Crank exposes `MATH_FIDELITY`
 and `FP32_DEST_ACC_EN` for explicit overrides.
 
-[Upstream tests](crank.md#choose-execution) skip level 1 on TT-Sim.
+[Upstream tests](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/python/tt_crank/torch/testing.py)
+skip level 1 on TT-Sim.
 Both higher levels open the compiler's mock device. The
 [grid check](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/lib/OpModel/TTNN/SingletonDeviceContext.cpp)
 aborts on disagreement with the runtime system descriptor. Crank
@@ -211,9 +212,45 @@ aborts on disagreement with the runtime system descriptor. Crank
 The stock P150 mock removes two of 14 columns. Aligned XLA
 `4288398c:tiny_cnn--train` uses the same simulator and SoC hashes and
 logs 13×10 in slow dispatch with the [verified descriptor](setup.md#compatibility).
-Crank resets `TT_METAL_RUNTIME_ROOT` at import, and its worker currently
-binds only the profiler firmware override. Grid mismatch is a plausible
-cause; neither higher level has been verified locally on Crank.
+Crank resets `TT_METAL_RUNTIME_ROOT` at import. Control `ad18f875`
+(snapshot `8ac830fd3e93`, build `2e13c18afb1d`) prepared the corrected
+descriptor on the host but the container still used the stock file.
+Level 1 aborted on Tiny MLP forward before dispatch: the mock opened
+12×10 against the registered 13×10 grid. Peak RSS was 0.25/3 GiB
+before the abort. No output, gradients or valid timing baseline.
+
+The [worker](../scripts/crank.sh) binds the generated descriptor at
+Crank's actual TT-Metal path. It preserves slow dispatch and the native
+grid check. Unknown hashes and higher-priority descriptors stop the run.
+The launcher is part of the build receipt: `980b0527` skipped all workers
+before the receipt was refreshed. Comparing `2e13c18afb1d` with
+`e65ae2593663` showed only the launcher hash changed. All recorded
+compiler, simulator and runtime binaries, source pins, fixes, requirements
+and container image were identical.
+
+**Verification.** Suite `9fee05ce` (snapshot `d2e2f9e42b69`, standard
+build `e65ae2593663`) ran the [Tiny MLP preset](../benchmarks/presets/crank-levels.json)
+on Blackhole TT-Sim v1.10.8. Compiled native training, 1×128, seed 7,
+one cold BF16 step per level, one worker, no timing or NoC. Model,
+fixture and eager hashes matched. No source changes, fallbacks, graph
+breaks or compilation cache hits.
+
+| Level | Strict CPU tensors | Calls | Tracked peak bytes | Host RSS GiB / reserved |
+|---|---:|---:|---:|---:|
+| 0 | 6/6 | 19 | 378,880 | 0.56 / 3 |
+| 1 | 6/6 | 19 | 378,880 | 0.56 / 3 |
+| 2 | 6/6 | 54 | 395,264 | 0.58 / 3 |
+
+`tt-profile compare` found exact agreement with level 0 for the output,
+four parameter gradients and input gradient at both higher levels.
+Parameter cosine against CPU was 0.99999947, norm ratio 1.000113,
+minimum cosine 0.99999940. Forward and backward artifacts recorded the
+requested levels. TTNN linear and matmul operations used HiFi4 and
+FP32 accumulation throughout. Only level 2 emitted width-sharded L1
+layouts in both graphs, with `InterleavedToShardedDeviceOperation`
+in the trace. Cycle cost is unknown. These checks cover compiled Tiny
+MLP; regional execution and the other models lack higher-level device
+results.
 
 ### TT-XLA performance experiments
 

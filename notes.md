@@ -15,8 +15,8 @@ and check [known issues](docs/known_issues.md) before adding work.
   (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
   The BatchNorm revision and rounding guard pass layer checks but reduce
   `layer1.1.bn2.bias.grad` cosine from 0.726 to 0.675 in the full graph.
-- [ ] Verify the suspected compiler mock grid mismatch and add
-  [TT-Crank levels 1 and 2](docs/roadmaps/next_steps.md#tt-crank-levels-1-and-2).
+- [ ] Extend [TT-Crank level 1 and 2 coverage](docs/roadmaps/next_steps.md#tt-crank-levels-1-and-2)
+  beyond the passing Tiny MLP training checks.
 
 ## Inference optimisation
 

@@ -77,8 +77,10 @@ def test_worker_overlays(tmp_path, runtime, noc, level):
     assert (tmp_path / "inputs/brisc.cc").exists() == noc
 
 
-@pytest.mark.parametrize("noc", [False, True])
-def test_crank_timing_binds_verified_firmware(tmp_path, runtime, monkeypatch, noc):
+@pytest.mark.parametrize(
+    "noc,level,private", [(False, 0, False), (True, 1, False), (False, 2, True)]
+)
+def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, noc, level, private):
     from profiler import crank_stack, runner
     from profiler.build import TracyTools
     from profiler.provenance import digest
@@ -86,10 +88,10 @@ def test_crank_timing_binds_verified_firmware(tmp_path, runtime, monkeypatch, no
     root = tmp_path / "stack"
     (root / "upstream").mkdir(parents=True)
     (root / "upstream/tt-metal").symlink_to(op_model.METAL)
-    sim = tmp_path / "sim"
-    sim.mkdir()
+    sim = root / "upstream/tt-mlir/build/ttsim_home" if private else tmp_path / "sim"
+    sim.mkdir(parents=True)
     (sim / "soc_descriptor.yaml").write_text("soc")
-    monkeypatch.setattr(crank_stack, "SIMULATOR", sim)
+    monkeypatch.setattr(crank_stack, "SIMULATOR", tmp_path / "sim")
     monkeypatch.setattr(runner, "stack_root", lambda _: root)
     monkeypatch.setattr(firmware, "ALIGNED_BRISC_SHA256", digest(op_model.METAL / firmware.BRISC))
     cfg = {
@@ -97,18 +99,45 @@ def test_crank_timing_binds_verified_firmware(tmp_path, runtime, monkeypatch, no
         "frontend": "crank",
         "stack": "aligned",
         "experiment": "tiny_mlp",
+        "optimizations": {"optimization_level": level},
         "device_timing": True,
         "noc": noc,
         "provenance": {"artifacts": {"libttsim.so": crank_stack.BLACKHOLE_SHA256}},
     }
+    if private:
+        cfg["provenance"]["performance_stack"] = "private"
     tools = TracyTools(Path("capture"), Path("csvexport"), None, "0.14.1")
     runner.prepare(tmp_path, cfg, tools)
     assert digest(tmp_path / "inputs/brisc.cc") == cfg["noc_firmware"]["sha256"]
     assert (op_model.METAL / firmware.BRISC).read_text() == SOURCE
+    key = "TT_WORKBENCH_CRANK_P150_SHA256"
+    env = {key: "stale"}
+    with op_model.runtime_root(tmp_path, cfg, env):
+        assert "TT_METAL_RUNTIME_ROOT" not in env
+        if level:
+            assert env[key] == digest(tmp_path / "inputs" / op_model.P150.name)
+            assert cfg["op_model"]["grid_xy"] == [13, 10]
+        else:
+            assert key not in env and "op_model" not in cfg
+    assert (op_model.METAL / op_model.P150).read_text() == "harvest_mask: 192"
     monkeypatch.setattr(firmware, "ALIGNED_BRISC_SHA256", "different")
     cfg.pop("noc_firmware")
     with pytest.raises(ValueError, match="verified Blackhole"):
         runner.prepare(tmp_path, cfg, tools)
+    if level:
+        cfg.update(device_timing=False, noc=False)
+        cfg.pop("op_model")
+        shadow = (
+            op_model.METAL / "tt_metal/third_party/tt-cluster-descriptors/bh" / op_model.P150.name
+        )
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text("another descriptor")
+        with pytest.raises(ValueError, match="shadows"):
+            runner.prepare(tmp_path, cfg, tools)
+        shadow.unlink()
+        (op_model.METAL / op_model.P150).write_text("unknown revision")
+        with pytest.raises(ValueError, match="verified Blackhole P150"):
+            runner.prepare(tmp_path, cfg, tools)
 
 
 def test_stable_overlay_is_independent_of_capture(tmp_path, runtime):

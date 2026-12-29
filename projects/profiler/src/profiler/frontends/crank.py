@@ -100,6 +100,27 @@ def eager_phase(run, source, model, step, phase, emit):
             save(run / f"graphs/{calls.key}.json", {"phase": phase, "nodes": calls.nodes})
 
 
+def compiler_options(crank, level):
+    """Keep level 0's implicit precision when enabling TT-MLIR optimizations."""
+    options = {crank.CompileOption.OPT_LEVEL: level}
+    if level:
+        options[crank.CompileOption.MATH_FIDELITY] = crank.MathFidelity.HiFi4
+        options[crank.CompileOption.FP32_DEST_ACC_EN] = True
+    return options
+
+
+def verify_options(artifacts, expected):
+    if not artifacts:
+        raise RuntimeError("TT-Crank produced no compiled graphs for the requested level")
+    for graph in artifacts:
+        for key, value in expected.items():
+            actual = graph.compile_options.get(key)
+            if actual != value:
+                raise RuntimeError(
+                    f"TT-Crank {graph.graph_kind} graph: expected {key}={value}, got {actual}"
+                )
+
+
 def export_graphs(run):
     """Keep Crank's index and copy available IR to Workbench's offline reader."""
     target = run / "graphs/irs"
@@ -118,11 +139,16 @@ def session(run, cfg, graphs):
     from tt_crank.torch import _artifacts, _compile
 
     mode = cfg["execution"]
-    save(run / "traces/compiler_options.json", {"crank": {"optimization_level": 0}})
+    level = cfg.get("optimizations", {}).get("optimization_level", 0)
+    options = compiler_options(_compile, level) if mode != "eager" else {}
+    expected = {"optimization_level": level}
+    if level:
+        expected.update(math_fidelity="HiFi4", fp32_dest_acc_en=True)
+    save(run / "traces/compiler_options.json", {"crank": expected})
 
     def compile_fx(gm, inputs):
         graphs.capture(gm, "fx")
-        return _compile.tt_backend(gm, inputs, options={_compile.CompileOption.OPT_LEVEL: 0})
+        return _compile.tt_backend(gm, inputs, options=options)
 
     def post_aot(gm):
         phase = (
@@ -151,6 +177,8 @@ def session(run, cfg, graphs):
                     crank_cache_hits=summary.num_cache_hits,
                     crank_compile_s=summary.total_duration_ms / 1000,
                 )
+                if level:
+                    verify_options(collection.artifacts, expected)
     except RuntimeError as exc:
         if match := re.search(r"tt-crank strict-fallback: op `([^`]+)`", str(exc)):
             save(run / "traces/fallbacks.json", [match[1]])

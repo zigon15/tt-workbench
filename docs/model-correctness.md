@@ -49,6 +49,8 @@ training runs and the extra 224×224 ResNet-18 run completed.
 
 ## TT-Crank results
 
+The [higher-level checks](optimisations.md#native-crank-optimisation-levels)
+use Tiny MLP separately from this level 0 matrix.
 The [opt-in Crank checks](crank.md#compiled-operator-checks) subsequently
 recovered encoder-decoder inference and all seven previously blocked
 training paths. See the [training results](crank.md#native-training-integration)

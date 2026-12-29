@@ -192,12 +192,45 @@ def test_full_single_frontend_options(tmp_path, capsys):
     assert not list(tmp_path.iterdir())
 
 
+def test_full_crank_level_is_independent(tmp_path, capsys):
+    args = [
+        "--output",
+        str(tmp_path),
+        "benchmark",
+        "validate",
+        "--local",
+        "full",
+        "--crank-execution",
+        "compiled",
+        "--crank-optimization-level",
+        "2",
+        "--json",
+    ]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["captures"] == 32
+    for stage in result["stages"]:
+        for p in stage["profiles"]:
+            assert p["optimization_level"] == (2 if p["frontend"] == "crank" else 1)
+
+
+def test_crank_level_report(simulator):
+    baseline = simulator(frontend="crank", crank_execution="compiled")
+    selected = simulator(frontend="crank", crank_execution="compiled", crank_optimization_level=2)
+    result = report(selected, baseline.name)
+    for row in result["comparisons"]:
+        assert (row["baseline_optimization_level"], row["optimization_level"]) == (0, 2)
+    assert "compiled · O0 → O2" in summary(result)
+
+
 @pytest.mark.parametrize(
     "args",
     [
         ["focus", "--frontend", "both"],
         ["tune", "--frontend", "crank"],
         ["full", "--frontend", "xla", "--crank-execution", "compiled"],
+        ["full", "--frontend", "xla", "--crank-optimization-level", "2"],
+        ["full", "--frontend", "crank", "--crank-optimization-level", "1"],
         ["full", "--frontend", "crank", "--patch", "compiler-controls"],
         ["full", "--frontend", "crank", "--optimization-level", "1"],
         ["full", "--frontend", "crank", "--stack", "reference"],

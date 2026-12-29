@@ -45,6 +45,7 @@ def measurement(meta):
         "frontend": meta.get("frontend"),
         "stack": meta.get("stack"),
         "execution": meta.get("execution"),
+        "optimization_level": meta.get("optimizations", {}).get("optimization_level", 0),
         "tt_mode": meta.get("tt_mode"),
         "experiment": meta["experiment"],
         "size": meta.get("size"),
@@ -65,6 +66,7 @@ def measurement(meta):
         "error": meta.get("error"),
         "baseline": None,
         "baseline_tt_mode": None,
+        "baseline_optimization_level": None,
         "baseline_cycles": None,
         "baseline_excluded": [],
         "saved_pct": None,
@@ -75,6 +77,7 @@ def measurement(meta):
 def compare(row, meta, base):
     row["baseline"] = base.get("run_id")
     row["baseline_tt_mode"] = base.get("tt_mode")
+    row["baseline_optimization_level"] = base.get("optimizations", {}).get("optimization_level", 0)
     row["baseline_cycles"] = metric(base, "step", "span_cycles").get("median")
     row["baseline_excluded"] = base["excluded"]
     if warning := xla_mode_warning(base, meta):
@@ -211,6 +214,10 @@ def summary(result):
             if row.get(key) is not None:
                 cosines += f"min {label} cosine {row[key]:.10g} · "
         execution = XLA_MODES.get(row["tt_mode"], row["execution"] or "—")
+        if row.get("optimization_level") is not None:
+            level = row["optimization_level"]
+            prior = row.get("baseline_optimization_level")
+            execution += f" · O{prior} → O{level}" if prior not in (None, level) else f" · O{level}"
         lines.append(
             f"{row['stage']} {row['key']} · {execution} · {cycles} cycles · "
             f"timed {row['timed_steps'] or 0}/{row['measured_steps'] or '?'} · "

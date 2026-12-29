@@ -88,6 +88,14 @@ class BenchmarkDialog(QDialog):
         self.execution = QComboBox()
         self.execution.addItems(["eager", "regional", "compiled"])
         form.addRow("TT-Crank execution", self.execution)
+        self.crank_level = QComboBox()
+        self.crank_level.addItem("Compiler default (0)", None)
+        for level in OPTIONS["optimization_level"].choices:
+            self.crank_level.addItem(str(level), level)
+        self.crank_level.setToolTip(
+            "Compiled and regional only. Levels 1 and 2 use HiFi4 and FP32 accumulation."
+        )
+        form.addRow("TT-Crank optimization level", self.crank_level)
         self.sweep = QComboBox()
         self.sweep.addItem("Fixed settings")
         self.sweep.addItems(tiers.TIER_SWEEPS)
@@ -154,6 +162,7 @@ class BenchmarkDialog(QDialog):
             self.stack,
             self.tt_mode,
             self.execution,
+            self.crank_level,
             self.sweep,
             self.confirm,
             *self.options.values(),
@@ -178,6 +187,7 @@ class BenchmarkDialog(QDialog):
         mode = "both" if tier == "full" else self.mode.currentData()
         search = tier != "full" and mode in ("inference", "both")
         self.execution.setEnabled(frontend != "xla")
+        self.crank_level.setEnabled(frontend != "xla" and self.execution.currentText() != "eager")
         self.sweep.setEnabled(search)
         self.confirm.setEnabled(search)
         sweep = self.sweep.currentText() if search and self.sweep.currentIndex() else None
@@ -209,6 +219,9 @@ class BenchmarkDialog(QDialog):
                 "sweep": sweep,
                 "confirm": self.confirm.currentData() if search else None,
                 "crank_execution": self.execution.currentText() if frontend != "xla" else None,
+                "crank_optimization_level": self.crank_level.currentData()
+                if self.crank_level.isEnabled()
+                else None,
                 "patches": self.patches.configuration().get("performance_patches", [])
                 if xla
                 else [],
@@ -242,7 +255,15 @@ class BenchmarkDialog(QDialog):
         }
         if request["mode"] in modes:
             args.append(modes[request["mode"]])
-        for key in ("frontend", "workers", "stack", "tt_mode", "crank_execution", "sweep"):
+        for key in (
+            "frontend",
+            "workers",
+            "stack",
+            "tt_mode",
+            "crank_execution",
+            "crank_optimization_level",
+            "sweep",
+        ):
             if request[key] is not None:
                 flag = "compiler-sweep" if key == "sweep" else key.replace("_", "-")
                 args.extend(["--" + flag, str(request[key])])

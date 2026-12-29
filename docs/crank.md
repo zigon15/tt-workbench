@@ -53,10 +53,18 @@ available in `ProfileRequest`, presets, suites and campaigns.
 | `regional` | Allow Dynamo graph breaks with `fullgraph=False`. The compiler can optimize each captured region. Missing compiler lowerings can still fail the run. |
 | `compiled` | Require a full Dynamo graph with `fullgraph=True`. |
 
-Both compiled paths specialize to input shapes and use level 0. Upstream
-[tests](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/python/tt_crank/torch/testing.py)
-flag level 1 crashes on TT-Sim. See the [compiled level 0 model checks](model-correctness.md#tt-crank-results)
-for unsupported operators. Crank currently accepts BF16, inference or
+Both compiled paths specialise to input shapes. They default to level 0
+and accept `--optimization-level 0`, `1` or `2` (**Compiler → Optimization
+level** in Trace Explorer). Eager has no graph-level selector. For Full
+benchmarks use `--crank-optimization-level` with `--crank-execution compiled`
+or `regional` so XLA settings stay independent.
+
+Levels 1 and 2 request HiFi4 and FP32 accumulation explicitly. Workbench
+checks each graph's native options, saves them with the IR and mounts the
+verified [Blackhole mock descriptor](setup.md#compatibility) read-only.
+See [level verification](optimisations.md#native-crank-optimisation-levels)
+and [standard model coverage](model-correctness.md#tt-crank-results).
+Crank currently accepts BF16, inference or
 native backward and minimal, device timing or full NoC capture. The native
 initializer resets the runtime path; the worker mounts the verified BRISC
 profiler source read-only at the path used for JIT compilation. This keeps

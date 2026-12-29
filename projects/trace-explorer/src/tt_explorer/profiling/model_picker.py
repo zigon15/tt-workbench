@@ -70,7 +70,10 @@ class VariantDialog(QDialog):
             select(path, profile.get("tt_mode", picker.catalog["defaults"]["tt_mode"]))
             self.options["tt_mode"] = path
             form.addRow(XLA_MODE_LABEL, path)
+        if backend == "ttsim" and (not crank or profile.get("execution", "eager") != "eager"):
             for key, spec in picker.catalog["optimizations"].items():
+                if crank and key != "optimization_level":
+                    continue
                 box = combo(spec["label"])
                 box.addItem("Compiler default", None)
                 for value in spec["choices"]:
@@ -85,6 +88,7 @@ class VariantDialog(QDialog):
                 box.setToolTip(hint)
                 form.addRow(spec["label"], box)
                 self.options[key] = box
+        if "const_eval" in self.options:
             const = self.options["const_eval"]
             cpu = self.options["const_eval_cpu"]
             const.currentIndexChanged.connect(
@@ -480,6 +484,8 @@ class ModelPicker(QWidget):
         p.update(self.row_options[name])
         if base.get("frontend") == "crank":
             for key in ("tt_mode", *self.catalog["optimizations"]):
+                if key == "optimization_level" and p.get("execution", "eager") != "eager":
+                    continue
                 p.pop(key, None)
             p["precision"] = "bfloat16"
         else:

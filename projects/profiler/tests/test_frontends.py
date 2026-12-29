@@ -47,6 +47,48 @@ def test_defaults_and_replay(tmp_path):
     assert profile(backend="ttsim", frontend="crank").execution == "eager"
 
 
+@pytest.mark.parametrize("mode", ["compiled", "regional"])
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_crank_optimization_levels(tmp_path, level, mode):
+    args = parser().parse_args(
+        [
+            "run",
+            "tiny_mlp",
+            "--backend",
+            "ttsim",
+            "--frontend",
+            "crank",
+            "--execution",
+            mode,
+            "--optimization-level",
+            str(level),
+        ]
+    )
+    p = resolve_job(request_from_args(args)).profiles[0]
+    assert p.optimizations == {"optimization_level": level}
+    assert resolve_job(saved_profile(manifest(tmp_path, p, {}))).profiles == (p,)
+    native = SimpleNamespace(
+        CompileOption=SimpleNamespace(
+            OPT_LEVEL="optimization_level",
+            MATH_FIDELITY="math_fidelity",
+            FP32_DEST_ACC_EN="fp32_dest_acc_en",
+        ),
+        MathFidelity=SimpleNamespace(HiFi4="HiFi4"),
+    )
+    expected = {"optimization_level": level}
+    if level:
+        expected.update(math_fidelity="HiFi4", fp32_dest_acc_en=True)
+    assert crank.compiler_options(native, level) == expected
+    forward = SimpleNamespace(graph_kind="forward", compile_options=expected)
+    backward = SimpleNamespace(graph_kind="backward", compile_options=expected.copy())
+    crank.verify_options([forward, backward], expected)
+    backward.compile_options["optimization_level"] = (level + 1) % 3
+    with pytest.raises(RuntimeError, match="backward graph"):
+        crank.verify_options([forward, backward], expected)
+    with pytest.raises(RuntimeError, match="no compiled graphs"):
+        crank.verify_options([], expected)
+
+
 @pytest.mark.parametrize(
     "options",
     [
@@ -57,6 +99,18 @@ def test_defaults_and_replay(tmp_path):
         {"backend": "ttsim", "frontend": "crank", "precision": "float32"},
         {"backend": "ttsim", "frontend": "crank", "noc": True, "device_timing": False},
         {"backend": "ttsim", "frontend": "crank", "optimizations": {"optimization_level": 1}},
+        {
+            "backend": "ttsim",
+            "frontend": "crank",
+            "execution": "compiled",
+            "optimizations": {"optimization_level": 2, "fx_fusion": False},
+        },
+        {
+            "backend": "ttsim",
+            "frontend": "crank",
+            "execution": "regional",
+            "optimizations": {"optimization_level": 3},
+        },
     ],
 )
 def test_invalid_selections(options):

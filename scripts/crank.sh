@@ -56,6 +56,15 @@ if [[ $1 != --inside ]]; then
         home="$2/logs/container-home"
         mkdir -p "$home" "${TT_METAL_CACHE:?}"
         args+=(-v "$2:$2" -v "$TT_METAL_CACHE:$TT_METAL_CACHE")
+        if [[ $1 == worker && -n ${TT_WORKBENCH_CRANK_P150_SHA256:-} ]]; then
+            # Crank sets its own runtime root, so the host overlay is invisible.
+            p150=tt_metal/third_party/umd/tests/cluster_descriptor_examples/blackhole_P150.yaml
+            descriptor="$2/inputs/${p150##*/}"
+            [[ -f $descriptor && ! -L $descriptor &&
+                $(sha256sum "$descriptor" | cut -d' ' -f1) == "$TT_WORKBENCH_CRANK_P150_SHA256" ]] ||
+                { echo "Invalid TT-Crank P150 descriptor" >&2; exit 1; }
+            args+=(-v "$descriptor:$stack/upstream/tt-metal/$p150:ro")
+        fi
         if [[ $1 == worker && ${TT_METAL_DEVICE_PROFILER:-0} == 1 ]]; then
             # Crank's native initializer resets TT_METAL_RUNTIME_ROOT. Bind only
             # the verified profiler source at its real path inside this worker.

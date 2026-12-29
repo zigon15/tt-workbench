@@ -54,6 +54,11 @@ def prepare_runtime(run, cfg, metal=None):
     descriptor = metal / P150
     if not _matches(descriptor, P150_SHA256):
         return
+    if cfg.get("frontend") == "crank":
+        # TT-Metal resolves bare names in this tree before trying the UMD example.
+        custom = metal / "tt_metal/third_party/tt-cluster-descriptors"
+        if any(custom.rglob(P150.name)):
+            raise ValueError("Another P150 descriptor shadows the verified TT-Crank mock grid")
     # The P150 mock removes two of 14 columns (mask 0xc0).
     # PJRT's TT-Sim system descriptor specifies 13×10, so remove one (0x40).
     text = descriptor.read_text().replace("harvest_mask: 192", "harvest_mask: 64")
@@ -118,6 +123,14 @@ def _publish(source, replacements, identity):
 @contextmanager
 def runtime_root(run, cfg, env, metal=None):
     """Keep compilation paths stable across processes using the same verified stack."""
+    if cfg.get("frontend") == "crank":
+        # Crank resets the runtime root on import. Its container mounts individual
+        # verified files at the compiled-in paths, including for private builds.
+        env.pop("TT_WORKBENCH_CRANK_P150_SHA256", None)
+        if cfg["optimizations"].get("optimization_level"):
+            env["TT_WORKBENCH_CRANK_P150_SHA256"] = cfg["op_model"]["sha256"]
+        yield
+        return
     source = metal or METAL
     replacements = {}
     if "op_model" in cfg:

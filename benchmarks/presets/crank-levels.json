@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "TT-Crank · native training by compiler level",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {"version": 1, "experiment": "tiny_mlp", "variant": "level-0", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "optimization_level": 0, "backward": "native", "steps": 1, "size": 128},
+    {"version": 1, "experiment": "tiny_mlp", "variant": "level-1", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "optimization_level": 1, "backward": "native", "steps": 1, "size": 128},
+    {"version": 1, "experiment": "tiny_mlp", "variant": "level-2", "backend": "ttsim", "frontend": "crank", "execution": "compiled", "optimization_level": 2, "backward": "native", "steps": 1, "size": 128}
+  ]
+}

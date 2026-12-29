@@ -184,6 +184,12 @@ def benchmark_commands(subs):
             help="TT-Crank execution (default: eager)",
         )
         p.add_argument(
+            "--crank-optimization-level",
+            type=int,
+            choices=CHOICES["optimization_level"],
+            help="Full: TT-Crank regional or compiled optimization level (default: 0)",
+        )
+        p.add_argument(
             "--compiler-sweep", choices=TIER_SWEEPS, help="screen and confirm XLA inference"
         )
         trace = p.add_mutually_exclusive_group()

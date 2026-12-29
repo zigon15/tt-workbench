@@ -234,8 +234,10 @@ def resolve(output, options):
         raise ValueError("NoC capture requires device timing")
     overrides = {k: request[k] for k in ALL_OPTIONS if k in request}
     if frontend == "crank":
-        if "tt_mode" in request or overrides:
-            raise ValueError("TT-Crank uses level 0; remove TT-XLA executor and compiler settings")
+        if "tt_mode" in request or overrides.keys() - {"optimization_level"}:
+            raise ValueError("TT-Crank accepts only the optimization level as a compiler setting")
+        if execution == "eager" and overrides:
+            raise ValueError("TT-Crank optimization levels require compiled or regional execution")
         if backward == "matmul":
             raise ValueError("TT-Crank requires native backward or inference")
     if overrides.get("aot_autograd") is False and backward != "none":

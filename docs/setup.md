@@ -148,7 +148,9 @@ schema. Removing this cache requires regeneration; captures remain unchanged.
 ## Compatibility
 
 At optimisation levels 1 and 2, workers reconcile the compiler's 12-column
-mock grid with the 13-column simulator descriptor. Timed captures override
+mock grid with the 13-column simulator descriptor. TT-XLA uses a runtime
+overlay. [Crank](crank.md#choose-execution) binds the verified P150 file
+inside the worker because the extension resets its runtime root. Timed captures override
 BRISC firmware to flush profiler buffers before completion. Both overrides
 require recognised source hashes and leave installed files unchanged.
 

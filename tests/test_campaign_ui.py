@@ -58,8 +58,17 @@ def test_benchmark_tier_preview(tmp_path):
     assert not dialog.tt_mode.isEnabled() and dialog.execution.isEnabled()
     assert not dialog.tabs.isTabEnabled(dialog.patches_tab)
     assert not dialog.tabs.isTabEnabled(dialog.settings_tab)
+    assert not dialog.crank_level.isEnabled()
     dialog.execution.setCurrentText("regional")
+    assert dialog.crank_level.isEnabled()
+    dialog.crank_level.setCurrentIndex(dialog.crank_level.findData(2))
+    assert all(
+        p["optimization_level"] == 2 for s in dialog.projected["stages"] for p in s["profiles"]
+    )
+    args = parser().parse_args(["benchmark", "validate", *dialog.arguments()])
+    assert args.crank_optimization_level == 2
     dialog.frontend.setCurrentIndex(dialog.frontend.findData("xla"))
+    assert "--crank-optimization-level" not in dialog.arguments()
     assert not dialog.execution.isEnabled() and dialog.stack.isEnabled()
     assert dialog.projected["captures"] == 32 and dialog.projected["settings"]
     assert "Crank" not in dialog.preview.toPlainText()

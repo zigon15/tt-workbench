@@ -54,7 +54,9 @@ TT-Sim supports [reference and aligned TT-XLA](../docs/stack-alignment.md)
 and [TT-Crank](../docs/crank.md). Suites use one frontend and stack.
 Trace Explorer groups [standard fixes](../patches/fixes/README.md) by name
 and shows the selected repository patches for each fix. TT-Crank suites
-can select [isolated candidate fixes](../docs/crank.md#candidate-fixes).
+can select [isolated candidate fixes](../docs/crank.md#candidate-fixes)
+and [optimisation levels](../docs/crank.md#choose-execution) for regional
+and compiled graphs.
 
 **Runs → Captured data** shows availability for the current model, including
 archived captures. ✓ means available, ◐ partial or uncertain, ✕ missing and

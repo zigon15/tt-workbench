@@ -16,7 +16,7 @@ from tt_explorer.ui.controls import select
 from tt_explorer.ui.style import AMBER, ERROR, TEAL
 from tt_explorer.views.compare_dialog import CompareDialog
 from tt_explorer.window import Viewer
-from tt_trace.artifacts import saved_profile
+from tt_trace.artifacts import WORKSPACE, load, saved_profile
 from tt_trace.patches import ALIGNED_PROMOTED
 
 
@@ -179,17 +179,33 @@ def test_crank_dialog_and_suite_round_trip(tmp_path, app):
     select(fields["noc"], True)
     assert resolve_job(dialog.validated()).profiles[0].noc
     select(fields["execution"], "regional")
+    assert fields["optimization_level"].isEnabled()
+    assert not fields["math_fidelity"].isEnabled()
+    select(fields["optimization_level"], 2)
     for multi in (False, True):
         dialog.multi.setChecked(multi)
         data = dialog.validated()
         assert data, dialog.message.text()
         for p in resolve_job(data).profiles:
             assert (p.frontend, p.execution, p.tt_mode) == ("crank", "regional", None)
+            assert p.optimizations == {"optimization_level": 2}
         dialog.populate(data)
         assert resolve_job(dialog.configuration()).profiles == resolve_job(data).profiles
     select(fields["frontend"], "xla")
+    assert dialog.value("optimization_level") is None
     assert fields["tt_mode"].isEnabled()
     assert all(p.frontend == "xla" for p in resolve_job(dialog.configuration()).profiles)
+    dialog.close()
+
+
+def test_crank_mixed_levels(tmp_path, app):
+    data = load(WORKSPACE / "benchmarks/presets/crank-levels.json")
+    assert [p["optimization_level"] for p in data["profiles"]] == [0, 1, 2]
+    dialog = ProfileDialog(None, catalog(), tmp_path, data)
+    assert resolve_job(dialog.configuration()).profiles == resolve_job(data).profiles
+    select(dialog.fields["execution"], "eager")
+    assert not dialog.fields["optimization_level"].isEnabled()
+    assert all(not p.optimizations for p in resolve_job(dialog.configuration()).profiles)
     dialog.close()
 
 

@@ -505,6 +505,8 @@ class ProfileDialog(QDialog):
 
     def frontend_changed(self):
         crank = self.value("frontend") == "crank"
+        # An explicit level on one frontend must not opt the other into it.
+        select(self.fields["optimization_level"], None)
         select(self.fields["stack"], "aligned" if crank else "reference")
         select(
             self.fields["execution"],
@@ -522,6 +524,7 @@ class ProfileDialog(QDialog):
         tt = self.value("backend") == "ttsim"
         frontend = self.value("frontend")
         crank = frontend == "crank"
+        crank_compiled = crank and self.value("execution") != "eager"
         xla = tt and not crank
         aligned = self.value("stack") == "aligned"
         self.patches.set_stack(aligned, xla=xla, crank=crank)
@@ -560,8 +563,14 @@ class ProfileDialog(QDialog):
             )
         if crank:
             fixes = self.catalog.get("fix_sets", {}).get("crank", {})
+            level = self.value("optimization_level") if crank_compiled else 0
+            level_text = (
+                "mixed levels"
+                if crank_compiled and self.fields["optimization_level"].currentIndex() < 0
+                else f"level {level or 0}"
+            )
             warning = (
-                f"Experimental TT-Crank · {len(fixes)} shared backend fixes · BF16 · level 0 · "
+                f"Experimental TT-Crank · {len(fixes)} shared backend fixes · BF16 · {level_text} · "
                 "one worker. CPU fallbacks stop the run. Host timing includes output readback."
             )
         elif xla and aligned:
@@ -572,11 +581,14 @@ class ProfileDialog(QDialog):
         self.warning.setText(warning)
         self.warning.setToolTip(fix_summary(fixes) if crank else "")
         self.warning.setVisible(bool(warning))
-        self.compiler_notice.setText(
-            "TT-Crank uses level 0 on TT-Sim."
-            if crank
-            else "Select TT-Sim on the Workload tab to edit compiler settings."
-        )
+        notice = "Select TT-Sim on the Workload tab to edit compiler settings."
+        if crank:
+            notice = (
+                "TT-Crank defaults to level 0. Levels 1 and 2 use HiFi4 and FP32 accumulation."
+                if crank_compiled
+                else "TT-Crank eager uses level 0. Choose regional or compiled to change it."
+            )
+        self.compiler_notice.setText(notice)
         self.compiler_notice.setVisible(not xla)
         self.xla_hint.setVisible(xla)
         self.xla_hint.setText(
@@ -593,7 +605,9 @@ class ProfileDialog(QDialog):
         self.update_profile_fields()
         for key, field in self.compiler.items():
             reason = ""
-            if not xla:
+            if crank_compiled and key != "optimization_level":
+                reason = "This setting requires TT-XLA."
+            elif not xla and not crank_compiled:
                 reason = self.compiler_notice.text()
             elif key == "const_eval_cpu" and self.value("const_eval") is False:
                 reason = "Constant evaluation is Off. Select On or Compiler default first."

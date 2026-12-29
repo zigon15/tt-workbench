@@ -105,6 +105,7 @@ def plan(
     stack=None,
     tt_mode=None,
     crank_execution=None,
+    crank_optimization_level=None,
 ):
     """Return frozen inputs and projected suites. No source checkout or device needed."""
     rows = workloads(tier, mode)
@@ -119,11 +120,18 @@ def plan(
         raise ValueError("Focus and Tune support only TT-XLA. Choose Full for TT-Crank.")
     if frontend == "xla" and crank_execution is not None:
         raise ValueError("--crank-execution requires a benchmark that includes TT-Crank")
+    if crank_optimization_level is not None and (
+        frontend == "xla" or crank_execution not in ("regional", "compiled")
+    ):
+        raise ValueError("--crank-optimization-level requires compiled or regional TT-Crank")
     if frontend == "crank":
         if overlap:
             raise ValueError("Overlap requires TT-XLA")
         if patches or settings or stack is not None or tt_mode is not None:
-            raise ValueError("Patches, compiler options, --stack and --tt-mode require TT-XLA")
+            raise ValueError(
+                "Patches, XLA settings, --stack and --tt-mode require TT-XLA. "
+                "Use --crank-optimization-level for TT-Crank."
+            )
         if workers not in (None, 1):
             raise ValueError("TT-Crank runs with one worker")
     settings = settings or {}
@@ -182,6 +190,9 @@ def plan(
         groups.append(candidate)
     if frontend != "xla":
         crank = [dict(p, frontend="crank", execution=crank_execution or "eager") for p in rows]
+        if crank_optimization_level is not None:
+            for profile in crank:
+                profile["optimization_level"] = crank_optimization_level
         group = stages_for_build(
             "crank",
             crank,
@@ -349,6 +360,7 @@ def dispatch(args):
         stack=args.stack,
         tt_mode=args.tt_mode,
         crank_execution=args.crank_execution,
+        crank_optimization_level=args.crank_optimization_level,
     )
     output = workspace.selected_store(output, suites.values())
     if args.action == "validate":
