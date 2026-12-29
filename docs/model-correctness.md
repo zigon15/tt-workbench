@@ -1,5 +1,73 @@
 # Model correctness · Blackhole TT-Sim
 
+## TT-XLA results
+
+Across **48 default-size checks**, 31 passed all CPU checks, 10 completed
+with numerical mismatches and seven failed to execute. No completed check
+reported a fallback. This table preserves the original results before the
+layout and filter candidates. Inference and training are separate captures.
+Each entry lists **levels 0 / 1 / 2**.
+
+| Model · size | Inference | Native training |
+|---|---|---|
+| Tiny MLP · 128 | Pass / Pass / Pass | Pass / Pass / Pass |
+| Tiny CNN · 8 | Pass / Pass / Pass | Mismatch / Mismatch / Readback failure |
+| Residual CNN · 16 | Pass / Pass / Pass | Mismatch / Mismatch / Readback failure |
+| Encoder-decoder · 32 | Pass / Pass / Pass | Mismatch / Mismatch / Readback failure |
+| Simple Transformer · 64 | Pass / Pass / Pass | Pass / Pass / Pass |
+| ViT · 32 | Pass / Pass / Pass | Pass / Pass / Pass |
+| ResNet-18 · 64 | Pass / Pass / Pass | Direction failure at all levels |
+| AlexNet · 224 | Pass / SIGFPE / SIGFPE | Direction failure / SIGFPE / SIGFPE |
+
+Direction failures are strict mismatches that also failed the provisional
+gradient rating. The smaller CNNs retained good direction and magnitude.
+The [layout candidates](#layout-candidate-decisions) recovered five
+cases: two inference passes and three pre-existing training mismatches.
+With the two additional convolution candidates, both remaining AlexNet
+training runs and the extra 224×224 ResNet-18 run completed. Across the
+48 default-size checks, substituting only the seven recovered cells gives
+**33 strict passes, 15 numerical mismatches and no crashes**. This combines
+evidence from several builds; it is not a full rerun of the four candidates.
+
+## TT-Crank results
+
+Compiled level 0, `dd14b0d6` / suite `d317cfad`, build `f162827f0921`:
+**7/8 inference and 1/8 training checks passed**. All 16 recorded level 0.
+Each failure was a Crank `NotImplementedError`; no gradients were returned
+for those training runs. No completed check reported a fallback. Failed
+workers did not publish final fallback lists.
+
+| Model | Inference · output cosine | Native training · first blocker |
+|---|---|---|
+| Tiny MLP | Pass · 0.999999 | Pass · four parameters, cosine 0.9999995, norm ratio 1.000113 |
+| Tiny CNN | Pass · 0.999999 | Forward passed; `aten.convolution_backward.default` |
+| Residual CNN | Pass · 0.999997 | Forward passed; `aten.convolution_backward.default` |
+| Encoder-decoder | `aten.index.Tensor` | Same failure in forward at `decoder.0` |
+| Simple Transformer | Pass · 0.999993 | Forward passed; `aten.erf.default` in GELU backward |
+| ViT | Pass · 0.999995 | Forward passed; `aten.erf.default` in GELU backward |
+| ResNet-18 | Pass · 0.999961 | Forward compilation: `aten._native_batch_norm_legit_functional.default` |
+| AlexNet | Pass · 0.999982 | Forward compilation: missing max-pool indices at `features.2` |
+
+The saved `graphs/forward.py` and `graphs/backward.py` identify the ATen
+calls. The pinned [Crank lowerings](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/python/tt_crank/torch/_compile.py)
+handle inference BatchNorm and ordinary convolution. Both 1×1 and 3×3
+convolutions requested input and weight gradients. Both transformer
+backward graphs expand GELU into `erf` and other operations; XLA emits
+`ttnn.erf`. Nearest-neighbour upsampling uses indices on axes 2 and 3,
+outside Crank's supported multi-index pattern. XLA used gather in forward
+and scatter in backward.
+
+Crank's compiled max-pool lowering returns `(result, None)`; training needs
+the second output. The [eager implementation](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/src/torch/ops/elementwise.cpp#L211)
+creates zero placeholder indices on CPU. Eager execution was not tested
+as a workaround. Later failures may be hidden behind each first blocker.
+
+All eight successful captures also passed `tt-profile compare` against
+level 0 XLA `c556bd88`. Tiny CNN, Residual CNN and ResNet-18 inference
+were identical. Tiny MLP input gradients and both bias gradients matched
+exactly; the weight gradients differed within tolerance. These are
+numerical comparisons only.
+
 ## Scope
 
 The [campaigns](../benchmarks/README.md#campaigns) check the eight
@@ -29,8 +97,10 @@ Campaign definitions and coverage tests: `f666810`. Standard builds:
 TT-XLA campaign `a76102df` uses build `40f15703f4c6` and a shared queue
 of up to four workers. Level 0: `c556bd88`; level 1: `4288398c`;
 level 2 inference: `42f8f88b`; level 2 training: `c256a61c`; extra
-ResNet-18 sizes: `763f9c74`.
-AlexNet and ResNet-18 training run exclusively. The two reused suites
+ResNet-18 sizes: `763f9c74`. The campaign resumed after a pause.
+AlexNet and ResNet-18 training run exclusively. Level 0 and 2 training
+for these two models completed as single-worker attempts `118cd5b6`
+and `8030b965`, respectively, on the same build. The two reused suites
 below each used one worker. Use the experiment store for campaigns and
 `4ebff851`, and the runs store for `702d8467` and `b66af114`.
 
@@ -54,18 +124,16 @@ distinguish the two operator-only checks from the ViT model path.
 Every model passed at level 0. The minimum output cosine across the
 passing cells was 0.999961 (ResNet-18, level 0).
 
-- **AlexNet inference, levels 1 and 2, and training, level 1** (`4288398c`, `42f8f88b`):
+- **AlexNet inference and training, levels 1 and 2** (`4288398c`, `42f8f88b`, `8030b965`):
   SIGFPE during compilation. The classifier's three products have a
   single output row. Level 0 pads it to one full tile in interleaved
-  DRAM. The aligned TT-NN `create_simple_matmul_program_config` still
-  clamps both per-core counts
-  to the available tile counts and divides by them (`matmul_program_config.cpp`
-  lines 1156–1161). A speculative row-major layout could give zero rows
-  of tiles. The reference [empty-tile failure](../patches/fixes/matmul-tiles/README.md) is a
-  plausible explanation. The Python traceback does not identify a native
-  instruction, so attribution remains open.
+  DRAM. The aligned TT-NN `create_simple_matmul_program_config` clamps
+  both per-core counts to the available tile counts and divides by them
+  (`matmul_program_config.cpp` lines 1156–1161). The model traceback lacks
+  the exact native instruction. Both direct [incomplete-tile controls](../patches/fixes/matmul-tiles/README.md)
+  reproduced SIGFPE and passed with the guard.
 - **Tiny CNN, Residual CNN and encoder-decoder training, level 2** (`c256a61c`):
-  all forward outputs passed. All input and parameter gradients are missing.
+  all forward outputs passed. The standard build returned no gradients.
   TTNN IR retains height sharding in L1 when converting tiled tensors to
   row-major for readback. Tiny CNN `%32` → `%33` uses a 32×8 shard;
   Residual CNN `%25` → `%26` and encoder-decoder `%88` → `%89` and
@@ -123,11 +191,31 @@ Inference passed at 32, 64 and 224 pixels at level 1 (cosines 0.999947,
 |---|---:|---:|---:|---:|---:|
 | 32×32 `702d8467` | 0.821778 | 0.129481 | 0.986673 | 41.91% | 0.119112 |
 | 64×64 `4288398c` | 0.998944 | 0.850769 | 0.994964 | 11.37% | 0.823741 |
-| 224×224 `763f9c74` | 0.999907 | — | — | — | — |
+| 224×224 `763f9c74` standard | 0.999907 | — | — | — | — |
+| 224×224 `077d3928` four candidates | 0.999907 | 0.907404 | 0.994366 | 11.46% | 0.861704 |
 
 At 64×64 the worst parameter was `layer1.1.bn2.bias.grad` (0.803604).
 63/64 tensors failed strict checks at both smaller sizes. The largest
-input returned only the forward tensor. Gradient quality there is unknown.
+input returned only the forward tensor on the standard build. It matched
+the recovered output exactly. On the combined build 61/64 tensors failed
+strict checks. The worst parameter was again `layer1.1.bn2.bias.grad`
+(0.830885). Parameter norm ratios ranged from 0.906 to 1.088. The first
+filter's weight cosine was 0.857125 versus 0.999923 with a fixed upstream
+gradient in isolation. The larger input still has a direction problem.
+The error is visible before backward reaches the first filter. Weight
+cosine falls from 0.999912 at `fc` to 0.960608 at `layer4.1.conv2`,
+0.913989 at `layer3.1.conv2` and 0.867549 at `layer1.1.conv2`. There
+are no saved activation probes in this run to isolate individual gates.
+
+| 64×64 training | Output cosine | Parameter cosine | Norm ratio | Opposite signs | Worst parameter cosine |
+|---|---:|---:|---:|---:|---:|
+| Level 0 `118cd5b6` | 0.998300 | 0.811392 | 1.034555 | 13.05% | 0.685709 |
+| Level 1 `4288398c` | 0.998944 | 0.850769 | 0.994964 | 11.37% | 0.803604 |
+| Level 2 `8030b965` | 0.999103 | 0.853838 | 0.989010 | 10.91% | 0.794766 |
+
+All levels used the same fixture and eager reference. Earlier [ReLU probes](optimisations.md#native-backward-diagnostics)
+showed strong amplification at this size. These runs alone cannot
+distinguish BF16 sensitivity from another defect.
 
 32×32 training `702d8467` used the preceding standard build. The three
 additional guards do not apply to its recorded linear or matmul operands.
@@ -147,3 +235,83 @@ occurs at all 20 BatchNorm layers. Five reduce only two values per channel.
 The [isolated check](optimisations.md#aligned-singleton-batchnorm) retained
 high cosine. Accumulated rounding and changed ReLU masks are plausible;
 the full capture has no intermediate probes to establish causation.
+
+## AlexNet training
+
+Level 0 completed, but 15 of 18 tensors failed strict checks. Parameter
+cosine / norm ratio was 0.993491 / 1.003714; `features.0.weight.grad`
+was 0.914961 / 1.011508 and `x.grad` cosine was 0.913867. The output
+classifier's weight and bias passed. Both hidden classifier layers already
+showed gradient errors before reaching the first convolution in backward.
+
+The level 0 first filter consumed row-major input. The isolated **level 1**
+filter instead consumed tiled input and showed a severe packing discrepancy
+(`6a41524d`). That isolated defect cannot explain all level 0 discrepancies.
+
+| Four candidates `077d3928` | Output cosine | Parameter cosine / norm ratio | Worst parameter cosine | Input cosine | Rating |
+|---|---:|---:|---:|---:|---|
+| Level 0 | 0.999982 | 0.993491 / 1.003714 | 0.914961 | 0.913867 | Fail |
+| Level 1 | 0.999986 | 0.995401 / 0.997824 | 0.932573 | 0.932158 | Fail |
+| Level 2 | 0.999992 | 0.997285 / 0.999707 | 0.953112 | 0.952278 | Warning |
+
+At level 0 all 18 tensors were identical to `118cd5b6`. At every level
+only the output and final classifier gradients passed strict checks.
+`classifier.3` weight-gradient relative L2 reached 9.20%, 6.28% and
+6.90% in level order. `features.0.weight.grad` was the worst parameter
+by cosine at all levels. Parameter norm ratios across levels ranged
+from 0.941 to 1.043. An upstream activation or routing discrepancy
+is plausible, but its source remains unconfirmed.
+
+## Input convolution checks
+
+[Two isolated layers](optimisations.md#aligned-input-filters) reproduced
+the 224×224 problems without downstream activation changes. One cold
+level 1 step, standard `6a41524d` → all four candidates `f9246e30`:
+
+| First filter | Weight cosine | Weight norm ratio | Relative L2 | Strict result |
+|---|---:|---:|---:|---|
+| AlexNet | 0.032223 → 0.999961 | 0.493180 → 1.000063 | 110.07% → 0.885% | Weight mismatch; all other tensors pass |
+| ResNet-18 | Missing → 0.999923 | Missing → 0.999739 | Missing → 1.244% | Weight mismatch; output and input gradient pass |
+
+The unpatched AlexNet level 0 row-major control `c5e1078f` reproduced the
+combined build's three gradients exactly. All 723 strict weight errors were
+identical. Five were newly visible and five worsened compared with the
+mispacked tiled control. The one-hot test separately confirmed that the
+correct filter taps are now read. Both strict failures stay excluded from
+performance rankings.
+
+Packing alone (`4237fe1d`) produced all four AlexNet tensors exactly as
+the combined build did, without changing compiler IR or dispatch count
+from the failed level 1 comparison. This isolates the recovery to filter
+packing. The split build issued 28 more calls at the same tracked peak.
+
+The unpatched ResNet-18 level 0 filter `9ccba720` ran without the split.
+Both gradients were identical to the recovered layer, including all
+700 failing weight elements. For each network the independent row-major
+path and corrected path agree on every gradient. The **pre-existing
+mismatch** classification applies to the isolated layers. Attribution of
+remaining whole-model discrepancies is inconclusive where no standard
+gradient was returned.
+
+## Convolution candidate decisions
+
+| Candidate | Evidence | Cost and limits | Recommendation |
+|---|---|---|---|
+| `aligned-sliced-packing` | One-hot errors 6,493 → 0. Packing alone restored AlexNet filter weight cosine 0.032223 → 0.999961. | 49 calls unchanged, 217,776 fewer tracked peak bytes. Five new and five worsened errors versus mispacked data; none versus the working row-major control. | **Promote** for multi-slice weight packing. |
+| `aligned-conv-halo` | 103,040-page failure resolved, both FileCheck modes pass, ResNet-18 gradients match independent layer control. | 59 ResNet-18 layer calls, 80,396,248 peak bytes. Split also triggered on AlexNet where native slicing sufficed. Cycles unknown. | **Promote with packing** for capacity; track excess splitting separately. |
+
+All four candidates remain opt-in. The [whole-model checks](optimisations.md#aligned-input-filters)
+establish that execution recovers. They do not establish training
+convergence, strict agreement for the full networks or a speedup.
+
+## Resource checks
+
+`tt-profile compilation` reports no host RAM reservation overruns or
+missing peaks among the 49 standard XLA campaign captures. The largest
+recorded peak was 10.00/30.61 GiB for 64×64 level 2 ResNet-18 training.
+Failed runs have partial peaks. The larger-input training path was
+incomplete, so these measurements do not support reducing reservations.
+All 16 Crank peaks were recorded within their reservations. The maximum
+was 1.12/9 GiB for AlexNet inference. Failed Crank training checks
+stopped before gradients; their partial peaks cannot predict the memory
+needed to complete training.

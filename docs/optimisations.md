@@ -302,6 +302,87 @@ isolate the first convolution of ResNet-18 and AlexNet. The [halo candidate](../
 reuses the reference TTIR batch split. The [packing candidate](../patches/candidates/aligned-sliced-packing/README.md)
 matches the actual row-major L1 slices. Neither changes the CPU reference.
 
+`6a41524d` (standard `40f15703f4c6`) → `f9246e30` (private `dc89762a1ecd`)
+used snapshot `7266da0ce5ea` (`64ae27f`), one worker, seed 7, aligned TT-XLA
+Performance level 1 and one cold BF16 native step at HiFi4/FP32 without
+timing, NoC or fallbacks. Model, fixture and eager hashes matched within
+each pair. Selection `224d37e51869` adds the two convolution candidates
+after both layout guards. Compiler trees: TT-MLIR `949393734a9a`,
+TT-Metal `08b68be55901`. Both filters passed the provisional gradient
+rating but failed **strict elementwise weight-gradient checks**.
+
+| Input filter | CPU weight cosine / norm ratio | Weight relative L2 | Calls | Tracked peak bytes | Host RSS GiB / reserved |
+|---|---:|---:|---:|---:|---:|
+| ResNet-18 · batch 2 | Missing → 0.999923 / 0.999739 | Missing → 1.244% | — → 59 | — → 80,396,248 | 1.00 (partial) / 30.94 → 1.00 / 31.23 |
+| AlexNet · batch 1 | 0.032223 / 0.493180 → 0.999961 / 1.000063 | 110.07% → 0.885% | 49 → 77 | 47,408,176 → 47,190,400 | 0.98 / 30.94 → 0.93 / 31.23 |
+
+The ResNet-18 control reproduced the 103,040-page failure and returned no
+gradients. Forward stayed identical; the recovered input gradient passed
+(cosine 0.999985). Three independent convolutions (`242688`, `251904`,
+`261120`) and concat `264192` produced the filter gradient. TTIR FileCheck
+failed the gradient and above-limit cases before the guard, then passed
+both TTNN and CPU fallback modes. Cycle cost is unknown.
+
+The unpatched level 0 ResNet-18 filter `9ccba720` retained the three-image
+convolution. Row-major slices `34816` and `39936` fed `37888` and `43008`.
+With the same model, fixture and eager CPU hashes, input and weight gradients
+matched `f9246e30` exactly, including all 700 failing weight elements.
+Both forward outputs passed (maximum difference 0.00390625). Level 0
+used 46 calls, 76,450,712 tracked peak bytes and 0.99/31.64 GiB host RSS.
+This is independent numerical evidence, not a matched cost comparison.
+
+AlexNet's forward output, bias and input gradients were unchanged. The
+two tiled activation slices (`141312`, `146432`) have eight row-major
+channels. Packed weight rows fell from 96,800 to 24,640. The split build
+uses six sliced convolutions and concat `292864`. The exact 55×55 one-hot
+test improved from 6,493/7,744 errors to zero; the 3×3 control and both
+autograd checks passed. See `output/diagnostics/layout-recovery.Y8jPV4Wv/`.
+`tt-profile compare` against the broken tiled control found 22,187 weight
+elements resolved, 718 persistent (five worse), and five new failures.
+The additional level 0 control `c5e1078f` uses row-major input (`33792`,
+`38912`) with matching model, fixture, CPU reference and precision. It
+returned **identical** weight, bias and input gradients to the combined
+build. All 723 weight errors were present at the same positions and
+unchanged against this independent path. Forward differed by at most
+0.00390625 and passed both checks. The row-major control used 51 calls,
+46,135,228 peak live bytes and 0.92/31.61 GiB host RSS. The level changed,
+so this comparison establishes numerical agreement only.
+
+**Packing isolation.** With only `aligned-sliced-packing` (`4237fe1d`,
+build `16f8c007aacd`, selection `615b61dc3e39`) the level 1 AlexNet
+filter retained identical backward TTNN runtime IR to `6a41524d`.
+Dispatches `144384` and `149504` now consume 24,640 packed rows. All
+four tensors matched `f9246e30` exactly, including the 723 discrepancies
+also present on level 0. Packing alone kept 49 calls, reduced tracked
+peak bytes from 47,408,176 to 47,190,400 and used 0.91/31.42 GiB host
+RSS. The combined build adds 28 calls at unchanged peak versus packing
+alone. Its split was unnecessary for execution of this particular filter.
+
+Both paths record `fp32_dest_acc_en=1`, `packer_l1_acc=0` and BF16 output.
+`conv2d_op_program_factory_common.cpp` selects the output type for partials
+when packer accumulation is disabled. Rounding during long reductions is
+plausible but individual differences have not been attributed to a spill.
+
+**Whole-model confirmation `077d3928`.** Same four-candidate snapshot,
+build and precision as `f9246e30`, one exclusive worker, one untimed
+native step. The corresponding standard level 1 controls used a four-slot
+queue with exclusive training. Fixture, model and CPU hashes matched.
+All 146 applicable calls used HiFi4/FP32. No fallbacks. See the
+[per-tensor findings](model-correctness.md#resnet-18-resolution-checks).
+
+| 224×224 training | Standard → four candidates | Calls | Tracked peak bytes | Host RSS GiB / reserved |
+|---|---|---:|---:|---:|
+| AlexNet 0 | Pre-existing mismatch, all 18 tensors identical | 346 → 358 | 1,558,658,272 → 1,558,658,272 | 3.07 / 30.71 → 3.07 / 31.70 |
+| AlexNet 1 | SIGFPE → 15/18 strict failures | 338 | 1,569,581,836 | 3.12 / 31.70 |
+| AlexNet 2 | SIGFPE → 15/18 strict failures | 401 | 1,648,611,092 | 3.23 / 31.70 |
+| ResNet-18 1 | Page limit → 61/64 strict failures | 2,483 | 5,915,353,904 | 7.86 / 31.70 |
+
+The recovered ResNet-18 filter dispatches `3916800`, `3926016` and
+`3935232` used 100,352 packed rows. AlexNet used 24,640 packed rows on
+all three levels. Level 0 preserved the original discrepancies. Standard
+AlexNet 1/2 and ResNet-18 1 lacked gradients, so attribution of the
+remaining whole-model errors is inconclusive.
+
 ### Startup and convolution candidate checks
 
 Independent reference-stack trials on Blackhole TT-Sim, before promotion: TT-XLA

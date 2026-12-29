@@ -55,7 +55,8 @@ available in `ProfileRequest`, presets, suites and campaigns.
 
 Both compiled paths specialize to input shapes and use level 0. Upstream
 [tests](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/python/tt_crank/torch/testing.py)
-flag level 1 crashes on TT-Sim. Crank currently accepts BF16, inference or
+flag level 1 crashes on TT-Sim. See the [compiled level 0 model checks](model-correctness.md#tt-crank-results)
+for unsupported operators. Crank currently accepts BF16, inference or
 native backward and minimal, device timing or full NoC capture. The native
 initializer resets the runtime path; the worker mounts the verified BRISC
 profiler source read-only at the path used for JIT compilation. This keeps

@@ -9,18 +9,27 @@
 
 ### Active correctness work
 
-- [ ] **Urgent: approval pending** for the [two layout guards](docs/model-correctness.md#layout-candidate-decisions).
-  AlexNet inference at levels 1 and 2 and all three level 2 CNN backward
-  crashes recovered (`c12453a8`). Standard aligned builds still fail.
-- [ ] **Urgent: AlexNet training** also hit SIGFPE at level 1 (`4288398c`).
-  Check native backward after the layout and convolution guards.
-- [ ] **Urgent: ResNet-18 224×224 training** (`763f9c74`): forward passes,
-  backward exceeds the 65,535-page limit. Verify the [halo split](patches/candidates/aligned-conv-halo/README.md)
-  and [weight packing](patches/candidates/aligned-sliced-packing/README.md)
-  on both input filters before whole-model confirmation.
-- [ ] **ResNet-18 64×64 training** (`4288398c`): parameter cosine 0.85077,
-  norm ratio 0.99496. Compare levels and the 224×224 case. Possible ReLU
-  amplification; defer precision changes.
+- [ ] **Urgent: approval pending** for the [two layout guards](docs/model-correctness.md#layout-candidate-decisions)
+  and [two convolution fixes](docs/model-correctness.md#convolution-candidate-decisions).
+  All eight standard XLA execution failures recovered in candidate checks
+  (`c12453a8`, `077d3928`). Standard aligned builds still fail.
+- [ ] **Urgent: ResNet-18 training direction.** The [four candidates](docs/optimisations.md#aligned-input-filters)
+  recover the 224×224 page overflow but parameter cosine is 0.9074 and
+  worst tensor 0.8309 (`077d3928`). At 64×64 [all levels](docs/model-correctness.md#resnet-18-resolution-checks)
+  fail direction (0.811–0.854). Check where activations and gradients diverge;
+  defer expensive rounding changes.
+- [ ] **Urgent: AlexNet training direction.** Levels 1 and 2 now complete
+  on the candidates. [First filter cosine](docs/model-correctness.md#alexnet-training)
+  is 0.915–0.953 across levels despite 0.999961 in isolation. Inspect the
+  hidden classifier gradients before attributing this to the filter.
+
+### TT-Crank
+
+- [ ] **Urgent: compiled level 0** (`d317cfad`, [failure map](docs/model-correctness.md#tt-crank-results)).
+  Encoder-decoder fails both modes on spatial `aten.index.Tensor`. Training
+  also needs convolution backward (Tiny and Residual CNN), GELU backward
+  `erf` (Transformer and ViT), training BatchNorm (ResNet-18) and actual
+  max-pool indices (AlexNet). Keep fallback detection strict.
 - [ ] Add [TT-Crank](docs/crank.md#choose-execution) levels 1 and 2.
   Exercise upstream `CompileOption.OPT_LEVEL` on a minimal graph. Reproduce
   the reported level 1 simulator crash, verify level 2 independently and
@@ -31,13 +40,13 @@
 
 - ResNet-18 32×32 level 1 training (`702d8467`): severe [direction failure](docs/optimisations.md#native-backward-diagnostics).
   Suspect BF16 amplification with two samples per channel in five final
-  BatchNorm layers. Keep as an edge case; prioritise 224×224 and use
-  64×64 to check sensitivity.
+  BatchNorm layers. Keep as an edge case; prioritise larger inputs.
 - Tiny CNN, Residual CNN and encoder-decoder at XLA levels 0–1 fail strict
   gradients but retain direction and magnitude. Likely BF16 rounding and
   changed ReLU masks; see the [individual results](docs/model-correctness.md#small-cnn-gradients).
-- AlexNet activation divergence and singleton BatchNorm precision remain
-  under review. Keep strict failures visible. See [numerical evidence and
+- The isolated input filters retain identical strict errors on independent
+  row-major paths. Defer likely BF16 partial-sum and singleton BatchNorm
+  precision work. Keep strict failures visible. See [numerical evidence and
   reopen criteria](docs/roadmaps/next_steps.md#deferred-numerical-issues).
 
 ## Inference optimisation

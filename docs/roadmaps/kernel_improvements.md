@@ -40,11 +40,15 @@ splits images and concatenates results when a tile spans more than 65,535
 input pages. Six padded slices consumed 751,173 cycles in `dc6cf370`;
 the fraction attributable to splitting is unknown. Aligned ResNet-18
 training at 224×224 (`763f9c74`) exceeded the page limit before dispatch.
-Aligned cycle and memory costs are unknown.
+The [aligned filter checks](../optimisations.md#aligned-input-filters) used
+three convolutions plus concat on ResNet-18 (80,396,248 tracked peak bytes).
+AlexNet rose from 49 to 77 calls with peak live bytes falling from 47,408,176
+to 47,190,400. These are combined checks; cycle and NoC costs are unknown.
 
 Investigate gathering separate spans per image while keeping each within
-the hardware limit. Check boundary-crossing tiles, single images and
-oversized inputs. Verify AlexNet filter gradients with sliced weight packing.
+the hardware limit. First check whether native DRAM slicing already fits:
+packing alone (`4237fe1d`) matched all AlexNet filter tensors in 49 calls.
+Check boundary-crossing tiles, single images and oversized inputs.
 
 ## Medium priority
 

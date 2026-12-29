@@ -13,11 +13,19 @@ tensors. Track unsupported frontend levels as coverage gaps.
 Use the [transpose layer checks](../optimisations.md#transpose-layout-checks)
 and [level 2 Transformer and ViT checks](../optimisations.md#sharded-matmul-readers)
 as controls. Track the optional [binary activation mismatch](../optimisations.md#fusion-experiments)
-separately. Compare ResNet-18 direction at 32, 64 and 224 pixels; distinguish
-changed forward activations from errors first appearing in backward.
+separately. The [resolution checks](../model-correctness.md#resnet-18-resolution-checks)
+show direction loss even at 224 pixels. Prioritise that case over the
+two-sample BatchNorm edge case. Distinguish changed forward activations
+from errors first appearing in backward. For [AlexNet](../model-correctness.md#alexnet-training),
+check the first hidden classifier divergence before the input filter.
 
 The [kernel improvement backlog](kernel_improvements.md) tracks possible
 replacements for correctness workarounds.
+
+For [compiled TT-Crank](../model-correctness.md#tt-crank-results), start
+with spatial indexing, the only inference blocker. Check the failed
+backward operations in isolation. Verify saved statistics, pooling
+indices and gradient routing before broadening [level support](../../notes.md#tt-crank).
 
 ## Deferred numerical issues
 
@@ -34,7 +42,7 @@ gradient magnitude or training stability deteriorates.
   introduced new mask errors. The small-block result does not generalise:
   [full ResNet-18 at 64×64](../optimisations.md#native-backward-diagnostics)
   previously reached only 0.89458 cosine in a reference comparison.
-- **[AlexNet backward](../optimisations.md#alexnet-backward-errors).**
+- **[Reference AlexNet backward](../optimisations.md#alexnet-backward-errors).**
   `5284537d` had 15/17 strict gradient failures but an aggregate cosine /
   norm ratio of 0.99858 / 0.99904. The first filter's weight cosine was
   lower (0.97563). Compare pre-activation, mask and incoming/outgoing
@@ -72,7 +80,6 @@ target against Performance level 0.
 
 ## Later validation
 
-Verify [TT-Crank](../crank.md) BatchNorm and convolution backward directly.
 Compare eager and regional execution with CPU across optimiser steps,
 including loss, running buffers, gradients and parameter updates. Check
 graph breaks, fallbacks and fusion in device traces. Validate trained
