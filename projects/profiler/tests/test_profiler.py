@@ -164,9 +164,18 @@ def test_explicit_options(tmp_path, capsys):
         cli.main(["run", "--steps", "0"])
 
 
-def test_failed_setup_keeps_diagnostics(tmp_path, monkeypatch):
-    from profiler import provenance
+def test_host_test_subprocess_cannot_launch_podman():
+    import subprocess
 
+    result = subprocess.run(["podman", "--version"], capture_output=True, text=True, check=False)
+    assert result.returncode and "disabled for host tests" in result.stderr
+
+
+def test_failed_setup_keeps_diagnostics(tmp_path, monkeypatch):
+    from profiler import provenance, workspace
+
+    # Exercise the in-process coordinator: the missing compiler is a Python mock.
+    monkeypatch.setattr(workspace, "isolated_default", lambda: False)
     monkeypatch.setattr(provenance, "UPSTREAM", tmp_path / "missing")
     assert (
         cli.main(
