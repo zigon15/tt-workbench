@@ -7,7 +7,7 @@ from tt_trace.campaigns import store_path
 from tt_trace.leaderboard import pins
 from tt_trace.ranking import fingerprint, matches, winners
 
-from . import workspace
+from . import scheduler, workspace
 from .api import resolve_job
 from .config import SCHEDULING, TOLERANCES, default_workers, validate_scheduling
 from .jobs import now
@@ -155,7 +155,7 @@ def validate_spec(spec, output, directory):
         not isinstance(spec, dict)
         or spec.get("version") != 1
         or spec.keys()
-        - {"version", "name", "stages", "min_free_gib", "build_free_gib", *SCHEDULING}
+        - {"version", "name", "stages", "min_free_gib", "build_free_gib", "overlap", *SCHEDULING}
     ):
         raise ValueError("Expected a version 1 campaign")
     if not isinstance(spec.get("name"), str) or not spec["name"].strip():
@@ -252,6 +252,32 @@ def validate_spec(spec, output, directory):
     }
     if len(frontends) > 1:
         raise ValueError("Campaign stages must share one TT frontend and stack")
+    if type(spec.get("overlap", False)) is not bool:
+        raise ValueError("overlap must be a boolean")
+    if spec.get("overlap"):
+        caps = {data["workers"] for data in estimates.values()}
+        profiles = [p for data in estimates.values() for p in resolve_job(data, output).profiles]
+        if (
+            len(caps) != 1
+            or len(estimates) < 2
+            or any(p.frontend != "xla" or p.backend != "ttsim" for p in profiles)
+            or any(
+                "config" not in stage or "matrix" in stage or stage.get("sweeps")
+                for stage in spec["stages"]
+            )
+            or any(
+                data.get("adaptive_workers") or data.get("fail_fast") for data in estimates.values()
+            )
+        ):
+            raise ValueError(
+                "Overlap requires independent fixed TT-XLA stages with a common static worker cap and no fail-fast"
+            )
+        workers = scheduler.worker_count(profiles, caps.pop())
+        if workers < 2:
+            raise ValueError("Overlap requires at least two eligible workers")
+        spec["overlap"] = {"workers": workers}
+        for stage in spec["stages"]:
+            stage["shared_queue"] = True
     return spec, estimates
 
 
@@ -285,6 +311,7 @@ def freeze(spec, previews, output, *, allow_dirty=False):
     if (output / "campaigns").is_symlink():
         raise ValueError("Invalid campaign store")
     history = estimate_history(output)
+    pooled = {s["id"] for s in spec["stages"] if s.get("shared_queue")}
     for key, data in previews.items():
         kinds = {}
         patch = (
@@ -296,9 +323,12 @@ def freeze(spec, previews, output, *, allow_dirty=False):
         workers = worker_count(
             job.profiles, data["workers"], adaptive=data.get("adaptive_workers", False)
         )
+        if key in pooled:
+            workers = spec["overlap"]["workers"]
         stages.append(
             {
                 "id": key,
+                **({"shared_queue": True} if key in pooled else {}),
                 **({"source_stack": job.profiles[0].source_stack} if len(sources) > 1 else {}),
                 "status": "queued",
                 "profiles": len(data["profiles"]),
@@ -324,6 +354,7 @@ def freeze(spec, previews, output, *, allow_dirty=False):
             **({"tier": spec["tier"]} if "tier" in spec else {}),
             **({"isolation": isolation} if isolation else {}),
             **({"frontend": spec["frontend"]} if "frontend" in spec else {}),
+            **({"overlap": spec["overlap"]} if pooled else {}),
             **({"stack_sources": sources} if len(sources) > 1 else {}),
             "sources": sources[stack],
             "source_stack": stack,

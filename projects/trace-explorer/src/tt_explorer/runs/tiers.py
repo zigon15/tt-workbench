@@ -1,6 +1,7 @@
 """Preview benchmark workloads with the same validation used by tt-profile."""
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -97,6 +98,12 @@ class BenchmarkDialog(QDialog):
         self.confirm.addItem("Screen only", False)
         self.confirm.addItem("Screen and confirm", True)
         form.addRow("Inference timing", self.confirm)
+        self.overlap = QCheckBox("Share workers across fixed TT-XLA stages")
+        self.overlap.setToolTip(
+            "Prioritise inference, fill spare capacity with training and run heavy training alone."
+        )
+        form.addRow("Scheduling", self.overlap)
+        self.overlap.toggled.connect(self.refresh)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
         main.addWidget(self.preview, 1)
@@ -169,6 +176,12 @@ class BenchmarkDialog(QDialog):
         self.sweep.setEnabled(search)
         self.confirm.setEnabled(search)
         sweep = self.sweep.currentText() if search and self.sweep.currentIndex() else None
+        self.overlap.setEnabled(
+            xla
+            and self.workers.currentData() != 1
+            and not sweep
+            and not (search and self.confirm.currentData())
+        )
         self.tt_mode.setEnabled(xla and (sweep != "executor" or self.mode.currentData() == "both"))
         hint = XLA_MODE_HINTS[self.tt_mode.currentData()]
         if sweep == "executor":
@@ -182,6 +195,7 @@ class BenchmarkDialog(QDialog):
                 "tier": tier,
                 "frontend": frontend,
                 "mode": mode,
+                "overlap": self.overlap.isEnabled() and self.overlap.isChecked(),
                 "workers": self.workers.currentData() if xla else None,
                 "stack": self.stack.currentText() if xla else None,
                 "tt_mode": self.tt_mode.currentData() if xla else None,
@@ -212,6 +226,8 @@ class BenchmarkDialog(QDialog):
         """Forward the selection, so the pinned profiler builds its own plan."""
         request = self.request
         args = [request["tier"]]
+        if request["overlap"]:
+            args.append("--overlap")
         modes = {
             "both": "--include-inference",
             "backward": "--backward-only",

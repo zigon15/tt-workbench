@@ -148,6 +148,10 @@ def compare_metric(before, after, phase, key, threshold):
     ):
         reasons.append("sdpa_precision")
     first, second = (m.get("provenance", {}) for m in (before, after))
+    if (first.get("shared_queue") or second.get("shared_queue")) and any(
+        first.get(k) != second.get(k) for k in ("shared_queue", "workers")
+    ):
+        reasons.append("shared queue scheduling")
     if before.get("probe_relu") or after.get("probe_relu"):
         reasons.append("ReLU diagnostics")
     if (first.get("adaptive_workers") or second.get("adaptive_workers")) and any(

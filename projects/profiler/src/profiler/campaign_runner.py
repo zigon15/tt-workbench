@@ -7,6 +7,7 @@ import time
 from collections import Counter
 from contextlib import nullcontext
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 from statistics import median
 
@@ -32,7 +33,7 @@ from .api import resolve_job
 from .build import build_lock
 from .campaign import checked_suite, identity, materialize
 from .events import Cancellation, ModelStatus, Resources, SuiteStarted
-from .jobs import now, publish_rerun, run_job
+from .jobs import SharedQueue, finish_job, now, publish_rerun, run_job
 from .patches import read_series
 from .provenance import inspect_sources, require_clean
 from .sweeps import trial_group
@@ -200,6 +201,21 @@ def estimates(output, profiles, workers, *, budget=None, durations=None, history
     }
 
 
+def shared_estimate(output, groups, workers, budget, history):
+    """Estimate the combined queue once, including exclusive training at the end."""
+    durations = {}
+    for key, profiles in groups.items():
+        times = {}
+        estimates(output, profiles, workers, budget=budget, durations=times, history=history)
+        if len(times) != len(profiles):
+            return None
+        durations.update({(key, name): value for name, value in times.items()})
+    pending, costs = scheduler.combined_queue(
+        [(key, profiles, None) for key, profiles in groups.items()], workers, budget
+    )
+    return scheduler.estimate_queue(pending, costs, workers, budget, durations)
+
+
 def recover(folder, stage, runner=None):
     """Close an abandoned batch under the suite lock, preserving finished attempts."""
     batch = folder
@@ -265,7 +281,8 @@ class Runner(Cancellation):
         self.state.update(changes, updated_at=now())
         save(self.folder / "campaign.json", self.state)
 
-    def event(self, event):
+    def event(self, event, *, stage=None):
+        stage = stage or self.stage
         with self.lock:
             data = {
                 k: str(v) if isinstance(v, Path) else v
@@ -274,22 +291,22 @@ class Runner(Cancellation):
             }
             append(
                 self.folder / "events.jsonl",
-                {"time": now(), "stage_id": self.stage["id"], "event": event.event, **data},
+                {"time": now(), "stage_id": stage["id"], "event": event.event, **data},
             )
             if isinstance(event, SuiteStarted):
-                self.stage.update(suite=event.path.name, workers=event.workers)
-                self.stage.setdefault("models", {}).update(
+                stage.update(suite=event.path.name, workers=event.workers)
+                stage.setdefault("models", {}).update(
                     {key: {"status": "queued"} for key in event.models}
                 )
                 if event.rerun_path:
-                    self.stage["batch"] = event.rerun_path.name
+                    stage["batch"] = event.rerun_path.name
             elif isinstance(event, ModelStatus):
-                self.stage.setdefault("models", {})[event.model] = data
+                stage.setdefault("models", {})[event.model] = data
             elif isinstance(event, Resources):
-                self.stage["resources"] = event.sample
+                stage["resources"] = event.sample
                 self.update_eta(event.sample)
             elif event.model and event.event in ("activity", "progress", "error"):
-                self.stage.setdefault("models", {}).setdefault(event.model, {}).update(data)
+                stage.setdefault("models", {}).setdefault(event.model, {}).update(data)
             self.checkpoint()
 
     def pause(self):
@@ -499,8 +516,99 @@ class Runner(Cancellation):
                 raise Paused("Report pending. Resume to verify saved inputs and finish reporting.")
             return result.path
 
+    def start_stage(self, spec, stage, previous):
+        key = stage["id"]
+        data = materialize(spec, self.output, previous, record=stage)
+        if stage.setdefault("preset_sha256", fingerprint(data)) != fingerprint(data):
+            raise Paused("Resolved campaign preset changed")
+        if stage["patch"] and read_series(data, self.output)[0]["sha256"] != stage["patch"]:
+            raise Paused("Optional patches changed")
+        stage.update(status="running", profiles=len(data["profiles"]))
+        stage.setdefault("started_at", now())
+        save(self.folder / "presets" / f"{key}.json", data)
+        self.checkpoint()
+        return data
+
+    def shared_stages(self):
+        """Prepare independent fixed stages, then admit their captures together."""
+        if not self.spec.get("overlap"):
+            return set()
+        pairs = [
+            (spec, stage)
+            for spec, stage in zip(self.spec["stages"], self.state["stages"], strict=True)
+            if spec.get("shared_queue")
+        ]
+        # Incomplete attempts have their own suite locks and recovery journals.
+        # Use the normal resume path, retaining every completed capture.
+        if not pairs or any(stage.get("suite") for _, stage in pairs):
+            return set()
+        queue = SharedQueue(self.spec["overlap"]["workers"])
+        with build_lock(True, self.waiting):
+            try:
+                for spec, stage in pairs:
+                    if spec["id"] != stage["id"] or "config" not in spec:
+                        raise Paused("Shared campaign stage changed")
+                    self.stage = stage
+                    self.checkpoint(current=stage["id"])
+                    self.check()
+                    data = self.start_stage(spec, stage, {})
+                    job = resolve_job(data, self.output)
+                    result = run_job(
+                        self.output,
+                        job.profiles,
+                        partial(self.event, stage=stage),
+                        self,
+                        allow_dirty=self.allow_dirty,
+                        suite=job.suite,
+                        campaign=self,
+                        queue=queue,
+                    )
+                    if result is not None:
+                        self.check()
+                        raise Paused(
+                            load(result.path / "suite.json").get("error") or "Preparation failed"
+                        )
+                # All builds are ready. Use the most conservative available
+                # budget, including any drop during setup.
+                budget = min(
+                    scheduler.memory_budget(),
+                    *(b.state["provenance"]["memory_budget_gib"] for b in queue.batches),
+                )
+                for batch in queue.batches:
+                    batch.state["provenance"]["memory_budget_gib"] = budget
+                    save(batch.folder / "suite.json", batch.state)
+                groups = {
+                    b.state["provenance"]["campaign_stage"]: b.profiles for b in queue.batches
+                }
+                seconds = shared_estimate(
+                    self.output, groups, queue.workers, budget, estimate_history(self.output)
+                )
+                self.checkpoint(
+                    current="shared", shared_estimate={"seconds": seconds, "as_of": now()}
+                )
+                scheduler.schedule_batches(self.output, queue.batches, self, pause=self.pause)
+            finally:
+                for batch in queue.batches:
+                    for job_state in batch.state["models"].values():
+                        if job_state["status"] == "queued":
+                            job_state["status"] = "skipped"
+                    finish_job(
+                        self.output,
+                        batch.folder,
+                        batch.profiles[0].source_stack,
+                        batch.state["provenance"],
+                        batch.notify,
+                        scheduler.result_code(batch.state, self),
+                        state=batch.state,
+                    )
+        self.check()
+        if any(j.get("report_pending") for b in queue.batches for j in b.state["models"].values()):
+            raise Paused("Report pending. Resume to verify saved inputs and finish reporting.")
+        return {stage["id"] for _, stage in pairs}
+
     def execute(self):
         previous = {}
+        shared = self.shared_stages()
         for spec, stage in zip(self.spec["stages"], self.state["stages"], strict=True):
             if spec["id"] != stage["id"]:
                 raise Paused("Campaign stage changed")
@@ -514,16 +622,9 @@ class Runner(Cancellation):
             self.checkpoint(current=key)
             self.check()
             if stage["status"] != "captured":
-                data = materialize(spec, self.output, previous, record=stage)
-                if stage.setdefault("preset_sha256", fingerprint(data)) != fingerprint(data):
-                    raise Paused("Resolved campaign preset changed")
-                if stage["patch"] and read_series(data, self.output)[0]["sha256"] != stage["patch"]:
-                    raise Paused("Optional patches changed")
-                stage.update(status="running", profiles=len(data["profiles"]))
-                stage.setdefault("started_at", now())
-                save(self.folder / "presets" / f"{key}.json", data)
-                self.checkpoint()
-                path = self.capture(data, path)
+                if key not in shared:
+                    data = self.start_stage(spec, stage, previous)
+                    path = self.capture(data, path)
                 suite = load(path / "suite.json")
                 if (
                     suite.get("error")

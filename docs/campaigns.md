@@ -2,7 +2,8 @@
 
 A [campaign](../benchmarks/README.md#campaigns) freezes an ordered sequence of
 suites. Validation projects trial counts; measured results determine which
-trials advance. Each stage uses one build and worker pool.
+trials advance. Each stage uses one build. Independent TT-XLA stages can
+share a worker pool.
 
 ## Isolated execution
 
@@ -59,6 +60,28 @@ Recovered reports retain the original execution measurements and use
 excluded from runtime estimates. NoC report generation processes one
 dispatch at a time and atomically publishes the full set of link metrics.
 Interactive trace loading still retains all transfers.
+
+## Overlapping captures
+
+`benchmark validate` and `benchmark run` accept `--overlap`. For a custom
+campaign set `"overlap": true` at the top level. This opts all fixed TT-XLA
+stages into one queue. Use at least two independent stages, the same static
+worker cap and no fail-fast. Sweeps, matrices, adaptive workers and stages
+using `from` or `confirm` require the normal ordered execution path.
+
+Workbench prepares builds sequentially under the stack lock. A matching
+build and option set shares one preparation and smoke check. Each stage
+keeps its own suite, provenance, patch snapshot, measurements and exports.
+Eligible inference captures run first; lightweight training fills spare
+capacity within the common RAM budget. ResNet-18 and AlexNet training run
+alone at the end. TT-Crank coverage follows separately. Report processing
+retains the capture's worker slot and RAM reservation.
+
+The combined estimate uses the same queue and requires historical durations
+for all captures. It excludes build setup. On interruption, resume uses
+the individual stage journals and finishes outstanding work in stage order.
+Shared and ordinary scheduling have separate ranking identities. Compare
+device cycles with the same scheduling policy and cap on both builds.
 
 ## Tier comparisons
 

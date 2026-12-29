@@ -9,7 +9,7 @@ from tt_trace.campaigns import benchmark_frontend
 
 from . import campaign, scheduler, workspace
 from .api import resolve_job
-from .campaign_runner import estimate_history, estimates
+from .campaign_runner import estimate_history, estimates, shared_estimate
 from .config import DEFAULT_WORKERS
 from .optimizations import OPTIONS
 from .sweeps import SWEEPS
@@ -96,6 +96,7 @@ def plan(
     mode="default",
     frontend=None,
     workers=None,
+    overlap=False,
     sweep=None,
     patches=(),
     settings=None,
@@ -116,6 +117,8 @@ def plan(
     if frontend == "xla" and crank_execution is not None:
         raise ValueError("--crank-execution requires a benchmark that includes TT-Crank")
     if frontend == "crank":
+        if overlap:
+            raise ValueError("Overlap requires TT-XLA")
         if patches or settings or stack is not None or tt_mode is not None:
             raise ValueError("Patches, compiler options, --stack and --tt-mode require TT-XLA")
         if workers not in (None, 1):
@@ -193,9 +196,10 @@ def plan(
         name += " · " + FRONTEND_LABELS[frontend]
 
     def validate(group):
-        return campaign.validate_spec(
-            {"version": 1, "name": name, "stages": group}, output, PRESETS
-        )
+        spec = {"version": 1, "name": name, "stages": group}
+        if overlap and group[0]["id"].startswith("xla-"):
+            spec["overlap"] = True
+        return campaign.validate_spec(spec, output, PRESETS)
 
     spec, suites = validate(groups[0])
     for group in groups[1:]:
@@ -211,9 +215,13 @@ def preview(output, spec, suites, *, history=None):
     if history is None:
         history = estimate_history(output)
     budget = scheduler.memory_budget()
+    pooled = {}
     for key, data in suites.items():
         profiles = resolve_job(data, output).profiles
         workers = scheduler.worker_count(profiles, data["workers"])
+        if spec.get("overlap") and profiles[0].frontend == "xla":
+            workers = spec["overlap"]["workers"]
+            pooled[key] = profiles
         _, costs = scheduler.work_queue(profiles, workers, budget)
         stages.append(
             {
@@ -232,7 +240,9 @@ def preview(output, spec, suites, *, history=None):
                 ],
             }
         )
-    times = [s["estimate"]["seconds"] for s in stages]
+    times = [s["estimate"]["seconds"] for s in stages if s["id"] not in pooled]
+    if pooled:
+        times.append(shared_estimate(output, pooled, spec["overlap"]["workers"], budget, history))
     return {
         "tier": spec["tier"],
         **({"isolation": workspace.current()} if workspace.current() else {}),
@@ -241,6 +251,7 @@ def preview(output, spec, suites, *, history=None):
         "captures": sum(s["captures"] for s in stages),
         "shortlist": any("confirm" in stage for stage in spec["stages"]),
         "seconds": None if None in times else sum(times),
+        **({"overlap": spec["overlap"]} if pooled else {}),
         "memory_budget_gib": budget,
         "settings": spec["settings"],
         "xla_only": bool(spec["controls"] and benchmark_frontend(spec) == "both"),
@@ -265,6 +276,10 @@ def describe(preview):
     ]
     if info := preview.get("isolation"):
         lines.append(f"Isolated worktree · {info['commit']}")
+    if shared := preview.get("overlap"):
+        lines.append(
+            f"Shared TT-XLA queue · {shared['workers']} workers total · inference first · heavy training alone"
+        )
     if preview["xla_only"]:
         lines.append("XLA-only changes: Crank runs its standard build for coverage only.")
     if preview["settings"]:
@@ -314,6 +329,7 @@ def dispatch(args):
         mode=args.mode or "default",
         frontend=args.frontend,
         workers=args.workers,
+        overlap=args.overlap,
         sweep=args.compiler_sweep,
         patches=args.patch or [],
         settings={k: v for k, v in vars(args).items() if k in OPTIONS and v is not None},

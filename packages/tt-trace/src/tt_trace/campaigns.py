@@ -78,8 +78,19 @@ def status(folder):
         if state["status"] in ("running", "waiting", "pausing"):
             state["status"] = "interrupted"
     remaining = []
+    overlap = state.get("overlap") and state.get("current") == "shared"
+    if overlap:
+        estimate = state["shared_estimate"]
+        seconds = estimate["seconds"]
+        elapsed = (datetime.now(UTC) - datetime.fromisoformat(estimate["as_of"])).total_seconds()
+        if seconds is None or elapsed >= seconds:
+            state["eta_seconds"] = None
+            return state
+        remaining.append(seconds - int(elapsed))
     for stage in state["stages"]:
         if stage["status"] in ("captured", "completed"):
+            continue
+        if overlap and stage.get("shared_queue"):
             continue
         estimate = stage.get("estimate", {}).get("seconds")
         if estimate is None:

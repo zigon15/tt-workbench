@@ -1,6 +1,7 @@
 """Prepare and finalize a capture or suite, including its source identity."""
 
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from tt_trace.artifacts import load, model_path, new_folder, new_run, save
@@ -75,8 +76,39 @@ def publish_rerun(folder, batch, state):
     return status
 
 
+@dataclass
+class SharedQueue:
+    """Prepared under a single TT lock; no workers start during setup."""
+
+    workers: int
+    builds: dict = field(default_factory=dict)
+    batches: list = field(default_factory=list)
+
+    def prepare(self, folder, profiles, repos, notify, cancelled, patches):
+        options = frozenset(key for p in profiles for key in p.optimizations)
+        key = (profiles[0].source_stack, patches["sha256"] if patches else None, options)
+        if key not in self.builds:
+            stack, tracy = prepare_stack(folder, profiles, repos, notify, cancelled, patches)
+            self.builds[key] = stack, tracy, folder
+        stack, tracy, original = self.builds[key]
+        if original != folder:
+            for name in ("build.json", "aligned-requirements.lock"):
+                if (original / name).is_file():
+                    (folder / name).write_bytes((original / name).read_bytes())
+        return stack, tracy
+
+
 def run_job(
-    output, profiles, notify, cancelled, *, allow_dirty=False, suite=None, rerun=None, campaign=None
+    output,
+    profiles,
+    notify,
+    cancelled,
+    *,
+    allow_dirty=False,
+    suite=None,
+    rerun=None,
+    campaign=None,
+    queue=None,
 ):
     tt = profiles[0].backend == "ttsim"
     crank = profiles[0].frontend == "crank"
@@ -89,7 +121,9 @@ def run_job(
     require_clean(repos, allow_dirty)
     adaptive = bool(suite and suite.get("adaptive_workers"))
     requested = suite.get("workers", default_workers(suite)) if suite else 1
-    workers = scheduler.worker_count(profiles, requested, adaptive=adaptive)
+    workers = (
+        queue.workers if queue else scheduler.worker_count(profiles, requested, adaptive=adaptive)
+    )
     provenance = {
         "repositories": repos,
         "dirty": bool(dirty_names(repos)),
@@ -105,12 +139,16 @@ def run_job(
         provenance.update(
             adaptive_workers=True, ram_target=suite.get("ram_target", DEFAULT_RAM_TARGET)
         )
+    if queue:
+        if not campaign or not suite or crank or rerun or adaptive or suite.get("fail_fast"):
+            raise ValueError("Shared scheduling requires independent static campaign suites")
+        provenance["shared_queue"] = True
     if not suite:
         provenance["reservation_gib"] = scheduler.reservation(profiles[0])
     if tt:
         provenance.update(frontend=profiles[0].frontend, stack=profiles[0].stack)
     # A rejected request can save its diagnostic without waiting on a live TT job.
-    with build_lock(tt and not missing, campaign.waiting if campaign else None):
+    with build_lock(tt and not missing and not queue, campaign.waiting if campaign else None):
         if campaign:
             campaign.before_start(repos)
             provenance["campaign_id"] = campaign.folder.name
@@ -183,7 +221,8 @@ def run_job(
                 save(folder / "configuration.json", config)
                 save(folder / "suite.json", state)
             started = time.monotonic()
-            stack, tracy = prepare_stack(folder, profiles, repos, notify, cancelled, patches)
+            prepare = queue.prepare if queue else prepare_stack
+            stack, tracy = prepare(folder, profiles, repos, notify, cancelled, patches)
             if tt:
                 provenance["stack_prepare_s"] = time.monotonic() - started
             provenance.update(stack)
@@ -203,6 +242,9 @@ def run_job(
                 if campaign:
                     save(folder / "suite.json", state)
                     campaign.prepared(provenance, profiles)
+                if queue:
+                    queue.batches.append(scheduler.Batch(folder, profiles, notify, state, tracy))
+                    return None
                 code = scheduler.schedule(
                     output,
                     folder,
@@ -230,25 +272,41 @@ def run_job(
             elif not (folder / "manifest.json").exists():
                 record_failure(folder, first, provenance, error, cancelled=code == 130)
                 notify(RunStarted(folder))
-        try:
-            changed = not missing and repos != inspect_sources(source_stack, output)[0]
-            if "patched_trees" in provenance:
-                verify_stack(stack_root(provenance), provenance["patched_trees"])
-        except (OSError, ValueError):
-            changed = True
-        if changed:
-            notify(Failure("Sources changed during profiling; results may be inconsistent."))
-            for path in (
-                folder.glob("models/*/manifest.json") if suite else [folder / "manifest.json"]
-            ):
-                if path.is_file():
-                    save(path, {**load(path), "source_changed": True})
-            if code != 130:
-                code = 1
-        result = Result(rerun or folder, code)
-        if suite:
-            state.update(status=result.status, ended_at=now(), source_changed=changed)
-            save(folder / "suite.json", state)
-            overall = publish_rerun(rerun, folder, state) if rerun else result.status
-            notify(SuiteReport(result.path, overall, result.status if rerun else None))
-        return result
+        return finish_job(
+            output,
+            folder,
+            source_stack,
+            provenance,
+            notify,
+            code,
+            state=state if suite else None,
+            rerun=rerun,
+            missing=missing,
+        )
+
+
+def finish_job(
+    output, folder, source_stack, provenance, notify, code, *, state=None, rerun=None, missing=False
+):
+    try:
+        changed = (
+            not missing and provenance["repositories"] != inspect_sources(source_stack, output)[0]
+        )
+        if "patched_trees" in provenance:
+            verify_stack(stack_root(provenance), provenance["patched_trees"])
+    except (OSError, ValueError):
+        changed = True
+    if changed:
+        notify(Failure("Sources changed during profiling; results may be inconsistent."))
+        for path in folder.glob("models/*/manifest.json") if state else [folder / "manifest.json"]:
+            if path.is_file():
+                save(path, {**load(path), "source_changed": True})
+        if code != 130:
+            code = 1
+    result = Result(rerun or folder, code)
+    if state:
+        state.update(status=result.status, ended_at=now(), source_changed=changed)
+        save(folder / "suite.json", state)
+        overall = publish_rerun(rerun, folder, state) if rerun else result.status
+        notify(SuiteReport(result.path, overall, result.status if rerun else None))
+    return result

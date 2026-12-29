@@ -3,8 +3,9 @@
 import math
 import os
 import time
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tt_experiments import MODELS
@@ -13,7 +14,7 @@ from tt_trace.artifacts import append, load, new_run, run_id, save
 
 from . import resources
 from .capture import CAPTURE_ERRORS, capture
-from .config import ADAPTIVE_WORKERS, DEFAULT_RAM_TARGET, DEFAULT_WORKERS
+from .config import ADAPTIVE_WORKERS, DEFAULT_RAM_TARGET, DEFAULT_WORKERS, Profile
 from .events import STATUS, Failure, ModelStatus, Resources
 
 
@@ -117,6 +118,10 @@ def next_profile(pending, costs, budget, running):
 def estimate_seconds(profiles, workers, budget, durations, *, running=None):
     """Advance to each estimated completion and fill the released slots and RAM."""
     pending, costs = work_queue(profiles, workers, budget)
+    return estimate_queue(pending, costs, workers, budget, durations, running)
+
+
+def estimate_queue(pending, costs, workers, budget, durations, running=None):
     finish = dict(running or {})
     pending = [p for p in pending if p.key not in finish]
     elapsed = 0
@@ -132,13 +137,56 @@ def estimate_seconds(profiles, workers, budget, durations, *, running=None):
     return round(elapsed)
 
 
+@dataclass
+class Batch:
+    folder: Path
+    profiles: tuple
+    notify: Callable
+    state: dict
+    tracy: object
+
+
+@dataclass(eq=False)
+class Work:
+    batch: Batch | None
+    profile: Profile
+    key: str | tuple[str, str]
+
+
+def combined_queue(groups, workers, budget):
+    """Use suite-qualified IDs only inside the queue, never in capture manifests."""
+    pending, costs = [], {}
+    for name, profiles, batch in groups:
+        ordered, reserved = work_queue(profiles, workers, budget)
+        for profile in ordered:
+            key = profile.key if len(groups) == 1 else (name, profile.key)
+            pending.append(Work(batch, profile, key))
+            costs[key] = reserved[profile.key]
+    if len(groups) > 1:
+        pending.sort(
+            key=lambda item: (not serial_training(item.profile), inference_priority(item.profile)),
+            reverse=True,
+        )
+    return pending, costs
+
+
 def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, tracy, *, pause=None):
-    jobs = state["models"]
+    batch = Batch(folder, profiles, notify, state, tracy)
+    schedule_batches(output, [batch], cancelled, fail_fast, pause=pause)
+    return result_code(state, cancelled)
+
+
+def schedule_batches(output, batches, cancelled, fail_fast=False, *, pause=None):
+    """Share slots and RAM across prepared suites while keeping separate journals."""
+    first = batches[0]
+    folder, profiles, notify, state = first.folder, first.profiles, first.notify, first.state
     provenance = state["provenance"]
     active = {}
-    slots = list(range(provenance["workers"]))
-    budget = provenance.get("memory_budget_gib") or memory_budget()
-    pending, costs = work_queue(profiles, len(slots), budget)
+    slots = list(range(max(b.state["provenance"]["workers"] for b in batches)))
+    budget = min(b.state["provenance"].get("memory_budget_gib") or memory_budget() for b in batches)
+    pending, costs = combined_queue(
+        [(b.folder.name, b.profiles, b) for b in batches], len(slots), budget
+    )
     controller = None
     if provenance.get("adaptive_workers"):
         peaks = resources.historical_peaks(output, profiles, provenance)
@@ -153,45 +201,48 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
         start_time = time.monotonic()
     stop = False
 
-    def stopped(name):
-        return cancelled(name) or (folder / f"cancel-{name}").exists()
+    def stopped(item):
+        name = item.profile.key
+        return cancelled(name) or (item.batch.folder / f"cancel-{name}").exists()
 
-    def worker(profile, slot, run):
+    def worker(item, slot, run):
+        batch, profile = item.batch, item.profile
         name = profile.key
         info = {
-            **provenance,
-            "suite_id": state["suite_id"],
+            **batch.state["provenance"],
+            "suite_id": batch.state["suite_id"],
             "slot": slot,
-            "reservation_gib": costs[name],
-            "attempt": jobs[name].get("attempt", 1),
+            "reservation_gib": costs[item.key],
+            "attempt": batch.state["models"][name].get("attempt", 1),
         }
         if controller:
             count, peak = peaks[name]
             info.update(history_samples=count, historical_peak_bytes=peak or None)
         return capture(
             profile,
-            lambda event: notify(replace(event, model=name)),
-            lambda: stopped(name),
+            lambda event: batch.notify(replace(event, model=name)),
+            lambda: stopped(item),
             run=run,
             provenance=info,
-            tracy=tracy,
+            tracy=batch.tracy,
             **({"pause": pause} if pause else {}),
         )
 
-    def update(name, status, **data):
-        data["reservation_gib"] = costs[name]
-        jobs[name].update(status=status, **data)
-        save(folder / "suite.json", state)
-        notify(ModelStatus(model=name, status=status, **data))
+    def update(item, status, **data):
+        batch, name = item.batch, item.profile.key
+        data["reservation_gib"] = costs[item.key]
+        batch.state["models"][name].update(status=status, **data)
+        save(batch.folder / "suite.json", batch.state)
+        batch.notify(ModelStatus(model=name, status=status, **data))
 
     def launch(p):
         pending.remove(p)
-        if stopped(p.key):
-            update(p.key, "cancelled")
+        if stopped(p):
+            update(p, "cancelled")
             return False
         slot = slots.pop(0)
-        run = new_run(output, p.key, p.backend, suite=folder)
-        update(p.key, "running", run_id=run_id(run))
+        run = new_run(output, p.profile.key, p.profile.backend, suite=p.batch.folder)
+        update(p, "running", run_id=run_id(run))
         active[pool.submit(worker, p, slot, run)] = (p, slot, run, time.monotonic())
         return True
 
@@ -211,16 +262,16 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
     with ThreadPoolExecutor(max_workers=len(slots)) as pool:
         while active or pending:
             for p in pending.copy():
-                if stopped(p.key):
+                if stopped(p):
                     pending.remove(p)
-                    update(p.key, "cancelled")
+                    update(p, "cancelled")
             if stop or cancelled():
                 for p in pending:
-                    update(p.key, "cancelled" if cancelled() else "skipped")
+                    update(p, "cancelled" if cancelled() else "skipped")
                 pending.clear()
             if pending and pause and pause():
                 for p in pending:
-                    update(p.key, "skipped")
+                    update(p, "skipped")
                 pending.clear()
             if controller:
                 now = time.monotonic()
@@ -254,6 +305,7 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
             for future in wait(active, return_when=FIRST_COMPLETED, timeout=timeout).done:
                 p, slot, run, start = active.pop(future)
                 slots.append(slot)
+                job = p.batch.state["models"][p.profile.key]
                 data = {"elapsed_s": round(time.monotonic() - start, 3)}
                 try:
                     code = future.result()
@@ -263,23 +315,26 @@ def schedule(output, folder, profiles, notify, cancelled, state, fail_fast, trac
                             if key in meta:
                                 data[key] = meta[key]
                         if meta.get("execution_sha256") and meta.get("stage") == "report":
-                            jobs[p.key]["report_pending"] = True
+                            job["report_pending"] = True
                 except CAPTURE_ERRORS as exc:
                     code = 130 if isinstance(exc, KeyboardInterrupt) else 1
                     data["error"] = "Capture cancelled" if code == 130 else str(exc)
-                    notify(Failure(data["error"], model=p.key))
+                    p.batch.notify(Failure(data["error"], model=p.profile.key))
                 status = STATUS[code] if code else "passed"
                 try:
-                    jobs[p.key]["bytes"] = disk_usage(run)
+                    job["bytes"] = disk_usage(run)
                 except OSError:
                     pass
-                update(p.key, status, **data)
+                update(p, status, **data)
                 stop |= bool(code and fail_fast)
     if controller and "resources" in state:
         now = time.monotonic()
         _, final = controller.decide([], {}, now, resources.sample())
         publish({**final, "reason": "Queue drained"}, now)
-    statuses = {entry["status"] for entry in jobs.values()}
+
+
+def result_code(state, cancelled):
+    statuses = {entry["status"] for entry in state["models"].values()}
     if cancelled():
         return 130
     if statuses - {"passed", "mismatch"}:

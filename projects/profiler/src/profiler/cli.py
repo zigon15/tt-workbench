@@ -117,6 +117,11 @@ def benchmark_commands(subs):
             continue
         workspace.options(p)
         p.add_argument(
+            "--overlap",
+            action="store_true",
+            help="share workers and RAM across independent fixed TT-XLA stages, prioritising inference",
+        )
+        p.add_argument(
             "tier",
             nargs="?",
             choices=TIERS,

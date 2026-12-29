@@ -1,4 +1,4 @@
-"""Managed launches in disposable Git checkouts, without a TT installation."""
+"""Managed benchmark launches in disposable Git checkouts without a TT installation."""
 
 import fcntl
 import json

@@ -1,5 +1,6 @@
 import csv
 import json
+import threading
 from io import StringIO
 from zipfile import ZipFile
 
@@ -11,7 +12,7 @@ from profiler.capture import manifest
 from profiler.cli import main
 from profiler.tier_report import report, summary
 from tt_experiments import MODELS, benchmark_names
-from tt_trace.artifacts import WORKSPACE, save
+from tt_trace.artifacts import WORKSPACE, load, save
 from tt_trace.campaigns import benchmark_frontend, status
 
 
@@ -413,6 +414,138 @@ def test_full_parallel_and_serial_results_are_separate(simulator):
             assert row["comparison"] == "unmatched workloads" and row["saved_pct"] is None
         else:
             assert row["saved_pct"] == 20
+
+
+def test_shared_full_queue_keeps_builds_and_measurements_separate(tmp_path, monkeypatch):
+    spec, suites = tiers.plan(
+        tmp_path, "full", frontend="xla", workers=3, patches=["compiler-controls"], overlap=True
+    )
+    spec.update(min_free_gib=0, build_free_gib=0)
+    sources = {"workbench": {}, "tt-mlir": {"commit": "reference"}}
+    for module in (campaign, campaign_runner, jobs):
+        monkeypatch.setattr(module, "inspect_sources", lambda *a, **k: (sources, {}))
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 24)
+    prepared = []
+
+    def prepare(folder, profiles, repos, notify, cancelled, patches):
+        build = "patched" if patches else "standard"
+        prepared.append(build)
+        return {"runtime": "mock", "build_id": build}, None
+
+    monkeypatch.setattr(jobs, "prepare_stack", prepare)
+    lock = threading.Lock()
+    training_started = threading.Event()
+    shared = threading.Barrier(2, timeout=10)
+    active = {}
+    seen = []
+
+    def capture(p, notify, cancelled, *, run, provenance, tracy, pause):
+        key = provenance["campaign_stage"], p.key
+        assert provenance["shared_queue"] and provenance["workers"] == 3
+        assert prepared == ["standard", "patched"]
+        assert (provenance["build_id"] == "standard") == key[0].endswith("-control")
+        with lock:
+            active[key] = provenance["reservation_gib"]
+            assert len(active) <= 3 and sum(active.values()) <= 24
+            if scheduler.serial_training(p):
+                assert len(active) == 1
+            seen.append(key)
+        if p.backward == "none" and p.experiment == "alexnet":
+            shared.wait()  # both builds are in flight
+            if key[0].endswith("-control"):
+                assert training_started.wait(10)
+        elif p.backward == "native" and not scheduler.serial_training(p):
+            training_started.set()
+        meta = manifest(run, p, provenance)
+        meta.update(
+            status="completed",
+            model_sha256="model",
+            fixture_sha256="fixture",
+            numeric_pass=True,
+            fallbacks=[],
+            training_quality="pass",
+            benchmark={
+                "summary": {"step": {"span_cycles": {"steps": 3, "covered": 3, "median": 100}}}
+            },
+        )
+        save(run / "manifest.json", meta)
+        with lock:
+            active.pop(key)
+        return 0
+
+    monkeypatch.setattr(scheduler, "capture", capture)
+    folder = campaign.freeze(spec, suites, tmp_path)
+    assert launch(folder, background=False) == 0, status(folder)
+    assert len(seen) == len(set(seen)) == 32
+    assert all(name in ("resnet18", "alexnet") and "backward" in stage for stage, name in seen[-4:])
+    for stage in status(folder)["stages"]:
+        assert stage["counts"] == {"passed": 8}
+        suite = load(tmp_path / "suites" / stage["suite"] / "suite.json")
+        assert suite["provenance"]["campaign_stage"] == stage["id"]
+        assert stage["status"] == "completed"
+    rows = report(folder)["comparisons"]
+    assert len(rows) == 32 and sum(row["saved_pct"] == 0 for row in rows) == 16
+
+
+def test_overlap_requires_independent_static_stages(tmp_path):
+    with pytest.raises(ValueError, match="independent fixed"):
+        tiers.plan(tmp_path, "tune", mode="both", sweep="baseline", overlap=True)
+    with pytest.raises(ValueError, match="eligible workers"):
+        tiers.plan(tmp_path, "full", workers=1, overlap=True)
+    with pytest.raises(ValueError, match="TT-XLA"):
+        tiers.plan(tmp_path, "full", frontend="crank", overlap=True)
+    spec, suites = tiers.plan(tmp_path, "full", overlap=True)
+    assert [s.get("shared_queue", False) for s in spec["stages"]] == [True, True, False, False]
+    result = tiers.preview(tmp_path, spec, suites)
+    assert result["captures"] == 32 and result["overlap"] == {"workers": 6}
+    assert "Shared TT-XLA queue" in tiers.describe(result)
+
+
+def test_shared_estimate_overlaps_ready_tasks_and_reserves_heavy_training(tmp_path, monkeypatch):
+    monkeypatch.setattr(scheduler, "memory_budget", lambda: 100)
+    spec, suites = tiers.plan(tmp_path, "full", frontend="xla", workers=4, overlap=True)
+    historical = {}
+    for data in suites.values():
+        for p in tiers.resolve_job(data, tmp_path).profiles:
+            key = campaign_runner.estimate_key(
+                {**vars(p), "warmup_steps": p.warmup, "measured_steps": p.steps}
+            )
+            historical[key] = [(10, 100)]
+    preview = tiers.preview(tmp_path, spec, suites, history=historical)
+    # 14 regular jobs in four waves; two exclusive training captures.
+    assert preview["seconds"] == 60
+    historical.popitem()
+    assert tiers.preview(tmp_path, spec, suites, history=historical)["seconds"] is None
+
+
+def test_shared_pause_keeps_completed_models(tmp_path, monkeypatch):
+    spec, suites = tiers.plan(tmp_path, "focus", mode="both", overlap=True, workers=2)
+    spec.update(min_free_gib=0)
+    sources = {"workbench": {}, "tt-mlir": {"commit": "test"}}
+    for module in (campaign, campaign_runner, jobs):
+        monkeypatch.setattr(module, "inspect_sources", lambda *a, **k: (sources, {}))
+    monkeypatch.setattr(
+        jobs, "prepare_stack", lambda *_: ({"runtime": "mock", "build_id": "id"}, None)
+    )
+    folder = campaign.freeze(spec, suites, tmp_path)
+    started = []
+
+    def capture(p, notify, cancelled, *, run, provenance, tracy, pause):
+        if not started:
+            (folder / "pause").touch()
+        started.append((p.key, p.backward))
+        save(
+            run / "manifest.json",
+            {**manifest(run, p, provenance), "status": "completed", "numeric_pass": True},
+        )
+        return 0
+
+    monkeypatch.setattr(scheduler, "capture", capture)
+    assert launch(folder, background=False) == 1
+    assert status(folder)["status"] == "paused" and 0 < len(started) <= 2
+    assert launch(folder, background=False) == 0
+    assert len(started) == len(set(started)) == 6
+    assert len(list((tmp_path / "suites").iterdir())) == 2
 
 
 def test_tune_screen_and_confirm(simulator):
