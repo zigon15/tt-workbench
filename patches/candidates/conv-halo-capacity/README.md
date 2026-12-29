@@ -14,9 +14,8 @@ The local counters allow 65,535 pages. Native DRAM slicing varies height or
 width while retaining the batch.
 
 For flattened outputs 96–127, the [misordered padding](../conv-padding-order/README.md)
-predicts 98,528 pages, matching the log. Correct padding predicts 98,960
-pages. A single image at 32 outputs per shard predicts 49,928 pages.
-These calculations do not establish L1 feasibility.
+gives 98,528 pages, matching the log. Correct padding gives 98,960
+pages. A single image at 32 outputs per shard uses 49,928 pages.
 
 The rewrite checks the span of each minimum tile crossing an image
 boundary. If a tile exceeds the page limit and one padded image fits,
@@ -26,11 +25,22 @@ static, unencoded BF16 input and output, BF16 filter, unit stride, no bias
 or groups, and at most one tile height of images to bound graph growth.
 It leaves oversized individual images and other paths to normal validation.
 
-**Verification:** The patch includes `halo_batch.mlir` for the gradient,
-65,535/65,536 boundary, aligned output tiles, oversized images and CPU
-fallback. The [host test](../test_conv_halo.cpp) calls TT-NN's shard
-calculations. The [compiler cases](../conv_halo.mlir) isolate one and
-three images with the Blackhole mock descriptor. Only `git apply --check`
-has passed. Additional slices and dispatches may increase cycles, memory
-and compilation time. Strict gradients, fallbacks and costs are unmeasured.
+**Operator verification:** Both `halo_batch.mlir` FileCheck modes passed
+on `b6dd78e0` with the patch. Standard TTNN missed both required splits;
+the CPU control was unchanged. Cases cover the gradient, 65,535/65,536
+boundary, aligned output tiles and oversized images. The [host test](../test_conv_halo.cpp)
+verified all five page counts against TT-NN `7abf5547`.
+
+The [Blackhole mock](../conv_halo.mlir) reproduced 98,528 pages on the
+standard compiler. The candidate emitted three single-image convolutions
+and a concat. The one-image control produced identical IR. All 390 initial
+layout evaluations for that convolution exceeded L1. Final validation
+selected automatic DRAM height slicing with block height 1024.
+The [single-image constraint test](../test_conv_halo_l1.cpp) checked that
+configuration with **only** the corrected padding model: peak 1,035,152 B
+per core against 1,395,712 B available on the P150 mock, before other live
+allocations. The padding-only and standard single-image IR matched.
+Compile the test as `TestOpModelLib.cpp` in the [disposable test build](../README.md#convolution-regressions).
+Mock feasibility alone cannot establish runtime allocation or gradient correctness.
+
 Retire when the backend safely handles these windows directly.

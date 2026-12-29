@@ -1,5 +1,5 @@
 diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
-index 61732e5..8280a6e 100644
+index 61732e5..570efd6 100644
 --- a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
 +++ b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
 @@ -19,6 +19,12 @@
@@ -127,7 +127,7 @@ index 61732e5..8280a6e 100644
 +      auto conv = rewriter.create<ttir::Conv2dOp>(
 +          loc, single(output), slice.getResult(), adaptor.getWeight(), Value{},
 +          adaptor.getStride(), adaptor.getPadding(), adaptor.getDilation(),
-+          op.getGroups());
++          op.getGroups(), 0, 1, 2, 3);
 +      results.push_back(conv.getResult());
 +    }
 +    rewriter.replaceOpWithNewOp<ttir::ConcatOp>(op, output, results, 0);

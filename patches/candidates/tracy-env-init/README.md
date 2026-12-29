@@ -15,11 +15,23 @@ The observed ordering permits a race. The exact lookup and concurrent
 writer at the crash remain unconfirmed. Other environment writers and
 plugins loaded before `TTPlugin` are outside this fix.
 
-**Verification:** The patch includes `tests/pjrt/test_tt_plugin_startup.py`
-for absent, disabled and enabled flags and repeated initialization.
-The [import check](../check_tracy_startup.py) observes Python writes in a
-fresh TT-XLA interpreter with `PJRT_DEVICE=TT`, without requesting a device.
-Neither check establishes a crash rate. The reference patch passes
-`git apply --check` only. Startup reliability, numerical checks, timing,
-fallbacks and peak memory are unmeasured. Retire when upstream guarantees
-the same ordering or the flag is no longer required.
+**Verification:** On `450c5159`, all three flag cases (absent, `0`, `1`)
+failed both ordering checks before the fix and passed after it. Run the
+included `tests/pjrt/test_tt_plugin_startup.py` with `pytest -p torch_xla`
+to load the plugin through Torch/XLA first. This covers repeated setup.
+The [fresh import check](../check_tracy_startup.py) with `PJRT_DEVICE=TT`
+observed one late StableHLO write in each control and no late Python
+environment writes after the fix. It does not initialise a device.
+
+**Pre-existing mismatch:** `bf865822` → `3dab35e0`, builds `4dd05fa2ba63`
+→ `113107d8a3fd`. Encoder-decoder CNN 32×32, reference TT-XLA Performance
+level 2, native BF16 backward, HiFi4/FP32, one worker, one cold minimal
+step. Both completed Tracy capture and shutdown with 215 dispatches and
+zero fallbacks. `tt-profile compare` found all eight tensors identical.
+Strict CPU failures persisted unchanged on `encoder.0.weight.grad` (7)
+and `encoder.2.weight.grad` (47). Peak host RSS was 0.93 → 0.95 GiB
+of 5 GiB reserved. No device timing or speedup claim.
+
+The original intermittent crash did not recur in the control. The evidence
+supports the ordering change only; it cannot establish a crash rate.
+Retire when upstream guarantees the same ordering or removes the flag.

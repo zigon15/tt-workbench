@@ -17,9 +17,24 @@ has `[2,1,2,1]`, which yields 11×11. Reordering again models 12×10.
 Both exceed the [halo capacity](../conv-halo-capacity/README.md) for
 the affected geometry. This patch alone cannot resolve that failure.
 
-**Verification:** The patch includes `OpModelTest.Conv2dPaddingOrder`
-with asymmetric and symmetric inputs. The asymmetric case distinguishes
-31×64 from 33×62 even after tiling. Existing asymmetric Conv1d tests
-cover the shared preparation path. Only `git apply --check` has passed.
-Layout choices, numerical results, timing, fallbacks and peak memory are
-unmeasured. Retire when upstream models the same geometry as the runtime.
+**Operator verification:** On TT-MLIR `b6dd78e0`, `OpModelTest.Conv2dPaddingOrder`
+failed before the change (64 output tile rows instead of 62) and passed
+afterwards. The [TT-NN runtime check](../test_conv_padding.cpp) confirmed
+31×64 vs 33×62 and both symmetric controls. The padding-only Blackhole
+mock still rejected the three-image gradient at 98,960 pages.
+
+The [mock build](../README.md#convolution-regressions) passed four weight/bias preparation
+cases on both builds. Both also passed the constraint checks in two Conv1d
+(including asymmetric preparation), two Conv2d and eight pooling cases.
+All 12 tests failed their subsequent runtime queries on both builds:
+`Not supported for slow dispatch`. Runtime costs are **inconclusive**.
+The fast-dispatch mock control crashed in `assemble_device_commands` in
+`Conv2dTests/OpModelConv2dParam.Conv2d/0`.
+
+**Layer verification:** `f094aa0a` → `584f1115`, reference Diagnostics
+level 2, ResNet-18 stride-2 convolution 2×128×8×8, one cold minimal step,
+BF16 native backward, HiFi4/FP32. Both emitted `[1,0,1,0]` for the
+gradient, passed strict CPU checks and matched exactly on all three
+tensors. Both had 37 dispatches and zero fallbacks. Peak host RSS was
+1.13 → 1.11 GiB of 8 GiB reserved. Device timing was off.
+Retire when upstream models the same geometry as the runtime.

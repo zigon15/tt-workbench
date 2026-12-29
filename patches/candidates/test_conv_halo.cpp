@@ -28,7 +28,7 @@ int main() {
         .padding = {2, 1, 2, 1},
         .dilation_hw = {4, 4},
         .num_cores_nhw = 12,
-        .core_range_set = ttnn::CoreRangeSet(ttnn::CoreRange({0, 0}, {11, 0})),
+        .core_range_set = tt::tt_metal::CoreRangeSet(tt::tt_metal::CoreRange({0, 0}, {11, 0})),
         .snap_to_tile = true,
     };
     check(config, 11, 11, 98960);  // TTNN Conv2d: top, bottom, left, right.
@@ -38,7 +38,7 @@ int main() {
 
     config.batch_size = 1;
     config.num_cores_nhw = 4;
-    config.core_range_set = ttnn::CoreRangeSet(ttnn::CoreRange({0, 0}, {3, 0}));
+    config.core_range_set = tt::tt_metal::CoreRangeSet(tt::tt_metal::CoreRange({0, 0}, {3, 0}));
     check(config, 11, 11, 49928);
 
     // Test the extent calculation on either side of the local CB counter limit.
