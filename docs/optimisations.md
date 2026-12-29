@@ -263,6 +263,22 @@ TT-MLIR 09 are now standard on the reference stack only.
 | [Conv2d padding](../patches/fixes/tt-mlir/09-conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promoted for query geometry. Mock runtime-cost tests remain inconclusive. |
 | [Halo capacity](../patches/candidates/conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Investigate further. Standard TT-NN also fails the one-image numerical reproducer. |
 
+**Standard verification:** Workbench `7948040`, build `bc20776d600a`,
+TT-XLA `f62bbc46` and TT-MLIR `991ad129`, no optional sets. Both captures
+matched their original settings, model, fixture and CPU reference hashes,
+with stable sources, verified HiFi4/FP32 and zero fallbacks. `tt-profile compare`
+found exact agreement with both the original control and individual candidate
+for each workload.
+
+- ResNet-18 layer `1b556bde`: strict pass, 12/12 tensors, 36/36 timed
+  calls per measured step, 736,448 median span cycles, parameter gradient
+  cosine 0.999997 and 3.58/8 GiB peak host RSS/reserved. The new compiler
+  revisions form a separate ranking group.
+- Encoder-decoder `26964af9`: Tracy capture and shutdown completed, 215
+  dispatches, 0.94/5 GiB peak host RSS/reserved. All eight tensors matched;
+  the same 54 gradient elements failed strict CPU checks. This untimed
+  capture remains excluded from rankings.
+
 ### Focus training baseline
 
 [Focus](../benchmarks/README.md#benchmark-tiers) campaign
