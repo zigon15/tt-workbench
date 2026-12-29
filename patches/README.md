@@ -65,3 +65,9 @@ The former `layout-safety` set is standard on reference TT-XLA. Omit
 `sharded-readback` and `shard-grid` ([TT-MLIR 07–08](fixes/tt-mlir/README.md)).
 Their names remain reserved for saved snapshots. The [combined validation](../docs/optimisations.md#combined-shard-promotion-evidence)
 used TT-MLIR `3ef204e5` and TT-Metal `b651e026` before promotion.
+
+`tracy-env-init` and `conv-padding-order` are now standard reference fixes
+[TT-XLA 02](fixes/tt-xla/02-tracy-env-init/README.md) and
+[TT-MLIR 09](fixes/tt-mlir/09-conv-padding-order/README.md).
+Their names remain reserved. The [individual trials](../docs/optimisations.md#startup-and-convolution-candidate-checks)
+used TT-XLA `450c5159` and TT-MLIR `b6dd78e0`.

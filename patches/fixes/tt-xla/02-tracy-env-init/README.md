@@ -1,9 +1,9 @@
 # Tracy startup environment
 
-The [TT-XLA candidate](tt-xla/01-initialize-before-pjrt.patch) sets
+The [standard TT-XLA fix](02-tracy-env-init.patch), tested as `tracy-env-init`, sets
 `XLA_STABLEHLO_COMPILE=1` before registering the PJRT shutdown hook and
 avoids rewriting an existing `1`. It preserves the required override of
-other values. [Reference stack](../../../revisions.lock), no optional dependencies.
+other values. [Reference stack](../../../../revisions.lock) only, no optional dependencies.
 
 In `ba0caf44:encoder_decoder_cnn`, the worker exited 139 before the first
 step. The kernel logged `Tracy Symbol Wo[603471]` at 21:56:31 UTC on
@@ -19,7 +19,7 @@ plugins loaded before `TTPlugin` are outside this fix.
 failed both ordering checks before the fix and passed after it. Run the
 included `tests/pjrt/test_tt_plugin_startup.py` with `pytest -p torch_xla`
 to load the plugin through Torch/XLA first. This covers repeated setup.
-The [fresh import check](../check_tracy_startup.py) with `PJRT_DEVICE=TT`
+The [fresh import check](../../check_tracy_startup.py) with `PJRT_DEVICE=TT`
 observed one late StableHLO write in each control and no late Python
 environment writes after the fix. It does not initialise a device.
 

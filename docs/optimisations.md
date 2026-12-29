@@ -249,17 +249,18 @@ and incomplete timing still exclude this capture.
 
 ### Startup and convolution candidate checks
 
-Independent reference-stack trials on Blackhole TT-Sim, standard TT-XLA
+Independent reference-stack trials on Blackhole TT-Sim, before promotion: TT-XLA
 `450c5159`, TT-MLIR `b6dd78e0`, TT-Metal `7abf5547`, simulator `8cad2b0c`.
 Level 2 native BF16 training, HiFi4/FP32, one worker and seed 7. Model,
 fixture and eager hashes matched within pairs. No source changes or CPU
 fallbacks. Cold checks used one step without device timing. The timed pair
-used one warm-up and three measured steps without NoC. All sets remain opt-in.
+used one warm-up and three measured steps without NoC. TT-XLA 02 and
+TT-MLIR 09 are now standard on the reference stack only.
 
-| Candidate / workload | Strict CPU checks | Median device span cycles | Peak host GiB (reserved) | Recommendation |
+| Candidate / workload | Strict CPU checks | Median device span cycles | Peak host GiB (reserved) | Decision |
 |---|---|---|---|---|
-| [Tracy setup](../patches/candidates/tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promote for import ordering only. The crash rate is unknown. |
-| [Conv2d padding](../patches/candidates/conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promote for query geometry. Mock runtime-cost tests remain inconclusive. |
+| [Tracy setup](../patches/fixes/tt-xla/02-tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promoted for import ordering only. The crash rate is unknown. |
+| [Conv2d padding](../patches/fixes/tt-mlir/09-conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promoted for query geometry. Mock runtime-cost tests remain inconclusive. |
 | [Halo capacity](../patches/candidates/conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Investigate further. Standard TT-NN also fails the one-image numerical reproducer. |
 
 ### Focus training baseline

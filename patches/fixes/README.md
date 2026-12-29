@@ -8,14 +8,14 @@ the available regression and performance evidence.
 
 | Repository | Coverage |
 |---|---|
-| [TT-MLIR](tt-mlir/README.md) | Lowering, fusion, precision, saved statistics and shard layouts |
+| [TT-MLIR](tt-mlir/README.md) | Lowering, fusion, precision, saved statistics, shard layouts and Conv2d padding |
 | [TT-Metal](tt-metal/README.md) | Convolution, pooling, BatchNorm, matmul validation and sharded reductions |
 | [PyTorch/XLA](pytorch-xla/README.md) | 01 Running variance in source builds |
-| [TT-XLA](tt-xla/README.md) | 01 Running variance with the pinned wheel |
+| [TT-XLA](tt-xla/README.md) | Running variance with the pinned wheel and Tracy startup ordering |
 
-The [combined shard checks](../../docs/optimisations.md#combined-shard-promotion-evidence)
-cover the promoted operators and layers. [Historical layout results](layout-safety.md)
-include the separate CNN training limitations.
+See [startup and padding checks](../../docs/optimisations.md#startup-and-convolution-candidate-checks),
+[combined shard checks](../../docs/optimisations.md#combined-shard-promotion-evidence)
+and [historical layout results](layout-safety.md).
 
 ## Reproducing and retiring fixes
 

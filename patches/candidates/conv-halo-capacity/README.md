@@ -13,8 +13,9 @@ first through last window per shard, including intervening image boundaries.
 The local counters allow 65,535 pages. Native DRAM slicing varies height or
 width while retaining the batch.
 
-For flattened outputs 96–127, the [misordered padding](../conv-padding-order/README.md)
-gives 98,528 pages, matching the log. Correct padding gives 98,960
+For flattened outputs 96–127, the original misordered padding
+gave 98,528 pages, matching the log. [TT-MLIR 09](../../fixes/tt-mlir/09-conv-padding-order/README.md)
+now models the correct padding and gives 98,960
 pages. A single image at 32 outputs per shard uses 49,928 pages.
 
 The rewrite checks the span of each minimum tile crossing an image
@@ -31,8 +32,8 @@ the CPU control was unchanged. Cases cover the gradient, 65,535/65,536
 boundary, aligned output tiles and oversized images. The [host test](../test_conv_halo.cpp)
 verified all five page counts against TT-NN `7abf5547`.
 
-The [Blackhole mock](../conv_halo.mlir) reproduced 98,528 pages on the
-standard compiler. The candidate emitted three single-image convolutions
+The [Blackhole mock](../conv_halo.mlir) reproduced 98,528 pages before
+TT-MLIR 09. The candidate emitted three single-image convolutions
 and a concat. The one-image control produced identical IR. All 390 initial
 layout evaluations for that convolution exceeded L1. Final validation
 selected automatic DRAM height slicing with block height 1024.
@@ -40,11 +41,12 @@ The [single-image constraint test](../test_conv_halo_l1.cpp) checked that
 configuration with **only** the corrected padding model: peak 1,035,152 B
 per core against 1,395,712 B available on the P150 mock, before other live
 allocations. The padding-only and standard single-image IR matched.
-Compile the test as `TestOpModelLib.cpp` in the [disposable test build](../README.md#convolution-regressions).
+Compile the test as `TestOpModelLib.cpp` in the [disposable test build](../../fixes/tt-mlir/09-conv-padding-order/README.md#regression-setup).
+The page check uses the same host build instructions as the padding check.
 Mock feasibility alone cannot establish runtime allocation or gradient correctness.
 
 **Strict failure, attribution inconclusive:** `d6b4373d` → `bce25f39`,
-builds `4dd05fa2ba63` → `f6a538b06e2f`. Reference Performance level 2,
+builds `4dd05fa2ba63` → `f6a538b06e2f` before TT-MLIR 09. Reference Performance level 2,
 `alexnet_filter` 1×3×224×224, one cold native BF16 step, HiFi4/FP32,
 one worker without device timing or NoC. Standard forward passed, then
 the 98,528-page error prevented all three gradients. The candidate

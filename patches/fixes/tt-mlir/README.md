@@ -10,3 +10,4 @@ Reference pin `c282803f8`. [Regression and removal rules](../README.md#reproduci
 - [06 · Explicit BF16 rounding](06-bf16-roundtrip/README.md)
 - [07 · Unaligned gradient readback](07-sharded-readback/README.md)
 - [08 · Reject overflowing shard grids](08-shard-grid/README.md)
+- [09 · Preserve Conv2d padding order in op-model queries](09-conv-padding-order/README.md)

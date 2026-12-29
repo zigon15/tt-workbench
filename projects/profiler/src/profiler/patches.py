@@ -33,6 +33,8 @@ PROMOTED = frozenset(
             "sharded-readback",
             "shard-grid",
             "reduction-shards",
+            "tracy-env-init",
+            "conv-padding-order",
         ),
     )
 )

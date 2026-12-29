@@ -1,33 +1,15 @@
 # Candidate correctness fixes
 
-These reference-stack candidates are independent and opt-in. Each applies
-to the standard sources. See each set for verification and limitations.
+Reference-stack candidates are opt-in. See each set for verification and limitations.
 
 | Set | Change | Verification |
 |---|---|---|
-| [tracy-env-init](tracy-env-init/README.md) | Finish Torch plugin environment setup before loading PJRT. | Ordering passed; pre-existing gradient mismatch |
-| [conv-padding-order](conv-padding-order/README.md) | Preserve TTNN Conv2d padding order in TT-MLIR queries. | Layer passed; unchanged cycles |
 | [conv-halo-capacity](conv-halo-capacity/README.md) | Split batches when one output tile spans too many halo pages. | Compilation restored; weight gradient failed |
 
 Use `--candidate SET` in an [isolated build](../README.md#isolated-builds).
 Follow the [patch decision rules](../../AGENTS.md#patch-decisions).
-See the [aligned standard series](../fixes/aligned/README.md),
+See the [standard fixes](../fixes/README.md),
 [retired experiments](../archive/README.md) and [original CNN manifest](aligned-cnn/README.md).
-
-## Convolution regressions
-
-Use disposable copies of the reference compiler tree in its TT-XLA CI
-image. Apply just the test hunks for the control. For `TestOpModelLib`,
-enable `TTMLIR_ENABLE_TESTS` in the TT-MLIR build. Set `TT_METAL_RUNTIME_ROOT`
-to TT-Metal, `TT_METAL_MOCK_CLUSTER_DESC_PATH` to its
-`tt_metal/third_party/umd/tests/cluster_descriptor_examples/blackhole_P150.yaml`
-and `TT_METAL_SLOW_DISPATCH_MODE=1`. Only constraint queries work in this mode.
-
-Compile the [page](test_conv_halo.cpp) and [padding](test_conv_padding.cpp)
-checks with Clang C++20 and `SPDLOG_FMT_EXTERNAL`. From TT-Metal include
-`build_Release/include`, its `metalium-thirdparty` and `tracy` subdirectories,
-and `ttnn/cpp`. Link `-l:_ttnncpp.so -ltt_metal -ltt_stl -lfmt` with
-`build_Release/lib` on the link and runtime library paths.
 
 ## Transposed matmul diagnostic
 

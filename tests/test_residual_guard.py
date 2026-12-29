@@ -59,6 +59,8 @@ def test_native_guard_matrix(tmp_path):
         "matmul-tiles",
         "layout-safety",
         *SHARD_FIXES,
+        "tracy-env-init",
+        "conv-padding-order",
     ],
 )
 def test_promoted_names_require_original_snapshot(name, tmp_path):
@@ -84,6 +86,8 @@ def test_standard_guards_include_regressions(tmp_path):
         ("tt-mlir/08-shard-grid.patch", "RejectReshardBeyondEitherAxis"),
         ("tt-metal/07-reduction-shards.patch", "test_sum_height_small_grids"),
         ("tt-metal/07-reduction-shards.patch", "test_squeeze_tiled_width_shards"),
+        ("tt-xla/02-tracy-env-init.patch", "test_stablehlo_before_pjrt_load"),
+        ("tt-mlir/09-conv-padding-order.patch", "OpModelTest, Conv2dPaddingOrder"),
     ):
         assert file in fixes
         patch = patches.standard_fix(*file.split("/"))
@@ -220,6 +224,31 @@ def shard_snapshot_files():
 
 
 @pytest.mark.parametrize(
+    "name,repo,standard,original,series_hash",
+    [
+        (
+            "tracy-env-init",
+            "tt-xla",
+            "02-tracy-env-init.patch",
+            "01-initialize-before-pjrt.patch",
+            "af813914fd26eef493942283c5ada91f5f6e9544b89c846993fbc9f09b9e6541",
+        ),
+        (
+            "conv-padding-order",
+            "tt-mlir",
+            "09-conv-padding-order.patch",
+            "01-preserve-conv-padding.patch",
+            "a40f13cd5cf74ac576fbe343b498769fd890885b9e266997ff18aea2dffe3e60",
+        ),
+    ],
+)
+def test_promoted_candidate_snapshot(tmp_path, name, repo, standard, original, series_hash):
+    data = patches.standard_fix(repo, standard).read_bytes()
+    files = {f"{name}/{repo}/{original}": data}
+    check_snapshot(tmp_path, [name], files, False, series_hash)
+
+
+@pytest.mark.parametrize(
     "names,legacy",
     [
         (["layout-safety"], False),
@@ -240,6 +269,15 @@ def test_shard_fixes_preserve_original_snapshots(tmp_path, names, legacy):
             ):
                 originals[f"{name}/{path.split('/', 1)[1]}"] = files[path]
         files = originals
+    series_hash = None
+    if names == ["matmul-tiles"]:
+        series_hash = "862d21f07e55a28754e0636b2aec87fe95ab04c0a52b47c9eb85a73380ea2652"
+    elif names == list(SHARD_FIXES):
+        series_hash = "59f6e80b93560cce3488cad78faf7baeab33d221705326800595b79079f72084"
+    check_snapshot(tmp_path, names, files, legacy, series_hash)
+
+
+def check_snapshot(tmp_path, names, files, legacy, series_hash):
     folder = tmp_path / "suites/original"
     manifest = []
     for path, contents in files.items():
@@ -248,10 +286,8 @@ def test_shard_fixes_preserve_original_snapshots(tmp_path, names, legacy):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(contents)
     info = {"sets": names, "files": manifest, "sha256": patches.fingerprint(manifest)}
-    if names == ["matmul-tiles"]:
-        assert info["sha256"] == "862d21f07e55a28754e0636b2aec87fe95ab04c0a52b47c9eb85a73380ea2652"
-    elif names == list(SHARD_FIXES):
-        assert info["sha256"] == "59f6e80b93560cce3488cad78faf7baeab33d221705326800595b79079f72084"
+    if series_hash:
+        assert info["sha256"] == series_hash
     provenance = {"performance_patches": info}
     if not legacy:
         provenance["patch_categories"] = dict.fromkeys(names, "candidate")
