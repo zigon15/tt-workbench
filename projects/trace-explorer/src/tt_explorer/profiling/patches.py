@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tt_trace.patches import ALIGNED_CANDIDATES, patch_id, patch_label
+from tt_trace.patches import ALIGNED_CANDIDATES, CRANK_PREFIX, CRANK_REPOS, patch_id, patch_label
 
 
 def fix_summary(groups):
@@ -89,8 +89,8 @@ class PatchPicker(QWidget):
         self.sets.itemChanged.connect(self.refresh)
         self.sets.currentRowChanged.connect(self.refresh)
 
-    def set_stack(self, aligned, *, xla=True):
-        stack = ("aligned" if aligned else "reference") if xla else None
+    def set_stack(self, aligned, *, xla=True, crank=False):
+        stack = "crank" if crank else ("aligned" if aligned else "reference") if xla else None
         if self.standard_stack != stack:
             self.standard_stack = stack
             groups = self.fix_sets.get(stack, {})
@@ -104,12 +104,23 @@ class PatchPicker(QWidget):
                 item = QListWidgetItem(name, self.standard_list)
                 item.setToolTip("\n".join(ids))
         if hasattr(self, "sets"):
+            if crank:
+                self.kind.setCurrentIndex(self.kind.findData("candidate"))
+            self.kind.setEnabled(not self.locked and not crank)
             for row in range(self.sets.count()):
                 item = self.sets.item(row)
-                if item.data(Qt.ItemDataRole.UserRole) in ALIGNED_CANDIDATES:
-                    item.setHidden(
-                        not (aligned and xla) and item.checkState() != Qt.CheckState.Checked
+                name = item.data(Qt.ItemDataRole.UserRole)
+                incompatible = name.startswith(CRANK_PREFIX) != crank or (
+                    name in ALIGNED_CANDIDATES and not (aligned and xla)
+                )
+                item.setHidden(incompatible and item.checkState() != Qt.CheckState.Checked)
+            if self.sets.currentItem() and self.sets.currentItem().isHidden():
+                self.sets.setCurrentRow(
+                    next(
+                        (i for i in range(self.sets.count()) if not self.sets.item(i).isHidden()),
+                        -1,
                     )
+                )
 
     @staticmethod
     def button(layout, label, action):
@@ -182,7 +193,7 @@ class PatchPicker(QWidget):
         config = self.configuration()
         names = config.get("performance_patches", [])
         self.add.setEnabled(not self.locked)
-        self.kind.setEnabled(not self.locked)
+        self.kind.setEnabled(not self.locked and self.standard_stack != "crank")
         self.local.setVisible(not self.locked and "patch_snapshot" in config)
         self.local.setEnabled(all(patch_id(key) in self.available for key in names))
         self.local.setToolTip(
@@ -246,7 +257,10 @@ class PatchPicker(QWidget):
         )
         if not path:
             return
-        repo, ok = QInputDialog.getItem(self, "Add patch", "Target repository", STACK, 0, False)
+        crank = self.standard_stack == "crank"
+        repo, ok = QInputDialog.getItem(
+            self, "Add patch", "Target repository", CRANK_REPOS if crank else STACK, 0, False
+        )
         if not ok:
             return
         kind = self.kind.currentData()
@@ -254,11 +268,13 @@ class PatchPicker(QWidget):
             self,
             "Add patch",
             f"Copy to patches/{libraries()[kind].name}/ under a new set name:",
-            text=Path(path).stem,
+            text=(CRANK_PREFIX if crank else "") + Path(path).stem,
         )
         if not ok:
             return
         try:
+            if name.startswith(CRANK_PREFIX) != crank:
+                raise ValueError("Use the crank- prefix only for TT-Crank candidates.")
             import_patch(name, repo, Path(path), kind=kind)
         except (ValueError, OSError) as exc:
             QMessageBox.warning(self, "Cannot import patch", str(exc))

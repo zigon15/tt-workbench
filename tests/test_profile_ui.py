@@ -80,8 +80,8 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
         assert "tt-mlir/10-conv-halo-capacity.patch" in fixes
         assert "tt-metal/08-conv-sliced-weight-packing.patch" in fixes
     select(fields["frontend"], "crank")
-    assert not dialog.patches.standard.toolTip()
-    assert listing.isHidden()
+    assert dialog.patches.standard.toolTip() == dialog.warning.toolTip()
+    assert {listing.item(i).text() for i in range(listing.count())} == set(groups["crank"])
     assert "conv-transpose-shard-consistency · tt-metal, tt-mlir" in dialog.warning.toolTip()
     assert "batch-norm-running-var" not in dialog.warning.toolTip()
     assert "20 shared backend fixes" in dialog.warning.text()
@@ -190,6 +190,33 @@ def test_crank_dialog_and_suite_round_trip(tmp_path, app):
     select(fields["frontend"], "xla")
     assert fields["tt_mode"].isEnabled()
     assert all(p.frontend == "xla" for p in resolve_job(dialog.configuration()).profiles)
+    dialog.close()
+
+
+def test_crank_candidate_picker(tmp_path, app, monkeypatch):
+    from profiler import patches
+
+    monkeypatch.setattr(patches, "PATCHES", tmp_path / "patches/performance")
+    path = tmp_path / "sample.patch"
+    path.write_text("test diff")
+    patches.import_patch("crank-example", "tt-mlir", path, kind="candidate")
+    patches.import_patch("xla-example", "tt-mlir", path, kind="candidate")
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(True)
+    select(dialog.fields["frontend"], "crank")
+    assert dialog.tabs.isTabVisible(dialog.patch_tab)
+    rows = dialog.patches.sets
+    visible = [rows.item(i) for i in range(rows.count()) if not rows.item(i).isHidden()]
+    assert len(visible) == 1 and "crank-example" in visible[0].text()
+    visible[0].setCheckState(Qt.CheckState.Checked)
+    data = dialog.validated()
+    assert data, dialog.message.text()
+    assert data["performance_patches"] == ["crank-example"]
+    dialog.populate(data)
+    assert dialog.configuration()["performance_patches"] == ["crank-example"]
+    select(dialog.fields["frontend"], "xla")
+    assert not dialog.validated()
+    assert "frontend crank" in dialog.message.text()
     dialog.close()
 
 

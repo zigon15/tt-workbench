@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 from tt_trace.artifacts import OUTPUT, WORKSPACE, load, saved_suite
 from tt_trace.patches import (
     ALIGNED_PROMOTED,
+    CRANK_PREFIX,
+    CRANK_REPOS,
     backend_fixes,
     categories,
     fix_library,
@@ -20,7 +22,7 @@ from tt_trace.patches import (
 
 from .events import Progress
 from .process import run_stage
-from .provenance import ALIGNED_ROOT, STACK, UPSTREAM, digest
+from .provenance import ALIGNED_ROOT, CRANK_ROOT, STACK, UPSTREAM, digest
 
 PATCHES = WORKSPACE / "patches/performance"
 CACHE = OUTPUT / "cache/performance"
@@ -172,6 +174,8 @@ def import_patch(name, repo, path, *, kind="performance"):
     if not NAME.fullmatch(name) or repo not in STACK or not path.is_file() or path.is_symlink():
         raise ValueError("Choose a regular file, supported repository and simple patch set name")
     check_active([name])
+    if name.startswith(CRANK_PREFIX) and (kind != "candidate" or repo not in CRANK_REPOS):
+        raise ValueError("Crank candidate fixes must target tt-mlir or tt-metal")
     data = path.read_bytes()
     if not data:
         raise ValueError("The patch is empty")
@@ -408,13 +412,17 @@ def verify_stack(root, trees):
 
 def prepare_sources(folder, inputs, info, notify, cancelled):
     """Keep patched build objects at their original paths inside the container."""
-    paths = {name: [] for name in STACK}
+    crank = inputs.get("runtime") == "crank"
+    paths = {name: [] for name in (CRANK_REPOS if crank else STACK)}
     aligned = inputs.get("stack") == "aligned"
-    source_dir = ALIGNED_ROOT / "upstream" if aligned else UPSTREAM
-    cache = ALIGNED_ROOT / "cache/performance" if aligned else CACHE
+    base = CRANK_ROOT if crank else ALIGNED_ROOT if aligned else None
+    source_dir = base / "upstream" if base else UPSTREAM
+    cache = base / "cache/performance" if base else CACHE
     kinds = load(folder / "suite.json")["provenance"]["patch_categories"]
     for entry in info["files"]:
         path = Path(entry["path"])
+        if path.parts[1] not in paths:
+            raise ValueError(f"Unsupported patch target: {path}")
         if aligned and path.parts[1] == "ttsim":
             raise ValueError("Aligned stacks require the verified TT-Sim release binary")
         directory = snapshot_directory(folder, path.parts[0], kinds[path.parts[0]])
@@ -451,11 +459,28 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
         # writable build files to the installed checkout.
         run_stage(
             folder,
-            ["cp", "-a", "--reflink=auto", *(source_dir / name for name in STACK), upstream],
+            ["cp", "-a", "--reflink=auto", *(source_dir / name for name in paths), upstream],
             "Copying the standard build for optional patches",
             notify,
             cancelled,
         )
+        if crank:
+            (candidate / "home").mkdir()
+            run_stage(
+                folder,
+                [
+                    "cp",
+                    "-a",
+                    "--reflink=auto",
+                    CRANK_ROOT / "venv",
+                    CRANK_ROOT / "image.id",
+                    CRANK_ROOT / "requirements.lock",
+                    candidate,
+                ],
+                "Copying the verified TT-Crank environment",
+                notify,
+                cancelled,
+            )
         for name, series in paths.items():
             repo = upstream / name
             if git(repo, "rev-parse", "--show-toplevel") != str(repo):

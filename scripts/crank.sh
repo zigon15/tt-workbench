@@ -5,6 +5,17 @@ cd "$(dirname "$0")/.."
 root=$PWD
 tree_output=$(python3 scripts/workspace.py)
 stack="$tree_output/stacks/crank"
+installation=$stack
+if [[ $1 == --performance-stack ]]; then
+    installation=$2
+    [[ ${installation%/*} == "$stack/cache/performance" &&
+       ${installation##*/} =~ ^[a-f0-9]{64}$ && ! -L $installation &&
+       $3 =~ ^(refresh|worker|check)$ ]] || exit 1
+    shift 2
+elif [[ $1 == refresh ]]; then
+    echo "TT-Crank refresh requires a private stack" >&2
+    exit 1
+fi
 if [[ $1 == --inside ]]; then stack=${TT_CRANK_STACK_ROOT:-$stack}; fi
 mlir="$stack/upstream/tt-mlir"
 metal="$stack/upstream/tt-metal"
@@ -21,20 +32,19 @@ fi
 if [[ $1 != --inside ]]; then
     image="ghcr.io/tenstorrent/tt-mlir/tt-mlir-ci-ubuntu-24-04:$(cd "$mlir" && bash .github/get-docker-tag.sh)"
     args=()
-    installation=$stack
     mode=rw
     if [[ $1 == worker || $1 == check ]]; then mode=ro; fi
     if [[ $tree_output != "$root/output" ]]; then
         parent=${tree_output%/*}
         # Preserve the original Ninja, venv and library paths inside Podman.
-        if [[ -f $mlir/build/CMakeCache.txt ]]; then
-            source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$mlir/build/CMakeCache.txt")
+        if [[ -f $installation/upstream/tt-mlir/build/CMakeCache.txt ]]; then
+            source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$installation/upstream/tt-mlir/build/CMakeCache.txt")
             cached=${source_dir%/upstream/tt-mlir}
             previous=${cached%/output/stacks/crank}
             if [[ $source_dir == "$previous/output/stacks/crank/upstream/tt-mlir" &&
                   $cached != "$stack" && ${previous%/*} == "${parent%/*}" &&
                   ${previous##*/} =~ ^[a-zA-Z0-9_-]+$ ]]; then
-                args+=(-e TT_CRANK_STACK_ROOT="$cached" -v "$installation:$installation:ro")
+                args+=(-e TT_CRANK_STACK_ROOT="$cached" -v "$installation:$stack:ro")
                 stack=$cached
             fi
         fi
@@ -61,8 +71,10 @@ if [[ $1 != --inside ]]; then
             if [[ -v "$key" ]]; then args+=(-e "$key"); fi
         done
     fi
-    if [[ $1 == build ]]; then
+    if [[ $1 == build || $1 == refresh ]]; then
         args+=(--cpus="${JOBS:-2}" --memory="${CRANK_BUILD_MEMORY:-10g}")
+    fi
+    if [[ $1 == build ]]; then
         podman image exists "$image" || podman pull "$image"
         podman image inspect --format '{{.Id}}' "$image" > "$tree_output/stacks/crank/image.id"
     fi
@@ -90,11 +102,17 @@ if [[ $1 == build ]]; then
         -DTT_RUNTIME_ENABLE_PERF_TRACE=ON -DTT_CRANK_BUILD_TESTS=OFF \
         -DTTMLIR_TTMETAL_SOURCE_DIR="$metal" -DTT_CRANK_SIM_ARCH=bh \
         -DTT_CRANK_TTSIM_VERSION="$sim"
+fi
+if [[ $1 == build || $1 == refresh ]]; then
     # A completed ExternalProject stamp can hide newly applied TT-Metal fixes.
     rm -f third_party/tt-metal/src/tt-metal-stamp/tt-metal-build
     cmake --build build --target tt_crank_python
     cmake --install build --component tt_crank_python
-    python -m pip freeze > "$stack/requirements.lock"
+    if [[ $1 == build ]]; then
+        python -m pip freeze > "$stack/requirements.lock"
+    else
+        python -m pip freeze | cmp - "$stack/requirements.lock"
+    fi
     exit
 fi
 export PYTHONPATH="$root/projects/profiler/src:$root/models/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$mlir/tt-crank/python:$PYTHONPATH"

@@ -9,12 +9,12 @@ from pathlib import Path
 
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, validate_variant
-from tt_trace.patches import ALIGNED_CANDIDATES
+from tt_trace.patches import ALIGNED_CANDIDATES, CRANK_PREFIX, CRANK_REPOS
 from tt_trace.ranking import TOLERANCES
 
 from .frontends import FRONTENDS, selection
 from .optimizations import ALL_OPTIONS, MAXIMUM_PERFORMANCE, OPTIONS, SNAPSHOT_OPTIONS
-from .patches import patch_catalog, validate_selection
+from .patches import patch_catalog, read_series, validate_selection
 
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULT_WORKERS = 6
@@ -367,10 +367,19 @@ def resolve_suite_config(output, data):
         raise ValueError("Suite models must share the same frontend")
     if len({p.stack for p in profiles}) != 1:
         raise ValueError("Suite models must share the same stack")
-    if profiles[0].frontend == "crank" and data.get("performance_patches"):
-        raise ValueError("Optional patches require the TT-XLA stack")
     validate_selection(data)
     names = data.get("performance_patches", [])
+    if names and profiles[0].frontend == "crank":
+        if not all(name.startswith(CRANK_PREFIX) for name in names):
+            raise ValueError("TT-Crank accepts only crank- candidate fixes")
+        kinds = {}
+        _, files = read_series(data, output, kinds=kinds)
+        if set(kinds.values()) != {"candidate"} or any(
+            path.split("/")[1] not in CRANK_REPOS for path in files
+        ):
+            raise ValueError("TT-Crank candidates must target tt-mlir or tt-metal")
+    elif any(name.startswith(CRANK_PREFIX) for name in names):
+        raise ValueError("Crank candidate fixes require --frontend crank")
     aligned = ALIGNED_CANDIDATES.intersection(names)
     if aligned and profiles[0].stack != "aligned":
         raise ValueError(f"The {min(aligned)} candidate requires --stack aligned")

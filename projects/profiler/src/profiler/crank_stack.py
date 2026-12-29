@@ -49,38 +49,47 @@ def source_identity():
 
 def build_record():
     identity = source_identity()
-    mlir = CRANK_ROOT / "upstream/tt-mlir"
-    metal = CRANK_ROOT / "upstream/tt-metal"
-    descriptor = SIMULATOR / "soc_descriptor.yaml"
-    files = [
-        SIMULATOR / "libttsim.so",
-        descriptor,
-        mlir / "build/tt-crank/src/libtt_crank.so",
-        mlir / "build/tt-crank/src/common/libtt_crank_common.so",
-        mlir / "build/lib/libTTMLIRCompiler.so",
-        mlir / "build/runtime/lib/libTTMLIRRuntime.so",
-        metal / "build/lib/libtt_metal.so",
-        metal / "build/lib/libtracy.so",
-        metal / "build/lib/_ttnncpp.so",
-        metal / "build/lib/libtt-umd.so",
-    ]
-    native = list((mlir / "tt-crank/python/tt_crank/torch").glob("_native*.so"))
-    if len(native) != 1 or not all(f.is_file() for f in files):
-        raise ValueError("Incomplete Crank build. Run tt-profile build crank")
-    files.extend(native)
-    hashes = {file.name: digest(file) for file in files}
-    if hashes["libttsim.so"] != BLACKHOLE_SHA256:
-        raise ValueError("Unexpected TT-Crank Blackhole simulator binary")
-    if digest(descriptor) != digest(metal / "tt_metal/soc_descriptors/blackhole_140_arch.yaml"):
-        raise ValueError("Unexpected TT-Crank simulator descriptor")
     return {
         "runtime": "crank",
         **identity,
         "image": (CRANK_ROOT / "image.id").read_text().strip(),
         "requirements": digest(CRANK_ROOT / "requirements.lock"),
         "script": digest(WORKSPACE / "scripts/crank.sh"),
-        "artifacts": hashes,
+        "artifacts": artifacts(CRANK_ROOT),
     }
+
+
+def artifacts(root):
+    # The Python module and Metal's build symlink use absolute container paths.
+    # Follow the physical build products inside the selected copy on the host.
+    mlir = root / "upstream/tt-mlir"
+    metal = root / "upstream/tt-metal"
+    simulator = mlir / "build/ttsim_home"
+    descriptor = simulator / "soc_descriptor.yaml"
+    files = [
+        simulator / "libttsim.so",
+        descriptor,
+        mlir / "build/tt-crank/src/libtt_crank.so",
+        mlir / "build/tt-crank/src/common/libtt_crank_common.so",
+        mlir / "build/lib/libTTMLIRCompiler.so",
+        mlir / "build/runtime/lib/libTTMLIRRuntime.so",
+        metal / "build_Release/lib/libtt_metal.so",
+        metal / "build_Release/lib/libtracy.so",
+        metal / "build_Release/lib/_ttnncpp.so",
+        metal / "build_Release/lib/libtt-umd.so",
+    ]
+    native = list((mlir / "tt-crank/python/tt_crank/torch").glob("_native*.so"))
+    if len(native) != 1:
+        raise ValueError("Incomplete Crank build. Run tt-profile build crank")
+    files.append(mlir / "build/tt-crank/src/torch" / native[0].name)
+    if not all(f.is_file() and f.resolve().is_relative_to(root) for f in files):
+        raise ValueError("Missing or external Crank artifact. Run tt-profile build crank")
+    hashes = {file.name: digest(file) for file in files}
+    if hashes["libttsim.so"] != BLACKHOLE_SHA256:
+        raise ValueError("Unexpected TT-Crank Blackhole simulator binary")
+    if digest(descriptor) != digest(metal / "tt_metal/soc_descriptors/blackhole_140_arch.yaml"):
+        raise ValueError("Unexpected TT-Crank simulator descriptor")
+    return hashes
 
 
 def install_crank(command):

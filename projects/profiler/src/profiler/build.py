@@ -18,7 +18,7 @@ from . import workspace
 from .config import resolve
 from .events import Progress
 from .optimizations import ALL_OPTIONS, supported
-from .patches import CACHE, prepare_sources, verify_stack
+from .patches import CACHE, fingerprint, prepare_sources, verify_stack
 from .process import run_stage
 from .provenance import (
     ALIGNED_ROOT,
@@ -120,8 +120,9 @@ def build_lock(tt, wait=None):
 
 
 def stack_command(root, *args):
-    if root == CRANK_ROOT:
-        return ["bash", WORKSPACE / "scripts/crank.sh", *args]
+    if root.is_relative_to(CRANK_ROOT):
+        prefix = [] if root == CRANK_ROOT else ["--performance-stack", root]
+        return ["bash", WORKSPACE / "scripts/crank.sh", *prefix, *args]
     aligned = root.is_relative_to(ALIGNED_ROOT)
     base = ALIGNED_ROOT if aligned else OUTPUT
     prefix = ["--aligned"] if aligned else []
@@ -131,9 +132,9 @@ def stack_command(root, *args):
 
 
 def stack_root(provenance):
-    if provenance.get("runtime") == "crank":
-        return CRANK_ROOT
     key = provenance.get("performance_stack")
+    if provenance.get("runtime") == "crank":
+        return CRANK_ROOT / "cache/performance" / key if key else CRANK_ROOT
     if provenance.get("stack") == "aligned":
         return ALIGNED_ROOT / "cache/performance" / key if key else ALIGNED_ROOT
     return CACHE / key if key else OUTPUT
@@ -285,7 +286,7 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     if profiles[0].backend == "cpu":
         return {"runtime": "cpu"}, None
     if profiles[0].frontend == "crank":
-        return prepare_crank(folder, repos, notify, cancelled)
+        return prepare_crank(folder, repos, notify, cancelled, patches)
     aligned = profiles[0].stack == "aligned"
     if aligned:
         record = ensure_stack(folder, repos, notify, cancelled, patches, aligned=True)
@@ -344,10 +345,50 @@ def prepare_stack(folder, profiles, repos, notify, cancelled, patches=None):
     return provenance, tracy
 
 
-def prepare_crank(folder, repos, notify, cancelled):
+def patched_crank(folder, standard, patches, notify, cancelled):
+    from .crank_stack import artifacts as crank_artifacts
+
+    inputs = {
+        "runtime": "crank",
+        "base": fingerprint(standard),
+        "sources": {
+            k: {"commit": v["commit"], "dirty": False} for k, v in standard["sources"].items()
+        },
+    }
+    root, trees = prepare_sources(folder, inputs, patches, notify, cancelled)
+    receipt = root / "build/profile-stack.json"
+    if not receipt.exists():
+        run_stage(
+            folder,
+            stack_command(root, "refresh"),
+            "Building isolated TT-Crank candidates",
+            notify,
+            cancelled,
+            {**os.environ, "TT_WORKBENCH_IMAGE": standard["image"]},
+        )
+    verify_stack(root, trees)
+    if (root / "image.id").read_text().strip() != standard["image"] or digest(
+        root / "requirements.lock"
+    ) != standard["requirements"]:
+        raise ValueError("TT-Crank candidate environment differs from the verified build")
+    record = {
+        **standard,
+        "performance_stack": root.name,
+        "inputs": {**inputs, "performance_patches": patches, "patched_trees": trees},
+        "artifacts": crank_artifacts(root),
+    }
+    if receipt.exists() and load(receipt) != record:
+        raise ValueError("Cached TT-Crank candidate artifacts changed")
+    return record
+
+
+def prepare_crank(folder, repos, notify, cancelled, patches=None):
     from .crank_stack import crank_build
 
     record = crank_build(repos)
+    if patches:
+        record = patched_crank(folder, record, patches, notify, cancelled)
+    root = stack_root(record)
     tracy = prepare_tracy(folder, notify, cancelled, stack="crank")
     identity = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
     save(folder / "build.json", record)
@@ -358,20 +399,26 @@ def prepare_crank(folder, repos, notify, cancelled):
     }
     run_stage(
         folder,
-        stack_command(CRANK_ROOT, "check", folder),
+        stack_command(root, "check", folder),
         "Checking TT-Crank on Blackhole TT-Sim",
         notify,
         cancelled,
         env,
     )
-    return {
+    provenance = {
         "runtime": "crank",
         "build_id": identity,
         "image": record["image"],
         "standard_fixes": record["standard_fixes"],
         "patched_trees": {name: source["tree"] for name, source in record["sources"].items()},
         "artifacts": record["artifacts"],
-    }, tracy
+    }
+    if patches:
+        provenance["performance_stack"] = root.name
+        provenance["patched_trees"] = record["inputs"]["patched_trees"]
+        verify_stack(root, provenance["patched_trees"])
+        save(root / "build/profile-stack.json", record)
+    return provenance, tracy
 
 
 def smoke_test(output, allow_dirty, notify, frontend="xla", stack=None):

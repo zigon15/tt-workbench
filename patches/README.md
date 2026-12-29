@@ -25,7 +25,9 @@ for the standard stack.
 `--no-patches` keeps the selected stack's standard fixes and clears optional sets.
 Both frontends use the [named fix sets](fixes/README.md) and
 [ordered selections](fixes/series.json). TT-Crank uses the backend portion
-of the aligned selection. Optional sets require TT-XLA.
+of the aligned selection. [TT-Crank suites](../docs/crank.md#candidate-fixes)
+accept only `crank-` candidate sets for `tt-mlir` and `tt-metal`. Reserve
+that prefix for Crank. All other optional sets require TT-XLA.
 The [archived aligned experiments](archive/README.md) leave reference
 TT-XLA's FP32 fixes and optional `fp32-reload` unchanged.
 
@@ -51,7 +53,9 @@ retirement decision. Benchmark accepted changes from a committed snapshot.
 
 ## Isolated builds
 
-All trials in a patched suite share one isolated build. The first build
+All trials in a patched suite share one isolated build. Candidate sets
+may use `fixes.json` to pin unchanged standard patches by manifest ID
+and SHA-256. The first build
 copies sources and objects into `cache/performance/` under the
 [stack root](../docs/setup.md#grouped-worktrees) using copy-on-write
 where supported. Allow space for a full stack per build.

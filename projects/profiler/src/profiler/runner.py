@@ -24,10 +24,8 @@ from .provenance import digest
 
 def prepare(run, cfg, tracy: TracyTools | None):
     crank = cfg.get("frontend") == "crank"
-    stack = "crank" if crank else cfg.get("stack")
-    lock = WORKSPACE / (
-        f"revisions.{stack}.lock" if stack in ("crank", "aligned") else "revisions.lock"
-    )
+    stack = "aligned" if crank else cfg.get("stack")
+    lock = WORKSPACE / ("revisions.aligned.lock" if stack == "aligned" else "revisions.lock")
     if lock.exists():
         shutil.copyfile(lock, run / "inputs/revisions.lock")
     source = MODELS[cfg["experiment"]].source
@@ -43,7 +41,11 @@ def prepare(run, cfg, tracy: TracyTools | None):
         if crank:
             from .crank_stack import SIMULATOR as crank_simulator
 
-            simulator = crank_simulator
+            simulator = (
+                root / "upstream/tt-mlir/build/ttsim_home"
+                if cfg["provenance"].get("performance_stack")
+                else crank_simulator
+            )
         shutil.copyfile(simulator / "soc_descriptor.yaml", run / "inputs/soc_descriptor.yaml")
         prepare_runtime(run, cfg, root / "upstream/tt-metal")
         if crank and cfg["device_timing"] and "noc_firmware" not in cfg:

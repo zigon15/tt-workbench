@@ -240,8 +240,11 @@ def run_job(
 
                 kinds = {}
                 patches = archive(suite, output, folder, kinds=kinds)
-                cache = ALIGNED_ROOT / "cache/performance" if source_stack == "aligned" else CACHE
-                automatic(cache, output, patches["sha256"], notify)
+                if not crank:
+                    cache = (
+                        ALIGNED_ROOT / "cache/performance" if source_stack == "aligned" else CACHE
+                    )
+                    automatic(cache, output, patches["sha256"], notify)
                 # Metadata stays outside the build inputs so moving a set keeps its build ID.
                 provenance["patch_categories"] = kinds
                 provenance["performance_patches"] = patches

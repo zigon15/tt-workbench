@@ -141,6 +141,7 @@ def aligned_fixes(root):
 
 
 CRANK_REPOS = ("tt-mlir", "tt-metal")
+CRANK_PREFIX = "crank-"
 
 
 def backend_fixes(aligned):

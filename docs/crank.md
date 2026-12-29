@@ -61,10 +61,23 @@ native backward and minimal, device timing or full NoC capture. The native
 initializer resets the runtime path; the worker mounts the verified BRISC
 profiler source read-only at the path used for JIT compilation. This keeps
 the checkout unchanged and prevents early host completion on slow dispatch.
-TT-XLA options and optional patches are unavailable. Named memory pools require
+TT-XLA compiler options are unavailable. Named memory pools require
 matching Tracy allocation events and a successful `tracy-memory` export.
 Suites use one worker because Crank writes cached binaries directly. Use
 one TT frontend per suite or campaign.
+
+### Candidate fixes
+
+`tt-profile suite --frontend crank --candidate SET` and Trace Explorer's
+**Optional patches** tab accept `crank-` candidate sets targeting `tt-mlir`
+or `tt-metal`. Crank's Python frontend and native bindings live in `tt-mlir`.
+Use `--execution compiled` to test graph lowering. Keep the verified
+standard build as the control. One private copy under
+`output/stacks/crank/cache/performance/` serves the suite. The cache key
+includes the standard receipt and ordered patch hashes. Podman mounts the
+copy at the original build paths. Smoke and workers use the selected tree
+read-only. Replay retains the archived patch bytes. Crank copies are
+outside automatic TT-XLA cache trimming.
 
 ### Exercise a graph break
 

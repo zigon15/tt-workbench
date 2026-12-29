@@ -524,7 +524,7 @@ class ProfileDialog(QDialog):
         crank = frontend == "crank"
         xla = tt and not crank
         aligned = self.value("stack") == "aligned"
-        self.patches.set_stack(aligned, xla=xla)
+        self.patches.set_stack(aligned, xla=xla, crank=crank)
         if xla:
             self.tt_noc = self.value("noc")
         model_box = self.fields["experiment"]
@@ -587,7 +587,7 @@ class ProfileDialog(QDialog):
         self.maximum_performance.setEnabled(xla and bool(self.catalog.get("maximum_performance")))
         self.sweep.setEnabled(xla)
         self.picker.show_fidelity(xla and "math_fidelity" in self.compiler)
-        suite_tt = xla and self.multi.isChecked()
+        suite_tt = tt and self.multi.isChecked()
         self.patch_button.setVisible(suite_tt)
         self.tabs.setTabVisible(self.patch_tab, suite_tt)
         self.update_profile_fields()
@@ -735,8 +735,6 @@ class ProfileDialog(QDialog):
 
     def configuration(self):
         result = self.form_values()
-        if result.get("frontend") == "crank" and self.patches.locked and self.patches.original:
-            raise ValueError("Retry this patched suite with TT-XLA.")
         if (
             self.patches.locked
             and self.patches.original
@@ -745,7 +743,7 @@ class ProfileDialog(QDialog):
             raise ValueError("Retry this patched suite with TT-Sim and Select multiple models.")
         if not self.multi.isChecked():
             return result
-        patches = self.patches.configuration() if result.get("frontend") == "xla" else {}
+        patches = self.patches.configuration() if result["backend"] == "ttsim" else {}
         return self.picker.configuration(result, patches)
 
     def validated(self):
