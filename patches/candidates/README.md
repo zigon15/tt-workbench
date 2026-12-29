@@ -3,11 +3,11 @@
 These reference-stack candidates are independent and opt-in. Each applies
 to the standard sources. See each set for verification and limitations.
 
-| Set | Change |
-|---|---|
-| [tracy-env-init](tracy-env-init/README.md) | Finish Torch plugin environment setup before loading PJRT. |
-| [conv-padding-order](conv-padding-order/README.md) | Preserve TTNN Conv2d padding order in TT-MLIR queries. |
-| [conv-halo-capacity](conv-halo-capacity/README.md) | Split batches when one output tile spans too many halo pages. |
+| Set | Change | Verification |
+|---|---|---|
+| [tracy-env-init](tracy-env-init/README.md) | Finish Torch plugin environment setup before loading PJRT. | Ordering passed; pre-existing gradient mismatch |
+| [conv-padding-order](conv-padding-order/README.md) | Preserve TTNN Conv2d padding order in TT-MLIR queries. | Layer passed; unchanged cycles |
+| [conv-halo-capacity](conv-halo-capacity/README.md) | Split batches when one output tile spans too many halo pages. | Compilation restored; weight gradient failed |
 
 Use `--candidate SET` in an [isolated build](../README.md#isolated-builds).
 Follow the [patch decision rules](../../AGENTS.md#patch-decisions).

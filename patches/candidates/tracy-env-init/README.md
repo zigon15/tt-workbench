@@ -30,7 +30,8 @@ step. Both completed Tracy capture and shutdown with 215 dispatches and
 zero fallbacks. `tt-profile compare` found all eight tensors identical.
 Strict CPU failures persisted unchanged on `encoder.0.weight.grad` (7)
 and `encoder.2.weight.grad` (47). Peak host RSS was 0.93 → 0.95 GiB
-of 5 GiB reserved. No device timing or speedup claim.
+of 5 GiB reserved. Tracked peak live memory was 28,885,020 B on both.
+No device timing or speedup claim.
 
 The original intermittent crash did not recur in the control. The evidence
 supports the ordering change only; it cannot establish a crash rate.

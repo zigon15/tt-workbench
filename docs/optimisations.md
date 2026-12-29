@@ -247,6 +247,21 @@ and incomplete timing still exclude this capture.
 
 ## Correctness and training
 
+### Startup and convolution candidate checks
+
+Independent reference-stack trials on Blackhole TT-Sim, standard TT-XLA
+`450c5159`, TT-MLIR `b6dd78e0`, TT-Metal `7abf5547`, simulator `8cad2b0c`.
+Level 2 native BF16 training, HiFi4/FP32, one worker and seed 7. Model,
+fixture and eager hashes matched within pairs. No source changes or CPU
+fallbacks. Cold checks used one step without device timing. The timed pair
+used one warm-up and three measured steps without NoC. All sets remain opt-in.
+
+| Candidate / workload | Strict CPU checks | Median device span cycles | Peak host GiB (reserved) | Recommendation |
+|---|---|---|---|---|
+| [Tracy setup](../patches/candidates/tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promote for import ordering only. The crash rate is unknown. |
+| [Conv2d padding](../patches/candidates/conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promote for query geometry. Mock runtime-cost tests remain inconclusive. |
+| [Halo capacity](../patches/candidates/conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Investigate further. Standard TT-NN also fails the one-image numerical reproducer. |
+
 ### Focus training baseline
 
 [Focus](../benchmarks/README.md#benchmark-tiers) campaign
@@ -1324,10 +1339,8 @@ classifier and the ResNet-18 stride-2 convolution matched their respective
 Peak host RSS / reserved GiB in that order: 0.77/3, 0.80/5, 0.89/29.94 and
 1.09/8. The classifier check covers the affected layer; whole AlexNet
 backward remains limited by the [convolution halo buffer](../patches/candidates/conv-halo-capacity/README.md).
-The [padding-order candidate](../patches/candidates/conv-padding-order/README.md)
-addresses a separate mismatch between the op model and runtime. Both
-convolution candidates and the [Tracy startup change](../patches/candidates/tracy-env-init/README.md)
-are opt-in and unmeasured.
+See [startup and convolution checks](#startup-and-convolution-candidate-checks)
+for the independent padding, halo and Tracy results.
 
 **ReLU probes:** `771b49dc` (Workbench `c1f7f8b`) supersedes `a7ff43a7`,
 excluded because the source fingerprint changed. All three strict CPU

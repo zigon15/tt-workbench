@@ -37,4 +37,14 @@ BF16 native backward, HiFi4/FP32. Both emitted `[1,0,1,0]` for the
 gradient, passed strict CPU checks and matched exactly on all three
 tensors. Both had 37 dispatches and zero fallbacks. Peak host RSS was
 1.13 → 1.11 GiB of 8 GiB reserved. Device timing was off.
+
+**Timed confirmation:** `c3ddfec2` → `0bf5a01f`, builds `4dd05fa2ba63`
+→ `1e3fa8e672bc`, same layer and precision, one worker, one warm-up and
+three measured steps without NoC. Both recorded 736,448 median device
+span cycles and 595,729 summed dispatch cycles per step, all 36 calls
+timed, 84 kernels and no fallbacks. Tracked peak live memory was
+204,627,432 B on both. Peak host RSS was 3.64 → 3.62 GiB of 8 GiB.
+All 12 tensors matched exactly; parameter gradient cosine was 0.999997
+against CPU. No performance change on this layer.
+
 Retire when upstream models the same geometry as the runtime.

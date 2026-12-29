@@ -43,4 +43,26 @@ allocations. The padding-only and standard single-image IR matched.
 Compile the test as `TestOpModelLib.cpp` in the [disposable test build](../README.md#convolution-regressions).
 Mock feasibility alone cannot establish runtime allocation or gradient correctness.
 
+**Strict failure, attribution inconclusive:** `d6b4373d` → `bce25f39`,
+builds `4dd05fa2ba63` → `f6a538b06e2f`. Reference Performance level 2,
+`alexnet_filter` 1×3×224×224, one cold native BF16 step, HiFi4/FP32,
+one worker without device timing or NoC. Standard forward passed, then
+the 98,528-page error prevented all three gradients. The candidate
+matched forward exactly, completed 82 dispatches with zero fallbacks,
+and passed bias and input gradients. Weight gradient cosine was 0.032211,
+norm ratio 0.493092 and relative L2 error 110.06%. Runtime IR had three
+slices, three convolutions, concat and permute. The DRAM-height path
+dispatched two convolutions per image. Peak host RSS / reservation was
+0.88/30.90 GiB (incomplete) → 0.99/30.97 GiB; candidate tracked peak live
+memory was 47,778,048 B. No speed comparison is valid.
+
+**Independent reproducer:** Run [the one-hot test](../test_conv_halo_single.py)
+with `TEST_TTNN_HALO=1` on standard Blackhole TT-Sim in the TT-NN Python
+environment. The two host cases matched autograd exactly. Both device
+input readbacks and the 3×3 control passed. With a 55×55 one-hot filter,
+dilation 4 and automatic DRAM height slicing, 6,493/7,744 outputs differed
+on both attempts (max absolute error 251). This reproduces a native error
+without TT-MLIR, batch splitting or concat. The synthetic input cannot
+establish elementwise attribution for the missing layer gradients.
+
 Retire when the backend safely handles these windows directly.
