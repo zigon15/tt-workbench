@@ -87,8 +87,8 @@ def build_lock(tt, wait=None):
         common = workspace.common_dir(WORKSPACE)
         paths.insert(0, common / "tt-workbench-stack.lock")
         # A coordinator in the primary checkout may predate worktree support.
-        primary = common.parent / "output/build/profile-stack.lock"
-        if workspace.current() and primary != local and primary.exists():
+        primary = workspace.output_paths(common.parent)[0] / "build/profile-stack.lock"
+        if primary != local and primary.exists():
             paths.insert(1, primary)
     with ExitStack() as locks:
         for path in paths:

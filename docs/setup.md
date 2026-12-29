@@ -12,6 +12,28 @@ share compiler revisions but use isolated builds and Python environments.
 local changes, toolchains, patched builds and saved runs. Review
 [run retention](../AGENTS.md#run-retention) before reclaiming space.
 
+## Grouped worktrees
+
+For sibling worktrees, put a plain `.tt-workbench` file in their parent
+with one checkout directory name per line. Use `main` for the primary
+checkout and `bench` for managed isolation. For example:
+
+```text
+main
+dev
+bench
+crank
+```
+
+These checkouts share the parent's `output/runs/` and `output/diagnostics/`.
+The primary checkout keeps its compiler installation under `output/`;
+each linked checkout uses `output/builds/<directory>/` for writable
+sources, build records, toolchains and caches. Stack directories, revision
+checks and patch fingerprints still separate compiler configurations.
+`python3 scripts/workspace.py` prints the current build root. Each
+checkout has its own `.venv`. Without the marker the original
+checkout-local layout applies. `--output` overrides the run store only.
+
 ## Bootstrap
 
 ```bash

@@ -10,18 +10,20 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
+from .layout import output_paths
+
 # Editable installs and the Podman worker need the checkout even when cwd
 # is inside a run. Installed wheels and standalone viewers use the launch dir.
 WORKSPACE = next(
     (p for p in Path(__file__).resolve().parents if (p / "revisions.lock").is_file()),
     Path.cwd(),
 )
-OUTPUT = WORKSPACE / "output"
+OUTPUT, SHARED_OUTPUT = output_paths(WORKSPACE)
 METAL = OUTPUT / "upstream/tt-metal"
 TOOLCHAINS = OUTPUT / "toolchains"
 SIMULATOR = TOOLCHAINS / "ttsim/blackhole"
-# The run store follows the launch directory, including for installed CLIs.
-DEFAULT_RUNS = Path("output/runs")
+# Standalone installations retain their launch-directory default.
+DEFAULT_RUNS = SHARED_OUTPUT / "runs" if SHARED_OUTPUT.parent != WORKSPACE else Path("output/runs")
 RUN_FORMAT = 2
 READABLE_FORMATS = (1, RUN_FORMAT)
 

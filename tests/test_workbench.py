@@ -8,6 +8,8 @@ from tt_explorer.analysis.data import Run
 def test_explorer_opens_profiler_output(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "DEFAULT_RUNS", tmp_path / "output/runs")
+    monkeypatch.setattr(command, "DEFAULT_RUNS", tmp_path / "output/runs")
     assert cli.main(["run", "single_conv", "--allow-dirty"]) == 0
     run = next((tmp_path / "output/runs/single").iterdir())
     assert Run(run).events

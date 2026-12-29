@@ -27,8 +27,8 @@ dev = ["pytest>=8", "ruff"]
 line-length = 100
 src = ["projects/*/src", "packages/*/src", "models/src"]
 extend-exclude = ["output"]
-cache-dir = "output/cache/ruff"
+cache-dir = ".venv/cache/ruff"
 
 [tool.pytest.ini_options]
-cache_dir = "output/cache/pytest"
+cache_dir = ".venv/cache/pytest"
 testpaths = ["models/tests", "projects", "packages", "tests", "patches/candidates"]

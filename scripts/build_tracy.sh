@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-base=output
-if [[ ${1:-} == crank ]]; then base=output/stacks/crank; fi
-if [[ ${1:-} == aligned ]]; then base=output/stacks/aligned; fi
+base=$(python3 scripts/workspace.py)
+if [[ ${1:-} == crank || ${1:-} == aligned ]]; then base="$base/stacks/$1"; fi
 dest="$base/toolchains/tracy"
 mkdir -p "$dest"
 for tool in capture csvexport; do

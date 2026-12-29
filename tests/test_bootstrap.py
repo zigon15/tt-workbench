@@ -42,6 +42,9 @@ def workspace(tmp_path):
     scripts.mkdir()
     for name in ("bootstrap.py", "workspace.py"):
         shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / name, scripts / name)
+    layout = Path("packages/tt-trace/src/tt_trace/layout.py")
+    (tmp_path / layout.parent).mkdir(parents=True)
+    shutil.copyfile(Path(__file__).resolve().parents[1] / layout, tmp_path / layout)
     repo = tmp_path / "output/upstream/pytorch/xla"
     repo.mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")

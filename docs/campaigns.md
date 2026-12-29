@@ -8,7 +8,8 @@ share a worker pool.
 ## Isolated execution
 
 Use `--isolated` to keep developing during a long capture. Workbench manages
-one detached sibling of the primary checkout (`<repo>-bench`), shared by
+one detached sibling of the primary checkout (`<repo>-bench`, or `bench`
+for [grouped worktrees](setup.md#grouped-worktrees)), shared by
 linked Git worktrees. It pins a commit before waiting for the workspace,
 syncs a separate Python environment from `uv.lock` and runs the selected
 revision's CLI. Only use trusted revisions: even validation runs their code.
@@ -26,10 +27,11 @@ support and rejects `--allow-dirty`. Campaign files and suite presets must
 be committed inside the checkout; their paths are resolved in the pinned
 tree. Normal launches keep their existing behaviour.
 
-The launcher's `--output` (default `output/runs` in its working directory)
-remains the run store. Use the same store for status, reports, Trace Explorer
-and resume. Compiler sources, writable builds, caches and the virtual
-environment stay in the managed checkout. See [stack setup](setup.md#isolated-stack).
+The launcher's `--output` remains the run store. It defaults to the shared
+store for grouped worktrees and `output/runs` in the launch directory
+otherwise. Use the same store for status, reports, Trace Explorer and resume.
+Compiler sources, writable builds, caches and the virtual environment stay
+private to the managed checkout. See [stack setup](setup.md#isolated-stack).
 Do not link `output/` or `.venv` between checkouts.
 
 `workspace status` shows the checkout and revision. Captures wait for a busy

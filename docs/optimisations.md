@@ -261,8 +261,50 @@ five fewer reshape calls. Level 2 added memory conversions to Tiny MLP
 (25 → 38 dispatches), rejected the CNN's 32×16 physical shard and failed
 Transformer gradients (cosine 0.90690, norm ratio 0.90931, 344/346 calls
 timed per step). Neither failure had a fallback or a usable step span.
-The [level 2 gradient investigation](roadmaps/notes.md#level-2-transformer-training-failure)
-traces the failing Transformer contraction and related ViT dispatches.
+
+### Level 2 Transformer gradients
+
+Reference TT-XLA Performance, batch 1, seed 7, BF16, HiFi4 and FP32
+accumulation. Full `5adf0a36` standard suite `ba0caf44` reproduced the
+Simple Transformer 32×64 failure from `5ba0136f` on all three measured
+steps with matching model, fixture and CPU reference hashes. All 72
+applicable dispatches used the requested precision. Forward cosine was
+0.999991, parameter cosine 0.906902 and `block.mlp.0.weight.grad` cosine
+0.482300 (relative L2 87.64%, limit 4%). Dispatch `4649984` used a
+transposed block-sharded L1 left operand. Level 1 `91bc796b` used
+interleaved DRAM with the same transpose and passed (weight cosine
+0.999978). [Binary activation fusion](#fusion-experiments) affects
+`block.mlp.2.weight.grad` separately.
+
+ViT 32×32 (64 tokens) had forward cosine 0.999980 and parameter cosine
+0.060936 on measured step 1. The two first MLP weight gradient norms
+were 79.79× and 73.24× the CPU norms, with near-zero cosine. Both bias
+cosines exceeded 0.99997. Seven affected weights share the transposed
+reader: both MLP weights and the attention projection in each block,
+plus the embedding. Five smaller gradient failures remain unexplained.
+Peak RSS exceeded 4 GiB reserved for each control: 4.02 GiB for Simple
+Transformer and 4.46 GiB for ViT. The isolated MLPs reserve 5 GiB each;
+their peak is unmeasured.
+
+PJRT enables `experimental_enable_permute_matmul_fusion` by default.
+`PermuteMatmulFusionPattern` folds the last-two-axis swap into `transpose_a`.
+`MatmulOp::getOpConstraints` passes it and the layouts to the op model.
+ViT specifies 2D multicast in TTNN IR; Simple Transformer leaves selection
+to TT-NN. Both use the same reader. In
+`matmul_multicore_reuse_mcast_2d_program_factory.cpp` the interleaved reader
+gets transpose strides. For block sharding with `transpose_mcast=false`,
+the factory assigns sender IDs by logical x within each output row.
+`reader_bmm_tile_layout_in0_sender_receiver_padding_block_sharded.cpp`
+selects by reduction block and reads the local shard.
+
+For `blocks.1.mlp.0.weight.grad`, ViT dispatch `10223616` placed 32×64
+shards of the 64×128 gradient on physical x=1–2, y=2–3. Matmul `10224640`
+multicast 4,096 bytes each from (1,2), (1,3), (1,4) and (1,5) on NoC 1.
+Two senders lie outside the input grid. The trace cannot establish tile
+values. The [operator test](../patches/candidates/test_matmul_transpose_shards.py)
+predicts tile starts **1, 129** for tiles (0,0) and (1,0), versus **1, 33**
+if the first sender reads local tiles (0,0) and (0,1). Attribution is
+unconfirmed.
 
 ### Focus native option searches
 

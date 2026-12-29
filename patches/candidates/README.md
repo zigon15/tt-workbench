@@ -4,7 +4,7 @@ No active candidates. See the [aligned standard series](../fixes/aligned/README.
 [retired experiments](../archive/README.md) and [original CNN manifest](aligned-cnn/README.md).
 
 The [transposed matmul regression](test_matmul_transpose_shards.py) is a
-standalone test for the [level 2 training failure](../../docs/roadmaps/notes.md#level-2-transformer-training-failure).
+standalone test for the [level 2 training failure](../../docs/optimisations.md#level-2-transformer-gradients).
 Host pytest checks the exact BF16 oracle. For device checks, mount the file
 in the reference TT-Metal `tests/ttnn/unit_tests/operations/matmul/` directory
 in a disposable container with the Blackhole simulator and standard build.

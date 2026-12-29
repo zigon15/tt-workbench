@@ -13,6 +13,7 @@ from pathlib import Path
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import (
     DEFAULT_RUNS,
+    OUTPUT,
     WORKSPACE,
     load,
     resolve_run,
@@ -34,7 +35,7 @@ from .patches import local_set, normalize_selection, patch_catalog
 from .sweeps import SWEEPS, confirmation, expand_sweeps, stock_reference
 
 BUILDS = {
-    "packages": ["uv", "build", "--all-packages", "--out-dir", "output/dist"],
+    "packages": ["uv", "build", "--all-packages", "--out-dir", str(OUTPUT / "dist")],
     "viewer": ["bash", "scripts/build_viewer.sh"],
     "simulator": [sys.executable, "scripts/build_ttsim.py"],
     "tracy": ["bash", "scripts/build_tracy.sh"],

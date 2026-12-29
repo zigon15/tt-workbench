@@ -3,9 +3,12 @@
 set -eo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
-base="$root/output"
+tree_output=$(python3 scripts/workspace.py)
+base="$tree_output"
+aligned=0
 if [[ ${1:-} == --aligned ]]; then
-    base="$root/output/stacks/aligned"
+    aligned=1
+    base="$tree_output/stacks/aligned"
     shift
     if [[ ${1:-} == build || ${1:-} == configure ]]; then
         python3 scripts/bootstrap.py --stack aligned --check
@@ -19,7 +22,10 @@ if [[ ${1:-} == --performance-stack ]]; then
     [[ "$private" == "$base/cache/performance/"* && -d "$private/upstream" ]] || exit 1
     output="$private"
 fi
-if [[ ${1:-} == --inside ]]; then output="$STACK_OUTPUT"; fi
+if [[ ${1:-} == --inside ]]; then
+    output="$STACK_OUTPUT"
+    if [[ $output == */stacks/aligned ]]; then aligned=1; fi
+fi
 mlir="$output/upstream/tt-mlir"
 xla="$output/upstream/tt-xla"
 if [[ ${1:-} != --inside ]]; then
@@ -30,7 +36,7 @@ if [[ ${1:-} != --inside ]]; then
     mlir_tag=$(cd "$mlir" && bash .github/get-docker-tag.sh)
     tag=$(cd "$xla" && bash .github/get-docker-tag.sh "$mlir_tag")
     image="ghcr.io/tenstorrent/tt-xla/tt-xla-ci-ubuntu-24-04:$tag"
-    if [[ $base != "$root/output" ]]; then
+    if (( aligned )); then
         [[ $tag == dt-906d92a39a949921327eeb98f01a73fb81c6a6c37beab00ab8a5ea8c9033b228 ]] || {
             echo "Unrecognized aligned TT-XLA toolchain inputs" >&2
             exit 1
@@ -41,17 +47,26 @@ if [[ ${1:-} != --inside ]]; then
     mkdir -p "$output/toolchains/container-home"
     workdir="$root"
     mounts=()
+    parent=${root%/*}
+    if [[ $tree_output != "$root/output" ]]; then
+        mounts+=(-v "$parent/.tt-workbench:$parent/.tt-workbench:ro"
+                 -v "$tree_output:$tree_output")
+    fi
     # An existing build can be moved from a sibling worktree. Keep its source,
     # venv and Ninja paths valid inside the container. Never mount the sibling
     # itself or take an arbitrary host source from a saved CMake file.
     if [[ -f $xla/build/CMakeCache.txt ]]; then
         source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$xla/build/CMakeCache.txt")
         cached=${source_dir%/upstream/tt-xla}
-        suffix=${base#"$root"}
+        suffix="/output${base#"$tree_output"}"
         previous=${cached%"$suffix"}
+        # Grouped installs can retain paths from the old primary checkout
+        # or one of its former siblings. Only alias this stack's own files.
+        allowed_parent=$parent
+        if [[ $tree_output != "$root/output" ]]; then allowed_parent=${parent%/*}; fi
         if [[ $cached != "$base" && $cached == "$previous$suffix" &&
               $source_dir == "$cached/upstream/tt-xla" &&
-              ${previous%/*} == "${root%/*}" && ${previous##*/} =~ ^[a-zA-Z0-9_-]+$ ]]; then
+              ${previous%/*} == "$allowed_parent" && ${previous##*/} =~ ^[a-zA-Z0-9_-]+$ ]]; then
             mounts+=(-v "$base:$cached")
             base="$cached"
             output="$cached"
@@ -75,7 +90,7 @@ if [[ ${1:-} != --inside ]]; then
         output="$root"
     fi
     tty=()
-    if [[ $base == */output/stacks/aligned && ( $1 == build || $1 == refresh ) ]]; then
+    if [[ $aligned == 1 && ( $1 == build || $1 == refresh ) ]]; then
         mounts+=(--cpus="$JOBS" --memory="${ALIGNED_BUILD_MEMORY:-16g}")
     fi
     if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
@@ -83,7 +98,7 @@ if [[ ${1:-} != --inside ]]; then
         # The capture client runs on the host, including with an external run store.
         tty=()
         mounts+=(--network=host --cidfile "$2/logs/container.id")
-        if [[ "$2" != "$root/output/"* ]]; then mounts+=(-v "$2:$2"); fi
+        if [[ "$2" != "$tree_output/"* ]]; then mounts+=(-v "$2:$2"); fi
         for key in TRACY_PORT TMPDIR TT_METAL_CACHE TT_METAL_RUNTIME_ROOT OMP_NUM_THREADS \
             TT_METAL_MEM_PROFILER TT_METAL_PROFILER_DIR TT_METAL_DEVICE_PROFILER \
             TT_METAL_DEVICE_PROFILER_NOC_EVENTS TT_METAL_DEVICE_PROFILER_NOC_EVENTS_RPT_PATH \
@@ -140,7 +155,7 @@ if [[ ${1:-} == build || ${1:-} == refresh || ${1:-} == configure ]]; then
     source venv/activate
     if [[ $1 == build || $1 == configure || ! -f build/CMakeCache.txt ]]; then
         overrides=()
-        if [[ $output == "$root/output/stacks/aligned" ]]; then
+        if (( aligned )); then
             # The nested MLIR install also selects this ABI. Reconfiguring XLA
             # must not revert to the frontend's older nanobind when Ninja skips it.
             overrides+=(--overrides "$mlir/env/pip-constraints.txt")
@@ -160,14 +175,14 @@ if [[ ${1:-} == build || ${1:-} == refresh || ${1:-} == configure ]]; then
     rm -f "$mlir/third_party/tt-metal/src/tt-metal-stamp/tt-metal-build" \
           "$xla/third_party/tt-mlir/src/tt-mlir-stamp/tt-mlir-build"
     cmake --build build
-    if [[ $output == "$root/output/stacks/aligned" ]]; then
+    if (( aligned )); then
         uv pip freeze > build/aligned-requirements.lock
     fi
     exit
 fi
 if [[ ! -x venv/bin/python ]]; then echo "Run bash scripts/stack.sh build first" >&2; exit 1; fi
 source venv/activate
-if [[ $output == "$root/output/stacks/aligned" ]]; then
+if (( aligned )); then
     uv pip freeze | cmp - build/aligned-requirements.lock
 fi
 cd "$root"

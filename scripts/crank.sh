@@ -3,7 +3,9 @@
 set -eo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-stack="$root/output/stacks/crank"
+tree_output=$(python3 scripts/workspace.py)
+stack="$tree_output/stacks/crank"
+if [[ $1 == --inside ]]; then stack=${TT_CRANK_STACK_ROOT:-$stack}; fi
 mlir="$stack/upstream/tt-mlir"
 metal="$stack/upstream/tt-metal"
 sim=$(awk '$1=="ttsim" {print $3}' revisions.crank.lock)
@@ -31,6 +33,23 @@ fi
 if [[ $1 != --inside ]]; then
     image="ghcr.io/tenstorrent/tt-mlir/tt-mlir-ci-ubuntu-24-04:$(cd "$mlir" && bash .github/get-docker-tag.sh)"
     args=()
+    if [[ $tree_output != "$root/output" ]]; then
+        parent=${root%/*}
+        args+=(-v "$parent/.tt-workbench:$parent/.tt-workbench:ro"
+               -v "$tree_output:$tree_output")
+        # Preserve the original Ninja, venv and library paths inside Podman.
+        if [[ -f $mlir/build/CMakeCache.txt ]]; then
+            source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$mlir/build/CMakeCache.txt")
+            cached=${source_dir%/upstream/tt-mlir}
+            previous=${cached%/output/stacks/crank}
+            if [[ $source_dir == "$previous/output/stacks/crank/upstream/tt-mlir" &&
+                  $cached != "$stack" && ${previous%/*} == "${parent%/*}" &&
+                  ${previous##*/} =~ ^[a-zA-Z0-9_-]+$ ]]; then
+                args+=(-v "$stack:$cached" -e TT_CRANK_STACK_ROOT="$cached")
+                stack=$cached
+            fi
+        fi
+    fi
     if [[ $1 == worker || $1 == check ]]; then
         args+=(--network=host --cidfile "$2/logs/container.id")
         if [[ $2 != "$root/"* ]]; then args+=(-v "$2:$2"); fi
@@ -39,7 +58,7 @@ if [[ $1 != --inside ]]; then
             # the verified profiler source at its real path inside this worker.
             brisc=tt_metal/hw/firmware/src/tt-1xx/brisc.cc
             test -f "$2/inputs/brisc.cc"
-            args+=(-v "$2/inputs/brisc.cc:$metal/$brisc:ro")
+            args+=(-v "$2/inputs/brisc.cc:$stack/upstream/tt-metal/$brisc:ro")
         fi
         for key in TRACY_PORT TMPDIR TT_METAL_CACHE TT_METAL_MEM_PROFILER TT_METAL_PROFILER_DIR \
             TT_METAL_DEVICE_PROFILER TT_METAL_PROFILER_MID_RUN_DUMP \
@@ -52,12 +71,12 @@ if [[ $1 != --inside ]]; then
     if [[ $1 == build ]]; then
         args+=(--cpus="${JOBS:-2}" --memory="${CRANK_BUILD_MEMORY:-10g}")
         podman image exists "$image" || podman pull "$image"
-        podman image inspect --format '{{.Id}}' "$image" > "$stack/image.id"
+        podman image inspect --format '{{.Id}}' "$image" > "$tree_output/stacks/crank/image.id"
     fi
     exec podman run --rm -v "$root:$root" -w "$root" "${args[@]}" \
         -e HOME="$stack/home" -e CMAKE_BUILD_PARALLEL_LEVEL="${JOBS:-2}" \
         -e CCACHE_MAXSIZE=8G -e UV_HTTP_TIMEOUT=300 --entrypoint bash \
-        "$(cat "$stack/image.id")" scripts/crank.sh --inside "$@"
+        "$(cat "$tree_output/stacks/crank/image.id")" scripts/crank.sh --inside "$@"
 fi
 shift
 cd "$mlir"

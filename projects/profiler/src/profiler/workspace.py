@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tt_trace.artifacts import DEFAULT_RUNS, WORKSPACE, load, save
+from tt_trace.layout import grouped, output_paths
 
 from .provenance import git, repository
 
@@ -90,7 +91,13 @@ class Workspace:
     def __init__(self, root=WORKSPACE):
         self.root = root.resolve()
         self.common = common_dir(self.root)
-        self.path = self.common.parent.with_name(self.common.parent.name + "-bench")
+        primary = self.common.parent
+        if grouped(primary):
+            self.path = primary.with_name("bench")
+            if primary.name != "main" or not grouped(self.path):
+                raise ValueError("Grouped isolation requires main and bench in .tt-workbench")
+        else:
+            self.path = primary.with_name(primary.name + "-bench")
         self.control = self.common / "tt-workbench"
         self.record = self.control / "workspace.json"
         self.lock = self.control / "workspace.lock"
@@ -115,6 +122,7 @@ class Workspace:
 
     def identity(self):
         path = self.path
+        output_paths(path)  # Reject linked build roots before any managed writes.
         if path.resolve() != path or (path / ".git").is_symlink() or not (path / ".git").is_file():
             raise ValueError(f"Missing or unsafe benchmark worktree: {path}")
         admin = Path(rev_parse(path, "--absolute-git-dir"))
@@ -151,6 +159,10 @@ class Workspace:
             raise ValueError("Selected revision predates managed workspaces")
         if git(self.root, "ls-tree", commit, "--", ".venv", "output"):
             raise ValueError("Selected revision tracks a reserved workspace directory")
+        if grouped(self.path) and not git(
+            self.root, "ls-tree", commit, "--", "packages/tt-trace/src/tt_trace/layout.py"
+        ):
+            raise ValueError("Selected revision predates grouped worktree support")
         if not self.record.exists() and not self.path.exists() and not self.path.is_symlink():
             git(self.root, "worktree", "add", "--detach", str(self.path), commit)
             save(self.record, {**self.identity(), "commit": commit})

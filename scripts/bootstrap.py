@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from workspace import OUTPUT, ROOT
+from workspace import OUTPUT, ROOT, SHARED_OUTPUT
 
 
 def git(path, *args, env=None):
@@ -191,7 +191,6 @@ def aligned_entries():
 
 def aligned_series():
     # Bootstrap runs before uv sync. The manifest reader is stdlib-only.
-    sys.path.insert(0, str(ROOT / "packages/tt-trace/src"))
     from tt_trace.patches import aligned_fixes
 
     series = {}
@@ -217,7 +216,7 @@ def main():
             upstream,
             output / "toolchains",
             output / "downloads",
-            OUTPUT / "runs",
+            SHARED_OUTPUT / "runs",
             output / "logs",
         ):
             path.mkdir(parents=True, exist_ok=True)

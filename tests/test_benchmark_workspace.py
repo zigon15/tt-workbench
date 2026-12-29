@@ -14,6 +14,7 @@ from profiler.cli import main
 from profiler.provenance import git
 from tt_trace.artifacts import WORKSPACE, load, save
 from tt_trace.campaigns import configuration, read_campaign
+from tt_trace.layout import output_paths
 
 
 def commit(root, message):
@@ -23,8 +24,11 @@ def commit(root, message):
 
 
 @pytest.fixture
-def managed(tmp_path, monkeypatch):
-    root = tmp_path / "my project"
+def managed(tmp_path, monkeypatch, request):
+    grouped = getattr(request, "param", None) == "grouped"
+    if grouped:
+        (tmp_path / ".tt-workbench").write_text("main\ndev\nbench\n")
+    root = tmp_path / ("main" if grouped else "my project")
     root.mkdir()
     git(root, "init", "-q")
     (root / ".gitignore").write_text(".venv/\noutput/\n__pycache__/\n")
@@ -79,6 +83,37 @@ def managed(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace, "run_checked", provision)
     monkeypatch.chdir(root)
     return ws, sha
+
+
+@pytest.mark.parametrize("managed", ["grouped"], indirect=True)
+def test_grouped_workspace_shares_runs_and_keeps_builds_private(managed, tmp_path):
+    ws, sha = managed
+    assert ws.path == tmp_path / "bench"
+    shared = tmp_path / "output"
+    assert output_paths(ws.root) == (shared, shared)
+    assert output_paths(ws.path) == (shared / "builds/bench", shared)
+    assert output_paths(tmp_path / "dev") == (shared / "builds/dev", shared)
+    other = tmp_path / "unrelated"
+    assert output_paths(other) == (other / "output", other / "output")
+    with ws.acquire():
+        ws.prepare(sha)
+    assert workspace.Workspace(ws.path).verify() == sha
+    (shared / "builds").mkdir(parents=True)
+    (shared / "builds/bench").symlink_to(ws.root)
+    with pytest.raises(ValueError, match="Linked worktree output"):
+        ws.inspect()
+
+
+def test_grouped_workspace_requires_registered_bench(managed, tmp_path):
+    ws, _ = managed
+    marker = tmp_path / ".tt-workbench"
+    marker.write_text(ws.root.name + "\n")
+    with pytest.raises(ValueError, match="requires main and bench"):
+        workspace.Workspace(ws.root)
+    marker.unlink()
+    marker.symlink_to(ws.root / "uv.lock")
+    with pytest.raises(ValueError, match="Linked worktree layout"):
+        workspace.Workspace(ws.root)
 
 
 def test_prepare_reuse_lock_and_drift(managed):

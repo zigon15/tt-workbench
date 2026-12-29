@@ -36,7 +36,7 @@ numerical comparison is valid.
 For Transformer weight gradients, use the [level 2 MLP preset](presets/transformer-mlp.json)
 with `--no-patches`. Repeat with `--no-permute-matmul-fusion` to isolate
 transpose folding. Check the emitted matmul attributes and input layouts
-against the [full-model dispatches](../docs/roadmaps/notes.md#level-2-transformer-training-failure).
+against the [full-model dispatches](../docs/optimisations.md#level-2-transformer-gradients).
 
 ## Benchmark tiers
 
