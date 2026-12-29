@@ -80,15 +80,20 @@ run `TEST_TTNN_HALO=1 python -m pytest -q test_conv_halo_single.py`.
 
 ## Performance
 
-**Untimed · low estimated risk.** The change adds no dispatches in the
+**Isolated cost unmeasured · low estimated risk.** The change adds no dispatches in the
 source. For the tested 64-output BF16 matrix, packed data occupies
-12,390,400 → 3,153,920 bytes, calculated from the host shapes. Device peak
-memory, traffic, cycles and fallbacks are unmeasured.
+12,390,400 → 3,153,920 bytes, calculated from the host shapes.
+This is the size of one packed matrix. The [timed layer with halo splitting](../conv-halo-capacity/README.md#performance)
+still reached the same tracked live peak as the halo-only run. Its absolute
+cost covers both fixes. No independent device timing or traffic measurement
+is available.
 
 ## Limitations
 
 The one-hot test uses `math_approx_mode=false`; the [passing layer check](../conv-halo-capacity/README.md#combined-layer-verification)
-used `true` and both candidates. Other sharding schemes remain unverified.
+used `true` and both candidates. The [full AlexNet check](../conv-halo-capacity/README.md#full-alexnet-backward)
+confirmed the packed dimensions but failed strict gradient checks.
+Other sharding schemes remain unverified.
 The separate [cross-image capacity limit](../conv-halo-capacity/README.md)
 still applies.
 

@@ -8,10 +8,9 @@ independently against matched controls and strict CPU outputs and gradients.
 
 ### Correctness
 
-- [x] Halo capacity + sliced weight packing: `alexnet_filter` passed forward
-  and all three gradients (`15e4defb`).
-- [ ] Measure cycles, dispatches, fallbacks and memory. Confirm full AlexNet
-  backward before reviewing each patch for promotion.
+- [ ] Review [both convolution promotion recommendations](docs/optimisations.md#sliced-convolution-verification).
+- [ ] Isolate the remaining AlexNet gradient errors upstream of the input
+  filter, starting with the intermediate classifier layers.
 - [ ] [Transformer gradients](#level-2-transformer-training-failure):
   isolate the block-sharded matmul reader.
 - [ ] ResNet-18: resolve projection weight types and shard compatibility.

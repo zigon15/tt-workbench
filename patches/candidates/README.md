@@ -5,8 +5,11 @@ Develop opt-in fixes here and use `--experiment` for matched controls. See the
 
 | Set | Change | Verification |
 |---|---|---|
-| [conv-halo-capacity](conv-halo-capacity/README.md) | Split batches when one output tile spans too many halo pages. | Compilation restored; `alexnet_filter` passed with sliced weight packing |
-| [conv-sliced-weight-packing](conv-sliced-weight-packing/README.md) | Size TT-NN weight blocks for the layout of each DRAM slice. | Exact single-image TT-Sim outputs; `alexnet_filter` passed with halo capacity |
+| [conv-halo-capacity](conv-halo-capacity/README.md) | Split batches when one output tile spans too many halo pages. | Restored backward; requires correct packing on the tested path |
+| [conv-sliced-weight-packing](conv-sliced-weight-packing/README.md) | Size TT-NN weight blocks for the layout of each DRAM slice. | Exact single-image TT-Sim outputs |
+
+[Combined verification](../../docs/optimisations.md#sliced-convolution-verification):
+the filter passed; full AlexNet returned every gradient but failed strict checks.
 
 Use `--candidate SET` in an [isolated build](../README.md#isolated-builds).
 Follow the [patch decision rules](../../AGENTS.md#patch-decisions).

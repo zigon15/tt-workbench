@@ -49,16 +49,32 @@ used fixed tensor dimensions. This candidate uses window geometry and capacity.
 
 ## Performance
 
-**Untimed · high risk.** Separate images can add launches, copies and
-temporary outputs. DRAM height slicing dispatched two convolutions per
-image. The layer completed 82 dispatches with zero fallbacks and tracked
-peak live memory of 47,778,048 B. The control stopped before backward.
+**Combined cost only · high risk.** Splitting images adds launches,
+copies and temporary outputs. With sliced weight packing, one cold
+`alexnet_filter` training step took **7,141,228 device span cycles**.
+The [standard control](#native-layer-gradients) stopped before backward.
+There is no valid speed comparison or isolated cost for either fix.
 
 | Capture | Peak host RSS / reserved GiB | Timing comparison |
 |---|---:|---|
 | `d6b4373d` control | 0.88 / 30.90 (partial) | Compilation failed |
 | `bce25f39` halo only | 0.99 / 30.97 | Strict gradient failure |
 | `15e4defb` halo + sliced weight packing | 0.84 / 7.02 | Passed, untimed |
+| `dc6cf370` same pair, device timing | 3.41 / 10.71 | Passed, 82/82 calls timed |
+
+`dc6cf370` used reference TT-XLA Performance level 2, BF16, HiFi4/FP32,
+native backward, 1×3×224×224, seed 7, one worker and no NoC.
+
+| Phase | Span cycles | Summed dispatch cycles | Calls | Kernels |
+|---|---:|---:|---:|---:|
+| Forward | 63,450 | 51,947 | 11 | 26 |
+| Backward | 7,076,597 | 6,991,209 | 71 | 160 |
+| Whole step including gaps | 7,141,228 | 7,043,156 | 82 | 186 |
+
+Backward included seven convolutions (5,842,558 summed cycles), six
+padded slices (751,173) and one concatenation (231). The convolution
+total includes the input gradient. These are measured operation costs;
+the overhead of splitting cannot be isolated from this trace.
 
 ## Validation
 
@@ -120,6 +136,34 @@ passed, with no new failures. Weight-gradient relative L2 error was 0.139%,
 cosine 0.999999 and norm ratio 0.999667. Both captures recorded 82
 dispatches, zero fallbacks and 47,778,048 B tracked peak live memory.
 The standard control lacks gradients, so the layer pass applies to the pair.
+
+The [timed confirmation](#performance) matched all four tensors in
+`15e4defb` exactly, with the same fixture, CPU reference and ordered patch
+hashes. It retained the same dispatch count, zero fallbacks and tracked
+peak live bytes. TTNN emitted three slices and a concatenation. The six
+filter-gradient convolution dispatches used 14-tile blocks; all eight
+applicable operations used HiFi4 and FP32 accumulation.
+
+### Full AlexNet backward
+
+The [whole-model check](../../../docs/optimisations.md#sliced-convolution-verification)
+`5284537d` returned all 17 gradients. Strict CPU checks failed on 15.
+The backward TTIR shows why the split cannot feed the other gradients:
+
+```text
+ReLU backward %104 ┬─ transposed convolution %107 → input gradient
+                   ├─ permute %109 → convolution %110 → weight gradient
+                   └─ sum %112 → bias gradient
+```
+
+Only the middle branch splits. The three 55×55 weight preparations were
+the only DRAM-sliced preparations in the runtime IR. The six resulting
+convolutions used 24,640 packed rows. Concatenation `%210` feeds only
+the output permutation and readback of `features.0.weight.grad`.
+The independent contraction in `8a493567` reproduced the large CPU
+discrepancy on that gradient, while the input and bias gradients matched
+between implementations exactly. The incoming `%104` itself was not saved.
+The strict isolated test supplies a fixed incoming gradient and passes.
 
 ## Upstream status
 
