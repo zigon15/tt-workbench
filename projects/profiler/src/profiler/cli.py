@@ -520,7 +520,7 @@ def parser():
             type=purpose_id,
             choices=tuple(PURPOSES),
             metavar="{performance,verification,experiment,diagnostic}",
-            help="classify this capture in Runs (experiment also accepts candidate)",
+            help="required for new custom captures; retries and reruns inherit the original category",
         )
         capture.add_argument("--investigation", help="group related checks under a common name")
     diff = subs.add_parser("compare", help="compare tensors from two runs")
@@ -967,6 +967,7 @@ def main(argv=None):
             return workspace.delegate(argv)
         cli = parser()
         args = cli.parse_args(argv)
+        workspace.require_capture_purpose(args.command, args)
         if (
             args.command == "benchmark"
             and args.action == "run"

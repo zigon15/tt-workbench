@@ -10,7 +10,7 @@ From the repository root on Linux x86-64 with [uv](https://docs.astral.sh/uv/):
 ```bash
 uv sync --locked
 uv run tt-profile options
-uv run tt-profile run tiny_mlp --backend cpu --steps 1
+uv run tt-profile run tiny_mlp --purpose diagnostic --backend cpu --steps 1
 ```
 
 ## Workloads

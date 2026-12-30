@@ -12,7 +12,7 @@ simulator.
 
 ```bash
 uv sync --locked
-uv run tt-profile suite --models tiny_cnn tiny_mlp --backend cpu --workers 2
+uv run tt-profile suite --purpose diagnostic --models tiny_cnn tiny_mlp --backend cpu --workers 2
 uv run tt-explorer-ui
 ```
 

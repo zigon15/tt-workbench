@@ -25,7 +25,7 @@ boundary in outputs and gradients. For inference use `--forward-only`
 in place of `--backward native`:
 
 ```bash
-uv run tt-profile suite --models bf16_roundtrip --backend ttsim --workers 1 \
+uv run tt-profile suite --purpose verification --models bf16_roundtrip --backend ttsim --workers 1 \
   --tt-mode default --optimization-level 1 --precision bfloat16 --math-fidelity hifi4 \
   --fp32-acc --steps 1 --backward native --capture-mode minimal --no-patches
 ```

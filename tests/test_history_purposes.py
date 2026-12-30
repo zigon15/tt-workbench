@@ -81,6 +81,10 @@ def test_record_purposes_and_retry(tmp_path):
         ]
 
     assert context() == "verification"
+    assert context(device_timing=True) == "diagnostic"
+    tier = SimpleNamespace(spec={"tier": "focus"}, folder=tmp_path)
+    timed = SimpleNamespace(backend="ttsim", device_timing=True)
+    assert capture_context(tmp_path, {}, None, tier, profiles=[timed])["purpose"] == "benchmark"
     assert context(probe_relu="*") == "diagnostic"
     assert context(suite={"performance_patches": ["trial"]}) == "candidate"
     assert context(purpose="performance", device_timing=True) == "benchmark"
@@ -99,3 +103,28 @@ def test_record_purposes_and_retry(tmp_path):
         ("verification", "verification"),
     ):
         assert parser().parse_args(["run", "tiny_mlp", "--purpose", name]).purpose == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run", "tiny_mlp"],
+        ["run", "--config", "-"],
+        ["suite", "--models", "tiny_mlp", "--experiment"],
+        ["suite", "--confirm", "old-screen"],
+        ["suite", "--config", "preset.json", "--revision", "main"],
+        ["run", "--backend", "ttsim", "--isolated"],
+        ["suite", "--models", "tiny_mlp", "--snapshot", "old"],
+    ],
+)
+def test_new_cli_captures_require_purpose_before_setup(command, tmp_path, capsys):
+    assert main(["--output", str(tmp_path), *command]) == 1
+    assert "requires --purpose" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("flag", ["--retry", "--rerun"])
+def test_cli_cannot_relabel_retries(flag, tmp_path, capsys):
+    assert main(["suite", flag, "old", "--purpose", "verification", "--output", str(tmp_path)]) == 1
+    assert "inherit" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())

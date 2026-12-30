@@ -77,7 +77,7 @@ def test_variant_capture_rerun_comparison_and_export(tmp_path, monkeypatch):
     preset = tmp_path / "config.json"
     save(preset, config)
     args = ["suite", "--output", str(tmp_path)]
-    assert main([*args, "--config", str(preset)]) == 0
+    assert main([*args, "--purpose", "verification", "--config", str(preset)]) == 0
     folder = next((tmp_path / "suites").iterdir())
     small, big = "tiny_mlp--small", "tiny_mlp--big"
     original = read_entry(folder)
@@ -89,6 +89,7 @@ def test_variant_capture_rerun_comparison_and_export(tmp_path, monkeypatch):
         assert resolve_run(tmp_path, meta["run_id"]) == path
     assert main([*args, "--rerun", folder.name, "--models", big]) == 0
     latest = read_entry(folder)
+    assert latest.provenance(big)["purpose"] == "verification"
     assert latest.models[small] == original.models[small]
     assert latest.attempt(big) == 2 and latest.models[big][1]["size"] == 64
     assert latest.models[big][0] != original.models[big][0]

@@ -18,7 +18,19 @@ from tt_trace.artifacts import load
 def cpu(tmp_path_factory):
     output = tmp_path_factory.mktemp("results")
     assert (
-        cli.main(["run", "tiny_cnn", "--allow-dirty", "--backend", "cpu", "--output", str(output)])
+        cli.main(
+            [
+                "run",
+                "tiny_cnn",
+                "--purpose",
+                "diagnostic",
+                "--allow-dirty",
+                "--backend",
+                "cpu",
+                "--output",
+                str(output),
+            ]
+        )
         == 0
     )
     return next((output / "single").iterdir())
@@ -72,7 +84,17 @@ def test_cpu_attribution_and_replay(cpu):
 
 
 def test_bf16_reference_with_reused_fp32_fixture(cpu, tmp_path):
-    args = ["run", "--reference", str(cpu), "--backend", "cpu", "--precision", "bfloat16"]
+    args = [
+        "run",
+        "--purpose",
+        "verification",
+        "--reference",
+        str(cpu),
+        "--backend",
+        "cpu",
+        "--precision",
+        "bfloat16",
+    ]
     assert cli.main([*args, "--output", str(tmp_path), "--allow-dirty"]) == 0
     run = next((tmp_path / "single").iterdir())
     meta = load(run / "manifest.json")
@@ -104,6 +126,8 @@ def test_saved_inputs_and_matmul(cpu, tmp_path):
         cli.main(
             [
                 "run",
+                "--purpose",
+                "verification",
                 "--reference",
                 str(cpu),
                 "--allow-dirty",
@@ -154,12 +178,25 @@ def test_explicit_options(tmp_path, capsys):
     assert "usage: tt-profile" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         cli.main(["run", "-i"])
-    assert cli.main(["run", "single_conv", "--allow-dirty", "--output", str(tmp_path)]) == 0
+    assert (
+        cli.main(
+            [
+                "run",
+                "single_conv",
+                "--purpose",
+                "diagnostic",
+                "--allow-dirty",
+                "--output",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
     run = next((tmp_path / "single").iterdir())
     assert len(compare(run)["tensors"]) == 6
     assert cli.main(["--output", str(tmp_path), "replay", run.name]) == 0
     assert cli.main(["compare", str(run), str(run)]) == 0
-    assert cli.main(["run", "--reference", str(run), "--seed", "9"]) == 1
+    assert cli.main(["run", "--purpose", "diagnostic", "--reference", str(run), "--seed", "9"]) == 1
     with pytest.raises(SystemExit):
         cli.main(["run", "--steps", "0"])
 
@@ -182,6 +219,8 @@ def test_failed_setup_keeps_diagnostics(tmp_path, monkeypatch):
             [
                 "run",
                 "single_conv",
+                "--purpose",
+                "diagnostic",
                 "--allow-dirty",
                 "--backend",
                 "ttsim",
@@ -287,7 +326,15 @@ def test_tt_partition_with_saved_relu_mask(tmp_path):
 
 
 def test_forward_only(tmp_path):
-    options = ["--output", str(tmp_path), "--steps", "1", "--allow-dirty"]
+    options = [
+        "--purpose",
+        "verification",
+        "--output",
+        str(tmp_path),
+        "--steps",
+        "1",
+        "--allow-dirty",
+    ]
     assert cli.main(["run", "single_conv", "--forward-only", *options]) == 0
     path = next((tmp_path / "single").iterdir())
     assert load(path / "manifest.json")["backward"] == "none"
@@ -299,7 +346,18 @@ def test_forward_only(tmp_path):
 
 def test_inference_fixture_and_comparison(tmp_path):
     assert (
-        cli.main(["run", "resnet18", "--allow-dirty", "--forward-only", "--output", str(tmp_path)])
+        cli.main(
+            [
+                "run",
+                "resnet18",
+                "--purpose",
+                "verification",
+                "--allow-dirty",
+                "--forward-only",
+                "--output",
+                str(tmp_path),
+            ]
+        )
         == 0
     )
     path = next((tmp_path / "single").iterdir())
@@ -327,7 +385,20 @@ def test_inference_fixture_and_comparison(tmp_path):
 
 
 def test_resnet18_native_backward(tmp_path):
-    assert cli.main(["run", "resnet18", "--allow-dirty", "--output", str(tmp_path)]) == 0
+    assert (
+        cli.main(
+            [
+                "run",
+                "resnet18",
+                "--purpose",
+                "verification",
+                "--allow-dirty",
+                "--output",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
     run = next((tmp_path / "single").iterdir())
     meta = load(run / "manifest.json")
     assert meta["numeric_pass"] and meta["backward"] == "native"
@@ -354,7 +425,7 @@ def test_resnet18_native_backward(tmp_path):
 
 
 def test_experiment_options(tmp_path):
-    options = ["--output", str(tmp_path), "--allow-dirty"]
+    options = ["--purpose", "verification", "--output", str(tmp_path), "--allow-dirty"]
     assert cli.main(["run", "resnet18", "--size", "8", *options]) == 1
     assert cli.main(["run", "resnet18", "--backward", "matmul", *options]) == 1
     assert cli.main(["run", "tiny_cnn", "--size", "224", *options]) == 1

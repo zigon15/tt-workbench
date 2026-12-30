@@ -197,6 +197,8 @@ def test_json_capture_and_preset(tmp_path, capsys):
         main(
             [
                 "run",
+                "--purpose",
+                "verification",
                 "--allow-dirty",
                 "--config",
                 str(path),
@@ -216,6 +218,7 @@ def test_json_capture_and_preset(tmp_path, capsys):
     assert any(m.get("message") == "step=0 phase=forward" for m in messages)
     saved = json.loads((run / "manifest.json").read_text())
     assert saved["name"] == "test" and saved["measured_steps"] == 1
+    assert saved["provenance"]["purpose"] == "verification"
     assert "profile" not in saved and "steps" not in saved
     assert not (run / "inputs/profile.json").exists()
     assert not (run / "provenance.json").exists()
@@ -223,6 +226,8 @@ def test_json_capture_and_preset(tmp_path, capsys):
         main(
             [
                 "run",
+                "--purpose",
+                "verification",
                 "--allow-dirty",
                 "--config",
                 str(run / "manifest.json"),
@@ -242,7 +247,10 @@ def test_json_capture_and_preset(tmp_path, capsys):
 def test_invalid_config(tmp_path, bad):
     path = tmp_path / "bad.json"
     path.write_text(json.dumps({"version": 1, **bad}))
-    assert main(["run", "--config", str(path), "--output", str(tmp_path)]) == 1
+    assert (
+        main(["run", "--purpose", "diagnostic", "--config", str(path), "--output", str(tmp_path)])
+        == 1
+    )
     assert list(tmp_path.iterdir()) == [path]
 
 
@@ -256,8 +264,26 @@ def test_cli_merges_flags_before_resolving_each_profile(tmp_path):
         assert resolve_job(request_from_args(args)).profiles[0].steps == 3
 
     # A suite cannot silently change a single-run command into a batch.
-    assert main(["run", "--config", str(path), "--output", str(tmp_path)]) == 1
+    assert (
+        main(["run", "--purpose", "diagnostic", "--config", str(path), "--output", str(tmp_path)])
+        == 1
+    )
     profile.pop("version")
     path.write_text(json.dumps(suite))
-    assert main(["suite", "--config", str(path), "--steps", "1", "--output", str(tmp_path)]) == 1
+    assert (
+        main(
+            [
+                "suite",
+                "--purpose",
+                "diagnostic",
+                "--config",
+                str(path),
+                "--steps",
+                "1",
+                "--output",
+                str(tmp_path),
+            ]
+        )
+        == 1
+    )
     assert list(tmp_path.iterdir()) == [path]

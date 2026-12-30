@@ -252,6 +252,16 @@ def test_crank_candidate_picker(tmp_path, app, monkeypatch):
 def test_history_category_selection(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     dialog.multi.setChecked(False)
+    assert dialog.purpose.currentText() == "Performance"
+    select(dialog.fields["noc"], False)
+    assert dialog.purpose.currentText() == "Verification"
+    dialog.fields["probe_relu"].setText("*")
+    assert dialog.purpose.currentText() == "Diagnostics"
+    dialog.fields["probe_relu"].clear()
+    dialog.experimental.setChecked(True)
+    assert dialog.purpose.currentText() == "Experiments"
+    dialog.experimental.setChecked(False)
+    select(dialog.fields["noc"], True)
     select(dialog.purpose, "verification")
     assert dialog.selection["purpose"] == "verification"
     select(dialog.purpose, "candidate")
@@ -262,6 +272,29 @@ def test_history_category_selection(tmp_path, app):
     assert "timed TT-Sim" in dialog.message.text()
     select(dialog.fields["noc"], True)
     assert dialog.validated() and dialog.selection["purpose"] == "benchmark"
+    select(dialog.fields["backend"], "cpu")
+    assert dialog.purpose.currentText() == "Performance"
+    dialog.reset_purpose.click()
+    assert dialog.purpose.currentText() == "Diagnostics"
+    assert dialog.selection["purpose"] == "diagnostic"
+    dialog.close()
+
+
+def test_retry_shows_original_category(tmp_path, app):
+    from tt_trace.artifacts import save
+
+    original = tmp_path / "suites/original"
+    original.mkdir(parents=True)
+    save(original / "suite.json", {"provenance": {"purpose": "verification"}})
+    request = {
+        "version": 1,
+        "retry_of": "original",
+        "profiles": [{"version": 1, "experiment": "tiny_mlp", "backend": "cpu"}],
+    }
+    dialog = ProfileDialog(None, catalog(), tmp_path, request)
+    assert dialog.purpose.currentText() == "Verification"
+    assert not dialog.purpose.isEnabled()
+    assert dialog.selection["purpose"] == "verification"
     dialog.close()
 
 

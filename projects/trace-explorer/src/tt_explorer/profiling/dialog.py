@@ -34,9 +34,9 @@ from tt_explorer.profiling.model_picker import ModelPicker
 from tt_explorer.profiling.patches import PatchPicker, fix_summary
 from tt_explorer.ui.controls import combo, select
 from tt_explorer.ui.style import AMBER
-from tt_trace.artifacts import load, save, saved_profile, step_counts
+from tt_trace.artifacts import load, save, saved_profile, saved_suite, step_counts
 from tt_trace.benchmarks import XLA_MODES
-from tt_trace.history import PURPOSES, diagnostic
+from tt_trace.history import PURPOSES, diagnostic, purpose_id, suggested_purpose
 
 SINGLE_MODEL_FIELDS = ("experiment", "variant", "reference", "size", "steps", "backward")
 
@@ -119,14 +119,21 @@ class ProfileDialog(QDialog):
         self.text("description", "Description", "What changed?")
         self.purpose = QComboBox()
         self.purpose.setAccessibleName("History category")
-        self.purpose.addItem("Automatic", None)
+        self.manual_purpose = None
+        self.retry_purpose = None
         for key, label in PURPOSES.items():
             self.purpose.addItem(label, key)
         self.purpose.setToolTip(
             "Use Performance for timed milestones, Verification for correctness checks, "
             "Experiments for trials, and Diagnostics for probes."
         )
-        self.form.addRow("History category", self.purpose)
+        category = QHBoxLayout()
+        category.addWidget(self.purpose, 1)
+        self.reset_purpose = QPushButton("Use suggestion")
+        self.reset_purpose.setAutoDefault(False)
+        self.reset_purpose.clicked.connect(self.restore_purpose)
+        category.addWidget(self.reset_purpose)
+        self.form.addRow("History category", category)
         self.choice("backend", "Backend")
         self.choice("frontend", "Frontend")
         self.choice("stack", "Compiler stack")
@@ -271,7 +278,9 @@ class ProfileDialog(QDialog):
         self.source_kind.currentIndexChanged.connect(self.show_destination)
         self.revision.textChanged.connect(self.show_destination)
         self.experimental.toggled.connect(self.show_destination)
-        self.purpose.currentIndexChanged.connect(self.show_destination)
+        self.purpose.currentIndexChanged.connect(self.purpose_changed)
+        for key in ("probe_relu", "probe_batchnorm"):
+            self.fields[key].textChanged.connect(self.show_destination)
         self.patches.changed.connect(self.show_destination)
         self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
         self.fields["stack"].currentIndexChanged.connect(self.update_options)
@@ -291,6 +300,14 @@ class ProfileDialog(QDialog):
             self.populate(profile)
         self.show_destination()
 
+    def purpose_changed(self):
+        self.manual_purpose = self.purpose.currentData()
+        self.show_destination()
+
+    def restore_purpose(self):
+        self.manual_purpose = None
+        self.show_destination()
+
     def show_destination(self):
         from profiler import workspace
 
@@ -302,16 +319,15 @@ class ProfileDialog(QDialog):
         self.revision.setDisabled(dirty)
         self.source_kind.setDisabled(dirty)
         self.selection = {"experimental": self.experimental.isChecked()}
-        if purpose := self.purpose.currentData():
-            self.selection["purpose"] = purpose
         text = self.revision.text().strip()
         if not dirty and text:
             self.selection[self.source_kind.currentData()] = text
-        forced = (
-            dirty
-            or purpose == "candidate"
-            or workspace.candidate_selection(self.patches.configuration())
+        patches = (
+            self.patches.configuration()
+            if self.multi.isChecked() and self.value("backend") == "ttsim"
+            else {}
         )
+        forced = dirty or workspace.candidate_selection(patches)
         if saved and not dirty and text:
             try:
                 manifest, _ = workspace.Store(workspace.SHARED_OUTPUT).metadata(text)
@@ -319,6 +335,27 @@ class ProfileDialog(QDialog):
             except (ValueError, OSError, KeyError):
                 self.directory.setText("Enter an available snapshot ID.")
                 return
+        try:
+            request = self.configuration()
+        except (ValueError, KeyError, TypeError):
+            # The user may still be editing a number or selecting suite models.
+            request = {"backend": self.value("backend"), "device_timing": bool(self.value("noc"))}
+        suggestion = suggested_purpose(
+            request.get("profiles", [request]),
+            experimental=forced
+            or self.experimental.isChecked()
+            or self.output.name == "experiments",
+            patched=bool(patches.get("performance_patches")),
+        )
+        inherited = self.retry_purpose if request.get("retry_of") else None
+        purpose = inherited or self.manual_purpose or suggestion
+        with QSignalBlocker(self.purpose):
+            select(self.purpose, purpose)
+        self.purpose.setEnabled(not inherited)
+        self.reset_purpose.setVisible(bool(self.manual_purpose and not inherited))
+        self.reset_purpose.setToolTip(f"Suggested: {PURPOSES[suggestion]}")
+        self.selection["purpose"] = purpose
+        forced |= purpose == "candidate"
         self.experimental.setDisabled(forced)
         self.selection["experimental"] |= forced
         try:
@@ -636,6 +673,7 @@ class ProfileDialog(QDialog):
         for key in ("atol", "rtol", "relative_l2"):
             default = self.catalog["tolerances"][precision][key] if precision else "per run"
             self.fields[key].setPlaceholderText(f"Default: {default}")
+        self.show_destination()
 
     def update_profile_fields(self):
         model, backend = self.value("experiment"), self.value("backend")
@@ -685,6 +723,13 @@ class ProfileDialog(QDialog):
         if isinstance(profile, dict) and "run_id" in profile:
             profile = saved_profile(profile)
         job = resolve_job(profile, self.output)
+        self.manual_purpose = self.retry_purpose = None
+        if original := (job.suite or {}).get("retry_of"):
+            marker = saved_suite(self.output, original) / "suite.json"
+            if marker.is_file():
+                purpose = purpose_id(load(marker).get("provenance", {}).get("purpose"))
+                if purpose in PURPOSES:
+                    self.retry_purpose = purpose
         spec = job.profiles[0]
         multi = job.suite is not None
         reference = None

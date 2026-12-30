@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from tt_trace.artifacts import WORKSPACE, load, model_path, new_folder, new_run, save, saved_suite
-from tt_trace.history import PURPOSES, diagnostic, purpose_id
+from tt_trace.history import PURPOSES, diagnostic, purpose_id, suggested_purpose
 
 from . import scheduler, workspace
 from .build import BUILD_RECORD, build_lock, prepare_stack, stack_root
@@ -35,29 +35,27 @@ def capture_context(
     if prior and (prior / "suite.json").is_file():
         old = load(prior / "suite.json").get("provenance", {})
         inherited = purpose_id(old.get("purpose"))
-        if inherited in PURPOSES and (rerun or not purpose):
+        if inherited in PURPOSES:
             purpose = inherited
             tier = old.get("tier")
             investigation = investigation or old.get("investigation")
-    probing = any(diagnostic(vars(p)) for p in profiles)
+    rows = [vars(p) for p in profiles]
+    if not purpose:
+        purpose = suggested_purpose(
+            rows,
+            experimental=experimental,
+            tier=tier,
+            patched=bool(suite and suite.get("performance_patches")),
+        )
+        # Only tiers may enter Performance without a CLI or Explorer selection.
+        if purpose == "benchmark" and not tier:
+            purpose = "diagnostic"
+    probing = any(diagnostic(row) for row in rows)
     timed = all(p.backend == "ttsim" and p.device_timing for p in profiles)
     if purpose == "benchmark" and (experimental or probing or not timed):
         raise ValueError(
             "Performance requires a timed TT-Sim run in the official store without diagnostic probes"
         )
-    if not purpose:
-        if probing:
-            purpose = "diagnostic"
-        elif experimental:
-            purpose = "candidate"
-        elif tier:
-            purpose = "benchmark"
-        elif suite and suite.get("performance_patches"):
-            purpose = "candidate"
-        elif profiles and all(p.backend == "ttsim" and not p.device_timing for p in profiles):
-            purpose = "verification"
-        else:
-            purpose = "diagnostic"
     return {
         "workspace": "snapshot" if workspace.current() else WORKSPACE.name,
         "source_branch": branch,

@@ -55,14 +55,21 @@ Cleanup refuses to run with active or queued jobs.
 
 ### History categories
 
-Purpose controls browsing independently of which [store](#isolated-execution)
-holds the files. Official benchmark tiers are **Performance**. Untimed
-standard TT-Sim checks default to **Verification**; patch trials and the
-experimental store default to **Experiments**. Probes and other diagnostic
-captures belong to **Diagnostics**. For a custom timed milestone choose
-Performance in New run or `--purpose performance`. Retrying a suite
-inherits its recorded purpose. The saved IDs `benchmark` and `candidate`
-remain compatible with earlier captures.
+New `tt-profile run` and `tt-profile suite` commands require `--purpose`,
+including presets, screens and confirmations. Use `performance` for timed
+milestones, `verification` for correctness checks, `experiment` for trials
+and `diagnostic` for probes. Official benchmark tiers select **Performance**
+automatically. `--retry` and `--rerun` inherit the original category and
+reject overrides. Legacy suites without a recorded purpose use the normal
+selection rules. The saved IDs `benchmark` and `candidate` remain compatible.
+
+Explorer suggests a category as you configure a capture. Timed TT-Sim
+profiles suggest Performance, untimed checks Verification, trials Experiments
+and probes or CPU runs Diagnostics. An explicit choice persists until you
+choose **Use suggestion**. Performance requires timed TT-Sim profiles
+without diagnostic probes in the official store. Experiment selects the
+[experiments store](#isolated-execution); `--experiment` alone chooses a
+store and still requires a purpose for custom captures.
 
 Explorer reads historical tier, patch, instrumentation and timing metadata.
 Ambiguous runs stay unclassified. `tt-profile history --dry-run` previews

@@ -22,7 +22,7 @@ def test_single_conv_training(tmp_path):
         "--backward",
         "matmul",
     ]
-    assert main(["run", "single_conv", *options]) == 0
+    assert main(["run", "single_conv", "--purpose", "verification", *options]) == 0
     run = next((tmp_path / "single").iterdir())
     assert load(run / "manifest.json")["numeric_pass"]
     assert len(load(run / "reports/comparison.json")["tensors"]) == 6
@@ -45,7 +45,7 @@ def test_compiler_levels(tmp_path, level):
         "hifi4",
         "--no-fx-fusion",
     ]
-    assert main(["run", "single_conv", *args]) == 0
+    assert main(["run", "single_conv", "--purpose", "verification", *args]) == 0
     run = next((tmp_path / "single").iterdir())
     meta = load(run / "manifest.json")
     assert meta["numeric_pass"] and meta["events"]
@@ -74,7 +74,9 @@ def test_single_conv_noc_flush(tmp_path):
         "1",
         "--noc",
     ]
-    assert main(["run", "single_conv", "--forward-only", *options]) == 0
+    assert (
+        main(["run", "single_conv", "--purpose", "verification", "--forward-only", *options]) == 0
+    )
     run = next((tmp_path / "single").iterdir())
     meta = load(run / "manifest.json")
     traffic = load(run / "reports/noc.json")
@@ -96,7 +98,7 @@ def test_resnet18_core_activity(tmp_path):
         "1",
         "--noc",
     ]
-    assert main(["run", "resnet18", "--forward-only", *options]) == 0
+    assert main(["run", "resnet18", "--purpose", "verification", "--forward-only", *options]) == 0
     run = next((tmp_path / "single").iterdir())
     traffic = load(run / "reports/noc.json")
     active = {g["event_id"] for g in traffic if g["cores"] and g["transfers"]}
@@ -113,6 +115,8 @@ def test_resnet18_core_activity(tmp_path):
 def test_resnet18_screen_timing(tmp_path):
     args = [
         "suite",
+        "--purpose",
+        "verification",
         "--models",
         "resnet18",
         "--forward-only",
@@ -150,6 +154,8 @@ def test_two_step_attribution(tmp_path):
     status = main(
         [
             "run",
+            "--purpose",
+            "diagnostic",
             "tiny_cnn",
             "--allow-dirty",
             "--output",

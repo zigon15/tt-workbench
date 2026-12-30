@@ -7,6 +7,7 @@ from tempfile import TemporaryFile
 from threading import Event, Thread
 
 from tt_trace.artifacts import SuiteRerun
+from tt_trace.history import suggested_purpose
 
 from . import events, workspace
 
@@ -58,6 +59,12 @@ def run_managed(
             snapshot = workspace.suite_snapshot(output, request.suite_id)
     else:
         args = ["suite" if "profiles" in request else "run", "--config", "-"]
+        if purpose is None:
+            purpose = suggested_purpose(
+                request.get("profiles", [request]),
+                experimental=experimental or dirty or output.name == "experiments",
+                patched=bool(request.get("patches") or request.get("performance_patches")),
+            )
         experimental = (
             experimental or purpose == "candidate" or workspace.candidate_selection(request)
         )

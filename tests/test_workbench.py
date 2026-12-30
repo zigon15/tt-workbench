@@ -10,7 +10,7 @@ def test_explorer_opens_profiler_output(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "DEFAULT_RUNS", tmp_path / "output/runs")
     monkeypatch.setattr(command, "DEFAULT_RUNS", tmp_path / "output/runs")
-    assert cli.main(["run", "single_conv", "--allow-dirty"]) == 0
+    assert cli.main(["run", "single_conv", "--purpose", "diagnostic", "--allow-dirty"]) == 0
     run = next((tmp_path / "output/runs/single").iterdir())
     assert Run(run).events
     screenshot = tmp_path / "path.png"
@@ -24,7 +24,20 @@ def test_explorer_opens_profiler_output(tmp_path, monkeypatch):
 
 
 def test_view_nested_layers_and_saved_source(tmp_path):
-    assert cli.main(["run", "resnet18", "--allow-dirty", "--output", str(tmp_path)]) == 0
+    assert (
+        cli.main(
+            [
+                "run",
+                "resnet18",
+                "--purpose",
+                "diagnostic",
+                "--allow-dirty",
+                "--output",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
     run = Run(next((tmp_path / "single").iterdir()))
     for layer in ("conv1", "layer2.0.downsample.0", "layer4.1.conv2", "flatten", "fc"):
         assert run.matching(step=0, layer=layer)

@@ -41,9 +41,26 @@ def purpose_id(value):
 
 def diagnostic(profile):
     return any(profile.get(k) for k in ("probe_relu", "probe_batchnorm", "jit_diagnostics")) or any(
-        profile.get("optimizations", {}).get(k)
+        profile.get("optimizations", profile).get(k)
         for k in ("compiler_perf_metrics", "optimizer_decision_trace")
     )
+
+
+def suggested_purpose(profiles, *, experimental=False, patched=False, tier=None):
+    """Accept preset rows or resolved profile dictionaries."""
+    if any(diagnostic(row) for row in profiles):
+        return "diagnostic"
+    if experimental:
+        return "candidate"
+    if tier:
+        return "benchmark"
+    if patched:
+        return "candidate"
+    if not profiles or any(row.get("backend") != "ttsim" for row in profiles):
+        return "diagnostic"
+    if all(row.get("device_timing", row.get("noc", False)) for row in profiles):
+        return "benchmark"
+    return "verification"
 
 
 @dataclass

@@ -26,8 +26,12 @@
   Use `--experiment` for investigations and their controls (`output/experiments/`).
   Review all local files before `--allow-dirty`; the archive includes untracked
   non-ignored files. Use committed snapshots for official milestones and
-  any necessary standard-build checks (`output/runs/`); mark targeted checks
-  `--purpose verification`.
+  any necessary standard-build checks (`output/runs/`).
+- Always pass `--purpose` on new `tt-profile run` and `tt-profile suite`
+  commands, including presets, screens and confirmations. Use `performance`
+  for timed milestones, `verification` for fix checks, `experiment` for
+  trials and `diagnostic` for probes. Benchmark tiers set their own purpose.
+  Omit the flag on `--retry` and `--rerun` to inherit the original purpose.
 - Verify the snapshot ID and destination. Once frozen, development may continue
   in `main`. Never edit snapshots, installed upstream sources or managed environments.
   Preserve capture and campaign pins. Use Workbench's stack locks and private patched builds.
@@ -273,7 +277,8 @@ Revisit them if they worsen or affect training stability.
 
 - For TT-Sim inference performance measurements, follow
   [screening and confirmation](docs/campaigns.md#screening-and-confirmation).
-  Use `tt-profile suite --screen`, then `--confirm SUITE_ID` with parallel
+  Use `tt-profile suite --purpose experiment --screen`, then
+  `tt-profile suite --purpose experiment --confirm SUITE_ID` with parallel
   workers for device cycles. Keep strict checks and the RAM budget.
   Use `--workers 1` for isolated verification, host timings and heavy training.
   Match instrumentation, step counts and workers. Verify unpatched references

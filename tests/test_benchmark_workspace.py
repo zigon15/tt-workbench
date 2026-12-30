@@ -241,7 +241,12 @@ def test_isolated_full_validation_and_approval(managed, capfd):
 
 
 def test_cli_rejects_ambiguous_execution(capsys):
-    assert main(["run", "tiny_mlp", "--revision", "main", "--allow-dirty"]) == 1
+    assert (
+        main(
+            ["run", "tiny_mlp", "--purpose", "verification", "--revision", "main", "--allow-dirty"]
+        )
+        == 1
+    )
     assert "Choose --allow-dirty" in capsys.readouterr().err
     assert main(["benchmark", "run", "--isolated", "--allow-dirty"]) == 1
     assert "committed sources" in capsys.readouterr().err

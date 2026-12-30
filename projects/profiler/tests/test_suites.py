@@ -44,7 +44,7 @@ def test_git_state(tmp_path, monkeypatch):
     assert list(other["untracked"]) == ["new file"]
     monkeypatch.setattr(provenance, "WORKSPACE", tmp_path)
     target = tmp_path / "captures"
-    assert main(["run", "--output", str(target)]) == 1
+    assert main(["run", "--purpose", "diagnostic", "--output", str(target)]) == 1
     assert not target.exists()
     provenance.require_clean({"workbench": other}, True)
 
@@ -149,7 +149,7 @@ def test_source_change_invalidates_capture(tmp_path, monkeypatch):
         "inspect_sources",
         lambda *a, **kw: ({"workbench": {"commit": next(states), "dirty": False}}, {}),
     )
-    assert main(["run", "--output", str(tmp_path)]) == 1
+    assert main(["run", "--purpose", "diagnostic", "--output", str(tmp_path)]) == 1
     manifest = next(tmp_path.glob("single/*/manifest.json"))
     assert load(manifest)["source_changed"]
 
@@ -170,6 +170,8 @@ def test_suite_validation(tmp_path):
         main(
             [
                 "suite",
+                "--purpose",
+                "verification",
                 "--models",
                 "tiny_cnn",
                 "resnet18",
@@ -203,7 +205,7 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler, "capture", fake)
     monkeypatch.setattr(scheduler, "memory_budget", lambda: 32)
     args = ["suite", "--output", str(tmp_path), "--workers", "2", "--allow-dirty"]
-    assert main([*args, "--models", "tiny_cnn", "tiny_mlp"]) == 2
+    assert main([*args, "--purpose", "verification", "--models", "tiny_cnn", "tiny_mlp"]) == 2
     path = next((tmp_path / "suites").iterdir())
     assert slots == {0, 1}
     state = load(path / "suite.json")
@@ -214,6 +216,7 @@ def test_concurrent_failures_and_retry(tmp_path, monkeypatch):
     retrying = True
     assert main([*args, "--retry", path.name]) == 0
     retry = next(p for p in (tmp_path / "suites").iterdir() if p != path)
+    assert load(retry / "suite.json")["provenance"]["purpose"] == "verification"
     assert load(retry / "suite.json")["retry_of"] == path.name
     assert list(load(retry / "suite.json")["models"]) == ["tiny_mlp"]
     assert not (retry / "results.json").exists()

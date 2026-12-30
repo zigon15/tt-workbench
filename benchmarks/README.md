@@ -13,7 +13,7 @@ the [quick preset](presets/cnn-quick.json) provides a TT-Sim control:
 
 ```bash
 uv run pytest -q tests/test_cnn_quick.py
-uv run tt-profile suite --experiment --config benchmarks/presets/cnn-quick.json --no-patches
+uv run tt-profile suite --purpose verification --experiment --config benchmarks/presets/cnn-quick.json --no-patches
 ```
 
 Reuse the preset with the [selected candidates](../AGENTS.md#patch-combination-approval)
@@ -25,7 +25,7 @@ defects and check the failing path in the IR. For example, isolate the last
 stride-2 projection:
 
 ```bash
-uv run tt-profile suite --experiment --models resnet18_projection --backend ttsim --workers 1 \
+uv run tt-profile suite --purpose verification --experiment --models resnet18_projection --backend ttsim --workers 1 \
   --steps 1 --capture-mode minimal --tt-mode default --optimization-level 1 \
   --math-fidelity hifi4 --fp32-acc --backward native --no-patches
 ```
@@ -124,7 +124,7 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 ## Suite presets
 
-For individual experiments, pass a JSON file to `tt-profile suite --config`.
+For individual experiments, pass a JSON file to `tt-profile suite --purpose experiment --config`.
 Campaigns reference these paths relative to the campaign file.
 
 - [TT-Crank lowerings](presets/crank-lowerings.json): one compiled level 0

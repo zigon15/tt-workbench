@@ -11,7 +11,7 @@ against eager CPU execution and saves traces in the
 [checkout's run store](../docs/setup.md#grouped-worktrees).
 
 ```bash
-uv run tt-profile run tiny_cnn --backend cpu
+uv run tt-profile run tiny_cnn --purpose diagnostic --backend cpu
 ```
 
 ## Trace Explorer

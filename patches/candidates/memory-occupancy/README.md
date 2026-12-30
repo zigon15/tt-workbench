@@ -4,7 +4,7 @@ Opt-in TT-Metal instrumentation for Blackhole TT-Sim on TT-XLA.
 Select `--candidate memory-occupancy` with a full trace.
 
 ```bash
-JOBS=$(nproc --ignore=2) uv run tt-profile suite --experiment --models tiny_mlp \
+JOBS=$(nproc --ignore=2) uv run tt-profile suite --purpose diagnostic --experiment --models tiny_mlp \
   --backend ttsim --frontend xla --size 32 --optimization-level 2 --forward-only \
   --warmup 0 --steps 1 --capture-mode full --candidate memory-occupancy
 ```

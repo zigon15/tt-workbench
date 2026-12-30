@@ -497,6 +497,19 @@ def suite_snapshot(output, name):
     return info.get("snapshot_id")
 
 
+def require_capture_purpose(command, args):
+    """Check the outer CLI before freezing sources or touching a capture store."""
+    if command not in ("run", "suite"):
+        return
+    if command == "suite" and (args.retry or args.rerun):
+        if args.purpose is not None:
+            raise ValueError("--retry and --rerun inherit the saved category; omit --purpose")
+    elif args.purpose is None:
+        raise ValueError(
+            f"tt-profile {command} requires --purpose performance, verification, experiment or diagnostic"
+        )
+
+
 def delegate(argv, *, stdin_json=None):
     # Only routing flags are interpreted by the launcher. Parse the actual request in the snapshot.
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
@@ -507,7 +520,9 @@ def delegate(argv, *, stdin_json=None):
     parser.add_argument("--purpose", type=purpose_id)
     parser.add_argument("--rerun")
     parser.add_argument("--retry")
-    args, _ = parser.parse_known_args(argv)
+    args, remaining = parser.parse_known_args(argv)
+    if remaining:
+        require_capture_purpose(remaining[0], args)
     if args.local:
         raise ValueError("--local is for CPU development and previews; TT jobs require a snapshot")
     if args.allow_dirty and "benchmark" in argv and not args.experimental:

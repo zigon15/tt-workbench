@@ -155,7 +155,21 @@ def test_six_slots_respect_budget_and_individual_cancel(tmp_path, monkeypatch):
 
     monkeypatch.setattr(scheduler, "memory_budget", lambda: 2)
     monkeypatch.setattr(scheduler, "capture", fake)
-    assert main(["suite", "--config", str(config), "--output", str(tmp_path), "--allow-dirty"]) == 1
+    assert (
+        main(
+            [
+                "suite",
+                "--purpose",
+                "verification",
+                "--config",
+                str(config),
+                "--output",
+                str(tmp_path),
+                "--allow-dirty",
+            ]
+        )
+        == 1
+    )
     state = load(next(tmp_path.glob("suites/*/suite.json")))
     assert "tiny_mlp--6" not in started
     assert [j["status"] for j in state["models"].values()] == [

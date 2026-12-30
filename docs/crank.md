@@ -15,7 +15,7 @@ for a full TT-Metal and TT-MLIR build. Run from the repository root:
 uv sync --locked
 uv run tt-profile build crank
 uv run tt-profile smoke --frontend crank
-uv run tt-profile run tiny_mlp --backend ttsim --frontend crank --steps 1
+uv run tt-profile run tiny_mlp --purpose verification --backend ttsim --frontend crank --steps 1
 uv run tt-explorer-ui
 ```
 
@@ -76,7 +76,7 @@ one TT frontend per suite or campaign.
 
 ### Candidate fixes
 
-`tt-profile suite --frontend crank --candidate SET` and Trace Explorer's
+`tt-profile suite --purpose experiment --frontend crank --candidate SET` and Trace Explorer's
 **Optional patches** tab accept `crank-` candidate sets targeting `tt-mlir`
 or `tt-metal`. Crank's Python frontend and native bindings live in `tt-mlir`.
 Use `--execution compiled` to test graph lowering. Keep the verified
@@ -92,7 +92,7 @@ five [original blockers](model-correctness.md#tt-crank-results). All five
 paths now have standard fixes.
 
 ```sh
-uv run tt-profile suite --experiment --config benchmarks/presets/crank-lowerings.json --no-patches
+uv run tt-profile suite --purpose verification --experiment --config benchmarks/presets/crank-lowerings.json --no-patches
 ```
 
 ### Compiled operator checks
@@ -334,8 +334,8 @@ negate the hidden tensor before ReLU. It is a single-run diagnostic outside the 
 suite. Compare regional capture against the eager CPU reference:
 
 ```sh
-uv run tt-profile run dynamic_mlp --backend cpu --execution regional --steps 1
-uv run tt-profile run dynamic_mlp --backend ttsim --frontend crank --execution regional --steps 1
+uv run tt-profile run dynamic_mlp --purpose diagnostic --backend cpu --execution regional --steps 1
+uv run tt-profile run dynamic_mlp --purpose diagnostic --backend ttsim --frontend crank --execution regional --steps 1
 ```
 
 CPU regional capture uses the existing FX/AOT graph recorder. Python code
