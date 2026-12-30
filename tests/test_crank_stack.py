@@ -18,12 +18,13 @@ PROMOTED = [
     "crank-pool-indices",
     "crank-conv-backward",
     "crank-erf",
+    "crank-bf16-roundtrip",
+    "crank-batch-norm",
 ]
 
 
-def test_compiled_crank_candidates(tmp_path):
+def test_compiled_crank_fixes(tmp_path):
     preset = load(WORKSPACE / "benchmarks/presets/crank-lowerings.json")
-    names = ["crank-bf16-roundtrip", "crank-batch-norm"]
     control = resolve_job(preset, tmp_path)
     assert control.suite["workers"] == 1 and not control.suite.get("performance_patches")
     assert len(control.profiles) == 5
@@ -31,53 +32,47 @@ def test_compiled_crank_candidates(tmp_path):
         assert (p.frontend, p.execution, p.backward) == ("crank", "compiled", "native")
         assert p.steps == 1 and p.seed == 7 and p.precision == "bfloat16"
         assert not p.warmup and not p.device_timing and not p.noc
-    job = resolve_job({**preset, "patches": names}, tmp_path)
+    job = resolve_job({**preset, "patches": []}, tmp_path)
     assert job.profiles == control.profiles
     for name in PROMOTED:
         assert name in ALIGNED_PROMOTED
         assert not (WORKSPACE / "patches/candidates" / name).exists()
         with pytest.raises(ValueError, match="standard aligned"):
             resolve_job({**preset, "patches": [name]}, tmp_path)
-    kinds = {}
-    info, files = patches.read_series(job.suite, tmp_path, kinds=kinds)
-    assert info["sets"] == names
-    assert kinds == dict.fromkeys(names, "candidate")
-    assert len(files) == len(names)
-    for path, data in files.items():
-        assert path.split("/")[1] == "tt-mlir"
-        if path.startswith("crank-bf16-roundtrip/"):
-            assert (
-                data
-                == (WORKSPACE / "patches/fixes/bf16-roundtrip" / path.split("/", 1)[1]).read_bytes()
-            )
-            assert b"preserve_bf16_roundtrip.mlir" in data
-        else:
-            assert b"diff --git a/tt-crank/tests/python/" in data
-    repo = crank_stack.CRANK_ROOT / "upstream/tt-mlir"
-    if (repo / ".git").is_dir():
-        head = patches.git(repo, "rev-parse", "HEAD")
-        paths = [WORKSPACE / "patches/candidates" / key for key in files]
-        for path in paths:
-            patches.check_series(repo, head, [path])
-        patches.check_series(repo, head, paths)
 
 
-def test_crank_promotion_preserves_archived_order(tmp_path, monkeypatch):
-    # Recreate the exact eight-set manifest of 1e63fb2b and 8434e53a.
+@pytest.mark.parametrize(
+    "names,sha",
+    [
+        # Eight candidates in 1e63fb2b and 8434e53a, before the first six promotions.
+        (
+            [
+                "crank-cast-truncation",
+                "crank-scalar-results",
+                "crank-bf16-roundtrip",
+                "crank-spatial-index",
+                "crank-pool-indices",
+                "crank-batch-norm",
+                "crank-conv-backward",
+                "crank-erf",
+            ],
+            "3afb7d68716543820f7eddeaf69b51cca59f9c61c8d0db9b57e357fc07e1992f",
+        ),
+        # Two remaining candidates in fc756227.
+        (PROMOTED[-2:], "abb546ac92f10125a2d09dc1e042fe028856bae193652df83315a40af69e9a81"),
+    ],
+)
+def test_crank_promotion_preserves_archived_order(tmp_path, monkeypatch, names, sha):
     folder = tmp_path / "suites/original"
-    names = PROMOTED.copy()
-    names.insert(2, "crank-bf16-roundtrip")
-    names.insert(5, "crank-batch-norm")
     entries = []
     for name in names:
-        category = "fixes" if name in PROMOTED else "candidates"
-        (source,) = (WORKSPACE / "patches" / category / name / "tt-mlir").glob("*.patch")
+        standard = "bf16-roundtrip" if name == "crank-bf16-roundtrip" else name
+        (source,) = (WORKSPACE / "patches/fixes" / standard / "tt-mlir").glob("*.patch")
         relative = f"{name}/tt-mlir/{source.name}"
         target = folder / "patches/candidates" / relative
         target.parent.mkdir(parents=True)
         target.write_bytes(source.read_bytes())
         entries.append({"path": relative, "sha256": digest(target)})
-    sha = "3afb7d68716543820f7eddeaf69b51cca59f9c61c8d0db9b57e357fc07e1992f"
     info = {"sets": names, "files": entries, "sha256": sha}
     provenance = {
         "performance_patches": info,
@@ -101,14 +96,19 @@ def test_crank_promotion_reproduces_validated_trees(monkeypatch):
     pin = next(row[2] for row in bootstrap.aligned_entries() if row[0] == "tt-mlir")
     fixes = aligned_fixes(WORKSPACE / "patches/fixes")
     series = [path for key, path in fixes.items() if key.startswith("tt-mlir/")]
-    assert [p.parent.parent.name for p in series[-6:]] == PROMOTED
-    candidate = WORKSPACE / "patches/candidates"
-    bn = candidate / "crank-batch-norm/tt-mlir/01-training.patch"
-    guard = candidate / "crank-bf16-roundtrip/tt-mlir/06-bf16-roundtrip.patch"
-    assert bootstrap.patched_tree(repo, pin, [*series, bn], True) == (
+    assert [p.parent.parent.name for p in series[-8:-2]] == PROMOTED[:6]
+    guard, bn = series[-2:]
+    assert guard == fixes["tt-mlir/06-bf16-roundtrip.patch"]
+    assert bn == fixes["tt-mlir/01-training.patch"]
+    assert b"preserve_bf16_roundtrip.mlir" in guard.read_bytes()
+    assert b"test_training_batch_norm.py" in bn.read_bytes()
+    assert bootstrap.patched_tree(repo, pin, series[:-2], True) == (
+        "b4b9da02b974c572196c0917e5f8e0efe0510069"
+    )
+    assert bootstrap.patched_tree(repo, pin, [*series[:-2], bn], True) == (
         "2d881d0a1ad9d8177fdcec9afedd6868a3ed1be8"
     )
-    assert bootstrap.patched_tree(repo, pin, [*series, guard, bn], True) == (
+    assert bootstrap.patched_tree(repo, pin, series, True) == (
         "efe40b0a8d1885a2d2b602b98b34e69713453445"
     )
 

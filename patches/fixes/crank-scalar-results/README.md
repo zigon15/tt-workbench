@@ -17,7 +17,7 @@ Keep one-element vectors and the runtime shape check intact.
 ## Validation
 
 `test_scalar_results.py` compares scalar mutation and a one-element vector.
-The [BatchNorm regression](../../candidates/crank-batch-norm/README.md) checks two updates.
+The [BatchNorm regression](../crank-batch-norm/README.md) checks two updates.
 The [isolated layer](../../../docs/crank.md#compiled-operator-checks) went
 from a shape exception to passing all outputs and gradients.
 

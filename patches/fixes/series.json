@@ -53,6 +53,8 @@
     "tt-mlir/01-index.patch": "0cf3353982e3e1953077c30904a2e54dde409fe3344291d9b7ab2a57d9af5a66",
     "tt-mlir/01-indexed-pool.patch": "4a090823f6afb0d3c5f61f0685dd5441278fc9dd9a60bfd755dc661f6b78b6a3",
     "tt-mlir/01-conv-backward.patch": "aebc105f6d759e4e7129ab14d1ed30efb1410ac48d3d378ad9e328a0da663e40",
-    "tt-mlir/01-erf.patch": "69de8a0429144c96b14e0d3ec7083c9992ea37009b66a004919743c8604e091d"
+    "tt-mlir/01-erf.patch": "69de8a0429144c96b14e0d3ec7083c9992ea37009b66a004919743c8604e091d",
+    "tt-mlir/06-bf16-roundtrip.patch": "5841e453c96a953b62b9bdf95b1586f1b2c57693b83b11e05b417d9a6d2ef6fe",
+    "tt-mlir/01-training.patch": "16611b1d7b0eea3de091e8221319b446d13cd902a6a230217248c4183a2cede5"
   }
 }

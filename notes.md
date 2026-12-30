@@ -7,8 +7,6 @@ and check [known issues](docs/known_issues.md) before adding work.
 
 ### TT-Crank
 
-- [ ] Decide on [training BatchNorm and BF16 rounding](docs/crank.md#candidate-decisions)
-  together for compiled operator correctness.
 - [ ] Track the [ResNet-18 gradient regression](docs/crank.md#local-batchnorm-and-relu-checks)
   separately (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
   All 80 local BatchNorm checks pass. The stem convolution already differs

@@ -128,8 +128,8 @@ For individual experiments, pass a JSON file to `tt-profile suite --config`.
 Campaigns reference these paths relative to the campaign file.
 
 - [TT-Crank lowerings](presets/crank-lowerings.json): one compiled level 0
-  backward step per failing operation. Use the [candidate selection](../docs/crank.md#candidate-fixes)
-  or `--no-patches` for the standard control.
+  backward step per [original blocker](../docs/crank.md#compiled-operator-checks)
+  with the standard fixes.
 - [TT-Crank levels](presets/crank-levels.json): matched Tiny MLP native
   training at levels 0–2 on one build. See [level verification](../docs/optimisations.md#native-crank-optimisation-levels).
 - ResNet-18: [inference](presets/resnet18-inference.json), [native backward](presets/resnet18-native.json),

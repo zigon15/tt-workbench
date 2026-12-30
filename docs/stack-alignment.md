@@ -17,12 +17,12 @@ measurements and CNN gradient checks are still required before promotion.
 | Tracy | 0.13.3 | 0.14.1 | 0.14.1 |
 | SFPI requested by Metal | 7.72.0 | 7.79.0 | 7.79.0 |
 | Worker PyTorch | 2.11.0 | 2.11.0 | 2.10.0 |
-| [Named fixes](../patches/fixes/README.md) | 19 | 27 | 26 |
-| [Manifest entries](../patches/fixes/series.json) | 21 | 30 backend + wheel adapter | 30 backend |
+| [Named fixes](../patches/fixes/README.md) | 19 | 29 | 28 |
+| [Manifest entries](../patches/fixes/series.json) | 21 | 32 backend + wheel adapter | 32 backend |
 
-The [Crank promotion](crank.md#candidate-decisions) includes five
-Crank-only changes and shared TTIR-to-Linalg cast truncation. Reference
-TT-XLA retains its original series.
+The [Crank promotions](crank.md#candidate-decisions) include six
+Crank-only changes and two shared TT-MLIR fixes: cast truncation and
+BF16 rounding. Reference TT-XLA retains its original series.
 
 Use **New run → TT-Sim → Frontend → Compiler stack**. TT-XLA defaults to
 Reference. Crank uses Aligned. CPU runs have no stack setting. Keep each
@@ -135,7 +135,7 @@ TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
 | TT-MLIR 03 · BatchNorm | Shared | Runtime IR verified separate writable statistics buffers. |
 | TT-MLIR 04 · SDPA | Shared | Carries compute config to TT-NN without enabling rejected convolution arithmetic. |
 | TT-MLIR 05 · residual guard | Applies | `ConvAddBias` still accepts a matching dynamic shape without checking parameter provenance. Check dynamic adds and constant folds. |
-| TT-MLIR 06 · BF16 round trip | Crank candidate | TTIR's conservative folding is conditional. TTNN still merges casts. [Crank BatchNorm](crank.md#batchnorm-saved-statistics) exposes the loss of rounding. |
+| TT-MLIR 06 · BF16 round trip | Shared | TTIR's conservative folding is conditional. TTNN also merges casts. [Crank BatchNorm](crank.md#batchnorm-saved-statistics) exposed the loss of rounding. |
 | TT-MLIR 07 · readback | [Shared](../patches/fixes/sharded-readback/README.md) | Three CNN backward paths recovered at widths 8 and 16. All tensors match level 1. |
 | TT-MLIR 08 · shard grid | Applies | Metal provides `can_shape_fits_shard_grid`; the reshard query lacks the early rejection. Check both grid axes and subsequent valid queries. |
 | TT-MLIR 09 · Conv2d padding | Shared | Query geometry matches the runtime without repeating the bottom/left swap. |

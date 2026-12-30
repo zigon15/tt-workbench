@@ -2,7 +2,6 @@
 
 import ast
 import copy
-import shutil
 import subprocess
 
 import pytest
@@ -22,13 +21,19 @@ from tt_trace.artifacts import WORKSPACE
 @pytest.fixture
 def training_expression(tmp_path):
     path = "tt-crank/python/tt_crank/torch/_compile.py"
-    source = CRANK_ROOT / "upstream/tt-mlir" / path
-    if not source.exists():
+    repo = CRANK_ROOT / "upstream/tt-mlir"
+    if not (repo / ".git").is_dir():
         pytest.skip("requires a bootstrapped TT-Crank checkout")
     target = tmp_path / path
     target.parent.mkdir(parents=True)
-    shutil.copyfile(source, target)
-    patch = WORKSPACE / "patches/candidates/crank-batch-norm/tt-mlir/01-training.patch"
+    # Start at the locked pin even when the installed tree already includes the fix.
+    pin = next(
+        line.split()[2]
+        for line in (WORKSPACE / "revisions.aligned.lock").read_text().splitlines()
+        if line.startswith("tt-mlir ")
+    )
+    target.write_bytes(subprocess.check_output(["git", "show", f"{pin}:{path}"], cwd=repo))
+    patch = WORKSPACE / "patches/fixes/crank-batch-norm/tt-mlir/01-training.patch"
     subprocess.run(["git", "apply", "--include", path, patch], cwd=tmp_path, check=True)
     # The other functions require Crank's native extension and a simulator.
     module = ast.parse(target.read_text())

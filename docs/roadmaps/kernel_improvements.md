@@ -92,7 +92,7 @@ updates, saved population variance and backward gradients.
 
 ### BF16 rounding fusion
 
-**Reference TT-XLA and Crank candidate · defer until a workload shows material cost.** The
+**All stacks · defer until a workload shows material cost.** The
 [rounding guard](../../patches/fixes/bf16-roundtrip/README.md#performance)
 retains explicit narrowing. Diagnostic calls rose from 9 to 11 in inference
 and 18 to 22 in training. Measured ResNet-18 cycles were unchanged.

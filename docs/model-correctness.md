@@ -73,7 +73,7 @@ use Tiny MLP separately from this level 0 matrix.
 The [Crank checks](crank.md#compiled-operator-checks) subsequently
 recovered encoder-decoder inference and all seven previously blocked
 training paths. See the [training results](crank.md#native-training-integration)
-for strict checks and limitations. Six [fixes](crank.md#candidate-decisions)
+for strict checks and limitations. All eight [fixes](crank.md#candidate-decisions)
 are now standard. The following control predates their promotion.
 
 Compiled level 0, `dd14b0d6` / suite `d317cfad`, build `f162827f0921`:

@@ -88,12 +88,11 @@ read-only. Replay retains the archived patch bytes. Crank copies are
 outside automatic TT-XLA cache trimming.
 
 The [operator preset](../benchmarks/presets/crank-lowerings.json) exercises the
-five [original blockers](model-correctness.md#tt-crank-results). Four paths
-now have standard fixes. Training BatchNorm still requires the two candidates.
+five [original blockers](model-correctness.md#tt-crank-results). All five
+paths now have standard fixes.
 
 ```sh
-uv run tt-profile suite --experiment --config benchmarks/presets/crank-lowerings.json \
-  --candidate crank-bf16-roundtrip --candidate crank-batch-norm
+uv run tt-profile suite --experiment --config benchmarks/presets/crank-lowerings.json --no-patches
 ```
 
 ### Compiled operator checks
@@ -145,7 +144,7 @@ upstream controls. The singleton BatchNorm input gradient failed at
 one of 64 elements. Replaying the original expression on CPU reproduced
 the same error (maximum 0.163086 at `[1,31,0,0]`), with cosine 0.503806
 and norm ratio 0.02437. Differentiating the unrounded FP32 expression
-lost the effect of BF16 saved statistics. The [revised candidate](../patches/candidates/crank-batch-norm/README.md)
+lost the effect of BF16 saved statistics. The [training fix](../patches/fixes/crank-batch-norm/README.md)
 preserves those boundaries and uses ATen's backward.
 
 ### BatchNorm saved statistics
@@ -171,8 +170,8 @@ The singleton forward graph shows where rounding disappeared:
 TTIR allows consecutive casts to fold when `conservative_folding` is
 false. TTNN also has a separate consecutive-cast rewrite. The layout
 conversion guard does not apply to either case. The
-[rounding candidate](../patches/candidates/crank-bf16-roundtrip/README.md)
-uses the reference guard unchanged in both dialects. On `7b803d3a2ea5`,
+[rounding fix](../patches/fixes/bf16-roundtrip/README.md)
+uses the same guard as reference XLA in both dialects. On `7b803d3a2ea5`,
 `ttmlir-opt --canonicalize` returned the original input in both narrowing
 tests. On `9d8688011452`, FileCheck confirmed that both pairs survive
 and the reverse, lossless TTIR pair still folds.
@@ -305,18 +304,17 @@ The suite retains its failed report status. The diagnostic recorded
 
 ### Candidate decisions
 
-Six sets are standard on the aligned series. Validation covers compiled
+All eight fixes are standard on the aligned series. Validation covers compiled
 Crank level 0. Calls and peak bytes above describe the combined builds. Risk
 estimates below cover unmeasured device cost; none of the failed standard
 controls supplies a timing baseline.
 
-Five promoted sets touch only `tt-crank/`. Cast truncation changes
-shared TT-MLIR code. FileCheck covers the shared rewrite. No aligned
-XLA device capture used it. The [offline promotion test](../tests/test_crank_stack.py)
-reproduces the original selection hash and the exact TT-MLIR trees from
-`c30ebd48` and `8434e53a` with the remaining candidates reapplied. Both
-aligned checkouts have standard TT-MLIR tree `b4b9da02b974`; Crank
-standard build `de2d173b2db7` passed the Blackhole addition smoke test.
+Six fixes touch only `tt-crank/`. Cast truncation and BF16 rounding
+change shared TT-MLIR code. FileCheck covers both rewrites.
+The [offline promotion test](../tests/test_crank_stack.py) verifies both
+archived selection hashes. The standard manifest produces TT-MLIR tree
+`efe40b0a8d18`, identical to `8434e53a` and `fc756227`.
+The earlier six-fix build `de2d173b2db7` passed the addition smoke test.
 
 | Fix | Evidence and scope | Cost and memory risk | Decision |
 |---|---|---|---|
@@ -326,8 +324,8 @@ standard build `de2d173b2db7` passed the Blackhole addition smoke test.
 | [Scalar results](../patches/fixes/crank-scalar-results/README.md) | Counter writeback and vector control pass. | Low: possible reshape | Promoted |
 | [Convolution backward](../patches/fixes/crank-conv-backward/README.md) | Four exact gradient cases and three small CNN comparisons. Ungrouped, unit dilation. | Moderate: permutations and filter intermediates | Promoted |
 | [erf](../patches/fixes/crank-erf/README.md) | Both direct derivatives and all 59 Transformer and ViT tensors pass. | Low: unary dispatch and output | Promoted |
-| [BF16 rounding](../patches/candidates/crank-bf16-roundtrip/README.md) | Both dialect checks pass. Fixes 15 singleton errors and restores the rounded value in forward. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Recommend promotion for FP32 → BF16 → FP32 |
-| [Training BatchNorm](../patches/candidates/crank-batch-norm/README.md) | Both updates, 12 isolated tensors and 80 local checks pass. Whole-model direction still fails. | High: FP32 reductions and temporaries, 91–93 calls per layer | Recommend promotion with rounding for the verified operator scope |
+| [BF16 rounding](../patches/fixes/bf16-roundtrip/README.md) | Both dialect checks pass. Fixes 15 singleton errors and restores the rounded value in forward. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Promoted for FP32 → BF16 → FP32 |
+| [Training BatchNorm](../patches/fixes/crank-batch-norm/README.md) | Both updates, 12 isolated tensors and 80 local checks pass. Whole-model direction still fails. | High: FP32 reductions and temporaries, 91–93 calls per layer | Promoted for compiled training BatchNorm |
 
 ### Exercise a graph break
 

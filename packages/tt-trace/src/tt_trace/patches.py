@@ -37,6 +37,8 @@ ALIGNED_PROMOTED = frozenset(
         "crank-pool-indices",
         "crank-conv-backward",
         "crank-erf",
+        "crank-bf16-roundtrip",
+        "crank-batch-norm",
     }
 )
 ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(

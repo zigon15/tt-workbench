@@ -1,6 +1,6 @@
 # Training BatchNorm in compiled Crank graphs
 
-**Candidate · TT-Crank / TT-MLIR · aligned level 0.** Expose training arithmetic to autograd.
+**Standard · TT-Crank / TT-MLIR · verified at aligned level 0.** Expose training arithmetic to autograd.
 
 ## Problem
 
@@ -17,7 +17,7 @@ while contiguous spatial tensors use the accumulator. Only running
 variance receives the sample correction. Inference is unchanged.
 The standard [scalar fix](../../fixes/crank-scalar-results/README.md)
 lets AOT write back the batch counter.
-Use [BF16 rounding](../crank-bf16-roundtrip/README.md) to preserve the
+The preceding [BF16 rounding guard](../bf16-roundtrip/README.md) preserves
 explicit casts when the saved statistics are consumed in FP32.
 
 ## Validation
@@ -47,3 +47,9 @@ increase dispatch count and live memory.
 
 Targets `torch.nn.functional.batch_norm` in compiled static NCHW graphs
 with BF16 or FP32 operands. Eager training is unchanged.
+
+## Upstream status
+
+The aligned pin lacks compiled training BatchNorm. Remove when native
+Crank passes the counter, running statistics, singleton and spatial
+gradient checks and the same-input layer comparisons.

@@ -1,6 +1,6 @@
 # Explicit BF16 rounding
 
-**Standard · reference TT-XLA.** Preserve explicit narrowing in compiled graphs.
+**Standard · TT-MLIR · all stacks.** Preserve explicit narrowing in compiled graphs.
 
 ## Problem
 
@@ -14,6 +14,7 @@ The [cast guard](tt-mlir/06-bf16-roundtrip.patch)
 prevents TTIR and TTNN from folding FP32 → BF16 → FP32 to the original
 FP32 value. Widening cannot recover discarded bits. The lossless
 BF16 → FP32 → BF16 sequence can still fold.
+The existing `to_tensor_spec` guard covers layout conversions only.
 
 ## Validation
 
@@ -29,8 +30,18 @@ uv run tt-profile suite --models bf16_roundtrip --backend ttsim --workers 1 \
   --fp32-acc --steps 1 --backward native --capture-mode minimal --no-patches
 ```
 
+On aligned TT-MLIR, both narrowing tests failed without the guard and
+passed with it. With [Crank training BatchNorm](../crank-batch-norm/README.md),
+the [singleton check](../../../docs/crank.md#batchnorm-saved-statistics)
+resolved all 15 failing elements and both spatial controls passed.
+[ResNet-18](../../../docs/crank.md#resnet-18-isolation) uses the same
+rounded inverse standard deviation in forward and backward. All 80
+[local checks](../../../docs/crank.md#local-batchnorm-and-relu-checks)
+pass despite a whole-model gradient discrepancy.
+
 ## Performance
 
+**Reference TT-XLA.**
 [Adding the guard to the residual and layout fixes](../../../docs/optimisations.md#focused-correctness-checks)
 left ResNet-18 32×32 inference at 308,457 cycles. Native 64×64 training
 returned identical tensors at 55,366,579 cycles with the same strict failure.
@@ -39,6 +50,14 @@ returned identical tensors at 55,366,579 cycles with the same strict failure.
 calls from 9 to 11 in inference and 18 to 22 in training. Output relative
 L2 fell from 46.59% to zero; gain-gradient error fell from 53.38% to zero.
 This fix does not enable optional arithmetic changes.
+
+**Crank.** [Isolated BatchNorm](../../../docs/crank.md#batchnorm-saved-statistics)
+added 5–7 calls and 1–8 KiB of tracked peak storage. Device cycles are unknown.
+
+## Limitations
+
+Only FP32 → BF16 → FP32. Aligned TT-XLA shares the compiler guard;
+its device behaviour was not separately measured.
 
 ## Upstream status
 

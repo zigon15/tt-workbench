@@ -19,15 +19,15 @@ separately.
 The [kernel improvement backlog](kernel_improvements.md) tracks possible
 replacements for correctness workarounds.
 
-Six [compiled TT-Crank fixes](../crank.md#candidate-decisions) are
-standard. Review training BatchNorm and BF16 rounding together for
-operator correctness. Keep full-model gradient quality separate.
+All eight [compiled TT-Crank fixes](../crank.md#candidate-decisions) are
+standard. Track the [ResNet-18 gradient discrepancy](../crank.md#local-batchnorm-and-relu-checks)
+separately from BatchNorm operator correctness.
 
 ### TT-Crank levels 1 and 2
 
 [Tiny MLP](../optimisations.md#native-crank-optimisation-levels) passes
-compiled native training at all three levels. After the candidate decisions,
-extend the [model correctness campaign](../../benchmarks/campaigns/model-correctness-crank.json)
+compiled native training at all three levels. Extend the
+[model correctness campaign](../../benchmarks/campaigns/model-correctness-crank.json)
 to levels 1 and 2. Check inference and native gradients separately and
 retain the level 0 controls. Verify regional graph breaks independently.
 

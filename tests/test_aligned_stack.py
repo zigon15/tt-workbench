@@ -175,6 +175,8 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-mlir/01-indexed-pool.patch",
         "tt-mlir/01-conv-backward.patch",
         "tt-mlir/01-erf.patch",
+        "tt-mlir/06-bf16-roundtrip.patch",
+        "tt-mlir/01-training.patch",
     ]
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
@@ -183,10 +185,12 @@ def test_named_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
     library = fix_library(root)
     reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 31
+    assert len(reference) == 21 and len(aligned) == 33
     assert list(reference) == patches.patch_catalog()["standard_fixes"]
     assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
-    assert len(set(reference.values()) & set(aligned.values())) == 10
+    assert len(set(reference.values()) & set(aligned.values())) == 11
+    guard = "tt-mlir/06-bf16-roundtrip.patch"
+    assert reference[guard] == aligned[guard]
     assert patches.patch_catalog()["crank_fixes"] == [
         key for key in aligned if key.startswith(("tt-mlir/", "tt-metal/"))
     ]
@@ -197,7 +201,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
             assert path.name in (filename, filename.replace(".patch", ".aligned.patch"))
 
     groups = patches.patch_catalog()["fix_sets"]
-    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 27, "crank": 26}
+    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 29, "crank": 28}
     assert groups["reference"]["batch-norm-running-var"] == [
         "pytorch-xla/01-batch-norm-running-var.patch",
         "tt-xla/01-batch-norm-wheel.patch",
