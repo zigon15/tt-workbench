@@ -10,8 +10,9 @@ and 8/8 for Crank level 0 including the decoder recovery. Across those
 same levels, six of eight models per level retain good training gradient
 direction and magnitude. Three pass strictly; the [three small CNNs](#small-cnn-gradients)
 have local numerical differences. This combines controls and targeted
-checks across builds. Crank levels 1 and 2 have [Tiny MLP training
-evidence](optimisations.md#native-crank-optimisation-levels) only.
+checks across builds. Crank level 1 has [Tiny MLP training evidence](optimisations.md#native-crank-optimisation-levels)
+only. The [level 2 Tune checks](#tune-level-2-training-verification)
+exposed a separate encoder-decoder backward failure on Crank.
 
 Magnitude alone can hide a large change in the update. For gradient norm
 ratio `r` and cosine `c`, relative L2 is `sqrt(1 + r² − 2rc)`. At equal
@@ -21,6 +22,96 @@ at 64×64. [AlexNet](#alexnet-training) has a high overall cosine but
 weaker first-layer gradients. BF16 rounding can change activation masks
 and amplify small errors. A single backward step cannot establish that
 those changes are harmless during training.
+
+## Tune level 2 training verification
+
+The [Tune workload list](../benchmarks/presets/tune.json) on `f80ce36`,
+clean snapshot `092f3189d5a7`, uses the [promoted fixes](crank.md#candidate-decisions)
+on both aligned frontends. TT-MLIR `fd287bf7f279`, TT-Metal `d30a3538c186`,
+Blackhole TT-Sim v1.10.8. One compiled native training step, seed 7,
+BF16, HiFi4, FP32 accumulation, one worker, no warm-up, device timing,
+NoC or optional patches. These are correctness checks with fixed weights.
+Strict counts include the output, parameter gradients and input gradient.
+
+### Aligned XLA
+
+`f325d96a` (Performance executor, build `34e81c63b07b`) completed all
+six models with zero fallbacks and the requested precision on all 159
+applicable calls. `tt-profile compare` found **141/141 tensors identical**
+to the previous level 2 checks: `1e399f76` for Tiny MLP and both small
+CNNs, `4ebff851` for both Transformers and `8030b965` for ResNet-18.
+The fixtures and CPU tensors matched. These are numerical comparisons;
+`1e399f76` had a different worker cap.
+
+| Workload | Strict CPU | Parameter cosine / norm ratio | Weakest cosine | Host RSS GiB / reserved |
+|---|---:|---:|---:|---:|
+| Tiny MLP 128 | 6/6 | 0.999999 / 1.000008 | 0.999999 | 0.77 / 3 |
+| Residual CNN 16×16 | 3/4 | 0.999979 / 1.000016 | 0.999973 | 0.81 / 5 |
+| Simple Transformer 32×64 | 20/20 | 0.999965 / 0.998683 | 0.999756 | 0.86 / 4 |
+| Encoder-decoder 32×32 | 3/8 | 0.999659 / 0.999914 | 0.998390 | 0.94 / 5 |
+| ViT 32×32 | 39/39 | 0.999982 / 0.996650 | 0.999551 | 1.05 / 4 |
+| ResNet-18 64×64 | 1/64 | 0.853838 / 0.989010 | 0.794766 | 10.01 / 31.04 |
+
+Three models pass strictly. The [small CNNs](#small-cnn-gradients)
+retain sound direction and magnitude. [ResNet-18](#resnet-18-resolution-checks)
+still fails gradient quality. All three strict mismatches are pre-existing.
+
+### Compiled Crank
+
+`f85c4f53` (build `aaadb66265fa`) completed all six models without
+fallbacks. Every forward output passed CPU checks. Three models passed
+all strict checks and four passed gradient quality. Residual CNN matches
+the XLA tensors exactly, including the pre-existing discrepancy.
+
+| Workload | Strict CPU | Parameter cosine / norm ratio | Weakest cosine | Host RSS GiB / reserved |
+|---|---:|---:|---:|---:|
+| Tiny MLP 128 | 6/6 | 0.999999 / 1.000113 | 0.999999 | 0.57 / 3 |
+| Residual CNN 16×16 | 3/4 | 0.999979 / 1.000016 | 0.999973 | 0.60 / 5 |
+| Simple Transformer 32×64 | 20/20 | 0.999984 / 0.998951 | 0.999944 | 0.64 / 4 |
+| Encoder-decoder 32×32 | 3/8 | 0.465792 / 0.868625 | −0.128298 | 0.65 / 5 |
+| ViT 32×32 | 39/39 | 0.999989 / 0.999081 | 0.999551 | 0.81 / 4 |
+| ResNet-18 64×64 | 2/64 | 0.869345 / 0.987856 | 0.773173 | 9.48 / 31.20 |
+
+All 12 Crank graph records specify level 2 and HiFi4/FP32. The trace
+reader could not identify compiler mock meshes from the worker logs.
+Eight backward convolution records on mesh 9 show FP32 disabled (one
+encoder-decoder, seven ResNet-18). All corresponding mesh 1 records
+and TTNN IR request FP32. The extra records look like compiler queries;
+their origin is unconfirmed. Avoid using these traces for dispatch totals
+or inferring a precision change from the mixed records.
+
+### Direct frontend comparison
+
+`tt-profile compare` used XLA as the reference. Model, fixture and CPU
+tensor hashes matched in every pair. All six forward tensors passed
+between frontends. Agreement between frontends does not imply CPU
+agreement, particularly for ResNet-18.
+
+| Workload | Output relative L2 | Parameter cosine / norm ratio | Tensors within limits |
+|---|---:|---:|---:|
+| Tiny MLP | 0.1215% | 1.000000 / 1.000106 | 6/6 |
+| Residual CNN | Exact | 1 / 1 | 4/4 |
+| Simple Transformer | 0.3455% | 0.999973 / 1.000269 | 20/20 |
+| Encoder-decoder | Exact | 0.466884 / 0.868699 | 3/8 |
+| ViT | 0.6426% | 0.999989 / 1.002439 | 39/39 |
+| ResNet-18 | 3.7920% | 0.872209 / 0.998833 | 2/64 |
+
+**Encoder-decoder regression.** Both decoder gradients match XLA
+exactly. All four encoder gradients and `x.grad` fail. Crank's input
+gradient cosine against CPU is −0.036363. This is outside the accepted
+level 0 discrepancy (`42b91d40`, parameter cosine 0.999659). That earlier
+build differs, so the comparison alone cannot attribute the failure
+to a particular optimisation or fix.
+
+Between decoder convolution backward and the last encoder ReLU, Crank
+uses `ttnn.scatter` with sum reduction along axis 1. The 32×256 FP32
+output is block-sharded in L1 across eight 32×32 shards (dispatch
+`9273344`). Crank level 0 used interleaved DRAM, as did the flattened
+level 2 XLA scatter (`12076032`) and both level 2 ResNet-18 pool
+scatters. TT-NN `scatter_device_operation.cpp` rejects sharded inputs
+but accepts this output. `writer_scatter.cpp` writes a logical row
+using a single base address plus byte offsets. This is a suspected
+layout problem; the first incorrect intermediate has not been isolated.
 
 ## TT-XLA results
 
@@ -68,8 +159,8 @@ training runs and the extra 224×224 ResNet-18 run completed.
 
 ## TT-Crank results
 
-The [higher-level checks](optimisations.md#native-crank-optimisation-levels)
-use Tiny MLP separately from this level 0 matrix.
+See the [level 2 Tune results](#compiled-crank) and the separate
+[Tiny MLP checks](optimisations.md#native-crank-optimisation-levels).
 The [Crank checks](crank.md#compiled-operator-checks) subsequently
 recovered encoder-decoder inference and all seven previously blocked
 training paths. See the [training results](crank.md#native-training-integration)
@@ -126,7 +217,7 @@ limits. Training uses fixed weights; these checks cannot establish
 convergence or performance.
 
 TT-XLA uses the aligned stack, Performance executor, HiFi4 and FP32
-accumulation. TT-Crank uses compiled full graphs with level 0 explicitly
+accumulation. The original TT-Crank matrix uses compiled full graphs with level 0 explicitly
 passed to its backend. Crank does not accept the XLA precision overrides.
 Compare each frontend against eager CPU independently.
 

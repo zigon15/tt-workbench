@@ -7,12 +7,17 @@ and check [known issues](docs/known_issues.md) before adding work.
 
 ### TT-Crank
 
+- [ ] **Level 2 encoder-decoder backward** (`f85c4f53`, 32×32, seed 7).
+  [Decoder gradients match XLA](docs/model-correctness.md#direct-frontend-comparison),
+  but the encoder gradients lose direction. Check the block-sharded
+  scatter output and gradient routing.
+- [ ] Verify [compiler mock mesh attribution](docs/model-correctness.md#compiled-crank)
+  before interpreting Crank level 2 dispatch or precision counts.
 - [ ] Track the [ResNet-18 gradient regression](docs/crank.md#local-batchnorm-and-relu-checks)
   separately (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
   All 80 local BatchNorm checks pass. The stem convolution already differs
   from CPU; changed ReLU masks amplify the gradient error.
-- [ ] Extend [TT-Crank level 1 and 2 coverage](docs/roadmaps/next_steps.md#tt-crank-levels-1-and-2)
-  beyond the passing Tiny MLP training checks.
+- [ ] Complete [TT-Crank level 1 and 2 coverage](docs/roadmaps/next_steps.md#tt-crank-levels-1-and-2).
 
 ## Inference optimisation
 

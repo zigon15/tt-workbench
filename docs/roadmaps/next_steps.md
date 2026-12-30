@@ -25,11 +25,13 @@ separately from BatchNorm operator correctness.
 
 ### TT-Crank levels 1 and 2
 
-[Tiny MLP](../optimisations.md#native-crank-optimisation-levels) passes
-compiled native training at all three levels. Extend the
-[model correctness campaign](../../benchmarks/campaigns/model-correctness-crank.json)
-to levels 1 and 2. Check inference and native gradients separately and
-retain the level 0 controls. Verify regional graph breaks independently.
+Prioritise the [level 2 encoder-decoder regression](../model-correctness.md#direct-frontend-comparison).
+Check `decoder_upsample` at 16×16 with the same build and verify scatter
+placement before attributing the failure. Separate compiler mock activity
+from device dispatches. Preserve [Tune](../model-correctness.md#tune-level-2-training-verification)
+and [Tiny MLP](../optimisations.md#native-crank-optimisation-levels) results.
+Remaining coverage: level 1 training outside Tiny MLP, level 2 Tiny CNN
+and AlexNet training, inference at both levels and regional graph breaks.
 
 ## Future opportunity: reduce training layout costs
 

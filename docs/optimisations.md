@@ -251,9 +251,10 @@ minimum cosine 0.99999940. Forward and backward artifacts recorded the
 requested levels. TTNN linear and matmul operations used HiFi4 and
 FP32 accumulation throughout. Only level 2 emitted width-sharded L1
 layouts in both graphs, with `InterleavedToShardedDeviceOperation`
-in the trace. Cycle cost is unknown. These checks cover compiled Tiny
-MLP; regional execution and the other models lack higher-level device
-results.
+in the trace. Cycle cost is unknown. The subsequent
+[level 2 Tune verification](model-correctness.md#tune-level-2-training-verification)
+compares six models and identifies a Crank encoder-decoder gradient
+regression. Regional execution remains unverified at higher levels.
 
 ### TT-XLA performance experiments
 
