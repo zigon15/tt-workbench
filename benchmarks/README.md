@@ -132,6 +132,9 @@ Campaigns reference these paths relative to the campaign file.
   with the standard fixes.
 - [TT-Crank levels](presets/crank-levels.json): matched Tiny MLP native
   training at levels 0–2 on one build. See [level verification](../docs/optimisations.md#native-crank-optimisation-levels).
+- [Crank level 2 regressions](presets/crank-level2-regressions.json): isolated
+  upsampling, encoder-decoder backward and an unaffected MLP control.
+  See the [candidate index](../patches/candidates/README.md).
 - ResNet-18: [inference](presets/resnet18-inference.json), [native backward](presets/resnet18-native.json),
   [precision](presets/resnet18-precision.json), [compiler options](presets/resnet18-options.json),
   [cache peers](presets/resnet18-cache-peers.json).

@@ -1,0 +1,248 @@
+diff --git a/include/ttmlir/OpModel/TTNN/TTNNOpModel.h b/include/ttmlir/OpModel/TTNN/TTNNOpModel.h
+index 778facb5f..0639ef6ea 100644
+--- a/include/ttmlir/OpModel/TTNN/TTNNOpModel.h
++++ b/include/ttmlir/OpModel/TTNN/TTNNOpModel.h
+@@ -1546,6 +1546,7 @@ struct OpModel<ConvTranspose2dOp> {
+       llvm::ArrayRef<int32_t> stride, llvm::ArrayRef<int32_t> padding,
+       llvm::ArrayRef<int32_t> output_padding, llvm::ArrayRef<int32_t> dilation,
+       uint32_t groups, std::optional<Conv2dConfigAttr> conv2dConfig,
++      std::optional<DeviceComputeKernelConfigAttr> deviceComputeKernelConfig,
+       std::optional<Conv2dSliceConfigAttr> conv2dSliceConfig,
+       TTNNLayoutAttr outputLayout,
+       const MockAllocatorState *initialState = nullptr);
+@@ -1560,6 +1561,7 @@ struct OpModel<ConvTranspose2dOp> {
+       llvm::ArrayRef<int32_t> stride, llvm::ArrayRef<int32_t> padding,
+       llvm::ArrayRef<int32_t> output_padding, llvm::ArrayRef<int32_t> dilation,
+       uint32_t groups, std::optional<Conv2dConfigAttr> conv2dConfig,
++      std::optional<DeviceComputeKernelConfigAttr> deviceComputeKernelConfig,
+       std::optional<Conv2dSliceConfigAttr> conv2dSliceConfig,
+       TTNNLayoutAttr outputLayout);
+ };
+diff --git a/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp b/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp
+index 9ad64a979..7da1fa9e4 100644
+--- a/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp
++++ b/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp
+@@ -3751,9 +3751,12 @@ Conv1dOp::getOpRuntime(const std::vector<TTNNLayoutAttr> &inputs,
+ // Conv2dOp - TTNN Op Model Interface
+ //===----------------------------------------------------------------------===//
+ 
+-// If a config has been specified, use that. Otherwise, use the op property.
++// Use the proposed config when present, otherwise retain the operation's
++// config. Transposed convolutions and their preparation ops use the same
++// compute settings as ordinary convolutions.
++template <typename OpT>
+ static Conv2dAttrs unpackConv2dAttrs(const OpConfig::OpSpecificAttrs &attrs,
+-                                     Conv2dOp op) {
++                                     OpT op) {
+   assert((std::holds_alternative<Conv2dAttrs>(attrs) ||
+           std::holds_alternative<UninitializedAttrs>(attrs)) &&
+          "Please create a Conv2dAttrs or leave it to be uninitialized.");
+@@ -3911,27 +3914,6 @@ Conv3dOp::getOpRuntime(const std::vector<TTNNLayoutAttr> &inputs,
+ // ConvTranspose2dOp - TTNN Op Model Interface
+ //===----------------------------------------------------------------------===//
+ 
+-// If a config has been specified, use that. Otherwise, use the op property.
+-template <typename OpT>
+-static Conv2dAttrs unpackConv2dAttrs(const OpConfig::OpSpecificAttrs &attrs,
+-                                     OpT op) {
+-  assert((std::holds_alternative<Conv2dAttrs>(attrs) ||
+-          std::holds_alternative<UninitializedAttrs>(attrs)) &&
+-         "Please create a Conv2dAttrs or leave it to be uninitialized.");
+-
+-  // ATM, ConvTranspose2dOp doesn't have a DeviceComputeKernelConfig attribute.
+-  // Default it to nullptr.
+-  if (std::holds_alternative<UninitializedAttrs>(attrs)) {
+-    return Conv2dAttrs{op.getConv2dConfig(), std::nullopt};
+-  }
+-
+-  Conv2dAttrs conv2dAttrs = std::get<Conv2dAttrs>(attrs);
+-
+-  return Conv2dAttrs{conv2dAttrs.conv2dConfig ? conv2dAttrs.conv2dConfig
+-                                              : op.getConv2dConfig(),
+-                     std::nullopt};
+-}
+-
+ llvm::Expected<op_model::OpConstraints> ConvTranspose2dOp::getOpConstraints(
+     const std::vector<TTNNLayoutAttr> &inputs, const OpConfig &opConfig,
+     std::optional<llvm::ArrayRef<op_model::OpModelAllocationRecord>>
+@@ -3957,7 +3939,8 @@ llvm::Expected<op_model::OpConstraints> ConvTranspose2dOp::getOpConstraints(
+       biasShape, biasLayout, getInChannels(), getOutChannels(), getBatchSize(),
+       getInputHeight(), getInputWidth(), getKernelSize(), getStride(),
+       getPadding(), getOutputPadding(), getDilation(), getGroups(),
+-      conv2dAttrs.conv2dConfig, getConv2dSliceConfig(), opConfig.outputLayout);
++      conv2dAttrs.conv2dConfig, conv2dAttrs.deviceComputeKernelConfig,
++      getConv2dSliceConfig(), opConfig.outputLayout);
+ }
+ 
+ llvm::Expected<size_t>
+@@ -3984,7 +3967,8 @@ ConvTranspose2dOp::getOpRuntime(const std::vector<TTNNLayoutAttr> &inputs,
+       getOutChannels(), getBatchSize(), getInputHeight(), getInputWidth(),
+       getKernelSize(), getStride(), getPadding(), getOutputPadding(),
+       getDilation(), getGroups(), conv2dAttrs.conv2dConfig,
+-      getConv2dSliceConfig(), opConfig.outputLayout);
++      conv2dAttrs.deviceComputeKernelConfig, getConv2dSliceConfig(),
++      opConfig.outputLayout);
+ }
+ 
+ //===----------------------------------------------------------------------===//
+diff --git a/lib/OpModel/TTNN/TTNNOpModel.cpp b/lib/OpModel/TTNN/TTNNOpModel.cpp
+index 57b7ea7a1..079e795bc 100644
+--- a/lib/OpModel/TTNN/TTNNOpModel.cpp
++++ b/lib/OpModel/TTNN/TTNNOpModel.cpp
+@@ -917,7 +917,8 @@ getPrepareConv2dWeightsOpOutputTensorSpec(
+     llvm::ArrayRef<int32_t> padding, llvm::ArrayRef<int32_t> dilation,
+     uint32_t groups, std::optional<Conv2dConfigAttr> conv2dConfig,
+     std::optional<Conv2dSliceConfigAttr> conv2dSliceConfig, bool hasBias,
+-    bool transpose, llvm::ArrayRef<int32_t> output_padding = {}) {
++    bool transpose, llvm::ArrayRef<int32_t> output_padding = {},
++    std::optional<DeviceComputeKernelConfigAttr> transposeComputeConfig = {}) {
+   if (weightLayout.getBufferType() != BufferType::SystemMemory) {
+     return llvm::createStringError(
+         llvm::inconvertibleErrorCode(),
+@@ -986,7 +987,7 @@ getPrepareConv2dWeightsOpOutputTensorSpec(
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         hasBias, groups, device, *inputDtype, outputDtype,
+         conv2dConfigConverted,
+-        /* compute_config_ */ std::nullopt,
++        conversion::getDeviceComputeKernelConfig(transposeComputeConfig),
+         // Use the same slicing policy for weight packing and execution.
+         sliceConfigConverted,
+         /* mirror_kernel */ true);
+@@ -1017,7 +1018,8 @@ getPrepareConv2dBiasOpOutputTensorSpec(
+     uint32_t input_width, llvm::ArrayRef<int32_t> kernel_size,
+     llvm::ArrayRef<int32_t> stride, llvm::ArrayRef<int32_t> padding,
+     llvm::ArrayRef<int32_t> dilation, uint32_t groups,
+-    std::optional<Conv2dConfigAttr> conv2dConfig, bool transpose) {
++    std::optional<Conv2dConfigAttr> conv2dConfig, bool transpose,
++    std::optional<DeviceComputeKernelConfigAttr> transposeComputeConfig = {}) {
+   if (biasLayout.getBufferType() != BufferType::SystemMemory) {
+     return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                    "Conv2d bias tensor assumed to be on host.");
+@@ -1085,7 +1087,7 @@ getPrepareConv2dBiasOpOutputTensorSpec(
+         detail::reorderPool2dPadding(padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         groups, device, *inputDtype, outputDtype, conv2dConfigConverted,
+-        /*compute_config_=*/std::nullopt,
++        conversion::getDeviceComputeKernelConfig(transposeComputeConfig),
+         /* dram_slice_config_ */
+         std::optional<::ttnn::Conv2dSliceConfig>{});
+   };
+@@ -6401,6 +6403,7 @@ llvm::Expected<OpConstraints> OpModel<ConvTranspose2dOp>::getOpConstraints(
+     llvm::ArrayRef<int32_t> stride, llvm::ArrayRef<int32_t> padding,
+     llvm::ArrayRef<int32_t> output_padding, llvm::ArrayRef<int32_t> dilation,
+     uint32_t groups, std::optional<Conv2dConfigAttr> conv2dConfig,
++    std::optional<DeviceComputeKernelConfigAttr> deviceComputeKernelConfig,
+     std::optional<Conv2dSliceConfigAttr> conv2dSliceConfig,
+     TTNNLayoutAttr outputLayout, const MockAllocatorState *initialState) {
+ #ifdef TTMLIR_ENABLE_OPMODEL
+@@ -6410,7 +6413,8 @@ llvm::Expected<OpConstraints> OpModel<ConvTranspose2dOp>::getOpConstraints(
+           inputShape, inputLayout, weightShape, weightLayout, in_channels,
+           out_channels, batch_size, input_height, input_width, kernel_size,
+           stride, padding, dilation, groups, conv2dConfig, conv2dSliceConfig,
+-          biasLayout.has_value(), /*transpose*/ true, output_padding);
++          biasLayout.has_value(), /*transpose*/ true, output_padding,
++          deviceComputeKernelConfig);
+   if (!preparedWeightExp) {
+     return preparedWeightExp.takeError();
+   }
+@@ -6424,7 +6428,7 @@ llvm::Expected<OpConstraints> OpModel<ConvTranspose2dOp>::getOpConstraints(
+             inputShape, inputLayout, *biasShape, *biasLayout,
+             weightSpec.data_type(), in_channels, out_channels, batch_size,
+             input_height, input_width, kernel_size, stride, padding, dilation,
+-            groups, conv2dConfig, /*transpose*/ true);
++            groups, conv2dConfig, /*transpose*/ true, deviceComputeKernelConfig);
+     if (!preparedBiasExp) {
+       return preparedBiasExp.takeError();
+     }
+@@ -6462,7 +6466,7 @@ llvm::Expected<OpConstraints> OpModel<ConvTranspose2dOp>::getOpConstraints(
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(output_padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         groups, outputDtype, biasSpec, conv2dConfigConverted,
+-        /* compute_config */ std::nullopt,
++        conversion::getDeviceComputeKernelConfig(deviceComputeKernelConfig),
+         detail::getNullableMemoryConfig(outputLayout),
+         conv2dSliceConfigConverted,
+         /*mirror_kernel=*/true,
+@@ -6487,6 +6491,7 @@ llvm::Expected<size_t> OpModel<ConvTranspose2dOp>::getOpRuntime(
+     llvm::ArrayRef<int32_t> stride, llvm::ArrayRef<int32_t> padding,
+     llvm::ArrayRef<int32_t> output_padding, llvm::ArrayRef<int32_t> dilation,
+     uint32_t groups, std::optional<Conv2dConfigAttr> conv2dConfig,
++    std::optional<DeviceComputeKernelConfigAttr> deviceComputeKernelConfig,
+     std::optional<Conv2dSliceConfigAttr> conv2dSliceConfig,
+     TTNNLayoutAttr outputLayout) {
+ #ifdef TTMLIR_ENABLE_OPMODEL
+@@ -6495,8 +6500,9 @@ llvm::Expected<size_t> OpModel<ConvTranspose2dOp>::getOpRuntime(
+       getPrepareConv2dWeightsOpOutputTensorSpec(
+           inputShape, inputLayout, weightShape, weightLayout, in_channels,
+           out_channels, batch_size, input_height, input_width, kernel_size,
+-          stride, padding, dilation, groups, conv2dConfig, std::nullopt,
+-          biasLayout.has_value(), /*transpose*/ true);
++          stride, padding, dilation, groups, conv2dConfig, conv2dSliceConfig,
++          biasLayout.has_value(), /*transpose*/ true, output_padding,
++          deviceComputeKernelConfig);
+   if (!preparedWeightExp) {
+     return preparedWeightExp.takeError();
+   }
+@@ -6511,7 +6517,7 @@ llvm::Expected<size_t> OpModel<ConvTranspose2dOp>::getOpRuntime(
+             inputShape, inputLayout, *biasShape, *biasLayout,
+             weightSpec.data_type(), in_channels, out_channels, batch_size,
+             input_height, input_width, kernel_size, stride, padding, dilation,
+-            groups, conv2dConfig, /*transpose*/ true);
++            groups, conv2dConfig, /*transpose*/ true, deviceComputeKernelConfig);
+     if (!preparedBiasExp) {
+       return preparedBiasExp.takeError();
+     }
+@@ -6544,7 +6550,7 @@ llvm::Expected<size_t> OpModel<ConvTranspose2dOp>::getOpRuntime(
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(output_padding),
+         conversion::convertLLVMArrayRefToStdArray<uint32_t, 2>(dilation),
+         groups, outputDtype, biasSpec, conv2dConfigConverted,
+-        /* compute_config */ std::nullopt,
++        conversion::getDeviceComputeKernelConfig(deviceComputeKernelConfig),
+         detail::getNullableMemoryConfig(outputLayout),
+         conv2dSliceConfigConverted,
+         /*mirror_kernel=*/true,
+diff --git a/lib/OpModel/TTNN/TTNNOutputTensorInference.cpp b/lib/OpModel/TTNN/TTNNOutputTensorInference.cpp
+index 80cb0cc79..1945ca377 100644
+--- a/lib/OpModel/TTNN/TTNNOutputTensorInference.cpp
++++ b/lib/OpModel/TTNN/TTNNOutputTensorInference.cpp
+@@ -27,7 +27,8 @@ getPrepareConv2dWeightsOpOutputTensorSpec(
+     llvm::ArrayRef<int32_t> padding, llvm::ArrayRef<int32_t> dilation,
+     uint32_t groups, std::optional<Conv2dConfigAttr> conv2dConfig,
+     std::optional<Conv2dSliceConfigAttr> conv2dSliceConfig, bool hasBias,
+-    bool transpose, llvm::ArrayRef<int32_t> output_padding = {});
++    bool transpose, llvm::ArrayRef<int32_t> output_padding = {},
++    std::optional<DeviceComputeKernelConfigAttr> transposeComputeConfig = {});
+ 
+ llvm::Expected<::tt::tt_metal::TensorSpec>
+ getPrepareMoEComputeW0W1WeightsOpOutputTensorSpec(
+@@ -113,7 +114,7 @@ getPreparedConvTranspose2dWeightsOutputTensor(ConvTranspose2dOp *op,
+           op->getInputHeight(), op->getInputWidth(), op->getKernelSize(),
+           op->getStride(), op->getPadding(), op->getDilation(), op->getGroups(),
+           conv2dConfig, op->getConv2dSliceConfig(), op->getBias() != nullptr,
+-          /* transpose */ true, op->getOutputPadding());
++          /* transpose */ true, op->getOutputPadding(), op->getComputeConfig());
+ 
+   if (!outputTensorSpec) {
+     llvm::errs() << llvm::toString(outputTensorSpec.takeError());
+diff --git a/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp b/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp
+index f23b6ae5a..564175f5a 100644
+--- a/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp
++++ b/test/unittests/OpModel/TTNN/Lib/TestOpModelLib.cpp
+@@ -3220,7 +3220,7 @@ TEST_P(OpModelConvTranspose2dParam, ConvTranspose2d) {
+       inputShape, inputLayout, weightShape, weightLayout, std::nullopt,
+       std::nullopt, in_channels, out_channels, batch_size, input_height,
+       input_width, kernel_size, stride, padding, output_padding, dilation,
+-      groups, std::nullopt, std::nullopt, outputLayout);
++      groups, std::nullopt, std::nullopt, std::nullopt, outputLayout);
+   // Manually cast to bool because EXPECT_TRUE requires a const bool operator
+   // which llvm::Expected<T> does not have
+   EXPECT_EQ(static_cast<bool>(constraintsExp), expectedLegal);
+@@ -3240,7 +3240,7 @@ TEST_P(OpModelConvTranspose2dParam, ConvTranspose2d) {
+       inputShape, inputLayout, weightShape, weightLayout, std::nullopt,
+       std::nullopt, in_channels, out_channels, batch_size, input_height,
+       input_width, kernel_size, stride, padding, output_padding, dilation,
+-      groups, std::nullopt, std::nullopt, outputLayout);
++      groups, std::nullopt, std::nullopt, std::nullopt, outputLayout);
+   // Manually cast to bool because EXPECT_TRUE requires a const bool operator
+   // which llvm::Expected<T> does not have
+   EXPECT_EQ(static_cast<bool>(runtimeExp), expectedLegal);

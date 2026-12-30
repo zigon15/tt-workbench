@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "TT-Crank · level 2 scatter and compiler queries",
+  "workers": 1,
+  "fail_fast": false,
+  "profiles": [
+    {"version": 1, "experiment": "decoder_upsample", "size": 16, "backend": "ttsim", "frontend": "crank", "execution": "compiled", "optimization_level": 2, "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "encoder_decoder_cnn", "size": 32, "backend": "ttsim", "frontend": "crank", "execution": "compiled", "optimization_level": 2, "backward": "native", "steps": 1},
+    {"version": 1, "experiment": "tiny_mlp", "size": 128, "backend": "ttsim", "frontend": "crank", "execution": "compiled", "optimization_level": 2, "backward": "native", "steps": 1}
+  ]
+}

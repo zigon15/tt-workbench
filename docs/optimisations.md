@@ -256,6 +256,13 @@ in the trace. Cycle cost is unknown. The subsequent
 compares six models and identifies a Crank encoder-decoder gradient
 regression. Regional execution remains unverified at higher levels.
 
+The [level 2 candidates](crank.md#level-2-scatter-and-compiler-queries)
+keep the native optimiser enabled and reject split-row scatter output.
+The resulting full-row L1 layout restores the encoder gradients. Compiler
+query logging separates planning from execution, and transposed-convolution
+queries now retain the requested compute configuration. These correctness
+checks have no device timing.
+
 ### TT-XLA performance experiments
 
 See [active performance sets](../patches/performance/README.md) and the

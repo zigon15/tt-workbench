@@ -1,0 +1,27 @@
+diff --git a/tt-crank/src/common/config.hpp b/tt-crank/src/common/config.hpp
+index c60ced075..3fc1457de 100644
+--- a/tt-crank/src/common/config.hpp
++++ b/tt-crank/src/common/config.hpp
+@@ -7,6 +7,7 @@
+ #include "preproc.hpp"
+ #include <cstdlib>
+ #include <string>
++#include <string_view>
+ 
+ // Feature switches section.
+ 
+@@ -58,7 +59,13 @@ constexpr size_t cfg_monitor_max_slots = 64;
+ // Also, Always silences all logs in third party code, except an important ones.
+ // To see all logs, set TT_LOGGER_TYPES=All
+ // Available log filters: All, Always, UMD, Metal, BuildKernels, Fabric, Distributed, Device
+-CONFIG_STR(logger_types, "Always", "TT_LOGGER_TYPES")
++// OpModel also emits Tracy events. Keep Metal mesh lifecycle messages
++// for profiled simulator runs so consumers can identify planning meshes.
++inline const char *default_logger_types() {
++    const char *profiler = std::getenv("TTNN_OP_PROFILER");
++    return use_sim_enabled() && profiler && std::string_view(profiler) == "1" ? "Always,Metal" : "Always";
++}
++CONFIG_STR(logger_types, default_logger_types(), "TT_LOGGER_TYPES")
+ 
+ // Compile cache directory where all compiled binaries are loaded/stored.
+ CONFIG_STR(compile_cache_dir, ".data/bin_cache/", "TT_CRANK_COMPILE_CACHE_DIR")

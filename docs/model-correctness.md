@@ -111,7 +111,9 @@ level 2 XLA scatter (`12076032`) and both level 2 ResNet-18 pool
 scatters. TT-NN `scatter_device_operation.cpp` rejects sharded inputs
 but accepts this output. `writer_scatter.cpp` writes a logical row
 using a single base address plus byte offsets. This is a suspected
-layout problem; the first incorrect intermediate has not been isolated.
+layout problem in this control. Subsequent [Crank level 2 candidates](crank.md#level-2-scatter-and-compiler-queries)
+reproduced it in isolated upsampling and restored exact agreement with
+all eight XLA tensors. The original Tune result remains a regression.
 
 ## TT-XLA results
 

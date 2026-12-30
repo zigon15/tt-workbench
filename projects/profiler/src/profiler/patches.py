@@ -317,6 +317,16 @@ def read_series(suite, output, *, kinds=None):
             if repo.name not in STACK or repo.is_symlink() or not repo.is_dir():
                 raise ValueError(f"Unsupported patch target: {name}/{repo.name}")
             for patch in sorted(repo.iterdir()):
+                # Standalone candidate regressions travel with their fix on
+                # promotion. Only actual patches belong to the build identity.
+                if (
+                    not ref
+                    and kind == "candidate"
+                    and patch.name == "tests"
+                    and patch.is_dir()
+                    and not patch.is_symlink()
+                ):
+                    continue
                 if (
                     patch.is_symlink()
                     or not patch.is_file()

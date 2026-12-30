@@ -37,6 +37,9 @@ Optional diffs use Git paths relative to `tt-metal`, `tt-mlir`, `tt-xla` or
 `ttsim`. The runner applies sets in selection order and files in filename
 order per repository. Keep `README.md` at the set root, outside the target
 repository directories. It is excluded from patch hashes and suite snapshots.
+Keep standalone candidate regressions in `<set>/<repo>/tests/`. Like
+standard regressions these move with the set. They are versioned in the
+Workbench source snapshot, outside the compiler patch manifest.
 Trace Explorer creates a starter README on import.
 
 ## Lifecycle

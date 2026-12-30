@@ -25,10 +25,8 @@ separately from BatchNorm operator correctness.
 
 ### TT-Crank levels 1 and 2
 
-Prioritise the [level 2 encoder-decoder regression](../model-correctness.md#direct-frontend-comparison).
-Check `decoder_upsample` at 16×16 with the same build and verify scatter
-placement before attributing the failure. Separate compiler mock activity
-from device dispatches. Preserve [Tune](../model-correctness.md#tune-level-2-training-verification)
+Review the [three verified candidates](../crank.md#level-2-scatter-and-compiler-queries)
+for promotion. Preserve [Tune](../model-correctness.md#tune-level-2-training-verification)
 and [Tiny MLP](../optimisations.md#native-crank-optimisation-levels) results.
 Remaining coverage: level 1 training outside Tiny MLP, level 2 Tiny CNN
 and AlexNet training, inference at both levels and regional graph breaks.

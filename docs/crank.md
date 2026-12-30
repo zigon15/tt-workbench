@@ -327,6 +327,83 @@ The earlier six-fix build `de2d173b2db7` passed the addition smoke test.
 | [BF16 rounding](../patches/fixes/bf16-roundtrip/README.md) | Both dialect checks pass. Fixes 15 singleton errors and restores the rounded value in forward. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Promoted for FP32 → BF16 → FP32 |
 | [Training BatchNorm](../patches/fixes/crank-batch-norm/README.md) | Both updates, 12 isolated tensors and 80 local checks pass. Whole-model direction still fails. | High: FP32 reductions and temporaries, 91–93 calls per layer | Promoted for compiled training BatchNorm |
 
+### Level 2 scatter and compiler queries
+
+**Three opt-in candidates.** Standard Crank build `aaadb66265fa` on
+Blackhole TT-Sim v1.10.8, aligned TT-MLIR `fd287bf7f279`, TT-Metal
+`d30a3538c186`. The [Tune controls](model-correctness.md#direct-frontend-comparison)
+are `f85c4f53` (Crank) and `f325d96a` (XLA) in the runs store. Experiment
+`90e56508` (snapshot `0e5667076490`) adds a matching isolated upsampling
+control at 16×16. One compiled native BF16 training step per input,
+level 2, HiFi4, FP32 accumulation, seed 7, one worker, no warm-up,
+device timing or NoC.
+
+Experiment `37b39c8b` used snapshot `9e87b4c9450d` at `84b91e5`, series
+`98aa47007c23`, private build `43a39291203a`, TT-MLIR tree
+`3e6b7a2929a7` and TT-Metal tree `d9849616e763`. Model, fixture and
+CPU hashes matched within pairs. No source changes, fallbacks or graph
+breaks. The [regressions](../tests/test_crank_level2.py) read the saved
+suite when `TT_CRANK_LEVEL2_SUITE` points to its directory.
+
+```sh
+uv run tt-profile suite --experiment --purpose experiment \
+  --config benchmarks/presets/crank-level2-regressions.json \
+  --candidate crank-scatter-row --candidate crank-mock-mesh --candidate crank-transpose-compute
+```
+
+| Workload | Strict CPU, control → combined | Gradient cosine / norm ratio, control → combined | Classification |
+|---|---:|---|---|
+| Upsampling 16×16 | 1/2 → 2/2 | Input 0.011048 / 0.709844 → 1 / 1 | Pass |
+| Encoder-decoder 32×32 | 3/8 → 3/8 | Parameters 0.465792 / 0.868625 → 0.999659 / 0.999914 | Pre-existing mismatch against independent XLA control |
+| Tiny MLP 128 | 6/6 → 6/6 | Parameters 0.999999 / 1.000113 unchanged | Pass |
+
+**Scatter.** The unpatched isolated layer and full decoder used the
+same row-major scatter writer (`6587469777259945603`). Its 1,024-byte
+logical rows overlapped when the optimiser divided them across eight
+128-byte pages. Both patched graphs retain L1 block sharding, with
+one full-width 32×256 shard instead of eight 32×32 shards
+(dispatches `871424` and `9265152`). The full graph still tilises and
+converts through interleaved DRAM before returning to eight cores.
+Forward TTNN and backward TTIR are byte-identical to the Crank control.
+The [15 direct cases](../patches/candidates/crank-scatter-row/README.md#validation)
+also cover the BF16 reduction writer and legal full-row layouts.
+
+`tt-profile compare` found all 7,619 isolated input-gradient failures
+resolved. Against the broken Crank control, the full model resolved
+9,524 failing elements, introduced 12 and worsened five. The output
+and both decoder gradients were unchanged. All eight corrected tensors
+are **exactly equal** to aligned XLA `f325d96a`, including all 147
+elementwise discrepancies against CPU. Four encoder gradients and
+`x.grad` retain strict failures; the weakest parameter cosine is
+0.998390, input cosine 0.998828 and parameter sign disagreement fell
+from 46.76% to 0.57%. All six Tiny MLP tensors match the Crank control.
+
+**Mock attribution and compute settings.** The worker now logs mock
+mesh initialisation. The reader identified meshes 2–9 from lifecycle
+messages and kept their events in `reports/mock_dispatches.json`.
+The encoder-decoder transposed-convolution query previously supplied
+no compute configuration (`9140224`), unlike execution (`9330688`).
+The corrected query `9132032` and execution `9322496` both specify
+HiFi4, precise math and FP32 accumulation. All nine execution convolution
+records agree. Older traces without the lifecycle markers remain ambiguous.
+
+| Workload | Unfiltered control records | Execution + mock, combined | Tracked peak bytes on both | Host RSS GiB, control → combined / reserved |
+|---|---:|---:|---:|---:|
+| Upsampling | 107 | 66 + 41 | 1,214,464 | 0.57 → 0.57 / 5 |
+| Encoder-decoder | 335 | 192 + 143 | 11,353,740 | 0.65 → 0.64 / 5 |
+| Tiny MLP | 54 | 30 + 24 | 395,264 | 0.57 → 0.56 / 3 |
+
+The change in reported calls is an accounting correction. The control
+includes planning activity, so a dispatch saving cannot be inferred.
+Tracked peaks are recorded values; cycles and individual patch costs
+are unmeasured.
+
+| Candidate | Evidence and scope | Cost and limitation | Recommendation |
+|---|---|---|---|
+| [Scatter row guard](../patches/candidates/crank-scatter-row/README.md) | Exact isolated gradients, full-model agreement with XLA and direct layout checks | Moderate risk: concentrated L1 writes, possible extra conversions on other shapes | Promote for split-row validation |
+| [Mock mesh logging](../patches/candidates/crank-mock-mesh/README.md) | 208 planning records isolated; explicit filters preserved | Low risk: extra host logs; no retroactive inference | Promote for profiled Crank TT-Sim |
+| [Transpose compute configuration](../patches/candidates/crank-transpose-compute/README.md) | Backward constraint query agrees with execution | Layout and L1 effects elsewhere unknown; no runtime estimate benchmark | Promote for matching compiler settings |
+
 ### Exercise a graph break
 
 `dynamic_mlp` reads an input mean with `.item()` and chooses whether to
