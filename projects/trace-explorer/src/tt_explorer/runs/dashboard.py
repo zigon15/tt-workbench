@@ -34,7 +34,8 @@ from tt_explorer.runs.trend import Trend
 from tt_explorer.ui.formatting import value
 from tt_explorer.ui.style import AMBER, ERROR, SUB, TEAL, font
 from tt_trace.artifacts import SuiteRerun, suite_for_run, suite_profile
-from tt_trace.benchmarks import METRICS, compare_metric, metric, xla_mode_label
+from tt_trace.benchmarks import METRICS, metric, xla_mode_label
+from tt_trace.history import capture_change
 from tt_trace.layout import read_stores
 
 
@@ -143,9 +144,17 @@ class RunsPage(QScrollArea):
                 "Source",
                 "Storage",
                 "Purpose",
+                "Median",
+                "vs previous",
+                "vs baseline",
+                "Range",
             ]
         )
         self.runs.setAccessibleName("Profiling runs")
+        for position, column in enumerate((4, 10, 11, 12, 13), start=2):
+            self.runs.header().moveSection(self.runs.header().visualIndex(column), position)
+        for column, width in enumerate((130, 111, 110, 164), 10):
+            self.runs.setColumnWidth(column, width)
         self.runs.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.runs)
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)
@@ -413,6 +422,8 @@ class RunsPage(QScrollArea):
         ]
         self.runs.blockSignals(True)
         self.runs.clear()
+        for column in range(10, 14):
+            self.runs.setColumnHidden(column, self.history.currentData() != "benchmark")
         chosen = None
         for e in self.visible:
             models = list(e.models.values())
@@ -583,7 +594,7 @@ class RunsPage(QScrollArea):
             repos = provenance.get("repositories", {})
             revision = repos.get("tt-mlir" if tt else "workbench", {})
             before = base.models.get(name, (None, {}))[1] if base else {}
-            row = compare_metric(before, meta, phase, key, self.threshold.value())
+            row = capture_change(self.selected, base, name, phase, key, self.threshold.value())
             stats = metric(meta, phase, key)
             delta = row["change_pct"]
             notes = row["warnings"] if before else ["No match"] if base else []
@@ -616,6 +627,7 @@ class RunsPage(QScrollArea):
                 title += f" · {meta['variant']}"
             configuration = f"{shape} · {mode} · {meta.get('precision', '')}"
             if meta.get("backend") == "ttsim":
+                configuration += f" · O{meta.get('optimizations', {}).get('optimization_level', 0)}"
                 configuration += " · " + (
                     "Full"
                     if meta.get("noc")
@@ -762,7 +774,51 @@ class RunsPage(QScrollArea):
             self.measure.currentData(),
             self.selected,
             self.grouping.currentData(),
+            baseline=base,
         )
+        if self.history.currentData() == "benchmark":
+            self.display_history(name)
+
+    def display_history(self, name):
+        """Keep capture rows selectable while showing the chart group's statistics."""
+        unit = self.trend.unit
+        header = self.runs.headerItem()
+        header.setText(10, f"{name or 'Median'} · {unit}")
+        header.setToolTip(
+            10, f"{self.phase.currentText()} · {self.measure.currentText()} · {name or ''}"
+        )
+        for index, entry in enumerate(self.visible):
+            row = self.runs.topLevelItem(index)
+            point = self.trend.by_path.get(entry.path)
+            for column in range(10, 14):
+                row.setText(column, "—")
+                row.setToolTip(
+                    column, "Model not in this run" if point is None else ", ".join(point.reasons)
+                )
+                row.setForeground(column, QColor(SUB))
+            if not point or point.reasons:
+                continue
+            count = len(point.entries)
+            row.setText(10, value(point.value) + (f" ×{count}" if count > 1 else ""))
+            row.setForeground(10, self.palette().text())
+            row.setToolTip(
+                10,
+                f"{name} · {self.measure.currentText()}\n"
+                + "\n".join(e.path.name for e in point.entries),
+            )
+            row.setText(13, f"{value(min(point.values))} – {value(max(point.values))}")
+            for column, reference, label in (
+                (11, point.previous_value, (point.previous_revision or "")[:9]),
+                (12, point.baseline_value, "Selected baseline"),
+            ):
+                delta = point.change(reference)
+                if delta is None:
+                    row.setToolTip(column, "No eligible matching measurement")
+                    continue
+                row.setText(column, f"{delta:+.2f}%")
+                row.setToolTip(column, f"{label}: {value(reference)} {unit}")
+                if self.measure.currentData() != "core_pct" and delta:
+                    row.setForeground(column, QColor(ERROR if delta > 0 else TEAL))
 
     def pick_run(self, path):
         # The plot is oldest first and omits runs without the current model.

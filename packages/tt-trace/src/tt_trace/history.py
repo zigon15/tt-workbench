@@ -370,6 +370,24 @@ def migration(entries):
         yield entry, entry.purpose
 
 
+def capture_change(entry, baseline, name, phase, key, threshold, *, comparable=None):
+    """Use the same eligibility for manual comparisons in the table and exports."""
+    from .trends import series
+
+    before = baseline.models.get(name, (None, {}))[1] if baseline else {}
+    result = compare_metric(before, entry.models[name][1], phase, key, threshold)
+    if not before:
+        result["warnings"] = ["No matching baseline"] if baseline else []
+    elif entry.purpose == "benchmark":
+        if comparable is None:
+            point = series([entry], name, phase, key, baseline=baseline)[0]
+            comparable = point.baseline_value is not None
+        if not comparable:
+            result.update(delta=None, change_pct=None, regression=None)
+            result["warnings"].append("ineligible or incompatible performance baseline")
+    return result
+
+
 def history_rows(entries, baseline=None, threshold=5, *, grouped=True):
     from .trends import identity, series
 
@@ -378,7 +396,9 @@ def history_rows(entries, baseline=None, threshold=5, *, grouped=True):
         identities = {e.path: identity(e, name) for e in entries if name in e.models}
         for phase in ("step", "forward", "backward"):
             for key in METRICS:
-                for point in series(entries, name, phase, key, grouped, identities=identities):
+                for point in series(
+                    entries, name, phase, key, grouped, identities=identities, baseline=baseline
+                ):
                     fields = point.fields()
                     for member in point.entries:
                         groups[member.path, name, phase, key] = fields
@@ -390,9 +410,16 @@ def history_rows(entries, baseline=None, threshold=5, *, grouped=True):
             for phase in ("step", "forward", "backward"):
                 for key, (_, unit) in METRICS.items():
                     stats = metric(meta, phase, key)
-                    comparison = compare_metric(before, meta, phase, key, threshold)
-                    if not before:
-                        comparison["warnings"] = ["No matching baseline"] if baseline else []
+                    fields = groups[entry.path, name, phase, key]
+                    comparison = capture_change(
+                        entry,
+                        baseline,
+                        name,
+                        phase,
+                        key,
+                        threshold,
+                        comparable=fields["history_baseline_median"] is not None,
+                    )
                     yield {
                         "run": entry.path.name,
                         "store": entry.path.parent.parent.name,
@@ -404,7 +431,7 @@ def history_rows(entries, baseline=None, threshold=5, *, grouped=True):
                         "investigation": provenance.get("investigation"),
                         "source_branch": provenance.get("source_branch"),
                         "optimizations": meta.get("optimizations", {}),
-                        **groups[entry.path, name, phase, key],
+                        **fields,
                         "run_id": meta.get("run_id"),
                         "attempt": entry.attempt(name),
                         "started_at": provenance.get("started_at"),

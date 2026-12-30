@@ -336,8 +336,8 @@ samples. Missing values appear as JSON `null` or blank CSV cells. Identified
 compiler mock dispatches and their pools are excluded; untimed calls remain.
 Increasing profiler buffers to recover missing timings costs host RAM.
 
-**Grouped history** selects the current model, shape, backend, mode, stack
-and precision. Each point uses the median of eligible capture medians, one
+**Grouped history** selects the current model, shape, backend, mode, stack,
+optimisation level and precision. Each point uses the median of eligible capture medians, one
 vote per capture. Its range spans those medians. Grouping requires the same
 Workbench revision, build, tier, purpose, patches, compiler settings and
 [ranking workload](../packages/tt-trace/src/tt_trace/ranking.py), including
@@ -346,9 +346,18 @@ Lines join adjacent eligible points in the same configuration. Excluded
 captures keep their raw measurements as separate points; missing values
 leave gaps. Concurrent host timings are excluded from grouping.
 
+**Performance comparisons** use `100 × (current − reference) / reference`.
+Previous means the last eligible group for a different Workbench commit
+in the filtered history. Compiler revisions can change, but model and
+fixture hashes, tier, settings, instrumentation and worker policy must match.
+The baseline uses the selected capture's own median even when filtered out.
+Invalid, missing, incompatible or zero references give no percentage.
+Lower cycle counts are improvements. Core participation has no assumed direction.
+
 History JSON and CSV retain each filtered capture, all phase metrics,
-workload and group IDs, membership, range, aggregate, and exclusion reasons.
-Individual mode uses one point per capture across configurations.
+workload and group IDs, membership, range, aggregate, previous revision,
+group changes, raw capture comparisons and exclusion reasons.
+Individual mode keeps the selected workload and shows one point per capture.
 History aggregation never changes the leaderboard or baseline comparisons.
 
 | Per-step metric | Calculation and coverage |

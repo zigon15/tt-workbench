@@ -81,8 +81,10 @@ labels for old captures. Select one or more runs and use **Classify history**
 to correct a label or restore Automatic. See [history categories](../docs/campaigns.md#history-categories).
 
 The [grouped chart](../docs/campaigns.md#measurement-limits) highlights the
-selected Workbench revision. Click a repeated point (×N) to choose a capture.
-Individual captures shows every measurement. JSON and CSV include all
+selected Workbench revision. The Performance table shows the selected
+model's median, range and percentage changes against the previous comparable
+commit and the selected baseline. Click a repeated point (×N) to choose
+a capture. Individual mode separates repeats. JSON and CSV include all
 metrics for the filtered history, including hidden series.
 
 **Runs → Benchmarks** previews and launches [benchmark tiers](../benchmarks/README.md#benchmark-tiers)

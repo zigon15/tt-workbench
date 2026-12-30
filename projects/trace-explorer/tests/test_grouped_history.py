@@ -12,6 +12,7 @@ from tt_explorer.analysis.trends import series
 from tt_explorer.exports.history import export_history
 from tt_explorer.runs.menu import run_menu
 from tt_explorer.runs.store import classify
+from tt_explorer.ui.style import ERROR, TEAL
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import save
 from tt_trace.ranking import TOLERANCES
@@ -110,7 +111,7 @@ def test_history_scope_selection_and_group_members(tmp_path):
     menu.close()
     assert page.selected.path.name == "a"
     page.grouping.setCurrentIndex(1)
-    assert len(chart.points) == 3
+    assert len(chart.points) == 2  # Individual mode still isolates training from inference.
     page.history.setCurrentIndex(page.history.findData("experiments"))
     assert page.selected.path == experiment and len(page.visible) == 1
     assert settings.value("runs/history") == "experiments"
@@ -163,4 +164,56 @@ def test_verification_does_not_replace_performance_history(tmp_path):
     assert read_entry(first).purpose == read_entry(other).purpose == "verification"
     assert page.history.itemText(page.history.findData("verification")) == "Verification (3)"
     assert page.history.itemText(page.history.findData("")) == "All runs (5)"
+    viewer.close()
+
+
+def test_commit_deltas_follow_chart_filters_and_pinned_baseline(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    pinned = record(tmp_path, "a", 100, revision="a")
+    record(tmp_path, "b", 90, revision="b")
+    record(tmp_path, "c", 70, revision="b")
+    record(tmp_path, "d", 10, revision="c", numeric_pass=False)
+    record(tmp_path, "e", 200, revision="d", optimizations={"optimization_level": 2})
+    record(tmp_path, "f", 88, revision="e")
+    viewer = Viewer(tmp_path)
+    viewer.show()
+    app.processEvents()
+    page = viewer.runs_page
+    page.pin_baseline(pinned.name)
+    chart = page.trend
+    assert len(chart.points) == 4
+    assert [p.value for p in chart.groups] == [100, 80, 10, 88]
+    assert chart.point_color(1) == TEAL and chart.point_color(3) == ERROR
+    assert chart.groups[2].reasons and not chart.groups[2].previous_group
+    assert "Previous bbbbbbbb" in chart.details(3)
+    assert "Baseline · 100 cycles · -12.00%" in chart.details(3)
+    assert page.runs.currentItem().text(11) == "+10.00%"
+    assert page.runs.currentItem().text(12) == "-12.00%"
+    assert page.runs.topLevelItem(3).text(13) == "70 – 90"
+    for filtered in (False, True):
+        if filtered:
+            page.search.setText("e" * 20)
+            assert len(page.visible) == 1
+            assert page.runs.currentItem().text(11) == "—"
+        path = tmp_path / "history.zip"
+        export_history(page.visible, path, page.baseline_entry())
+        with ZipFile(path) as archive:
+            for data in (
+                json.loads(archive.read("history.json"))["metrics"],
+                csv.DictReader(StringIO(archive.read("history.csv").decode())),
+            ):
+                rows = {
+                    r["run"]: r for r in data if r["phase"] == "step" and r["metric"] == "cycles"
+                }
+                assert float(rows["f"]["history_baseline_change_pct"]) == -12
+                if filtered:
+                    assert not rows["f"]["previous_change_pct"]
+                else:
+                    assert float(rows["f"]["previous_change_pct"]) == 10
+                    assert rows["f"]["previous_revision"] == "b" * 40
+                    assert rows["f"]["previous_group"] == rows["b"]["group_id"]
+                    assert float(rows["b"]["previous_change_pct"]) == -20
+                    assert not rows["d"]["previous_change_pct"]
+                    assert not rows["e"]["history_baseline_change_pct"]
+                    assert not rows["e"]["change_pct"]
     viewer.close()

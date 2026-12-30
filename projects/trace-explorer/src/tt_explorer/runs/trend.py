@@ -27,15 +27,17 @@ class Trend(QWidget):
         self.selected_index = self.hover = None
         self.limits = None
 
-    def plot(self, entries, model, phase, key, selected, grouped=True):
+    def plot(self, entries, model, phase, key, selected, grouped=True, *, baseline=None):
         self.clear_hover()
         self.model = model
         self.phase = phase
+        self.key = key
         self.metric_label, self.unit = METRICS[key]
         self.points = []
         self.selected_index = None
-        self.groups = series(entries, model, phase, key, grouped)
-        if grouped and selected and model in selected.models:
+        self.groups = series(entries, model, phase, key, grouped, baseline=baseline)
+        self.by_path = {entry.path: point for point in self.groups for entry in point.entries}
+        if selected and model in selected.models:
             target = history_workload(selected.models[model][1])
             self.groups = [point for point in self.groups if point.workload_id == target]
         for point in self.groups:
@@ -52,7 +54,7 @@ class Trend(QWidget):
             if selected and entry.path == selected.path:
                 self.selected_index = len(self.points)
             self.points.append((entry, point.value, ok))
-        known = [v for _, v, _ in self.points if v is not None]
+        known = [v for group in self.groups for v in group.values]
         self.limits = (min(known), max(known)) if known else None
         self.layout_points()
         self.setAccessibleDescription(
@@ -91,7 +93,7 @@ class Trend(QWidget):
         extra = [
             revisions,
             entry.patch_label,
-            entry.tier or entry.purpose,
+            entry.tier or entry.label,
             (
                 f"{meta.get('frontend', meta.get('backend', ''))} · {meta.get('backward', '')} · "
                 f"{meta.get('precision', '')} · O{meta.get('optimizations', {}).get('optimization_level', '?')}"
@@ -106,6 +108,12 @@ class Trend(QWidget):
             )
         if point.reasons:
             extra.append("Excluded from grouping: " + ", ".join(point.reasons))
+        if (delta := point.change(point.previous_value)) is not None:
+            extra.append(
+                f"Previous {point.previous_revision[:8]} · {value(point.previous_value)} {self.unit} · {delta:+.2f}%"
+            )
+        if (delta := point.change(point.baseline_value)) is not None:
+            extra.append(f"Baseline · {value(point.baseline_value)} {self.unit} · {delta:+.2f}%")
         return (
             f"{entry.title} · {entry.date}\n{meta.get('run_id') or entry.path.name}\n"
             f"{self.model} · {self.phase} · {self.metric_label}: {self.reading(index)}\n"
@@ -232,6 +240,15 @@ class Trend(QWidget):
         else:
             p.drawText(self.rect(), center, "No measured samples for this selection")
 
+        if self.limits and hi > lo:
+            p.setPen(QPen(QColor(SUB), 1))
+            for i, point in self.locations.items():
+                samples = self.groups[i].values
+                if len(samples) > 1:
+                    scale = (self.bottom - self.top) / (hi - lo)
+                    start = self.bottom - (min(samples) - lo) * scale
+                    end = self.bottom - (max(samples) - lo) * scale
+                    p.drawLine(QPointF(point.x(), start), QPointF(point.x(), end))
         p.setPen(QPen(QColor(BLUE), 2))
         for i, point in self.locations.items():
             if (
@@ -242,7 +259,7 @@ class Trend(QWidget):
             ):
                 p.drawLine(self.locations[i - 1], point)
         for i, point in self.locations.items():
-            color = QColor(TEAL if self.points[i][2] else ERROR)
+            color = QColor(self.point_color(i))
             p.setPen(QPen(color, 2))
             p.drawEllipse(point, 3, 3)
         if self.hover is not None:
@@ -259,7 +276,7 @@ class Trend(QWidget):
         i = self.selected_index
         point = self.locations.get(i)
         if point is not None:
-            p.setBrush(QColor(TEAL if self.points[i][2] else ERROR))
+            p.setBrush(QColor(self.point_color(i)))
             p.setPen(QPen(QColor(BRIGHT), 2))
             p.drawEllipse(point, 6, 6)
 
@@ -271,7 +288,15 @@ class Trend(QWidget):
         p.drawText(selected, center, self.revision(i))
 
         text = self.reading(i)
+        group = self.groups[i]
+        if (delta := group.change(group.previous_value)) is not None:
+            text += f"   ·   previous {delta:+.2f}%"
+        if (delta := group.change(group.baseline_value)) is not None:
+            text += f"   ·   baseline {delta:+.2f}%"
         p.setFont(font(12, True))
+        text = p.fontMetrics().elidedText(
+            text, Qt.TextElideMode.ElideRight, max(0, self.width() - 20)
+        )
         width = p.fontMetrics().horizontalAdvance(text) + 16
         height = p.fontMetrics().height() + 6
         left = max(4, min(x - width / 2, self.width() - width - 4))
@@ -282,3 +307,12 @@ class Trend(QWidget):
         p.drawRoundedRect(badge, 4, 4)
         p.setPen(QColor(BRIGHT))
         p.drawText(badge, center, text)
+
+    def point_color(self, index):
+        if not self.points[index][2]:
+            return ERROR
+        group = self.groups[index]
+        delta = group.change(group.previous_value)
+        if delta is not None and self.key != "core_pct":
+            return ERROR if delta > 0 else TEAL if delta < 0 else BLUE
+        return TEAL
