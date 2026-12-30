@@ -28,8 +28,10 @@ and passed with the guard, including the lossless widening control.
 With the [BatchNorm revision](../crank-batch-norm/README.md), `1e63fb2b`
 resolved all 15 failing elements from `c30ebd48` and passed both spatial
 controls.
-The [ResNet-18 comparison](../../../docs/crank.md#native-training-integration)
-also changed BatchNorm. It cannot isolate the source of the regression.
+The [ResNet-18 comparison](../../../docs/crank.md#resnet-18-isolation)
+holds BatchNorm fixed and confirms that forward uses the rounded
+inverse standard deviation. Whole-model gradient direction remains
+poor despite [80 passing local checks](../../../docs/crank.md#local-batchnorm-and-relu-checks).
 
 ## Limitations
 

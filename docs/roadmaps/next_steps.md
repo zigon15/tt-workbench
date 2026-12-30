@@ -20,8 +20,8 @@ The [kernel improvement backlog](kernel_improvements.md) tracks possible
 replacements for correctness workarounds.
 
 Six [compiled TT-Crank fixes](../crank.md#candidate-decisions) are
-standard. Isolate the
-ResNet-18 gradient regression before promoting the BatchNorm combination.
+standard. Review training BatchNorm and BF16 rounding together for
+operator correctness. Keep full-model gradient quality separate.
 
 ### TT-Crank levels 1 and 2
 

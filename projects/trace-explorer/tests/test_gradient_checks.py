@@ -216,6 +216,8 @@ def test_saved_cpu_failure_counts_follow_filters_and_exports(app, trace, gradien
 def test_relu_probes_and_exports(app, trace, gradients, tmp_path, phase):
     manifest = trace / "manifest.json"
     save(manifest, {**load(manifest), "probe_relu": "*", "probe_batchnorm": "*"})
+    (trace / "graphs").mkdir(exist_ok=True)
+    save(trace / "graphs/batchnorm.json", {"bn1": 1e-5})
     gradients["tensors"][0].update(probe="relu#1", role="output", mask_changes=3, elements=50)
     gradients["tensors"][1].update(
         probe="relu#1", role="grad_in", gate_errors=0, mask_error_pct=75.0
@@ -238,6 +240,7 @@ def test_relu_probes_and_exports(app, trace, gradients, tmp_path, phase):
     view.display(True, True)
     assert "ReLU diagnostics" in view.check_title.text()
     assert "BatchNorm diagnostics" in view.check_title.text()
+    assert all(file != "graphs/batchnorm.json" for _, file in state.run.graph_files)
     assert not view.checks.isColumnHidden(9)
     if phase != "backward":
         assert view.checks.item(0, 9).text() == "3"

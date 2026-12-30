@@ -20,8 +20,13 @@ def markers(location):
     )
 
 
+def graph_indexes(run):
+    """Only graph exports contain nodes. BatchNorm probe metadata stores layer epsilons."""
+    return (p for p in (run / "graphs").glob("*.json") if p.name != "batchnorm.json")
+
+
 def graph_nodes(run):
-    return {n["id"]: n for file in (run / "graphs").glob("*.json") for n in load(file)["nodes"]}
+    return {n["id"]: n for file in graph_indexes(run) for n in load(file)["nodes"]}
 
 
 def lowering(run):

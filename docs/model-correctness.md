@@ -3,6 +3,25 @@
 This report preserves strict results. See [known issues](known_issues.md)
 for accepted and deferred findings and [notes](../notes.md) for active work.
 
+## Interpreting BF16 agreement
+
+The saved default-size inference checks all pass: 24/24 for aligned XLA
+and 8/8 for Crank level 0 including the decoder recovery. Across those
+same levels, six of eight models per level retain good training gradient
+direction and magnitude. Three pass strictly; the [three small CNNs](#small-cnn-gradients)
+have local numerical differences. This combines controls and targeted
+checks across builds. Crank levels 1 and 2 have [Tiny MLP training
+evidence](optimisations.md#native-crank-optimisation-levels) only.
+
+Magnitude alone can hide a large change in the update. For gradient norm
+ratio `r` and cosine `c`, relative L2 is `sqrt(1 + r² − 2rc)`. At equal
+norms, cosine 0.9995 gives about 3% relative error; 0.81 gives about
+62%. [ResNet-18](#resnet-18-resolution-checks) reaches the latter range
+at 64×64. [AlexNet](#alexnet-training) has a high overall cosine but
+weaker first-layer gradients. BF16 rounding can change activation masks
+and amplify small errors. A single backward step cannot establish that
+those changes are harmless during training.
+
 ## TT-XLA results
 
 After [promotion](stack-alignment.md#layout-and-filter-promotion), the

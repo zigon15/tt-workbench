@@ -16,6 +16,7 @@ from tt_trace.cycles import read_kernel_cycles
 from tt_trace.layout import read_stores
 from tt_trace.noc import clock_mhz, read_traffic, topology_for_run
 from tt_trace.traces import (
+    graph_indexes,
     graph_nodes,
     lowering,
     read_trace,
@@ -428,9 +429,7 @@ class Run:
             "tt_forward": "TT-XLA · Forward",
             "tt_backward": "TT-XLA · Backward",
         }
-        for file in sorted(
-            (self.path / "graphs").glob("*.json"), key=lambda f: (f.stem != "fx", f.name)
-        ):
+        for file in sorted(graph_indexes(self.path), key=lambda f: (f.stem != "fx", f.name)):
             files.append((names.get(file.stem, file.stem), f"graphs/{file.name}"))
         for file in sorted({op["file"] for op in self.ir}):
             files.append((Path(file).name, file))

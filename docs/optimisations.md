@@ -191,6 +191,9 @@ remain opt-in on Crank. [Native training checks](crank.md#native-training-integr
 recovered all seven previously blocked training models on the initial
 combined build. These untimed checks establish execution and record
 strict numerical failures. They provide no speed comparison.
+The [ResNet-18 isolation](crank.md#resnet-18-isolation) measures each
+change. [Local checks](crank.md#local-batchnorm-and-relu-checks)
+distinguish correct BatchNorm arithmetic from changes in ReLU masks.
 
 ### Native Crank optimisation levels
 

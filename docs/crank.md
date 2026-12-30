@@ -225,25 +225,83 @@ indexed pooling and seven transposed convolutions. Its output and
 gradients differed from XLA `118cd5b6`; matching overall trends alone
 cannot establish a pre-existing mismatch.
 
-`8434e53a` repeated **only** ResNet-18 64×64 with the revised BatchNorm
-and rounding guard (`9d8688011452`). Same model, fixture and CPU hashes,
-20 forward `rsqrt` operations, no fallbacks. The combined revision
+### ResNet-18 isolation
+
+`0702a167` (snapshot `04b22ff974eb`, build `fbe75c338888`) isolated the
+revised BatchNorm without the rounding guard. Its TT-MLIR tree matches
+`c30ebd48`. `8434e53a` used both changes (`9d8688011452`). Both repeated
+ResNet-18 64×64 only. Same model, fixture and CPU hashes as `42b91d40`,
+20 forward `rsqrt` operations, HiFi4 and FP32 accumulation on all 63
+applicable dispatches, no fallbacks. The combined revision
 **regressed gradient direction** against `42b91d40` despite the isolated
-layer passes. Attribution to either change alone is inconclusive.
+layer passes.
 
-| Measurement | Initial → revised |
-|---|---:|
-| Strict tensors passing | 1/64 → 1/64 |
-| Output relative L2 | 0.057439 → 0.056938 |
-| Parameter cosine / norm ratio | 0.810273 / 1.051562 → 0.806842 / 1.036621 |
-| Weakest cosine, `layer1.1.bn2.bias.grad` | 0.726402 → 0.674820 |
-| Calls / tracked peak bytes | 2,468 / 5,894,367,348 → 2,604 / 5,797,572,724 |
-| Host RSS GiB / reserved | 7.27 / 31.57 → 7.17 / 31.89 |
+| Measurement | Initial `42b91d40` | Revised BN `0702a167` | Both `8434e53a` |
+|---|---:|---:|---:|
+| Strict tensors passing | 1/64 | 1/64 | 1/64 |
+| Output relative L2 | 0.057439 | 0.056567 | 0.056938 |
+| Parameter cosine / norm ratio | 0.810273 / 1.051562 | 0.804208 / 1.073430 | 0.806842 / 1.036621 |
+| Weakest cosine, `layer1.1.bn2.bias.grad` | 0.726402 | 0.750637 | 0.674820 |
+| Calls / tracked peak bytes | 2,468 / 5,894,367,348 | 2,504 / 5,797,557,364 | 2,604 / 5,797,572,724 |
+| Host RSS GiB / reserved | 7.27 / 31.57 | 7.18 / 31.03 | 7.17 / 31.89 |
 
-For `conv1.weight.grad`, `tt-profile compare` found 456 new failing
+The last two columns have byte-identical forward and backward TTIR.
+Without the guard, TTNN saves a rounded inverse standard deviation but
+multiplies the weight by the unrounded `%92`. With the guard it uses
+`%96` after the round trip. The guard improves the aggregate norm ratio,
+but 11 new elements of the weakest gradient fail, three recover and
+27 persistent failures worsen. Device timing was off.
+
+For the initial and combined `conv1.weight.grad`, `tt-profile compare`
+found 456 new failing
 elements, 415 resolved and 4,279 worsened. The revised gradients also
 differ from XLA `118cd5b6` (cross-frontend cosine 0.833380). This fails
 the no-worsening requirement for attributing the result to a known issue.
+
+### Local BatchNorm and ReLU checks
+
+`fc756227` (snapshot `faa18d618695`, build `01910a123e9f`) used the
+promoted base plus `crank-bf16-roundtrip` and `crank-batch-norm`. It
+reproduced the TT-MLIR tree `efe40b0a8d18` and TT-Metal tree `08b68be55901`
+of `8434e53a`. Same level 0, seed 7, 64×64, batch two, one untimed
+native BF16 step and one worker. Both [probe patterns](campaigns.md#batchnorm-probes)
+were `*`. No graph breaks or fallbacks. `tt-profile compare --model-only`
+confirmed **all 64 model tensors were identical** to the unprobed run,
+including the weak gradients. The CPU model tensor hash matched too.
+
+Replaying each layer on CPU with the **device input and incoming gradient**
+separates local arithmetic from accumulated model error. All 80 strict
+checks passed, including the shortcut projections.
+
+| Local tensor | Exact / total | Maximum absolute error |
+|---|---:|---:|
+| Output | 20/20 | 0 |
+| Weight gradient | 20/20 | 0 |
+| Bias gradient | 20/20 | 0 |
+| Input gradient | 14/20 | 0.00000763 |
+
+The largest local input-gradient relative L2 was 3.20×10⁻⁷ or less.
+The first convolution already differed from CPU at the input to `bn1`
+(relative L2 0.368%, max 0.0078125). `bn1` returned the exact CPU answer
+for that input. The first ReLU had 54 different mask positions in
+131,072. All 17 ReLUs applied their own masks exactly. At the last ReLU,
+124 of 4,096 positions differed. Gradient relative L2 across this gate
+rose from 0.096% to 21.51%, with 99.998% of the immediate squared error
+at the changed positions. At `layer1.1.bn2`, incoming gradient relative
+L2 was already 63.55%. Its bias gradient matched the CPU reduction of
+that gradient exactly.
+
+This explains why the layer checks can pass while whole-model gradient
+direction fails. It does not establish the cause of every changed mask,
+training convergence or a whole-model pass. The [regression](#resnet-18-isolation)
+remains excluded from rankings.
+
+**Report recovery.** The worker completed and saved both phases. The
+original report mistook `graphs/batchnorm.json` for a graph index.
+`tt-profile replay` recovered the report after correcting the reader.
+The suite retains its failed report status. The diagnostic recorded
+2,608 calls, 5,876,478,068 tracked peak bytes and peak host RSS
+7.23/31.41 GiB. These costs include instrumentation.
 
 ### Candidate decisions
 
@@ -256,7 +314,9 @@ Five promoted sets touch only `tt-crank/`. Cast truncation changes
 shared TT-MLIR code. FileCheck covers the shared rewrite. No aligned
 XLA device capture used it. The [offline promotion test](../tests/test_crank_stack.py)
 reproduces the original selection hash and the exact TT-MLIR trees from
-`c30ebd48` and `8434e53a` with the remaining candidates reapplied.
+`c30ebd48` and `8434e53a` with the remaining candidates reapplied. Both
+aligned checkouts have standard TT-MLIR tree `b4b9da02b974`; Crank
+standard build `de2d173b2db7` passed the Blackhole addition smoke test.
 
 | Fix | Evidence and scope | Cost and memory risk | Decision |
 |---|---|---|---|
@@ -266,8 +326,8 @@ reproduces the original selection hash and the exact TT-MLIR trees from
 | [Scalar results](../patches/fixes/crank-scalar-results/README.md) | Counter writeback and vector control pass. | Low: possible reshape | Promoted |
 | [Convolution backward](../patches/fixes/crank-conv-backward/README.md) | Four exact gradient cases and three small CNN comparisons. Ungrouped, unit dilation. | Moderate: permutations and filter intermediates | Promoted |
 | [erf](../patches/fixes/crank-erf/README.md) | Both direct derivatives and all 59 Transformer and ViT tensors pass. | Low: unary dispatch and output | Promoted |
-| [BF16 rounding](../patches/candidates/crank-bf16-roundtrip/README.md) | TTIR and TTNN FileCheck and all three BatchNorm sizes pass. Full-model attribution inconclusive. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Investigate the combined regression |
-| [Training BatchNorm](../patches/candidates/crank-batch-norm/README.md) | Both updates and all 12 layer tensors pass with scalar results and BF16 rounding. ResNet-18 gradient direction regressed. | High: FP32 reductions and temporaries, 91–93 calls per layer | Investigate further |
+| [BF16 rounding](../patches/candidates/crank-bf16-roundtrip/README.md) | Both dialect checks pass. Fixes 15 singleton errors and restores the rounded value in forward. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Recommend promotion for FP32 → BF16 → FP32 |
+| [Training BatchNorm](../patches/candidates/crank-batch-norm/README.md) | Both updates, 12 isolated tensors and 80 local checks pass. Whole-model direction still fails. | High: FP32 reductions and temporaries, 91–93 calls per layer | Recommend promotion with rounding for the verified operator scope |
 
 ### Exercise a graph break
 

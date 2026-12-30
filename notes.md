@@ -7,10 +7,12 @@ and check [known issues](docs/known_issues.md) before adding work.
 
 ### TT-Crank
 
-- [ ] Isolate the [ResNet-18 gradient regression](docs/crank.md#native-training-integration)
-  (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
-  The BatchNorm revision and rounding guard pass layer checks but reduce
-  `layer1.1.bn2.bias.grad` cosine from 0.726 to 0.675 in the full graph.
+- [ ] Decide on [training BatchNorm and BF16 rounding](docs/crank.md#candidate-decisions)
+  together for compiled operator correctness.
+- [ ] Track the [ResNet-18 gradient regression](docs/crank.md#local-batchnorm-and-relu-checks)
+  separately (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
+  All 80 local BatchNorm checks pass. The stem convolution already differs
+  from CPU; changed ReLU masks amplify the gradient error.
 - [ ] Extend [TT-Crank level 1 and 2 coverage](docs/roadmaps/next_steps.md#tt-crank-levels-1-and-2)
   beyond the passing Tiny MLP training checks.
 

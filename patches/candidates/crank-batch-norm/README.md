@@ -32,8 +32,11 @@ checks the expression against eager CPU across two updates.
 With both dependencies, the two direct cases and all 12 layer tensors
 pass. See [saved statistics](../../../docs/crank.md#batchnorm-saved-statistics)
 for the device checks and costs.
-[ResNet-18](../../../docs/crank.md#native-training-integration) still fails
-gradient quality. The combined revision worsened the weakest cosine.
+[ResNet-18](../../../docs/crank.md#resnet-18-isolation) still fails gradient
+quality. The combined revision worsened the weakest cosine. [Local replay](../../../docs/crank.md#local-batchnorm-and-relu-checks)
+passed all 80 checks, including exact output and parameter gradients at
+every BatchNorm. The weak bias gradient already receives a different input
+gradient from the downstream graph.
 
 ## Performance
 

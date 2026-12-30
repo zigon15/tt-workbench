@@ -18,6 +18,7 @@ from profiler.tensors import fingerprint, read_tensors
 from tt_trace.artifacts import load, save
 from tt_trace.benchmarks import compare_metric
 from tt_trace.ranking import failures
+from tt_trace.traces import graph_nodes
 
 
 def test_probe_request():
@@ -96,6 +97,8 @@ def test_crank_local_batchnorm_comparison(tmp_path):
             assert resolve_job(meta).profiles == (profile,)
             assert "BatchNorm diagnostics" in failures(meta)
             save(run / "graphs/batchnorm.json", {"bn1": 1e-5, "bn2": 1e-5})
+            save(run / "graphs/forward.json", {"nodes": [{"id": "forward:x"}]})
+            assert graph_nodes(run) == {"forward:x": {"id": "forward:x"}}
         save(run / "manifest.json", meta)
         torch.save(fixture, run / "inputs/fixture.pt")
         torch.save(data, run / "inputs/eager.pt")
