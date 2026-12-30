@@ -127,6 +127,7 @@ def test_forward_only_cosine_visible_and_exported(app, trace, tmp_path):
 
 def test_dashboard_and_history_keep_both_results(app, trace, gradients, tmp_path):
     window = Viewer(tmp_path)
+    window.runs_page.history.setCurrentIndex(window.runs_page.history.findData(""))
     table = window.runs_page.results
     row = table.topLevelItem(0)
     assert row.text(2) == "Mismatch"

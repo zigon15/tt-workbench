@@ -77,6 +77,7 @@ def test_archive_ui_cancel_and_confirm(trace, profile, tmp_path, app):
     w.show()
     app.processEvents()
     page = w.runs_page
+    page.history.setCurrentIndex(page.history.findData(""))
     for accepted in (False, True):
 
         def answer(accept=accepted):

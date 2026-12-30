@@ -47,6 +47,7 @@ class CaptureThread(QThread):
                 on_progress=self.update.emit,
                 cancelled=self.cancelled,
                 allow_dirty=self.allow_dirty,
+                purpose=self.selection.get("purpose"),
             )
             self.code = result.code
         except Exception as exc:  # noqa: BLE001
@@ -76,7 +77,7 @@ class CaptureController(QObject):
     def primary(self):
         self.configure("new")
 
-    def configure(self, mode, source=None):
+    def configure(self, mode, source=None, *, purpose=None):
         if self.thread_job:
             return
         try:
@@ -96,9 +97,10 @@ class CaptureController(QObject):
             if mode != "new" and source is None:
                 source = self.host.run.meta
             if source and "profiles" not in source:
+                purpose = purpose or source.get("provenance", {}).get("purpose")
                 source = saved_profile(source)
             if mode == "again":
-                self.capture(source)
+                self.capture(source, selection={"purpose": purpose} if purpose else None)
                 return
             dialog = ProfileDialog(self.host, catalog(), self.host.output, source)
             try:

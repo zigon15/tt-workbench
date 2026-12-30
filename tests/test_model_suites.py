@@ -236,6 +236,7 @@ def test_filtered_history_and_thresholds(tmp_path):
     w.show()
     app.processEvents()
     page = w.runs_page
+    page.history.setCurrentIndex(page.history.findData(""))
     page.baseline.setCurrentIndex(page.baseline.findData("first"))
     assert page.results.topLevelItem(0).text(6) == "+10.00%"
     for query, values in (("", [100, 110]), ("second", [110])):

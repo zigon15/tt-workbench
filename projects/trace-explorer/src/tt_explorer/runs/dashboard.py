@@ -28,7 +28,7 @@ from tt_explorer.analysis.history import catalogue, read_entry
 from tt_explorer.exports.history import export_history
 from tt_explorer.profiling.help import FIDELITIES
 from tt_explorer.runs.availability import CapturedData
-from tt_explorer.runs.menu import can_change, model_menu, remove_runs, run_menu
+from tt_explorer.runs.menu import can_change, model_menu, remove_runs, review_history, run_menu
 from tt_explorer.runs.store import check_entry
 from tt_explorer.runs.trend import Trend
 from tt_explorer.ui.formatting import value
@@ -71,29 +71,43 @@ class RunsPage(QScrollArea):
         layout.setContentsMargins(18, 12, 18, 16)
         layout.setSpacing(10)
         self.rows = []
-        top, actions = self.paired_row(layout)
+        filters, buttons = self.paired_row(layout, minimum=1380)
+        top, search = self.paired_row(filters, minimum=740)
+        actions, launch = self.paired_row(buttons, minimum=740)
         title = QLabel("Runs")
         title.setFont(font(21, True))
         top.addWidget(title)
         self.history = QComboBox()
         self.history.setAccessibleName("History")
-        for label, scope in (
-            ("Benchmarks", "benchmark"),
-            ("Experiments", "experiments"),
-            ("All runs", ""),
-            ("Unclassified", "unclassified"),
-        ):
+        self.scopes = {
+            "benchmark": "Performance",
+            "verification": "Verification",
+            "experiments": "Experiments",
+            "diagnostic": "Diagnostics",
+            "": "All runs",
+            "unclassified": "Unclassified",
+        }
+        for scope, label in self.scopes.items():
             self.history.addItem(label, scope)
-        default = "experiments" if host.output.name == "experiments" else "benchmark"
+        default = "benchmark"
         self.preference = (
             host.settings.value("runs/history", default) if host.settings is not None else default
         )
         self.history.setCurrentIndex(max(0, self.history.findData(self.preference)))
         top.addWidget(self.history)
+        self.model_filter = QComboBox()
+        self.model_filter.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.model_filter.setMinimumContentsLength(11)
+        self.model_filter.setAccessibleName("Filter runs by model")
+        self.model_filter.setToolTip("Show runs containing this model and select it in the chart.")
+        self.model_filter.currentIndexChanged.connect(self.filter)
+        top.addWidget(self.model_filter)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search models, patches, commits, branches, status…")
         self.search.setClearButtonEnabled(True)
-        top.addWidget(self.search, 1)
+        search.addWidget(self.search, 1)
         self.kind = QComboBox()
         for label, key in (
             ("All types", ""),
@@ -103,16 +117,18 @@ class RunsPage(QScrollArea):
             ("Unarchived", "full"),
         ):
             self.kind.addItem(label, key)
-        top.addWidget(self.kind)
+        search.addWidget(self.kind)
         self.dirty = QCheckBox("Dirty only")
-        top.addWidget(self.dirty)
+        search.addWidget(self.dirty)
         self.refresh_button = button(actions, "Refresh", lambda: self.reload(keep_filters=True))
+        self.review = button(actions, "Review history…", lambda: review_history(self))
+        self.review.setToolTip("Preview inferred categories for older runs in both stores")
         self.campaigns = button(actions, "Benchmarks…", self.show_campaigns)
         self.campaigns.setToolTip("Choose a benchmark tier or manage custom campaigns")
-        self.leaderboard = button(actions, "Leaderboard…", self.show_leaderboard)
-        self.open_folder = button(actions, "Open folder…", host.open_folder)
+        self.leaderboard = button(launch, "Leaderboard…", self.show_leaderboard)
+        self.open_folder = button(launch, "Open folder…", host.open_folder)
         self.open_folder.setToolTip("Open a saved run or suite · Ctrl+O")
-        self.new_run = button(actions, "New run…", host.profile.primary)
+        self.new_run = button(launch, "New run…", host.profile.primary)
         self.new_run.setToolTip("Create a profile · Ctrl+N")
         self.new_run.setStyleSheet(f"color:{TEAL};font-weight:600")
         self.runs = table(
@@ -277,19 +293,21 @@ class RunsPage(QScrollArea):
         dialog.deleteLater()
         self.reload(keep_filters=True)
 
-    def paired_row(self, parent):
+    def paired_row(self, parent, *, minimum=860):
         row = QHBoxLayout()
         left, right = QHBoxLayout(), QHBoxLayout()
         row.addLayout(left, 1)
         row.addLayout(right)
         parent.addLayout(row)
-        self.rows.append(row)
+        self.rows.append((row, minimum))
         return left, right
 
     def resizeEvent(self, event):
         direction = QBoxLayout.Direction
-        for row in self.rows:
-            row.setDirection(direction.TopToBottom if self.width() < 860 else direction.LeftToRight)
+        for row, minimum in self.rows:
+            row.setDirection(
+                direction.TopToBottom if self.width() < minimum else direction.LeftToRight
+            )
         super().resizeEvent(event)
         self.size_source()
 
@@ -344,17 +362,25 @@ class RunsPage(QScrollArea):
             entries.insert(0, read_entry(path))
         initial = not self.entries
         self.entries = entries
+        counts = Counter(e.scope for e in entries)
+        counts[""] = len(entries)
+        for i, (scope, label) in enumerate(self.scopes.items()):
+            self.history.setItemText(i, f"{label} ({counts[scope]})")
+        previous_model = self.model_filter.currentData() if keep_filters else None
+        self.model_filter.blockSignals(True)
+        self.model_filter.clear()
+        self.model_filter.addItem("All models", None)
+        for model in sorted(
+            {m.get("experiment", name) for e in entries for name, (_, m) in e.models.items()}
+        ):
+            self.model_filter.addItem(model, model)
+        self.model_filter.setCurrentIndex(max(0, self.model_filter.findData(previous_model)))
+        self.model_filter.blockSignals(False)
         if initial or not keep_filters or (path and path == self.host.profile.path):
             scope = self.preference
             target = next((e for e in entries if e.path == path), None)
             if target and scope and target.scope != scope:
-                scope = ""
-            elif (
-                scope == "benchmark"
-                and entries
-                and not any(e.scope == "benchmark" for e in entries)
-            ):
-                scope = ""  # Older standalone stores may predate campaign metadata.
+                scope = target.scope
             self.history.blockSignals(True)
             self.history.setCurrentIndex(max(0, self.history.findData(scope)))
             self.history.blockSignals(False)
@@ -376,10 +402,13 @@ class RunsPage(QScrollArea):
     def filter(self, *_, path=None):
         if path is None and self.selected:
             path = self.selected.path
+        model = self.model_filter.currentData()
         self.visible = [
             e
             for e in self.entries
             if not self.history.currentData() or self.history.currentData() == e.scope
+            if not model
+            or any(m.get("experiment", name) == model for name, (_, m) in e.models.items())
             if e.matches(self.search.text(), self.kind.currentData(), self.dirty.isChecked())
         ]
         self.runs.blockSignals(True)
@@ -410,11 +439,11 @@ class RunsPage(QScrollArea):
                     f"{count}/{len(models)} passed",
                     status,
                     e.storage,
-                    e.purpose.capitalize(),
+                    e.label,
                 ],
             )
             item.setToolTip(1, str(e.path))
-            item.setToolTip(9, f"{e.purpose} · {e.path.parent.parent}")
+            item.setToolTip(9, f"{e.label} · {e.classification[1]} · {e.path.parent.parent}")
             item.setToolTip(7, e.patch_label)
             item.setForeground(
                 3,
@@ -493,7 +522,7 @@ class RunsPage(QScrollArea):
             if entry.patch_label:
                 info.insert(0, "Optional patches: " + entry.patch_label)
             if len(read_stores(self.host.output)) > 1:
-                info.insert(0, f"{entry.purpose.capitalize()} · {entry.path.parent.parent.name}")
+                info.insert(0, f"{entry.label} · {entry.path.parent.parent.name}")
             info.append(entry.description)
             info.append(entry.meta.get("error"))
             self.source.setText(
@@ -504,6 +533,15 @@ class RunsPage(QScrollArea):
                     f"{k} {v['commit']} · {v.get('subject', '')}"
                     for k, v in entry.revisions.items()
                 )
+            )
+        elif (
+            self.history.currentData() == "benchmark"
+            and self.entries
+            and not any(e.scope == "benchmark" for e in self.entries)
+        ):
+            self.title.setText("No performance runs yet")
+            self.source.setText(
+                "Launch a timed benchmark, or select All runs to review and classify earlier captures."
             )
         else:
             self.source.setText("Select New run to profile models, or open a saved run folder.")
@@ -644,7 +682,14 @@ class RunsPage(QScrollArea):
                 item.setToolTip(11, self.results.headerItem().toolTip(11))
             if row["regression"] or (delta is not None and delta < 0 and key != "core_pct"):
                 item.setForeground(6, QColor(ERROR if row["regression"] else TEAL))
-            if name == current:
+            model = self.model_filter.currentData()
+            if (
+                model
+                and meta.get("experiment", name) == model
+                and (not chosen or name == current)
+                or not model
+                and name == current
+            ):
                 chosen = item
         self.results.setCurrentItem(chosen or self.results.topLevelItem(0))
         if chosen:
@@ -755,7 +800,12 @@ class RunsPage(QScrollArea):
                 values = (
                     suite_profile(entry.path, retry=mode == "retry") if entry.suite else entry.meta
                 )
-            self.host.profile.configure(mode, values)
+            if mode == "again" and entry.suite:
+                self.host.profile.configure(
+                    mode, values, purpose=entry.meta.get("provenance", {}).get("purpose")
+                )
+            else:
+                self.host.profile.configure(mode, values)
         except (ImportError, OSError, KeyError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "Cannot load settings", str(exc))
 

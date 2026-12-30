@@ -53,6 +53,24 @@ unreferenced committed previews; `--yes` removes only verified eligible
 archives. Dirty, referenced and currently extracted snapshots are retained.
 Cleanup refuses to run with active or queued jobs.
 
+### History categories
+
+Purpose controls browsing independently of which [store](#isolated-execution)
+holds the files. Official benchmark tiers are **Performance**. Untimed
+standard TT-Sim checks default to **Verification**; patch trials and the
+experimental store default to **Experiments**. Probes and other diagnostic
+captures belong to **Diagnostics**. For a custom timed milestone choose
+Performance in New run or `--purpose performance`. Retrying a suite
+inherits its recorded purpose. The saved IDs `benchmark` and `candidate`
+remain compatible with earlier captures.
+
+Explorer reads historical tier, patch, instrumentation and timing metadata.
+Ambiguous runs stay unclassified. `tt-profile history --dry-run` previews
+the inferred labels in the selected store. `--apply` saves the proposed
+labels in `history-purpose.json` sidecars. Specify IDs with `--purpose`
+for corrections or `--automatic` to clear overrides. These actions leave
+original manifests, snapshots, measurements and numerical eligibility intact.
+
 ### Legacy recovery
 
 Historical captures remain readable. Revisions before snapshot support

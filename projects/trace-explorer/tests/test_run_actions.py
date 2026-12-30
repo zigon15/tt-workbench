@@ -82,6 +82,7 @@ def page(app, tmp_path):
     capture(folder / "single/second")
     make_suite(folder)
     settings = QSettings(str(tmp_path / "viewer.ini"), QSettings.Format.IniFormat)
+    settings.setValue("runs/history", "")
     viewer = Viewer(folder, settings=settings)
     viewer.show()
     app.processEvents()

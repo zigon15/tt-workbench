@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 from tt_explorer.analysis.history import catalogue, read_entry
 from tt_explorer.analysis.trends import series
 from tt_explorer.exports.history import export_history
+from tt_explorer.runs.menu import run_menu
 from tt_explorer.runs.store import classify
 from tt_explorer.window import Viewer
 from tt_trace.artifacts import save
@@ -110,13 +111,13 @@ def test_history_scope_selection_and_group_members(tmp_path):
     assert page.selected.path.name == "a"
     page.grouping.setCurrentIndex(1)
     assert len(chart.points) == 3
-    page.history.setCurrentIndex(1)
+    page.history.setCurrentIndex(page.history.findData("experiments"))
     assert page.selected.path == experiment and len(page.visible) == 1
     assert settings.value("runs/history") == "experiments"
     before = (experiment / "manifest.json").read_bytes()
     classify(runs, page.selected, "benchmark")
     assert read_entry(experiment).purpose == "benchmark"
-    classify(runs, page.selected, None)
+    classify(runs, read_entry(experiment), None)
     assert read_entry(experiment).purpose == "candidate"
     assert (experiment / "manifest.json").read_bytes() == before
     viewer.close()
@@ -129,3 +130,37 @@ def test_legacy_tier_from_campaign(tmp_path):
     campaign.mkdir(parents=True)
     save(campaign / "campaign.json", {"id": "historical", "tier": "full"})
     assert read_entry(path).purpose == "benchmark"
+
+
+def test_verification_does_not_replace_performance_history(tmp_path):
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    check = record(tmp_path, "check", 42, "verification")
+    record(tmp_path, "probe", 40, "diagnostic")
+    record(tmp_path, "trial", 38, "candidate")
+    viewer = Viewer(tmp_path, settings=settings)
+    viewer.show()
+    app.processEvents()
+    page = viewer.runs_page
+    assert page.history.currentText() == "Performance (0)"
+    assert not page.visible and "No performance runs" in page.title.text()
+    page.reload(check)
+    assert page.selected.path == check
+    assert page.history.currentText() == "Verification (1)"
+    page.reload()
+    assert page.history.currentText() == "Performance (0)"
+    first = record(tmp_path, "perf", 34)
+    other = record(tmp_path, "another", 33, experiment="other")
+    page.reload(keep_filters=True)
+    assert page.history.currentText() == "Performance (2)"
+    page.model_filter.setCurrentIndex(page.model_filter.findData("other"))
+    assert [e.path for e in page.visible] == [other]
+    page.model_filter.setCurrentIndex(0)
+    menu = run_menu(page, page.visible)
+    sub = next(a.menu() for a in menu.actions() if a.text() == "Classify history")
+    next(a for a in sub.actions() if a.text() == "Verification").trigger()
+    assert not page.visible
+    assert read_entry(first).purpose == read_entry(other).purpose == "verification"
+    assert page.history.itemText(page.history.findData("verification")) == "Verification (3)"
+    assert page.history.itemText(page.history.findData("")) == "All runs (5)"
+    viewer.close()

@@ -249,6 +249,22 @@ def test_crank_candidate_picker(tmp_path, app, monkeypatch):
     dialog.close()
 
 
+def test_history_category_selection(tmp_path, app):
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(False)
+    select(dialog.purpose, "verification")
+    assert dialog.selection["purpose"] == "verification"
+    select(dialog.purpose, "candidate")
+    assert dialog.selection["experimental"]
+    select(dialog.purpose, "benchmark")
+    select(dialog.fields["noc"], False)
+    assert dialog.validated() is None
+    assert "timed TT-Sim" in dialog.message.text()
+    select(dialog.fields["noc"], True)
+    assert dialog.validated() and dialog.selection["purpose"] == "benchmark"
+    dialog.close()
+
+
 def test_relu_probe_settings(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     dialog.multi.setChecked(False)

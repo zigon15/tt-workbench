@@ -24,6 +24,7 @@ from tt_trace.artifacts import (
     suite_profile,
 )
 from tt_trace.campaigns import resource_summary
+from tt_trace.history import PURPOSES, purpose_id
 from tt_trace.patches import selection_label
 
 from . import workspace
@@ -279,6 +280,27 @@ def parser():
     for name in ("preset", "baseline", "preferred"):
         action.add_argument("--" + name, metavar="RUN_ID")
     options = subs.add_parser("options", help="describe available profile settings as JSON")
+    history = subs.add_parser(
+        "history", help="preview legacy history categories or classify saved runs"
+    )
+    history.add_argument("--output", type=Path, default=argparse.SUPPRESS)
+    history.add_argument("ids", nargs="*", help="saved run or suite IDs in this store")
+    history.add_argument("--json", action="store_true")
+    target = history.add_mutually_exclusive_group()
+    target.add_argument(
+        "--purpose",
+        type=purpose_id,
+        choices=(*PURPOSES, "unclassified"),
+        metavar="{performance,verification,experiment,diagnostic,unclassified}",
+    )
+    target.add_argument(
+        "--automatic",
+        action="store_true",
+        help="remove classification overrides for the selected IDs",
+    )
+    action = history.add_mutually_exclusive_group()
+    action.add_argument("--dry-run", action="store_true", help="preview only (default)")
+    action.add_argument("--apply", action="store_true", help="write reversible history sidecars")
     sets = subs.add_parser("patches", help="list standard fixes and optional patch sets by purpose")
     sets.add_argument("--json", action="store_true")
     cache = subs.add_parser("cache", help="preview or trim unused patched TT-XLA build products")
@@ -495,8 +517,10 @@ def parser():
     for capture in (run, suite):
         capture.add_argument(
             "--purpose",
-            choices=("candidate", "diagnostic", "verification"),
-            help="label a targeted capture in history",
+            type=purpose_id,
+            choices=tuple(PURPOSES),
+            metavar="{performance,verification,experiment,diagnostic}",
+            help="classify this capture in Runs (experiment also accepts candidate)",
         )
         capture.add_argument("--investigation", help="group related checks under a common name")
     diff = subs.add_parser("compare", help="compare tensors from two runs")
@@ -772,6 +796,48 @@ def run_experiment(args):
             signal.signal(s, handler)
 
 
+def history_command(args):
+    from collections import Counter
+
+    from tt_trace.history import LABELS, catalogue, classify_many, migration
+
+    entries = list(catalogue(args.output, linked=False))
+    if args.ids:
+        if not (args.automatic or args.purpose):
+            raise ValueError("Choose --purpose or --automatic with IDs")
+        selected = set(args.ids)
+        entries = [entry for entry in entries if entry.path.name in selected]
+        if Counter(e.path.name for e in entries) != Counter(selected):
+            raise ValueError("Unknown or ambiguous run ID in the selected store")
+        changes = [(entry, args.purpose) for entry in entries]
+    else:
+        if args.automatic or args.purpose:
+            raise ValueError("Specify the run IDs to reclassify")
+        changes = list(migration(entries))
+    rows = [
+        {
+            "id": e.path.name,
+            "category": LABELS[p] if p else "Automatic",
+            "reason": "explicit selection" if args.ids else e.classification[1],
+        }
+        for e, p in changes
+    ]
+    counts = Counter(e.label for e in entries)
+    if args.apply:
+        classify_many(args.output, changes)
+    if args.json:
+        print(json.dumps({"counts": counts, "changes": rows, "applied": args.apply}))
+    else:
+        for row in rows:
+            print(f"{row['id']} → {row['category']} · {row['reason']}")
+        print("Current categories:", ", ".join(f"{key}: {n}" for key, n in sorted(counts.items())))
+        print(
+            f"{len(rows)} changes. "
+            + ("Applied." if args.apply else "Preview only. Use --apply to save.")
+        )
+    return 0
+
+
 def archive_command(args):
     from tt_trace.archive import archive_runs, plan_archive
     from tt_trace.retention import superseded
@@ -988,6 +1054,8 @@ def main(argv=None):
                 print("Performance experiments:", ", ".join(sets["performance_patches"]) or "none")
                 print("Precision patches:", ", ".join(sets["precision_patches"]) or "none")
             return 0
+        if args.command == "history":
+            return history_command(args)
         if args.command == "archive":
             return archive_command(args)
         if args.command == "cancel":

@@ -4,7 +4,8 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from tt_trace.artifacts import WORKSPACE, load, model_path, new_folder, new_run, save
+from tt_trace.artifacts import WORKSPACE, load, model_path, new_folder, new_run, save, saved_suite
+from tt_trace.history import PURPOSES, diagnostic, purpose_id
 
 from . import scheduler, workspace
 from .build import BUILD_RECORD, build_lock, prepare_stack, stack_root
@@ -19,12 +20,44 @@ def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def capture_context(output, source, suite, campaign, purpose=None, investigation=None):
+def capture_context(
+    output, source, suite, campaign, purpose=None, investigation=None, *, profiles=(), rerun=None
+):
     tier = campaign.spec.get("tier") if campaign else None
     branch = workspace.origin() or source.get("branch")
     experimental = output.name == "experiments"
+    purpose = purpose_id(purpose)
+    if purpose is not None and purpose not in PURPOSES:
+        raise ValueError("Unknown capture purpose")
+    prior = rerun
+    if not prior and suite and suite.get("retry_of"):
+        prior = saved_suite(output, suite["retry_of"])
+    if prior and (prior / "suite.json").is_file():
+        old = load(prior / "suite.json").get("provenance", {})
+        inherited = purpose_id(old.get("purpose"))
+        if inherited in PURPOSES and (rerun or not purpose):
+            purpose = inherited
+            tier = old.get("tier")
+            investigation = investigation or old.get("investigation")
+    probing = any(diagnostic(vars(p)) for p in profiles)
+    timed = all(p.backend == "ttsim" and p.device_timing for p in profiles)
+    if purpose == "benchmark" and (experimental or probing or not timed):
+        raise ValueError(
+            "Performance requires a timed TT-Sim run in the official store without diagnostic probes"
+        )
     if not purpose:
-        purpose = "candidate" if experimental else "benchmark" if tier else "diagnostic"
+        if probing:
+            purpose = "diagnostic"
+        elif experimental:
+            purpose = "candidate"
+        elif tier:
+            purpose = "benchmark"
+        elif suite and suite.get("performance_patches"):
+            purpose = "candidate"
+        elif profiles and all(p.backend == "ttsim" and not p.device_timing for p in profiles):
+            purpose = "verification"
+        else:
+            purpose = "diagnostic"
     return {
         "workspace": "snapshot" if workspace.current() else WORKSPACE.name,
         "source_branch": branch,
@@ -146,7 +179,16 @@ def run_job(
         queue.workers if queue else scheduler.worker_count(profiles, requested, adaptive=adaptive)
     )
     provenance = {
-        **capture_context(output, repos["workbench"], suite, campaign, purpose, investigation),
+        **capture_context(
+            output,
+            repos["workbench"],
+            suite,
+            campaign,
+            purpose,
+            investigation,
+            profiles=profiles,
+            rerun=rerun,
+        ),
         "repositories": repos,
         "dirty": bool(dirty_names(repos)),
         "allow_dirty": allow_dirty,

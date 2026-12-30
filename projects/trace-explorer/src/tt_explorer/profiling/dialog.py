@@ -36,6 +36,7 @@ from tt_explorer.ui.controls import combo, select
 from tt_explorer.ui.style import AMBER
 from tt_trace.artifacts import load, save, saved_profile, step_counts
 from tt_trace.benchmarks import XLA_MODES
+from tt_trace.history import PURPOSES, diagnostic
 
 SINGLE_MODEL_FIELDS = ("experiment", "variant", "reference", "size", "steps", "backward")
 
@@ -116,6 +117,16 @@ class ProfileDialog(QDialog):
         self.workload = self.form
         self.text("name", "Profile name", "Optional")
         self.text("description", "Description", "What changed?")
+        self.purpose = QComboBox()
+        self.purpose.setAccessibleName("History category")
+        self.purpose.addItem("Automatic", None)
+        for key, label in PURPOSES.items():
+            self.purpose.addItem(label, key)
+        self.purpose.setToolTip(
+            "Use Performance for timed milestones, Verification for correctness checks, "
+            "Experiments for trials, and Diagnostics for probes."
+        )
+        self.form.addRow("History category", self.purpose)
         self.choice("backend", "Backend")
         self.choice("frontend", "Frontend")
         self.choice("stack", "Compiler stack")
@@ -229,7 +240,7 @@ class ProfileDialog(QDialog):
         self.allow_dirty.setToolTip(
             "Include non-ignored untracked files in an experimental snapshot."
         )
-        self.experimental = QCheckBox("Experiment")
+        self.experimental = QCheckBox("Experiments store")
         for widget in (self.source_kind, self.revision, self.allow_dirty, self.experimental):
             source.addWidget(widget)
         root.addLayout(source)
@@ -260,6 +271,7 @@ class ProfileDialog(QDialog):
         self.source_kind.currentIndexChanged.connect(self.show_destination)
         self.revision.textChanged.connect(self.show_destination)
         self.experimental.toggled.connect(self.show_destination)
+        self.purpose.currentIndexChanged.connect(self.show_destination)
         self.patches.changed.connect(self.show_destination)
         self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
         self.fields["stack"].currentIndexChanged.connect(self.update_options)
@@ -290,10 +302,16 @@ class ProfileDialog(QDialog):
         self.revision.setDisabled(dirty)
         self.source_kind.setDisabled(dirty)
         self.selection = {"experimental": self.experimental.isChecked()}
+        if purpose := self.purpose.currentData():
+            self.selection["purpose"] = purpose
         text = self.revision.text().strip()
         if not dirty and text:
             self.selection[self.source_kind.currentData()] = text
-        forced = dirty or workspace.candidate_selection(self.patches.configuration())
+        forced = (
+            dirty
+            or purpose == "candidate"
+            or workspace.candidate_selection(self.patches.configuration())
+        )
         if saved and not dirty and text:
             try:
                 manifest, _ = workspace.Store(workspace.SHARED_OUTPUT).metadata(text)
@@ -766,7 +784,18 @@ class ProfileDialog(QDialog):
 
         try:
             settings = self.configuration()
-            resolve_job(settings, self.output)
+            job = resolve_job(settings, self.output)
+            if self.purpose.currentData() == "benchmark" and (
+                self.selection.get("experimental")
+                or self.output.name == "experiments"
+                or any(
+                    p.backend != "ttsim" or not p.device_timing or diagnostic(vars(p))
+                    for p in job.profiles
+                )
+            ):
+                raise ValueError(
+                    "Performance requires a timed TT-Sim run in the official store without diagnostic probes."
+                )
             return settings
         except (ValueError, KeyError, OSError, TypeError) as exc:
             self.message.setText(str(exc))

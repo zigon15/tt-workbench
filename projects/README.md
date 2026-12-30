@@ -72,11 +72,13 @@ payload transfer and all three buffer event types somewhere in the capture.
 Older traces show an ellipsis during the background check. See
 [residency limits](../docs/campaigns.md#data-residency).
 
-**Runs** defaults to Benchmarks in the official store and Experiments in the experimental store.
-The history selector remembers your choice. All runs includes unclassified
-captures. Older tier campaigns are recognised from saved metadata; use
-**Classify history** for corrections. This writes a reversible sidecar
-(`history-purpose.json`) beside the capture, leaving manifests intact.
+**Runs** opens on **Performance** and remembers your selection. Verification
+contains correctness checks, Experiments contains trials and Diagnostics
+contains probes and debugging runs. **All runs** includes Unclassified.
+Opening a capture from a different category reveals it temporarily.
+Filter by model or search by commit. **Review history…** previews inferred
+labels for old captures. Select one or more runs and use **Classify history**
+to correct a label or restore Automatic. See [history categories](../docs/campaigns.md#history-categories).
 
 The [grouped chart](../docs/campaigns.md#measurement-limits) highlights the
 selected Workbench revision. Click a repeated point (×N) to choose a capture.

@@ -19,7 +19,6 @@ from tt_explorer.analysis.history import catalogue
 from tt_explorer.analysis.operations import size_text
 from tt_explorer.runs.store import (
     check_entry,
-    classify,
     delete_entries,
     disk_usage,
     edit_label,
@@ -28,6 +27,7 @@ from tt_explorer.runs.store import (
 )
 from tt_trace.archive import archive_runs, plan_archive
 from tt_trace.artifacts import load, model_path, run_id
+from tt_trace.history import LABELS, classify_many, migration
 from tt_trace.layout import read_stores
 
 
@@ -244,12 +244,36 @@ def copy_action(menu, title, text):
     menu.addAction(title, lambda: QApplication.clipboard().setText(text))
 
 
-def classify_run(page, entry, purpose):
+def classify_runs(page, changes):
     try:
-        classify(page.host.output, entry, purpose)
+        classify_many(page.host.output, changes)
         page.reload(keep_filters=True)
     except (OSError, ValueError) as exc:
         QMessageBox.warning(page, "Cannot classify run", str(exc))
+
+
+def review_history(page):
+    changes = list(migration(page.entries))
+    if not changes:
+        QMessageBox.information(page, "Review history", "No legacy categories to save.")
+        return
+    review = QMessageBox(page)
+    review.setWindowTitle("Review history")
+    review.setText(f"Save {len(changes)} inferred categories across the displayed stores?")
+    review.setInformativeText(
+        "See details for each proposed change. This writes reversible history labels only. "
+        "Choose Classify history → Automatic to remove a label."
+    )
+    review.setDetailedText(
+        "\n".join(
+            f"{e.path.parent.parent.name}/{e.path.name} → {LABELS[p]} · {e.classification[1]}"
+            for e, p in changes
+        )
+    )
+    review.setStandardButtons(QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel)
+    review.setDefaultButton(QMessageBox.StandardButton.Cancel)
+    if review.exec() == QMessageBox.StandardButton.Apply:
+        classify_runs(page, changes)
 
 
 def run_menu(page, entries):
@@ -271,17 +295,6 @@ def run_menu(page, entries):
             bool(choices)
         )
         menu.addAction("Set as baseline", page.set_baseline).setEnabled(not entry.active)
-        if not entry.active and entry.path.parent.parent in read_stores(page.host.output):
-            history = menu.addMenu("Classify history")
-            for label, purpose in (
-                ("Benchmark", "benchmark"),
-                ("Experiment", "diagnostic"),
-                ("Unclassified", "unclassified"),
-                ("Automatic", None),
-            ):
-                history.addAction(
-                    label, lambda checked=False, p=purpose: classify_run(page, entry, p)
-                )
         menu.addSeparator()
         menu.addAction("Run again", page.rerun.click)
         menu.addAction("Duplicate and edit…", page.edit.click)
@@ -315,6 +328,15 @@ def run_menu(page, entries):
     else:
         copy_action(menu, "Copy run IDs", "\n".join(e.path.name for e in entries))
         menu.addAction("Export selected runs…", lambda: page.export_entries(entries, "selection"))
+    if entries and all(
+        not e.active and e.path.parent.parent in read_stores(page.host.output) for e in entries
+    ):
+        history = menu.addMenu("Classify history")
+        for purpose, label in {**LABELS, None: "Automatic"}.items():
+            history.addAction(
+                label,
+                lambda checked=False, p=purpose: classify_runs(page, [(e, p) for e in entries]),
+            )
     menu.addSeparator()
     archive = "Archive run…" if len(entries) == 1 else f"Archive {len(entries)} runs…"
     menu.addAction(archive, lambda: archive_selection(page, entries)).setEnabled(

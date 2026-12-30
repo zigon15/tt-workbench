@@ -153,8 +153,12 @@ def run_profile(
     investigation: str | None = None,
 ) -> Result:
     """Run synchronously. Suite callbacks may originate on parallel worker threads."""
+    from tt_trace.history import purpose_id
+
     from . import workspace
     from .jobs import run_job
+
+    purpose = purpose_id(purpose)
 
     if not workspace.current() and workspace.isolated_default():
         if isinstance(request, ProfileRequest):

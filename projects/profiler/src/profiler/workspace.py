@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tt_trace.artifacts import DEFAULT_RUNS, SHARED_OUTPUT, WORKSPACE, load, resolve_suite
+from tt_trace.history import purpose_id
 from tt_trace.layout import managed_default, output_paths
 
 from .provenance import digest, git
@@ -503,7 +504,7 @@ def delegate(argv, *, stdin_json=None):
     parser.add_argument("--output", type=Path)
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--candidate", action="append")
-    parser.add_argument("--purpose")
+    parser.add_argument("--purpose", type=purpose_id)
     parser.add_argument("--rerun")
     parser.add_argument("--retry")
     args, _ = parser.parse_known_args(argv)
