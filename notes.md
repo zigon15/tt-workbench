@@ -28,3 +28,10 @@ See the [roadmap](docs/roadmaps/next_steps.md).
 - [ ] Isolate attention and GELU fusion; recover missing level 2 Transformer timings.
 - [ ] Confirm passing candidates with single-worker traces before Tune.
 - [ ] Separate ResNet-18 study: await approval.
+
+## Trace Explorer
+
+- [ ] Investigate the offscreen TT-NPE playback test on this host.
+  `test_simulated_playback_and_exports` in `projects/trace-explorer/tests/test_npe_playback.py`
+  advances from cycle 60 to 61 instead of 62 at 100 cycles/s over a
+  simulated 20 ms. Reproduced on `4956aba` before the history changes.

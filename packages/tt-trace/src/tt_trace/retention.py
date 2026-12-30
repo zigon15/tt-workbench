@@ -1,15 +1,184 @@
-"""Conservative suggestions for retiring older, slower TT-Sim captures."""
+"""Read-only retirement suggestions. Archive execution requires separate consent."""
 
 import os
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .artifacts import load, model_path
+from .artifacts import WORKSPACE, load, model_path, run_id
 from .benchmarks import compare_metric, metric
-from .campaigns import protected_suites
+from .campaigns import campaigns, protected_suites
+from .history import catalogue, purpose_id
+from .layout import read_stores
 from .leaderboard import pins
-from .ranking import capture_meta, failures
+from .patches import ALIGNED_PROMOTED
+from .ranking import capture_meta, failures, fingerprint, workload
+
+CONTROL = re.compile(r"(^|[-_ ])(baseline|reference|control)s?([-_ ]|$)", re.IGNORECASE)
+
+
+def protected_ids(output, entries, keep):
+    """Protect references in either store, including published patch evidence."""
+    protected = set(keep)
+    for store in read_stores(output):
+        protected.update(protected_suites(store))
+        protected.update(ref for group in pins(store).values() for ref in group.values())
+        for state in campaigns(store):
+            for stage in state["stages"]:
+                if stage.get("suite") and (state.get("tier") or CONTROL.search(stage["id"])):
+                    protected.add(stage["suite"])
+    # Linux QSettings NativeFormat. The standalone CLI has no Qt dependency.
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    settings = config / "TT Workbench/Trace Explorer.conf"
+    if settings.is_file():
+        for line in settings.read_text(errors="replace").splitlines():
+            if line.startswith("baseline="):
+                protected.add(line.split("=", 1)[1].strip().strip('"'))
+    evidence = set()
+    documents = [*WORKSPACE.glob("*.md")]
+    for folder in ("docs", "patches", "benchmarks"):
+        documents.extend((WORKSPACE / folder).rglob("*.md"))
+    for path in documents:
+        if not path.is_symlink():
+            evidence.update(re.findall(r"(?<![0-9a-f])[0-9a-f]{8}(?![0-9a-f])", path.read_text()))
+    standard = ALIGNED_PROMOTED | {p.name for p in (WORKSPACE / "patches/fixes").glob("*/")}
+    for entry in entries:
+        info = entry.meta.get("provenance", {})
+        patches = info.get("performance_patches") or {}
+        recorded = purpose_id(info.get("purpose"))
+        if (
+            entry.purpose == "benchmark"
+            or (recorded and entry.purpose != recorded)
+            or entry.tier
+            or CONTROL.search(entry.title)
+            or CONTROL.search(entry.path.name)
+            or entry.path.name.split("_")[-1] in evidence
+            or (info.get("campaign_id") or "").split("_")[-1] in evidence
+            or standard.intersection(patches.get("sets", []))
+        ):
+            protected.add(entry.path.name)
+        for ref in (info.get("control"), entry.meta.get("baseline"), entry.meta.get("retry_of")):
+            if ref:
+                protected.add(ref)
+        config = entry.path / "configuration.json"
+        if entry.suite and config.is_file() and config.resolve() == config:
+            data = load(config)
+            if origin := (data.get("patch_snapshot") or {}).get("suite"):
+                protected.add(origin)
+            protected.update(p["reference"] for p in data.get("profiles", []) if p.get("reference"))
+        for name, (_, meta) in entry.models.items():
+            for ref in (
+                meta.get("reference_id"),
+                meta.get("reference"),
+                meta.get("profile", {}).get("reference"),
+            ):
+                if ref:
+                    protected.add(ref)
+            if entry.suite:
+                for old in entry.previous(name):
+                    if (old.get("rerun_id") or "").split("_")[-1] in evidence:
+                        protected.add(entry.path.name)
+            if (meta.get("provenance", {}).get("rerun_id") or "").split("_")[-1] in evidence:
+                protected.add(entry.path.name)
+    # Pins can be paths, suite IDs, or IDs of individual members and attempts.
+    for ref in tuple(protected):
+        if isinstance(ref, str):
+            protected.update((Path(ref).name.split(":")[0], *Path(ref).parts))
+    return protected
+
+
+def review(output, days=7, keep=()):
+    """Suggest individual current captures, never previous attempts or failed suites."""
+    if days < 0:
+        raise ValueError("Age must be nonnegative")
+    output = Path(output).resolve()
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=days)
+    entries = list(catalogue(output))
+    protected = protected_ids(output, entries, keep)
+    candidates = []
+    fastest = {}
+    newest_timed = {}
+    for entry in entries:
+        root = entry.path
+        if (
+            root.parent.parent != output
+            or root.resolve() != root
+            or root.name in protected
+            or entry.active
+            or entry.dirty
+            or entry.meta.get("status") != "completed"
+            or entry.meta.get("source_changed")
+            or entry.meta.get("mixed_revisions")
+            or entry.purpose not in ("verification", "candidate", "diagnostic")
+        ):
+            continue
+        if entry.suite and any(
+            job.get("status") != "passed" for job in entry.meta["models"].values()
+        ):
+            continue
+        for name, (path, meta) in entry.models.items():
+            if (
+                not path
+                or path.resolve() != path
+                or meta.get("archive")
+                or meta.get("run_id") != run_id(path)
+                or CONTROL.search(name)
+                or failures(meta)
+            ):
+                continue
+            info = entry.provenance(name)
+            if not info.get("build_id") or not meta.get("eager_sha256"):
+                continue
+            try:
+                started = datetime.fromisoformat(info["started_at"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            if not started.tzinfo or started > now:
+                continue
+            # Only exact repeat checks can supersede untimed verification.
+            signature = fingerprint(
+                [
+                    workload(meta),
+                    name,
+                    info["build_id"],
+                    info.get("performance_patches"),
+                    meta.get("optimizations"),
+                    meta["eager_sha256"],
+                    meta.get("kernel_cache"),
+                ]
+            )
+            identifier = meta["run_id"]
+            if meta.get("device_timing", meta.get("noc")):
+                timing = metric(meta, "step", "span_cycles")
+                if (
+                    not timing.get("median")
+                    or not timing.get("steps")
+                    or timing.get("covered") != timing["steps"]
+                ):
+                    continue
+                measured = (timing["median"], identifier)
+                stamp = (started, identifier)
+                fastest[signature] = min(measured, fastest.get(signature, measured))
+                newest_timed[signature] = max(stamp, newest_timed.get(signature, stamp))
+            candidates.append((started, signature, entry.purpose, identifier))
+
+    latest = {}
+    protected.update(identifier for _, identifier in (*fastest.values(), *newest_timed.values()))
+    for started, signature, purpose, identifier in sorted(candidates, reverse=True):
+        if purpose == "verification":
+            newer, winner = latest.setdefault(signature, (started, identifier))
+            if started >= newer:
+                continue
+            reason = f"Verification · newer matching check {winner}"
+        else:
+            reason = (
+                "Experiment · review completed investigation"
+                if purpose == "candidate"
+                else "Diagnostic · review resolved issue"
+            )
+        if started <= cutoff and identifier not in protected:
+            yield identifier, purpose, reason
 
 
 def superseded(output, days=7, keep=()):
@@ -19,15 +188,9 @@ def superseded(output, days=7, keep=()):
     now = datetime.now(UTC)
     cutoff = now - timedelta(days=days)
     output = Path(output).resolve()
-    protected = set(keep) | protected_suites(output)
-    protected.update(ref for group in pins(output).values() for ref in group.values())
-    # Linux QSettings NativeFormat. The standalone CLI has no Qt dependency.
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    settings = config / "TT Workbench/Trace Explorer.conf"
-    if settings.is_file():
-        for line in settings.read_text(errors="replace").splitlines():
-            if line.startswith("baseline="):
-                protected.add(line.split("=", 1)[1].strip().strip('"'))
+    entries = list(catalogue(output))
+    protected = protected_ids(output, entries, keep)
+    protected.update(e.path.name for e in entries if e.purpose != "unclassified")
     candidates = []
     markers = [*output.glob("*/*/manifest.json"), *output.glob("suites/*/suite.json")]
     for marker in markers:
@@ -35,12 +198,6 @@ def superseded(output, days=7, keep=()):
         if marker.resolve() != marker:
             continue
         state = load(marker)
-        if re.search(
-            r"(^|[-_ ])(baseline|reference|control)([-_ ]|$)",
-            state.get("name") or "",
-            re.IGNORECASE,
-        ):
-            protected.add(root.name)
         suite = marker.name == "suite.json"
         if state.get("baseline"):
             protected.add(state["baseline"])

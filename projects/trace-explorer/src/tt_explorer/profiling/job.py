@@ -28,7 +28,10 @@ class CaptureThread(QThread):
         from profiler.api import run_profile
 
         try:
-            if workspace.isolated_default() and any(self.selection.values()):
+            # A history label alone does not require an isolated CPU worker.
+            if workspace.isolated_default() and any(
+                self.selection.get(key) for key in ("experimental", "revision", "snapshot")
+            ):
                 from profiler.interactive import run_managed
 
                 result = run_managed(
@@ -224,7 +227,7 @@ class CaptureController(QObject):
             )
             if answer == QMessageBox.StandardButton.Yes and not self.closing:
                 self.thread_job = None
-                self.capture(job.request, allow_dirty=True)
+                self.capture(job.request, allow_dirty=True, selection=job.selection)
                 return
             code = 130
         elif job.error:

@@ -386,6 +386,14 @@ Revisit them if they worsen or affect training stability.
 
 ## Run retention
 
+- Keep [Performance history](docs/campaigns.md#history-categories) for
+  timed milestones. Label targeted checks Verification, optional trials
+  Experiments and probes Diagnostics. Preserve the recorded purpose on
+  retries. Keep uncertain legacy entries unclassified pending review.
+- Preview `uv run tt-profile archive --review --dry-run` before compacting
+  superseded verification captures. Confirm the selected IDs and the
+  resolution of experiments or diagnostics before discarding raw files.
+  Keep performance history and evidence cited in patch decisions.
 - Before large sweeps, after each benchmark campaign and when disk space is
   low, review `uv run tt-profile archive --superseded --dry-run`. Archive
   results to keep them in Trace Explorer. Do not delete whole runs for
@@ -407,8 +415,8 @@ Revisit them if they worsen or affect training stability.
 
 ## Chart changes
 
-Keep official benchmarks as the default history on `main` and experiments
-accessible separately. Group eligible repetitions by revision and configuration,
+Keep Performance as the default history on `main`. Keep Verification,
+Experiments and Diagnostics accessible separately. Group eligible repetitions by revision and configuration,
 never by equal values. Keep inference, training and incompatible inputs
 separate. Preserve individual capture identity, failures, missing measurements
 and regressions. Export grouping, membership and exclusions alongside raw data.

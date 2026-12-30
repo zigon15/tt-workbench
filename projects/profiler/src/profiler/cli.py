@@ -540,23 +540,34 @@ def parser():
     archive.add_argument("ids", nargs="*", metavar="ID", help="run or suite IDs in this store")
     archive.add_argument("--models", nargs="+", help="current suite model or variant keys")
     archive.add_argument("--previous-only", action="store_true", help="only prior suite attempts")
-    archive.add_argument(
+    selection = archive.add_mutually_exclusive_group()
+    selection.add_argument(
         "--superseded",
         action="store_true",
         help="select older runs with a newer matching trace at least 5%% faster",
+    )
+    selection.add_argument(
+        "--review",
+        action="store_true",
+        help="preview redundant verification captures and experiments or diagnostics for review",
+    )
+    archive.add_argument(
+        "--resolved",
+        action="store_true",
+        help="confirm the named experimental or diagnostic captures are resolved",
     )
     archive.add_argument(
         "--older-than",
         type=age_days,
         metavar="DAYS",
-        help="minimum age with --superseded (default 7 days)",
+        help="minimum age with --review or --superseded (default 7 days)",
     )
     archive.add_argument(
         "--keep",
         action="append",
         default=[],
         metavar="ID",
-        help="protect a run or suite during --superseded",
+        help="protect a run or suite during --review or --superseded",
     )
     action = archive.add_mutually_exclusive_group()
     action.add_argument("--dry-run", action="store_true", help="preview only (default)")
@@ -840,19 +851,39 @@ def history_command(args):
 
 def archive_command(args):
     from tt_trace.archive import archive_runs, plan_archive
-    from tt_trace.retention import superseded
+    from tt_trace.retention import review, superseded
 
-    if args.superseded:
+    if args.resolved and not (args.review and args.ids):
+        raise ValueError("Use --resolved with --review and explicit capture IDs")
+    days = args.older_than if args.older_than is not None else 7
+    if args.review:
+        if args.models or args.previous_only or (args.yes and not args.ids):
+            raise ValueError(
+                "Use --review with explicit capture IDs for --yes, without --models or --previous-only"
+            )
+        options = {
+            identifier: (purpose, reason)
+            for identifier, purpose, reason in review(args.output, days, args.keep)
+        }
+        if invalid := set(args.ids) - options.keys():
+            raise ValueError(f"Protected or ineligible capture: {min(invalid)}")
+        plans = []
+        for identifier in dict.fromkeys(args.ids or options):
+            purpose, reason = options[identifier]
+            if args.yes and not args.resolved and purpose != "verification":
+                raise ValueError("Confirm the investigation is complete with --resolved")
+            print(f"{identifier}: {reason}")
+            plans.append(plan_archive(args.output, [identifier]))
+    elif args.superseded:
         if args.ids or args.models or args.previous_only:
             raise ValueError("Use --superseded without IDs, --models or --previous-only")
-        days = args.older_than if args.older_than is not None else 7
         plans = []
         for name, models, evidence in superseded(args.output, days, args.keep):
             print(*evidence, sep="\n")
             plans.append(plan_archive(args.output, [name], models=models))
     else:
         if args.keep or args.older_than is not None:
-            raise ValueError("--keep and --older-than require --superseded")
+            raise ValueError("--keep and --older-than require --review or --superseded")
         plans = [
             plan_archive(
                 args.output, args.ids, models=args.models or (), previous_only=args.previous_only
@@ -865,6 +896,11 @@ def archive_command(args):
         )
     if not captures:
         print("No captures to archive.")
+    elif args.review and not args.yes:
+        print(
+            "Preview only. Review the evidence, then specify capture IDs with --review --yes. "
+            "Experiments and diagnostics also require --resolved. Raw traces and tensors are permanently discarded."
+        )
     elif not args.yes:
         print("Preview only. Use --yes to permanently discard raw traces and result tensors.")
     else:

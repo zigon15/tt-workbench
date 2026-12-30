@@ -71,6 +71,25 @@ labels in `history-purpose.json` sidecars. Specify IDs with `--purpose`
 for corrections or `--automatic` to clear overrides. These actions leave
 original manifests, snapshots, measurements and numerical eligibility intact.
 
+### History retention
+
+`tt-profile archive --review --dry-run` lists individual captures in the
+chosen store after seven days by default. Verification needs a newer
+passing repeat with the same workload, fixture, CPU reference, compiler
+settings and build. Experiments and diagnostics require review of the
+investigation. The preview skips Performance history, active and failed
+runs, controls, pins, referenced baselines and documented evidence. It
+keeps the newest and fastest matching timed results.
+Protect any additional IDs with `--keep`. The separate `--superseded`
+speed rule still applies to unclassified legacy timing comparisons.
+
+To confirm, supply the listed capture IDs to `archive --review --yes`.
+For experiments and diagnostics also pass `--resolved` after checking
+that the investigation is complete. No scheduled cleanup runs. Compaction
+retains results and history but **permanently discards raw traces and
+output tensors**. Those captures can no longer be replayed or compared
+tensor by tensor. See [retention rules](../AGENTS.md#run-retention).
+
 ### Legacy recovery
 
 Historical captures remain readable. Revisions before snapshot support

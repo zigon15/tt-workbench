@@ -78,7 +78,8 @@ contains probes and debugging runs. **All runs** includes Unclassified.
 Opening a capture from a different category reveals it temporarily.
 Filter by model or search by commit. **Review history…** previews inferred
 labels for old captures. Select one or more runs and use **Classify history**
-to correct a label or restore Automatic. See [history categories](../docs/campaigns.md#history-categories).
+to correct a label or restore Automatic. See [history categories](../docs/campaigns.md#history-categories)
+and [cleanup previews](../docs/campaigns.md#history-retention).
 
 The [grouped chart](../docs/campaigns.md#measurement-limits) highlights the
 selected Workbench revision. The Performance table shows the selected

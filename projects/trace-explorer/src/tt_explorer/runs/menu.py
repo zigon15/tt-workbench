@@ -284,7 +284,10 @@ def run_menu(page, entries):
         choices = [
             e
             for e in page.entries
-            if e.path != entry.path and not e.active and e.models.keys() & entry.models.keys()
+            if e.path != entry.path
+            and not e.active
+            and e.models.keys() & entry.models.keys()
+            and (page.history.currentData() != "benchmark" or e.scope == "benchmark")
         ]
         menu.addAction("Open suite" if entry.suite else "Open run", page.open_run)
         menu.addAction(

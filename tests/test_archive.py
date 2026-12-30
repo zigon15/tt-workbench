@@ -5,7 +5,7 @@ import pytest
 from profiler.cli import main
 from tt_trace.archive import archive_runs, plan_archive
 from tt_trace.artifacts import load, save, suite_lock
-from tt_trace.retention import superseded
+from tt_trace.retention import review, superseded
 
 
 def capture(path, name, **extra):
@@ -149,3 +149,83 @@ def test_retention_requires_newer_matching_success(tmp_path, monkeypatch):
     assert main(["archive", "--output", str(tmp_path), "--superseded", "--yes"]) == 0
     assert load(older / "manifest.json")["archive"]
     assert not list(superseded(tmp_path))
+
+
+def test_history_retention_review(tmp_path, monkeypatch, capsys):
+    from tt_trace import retention
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(retention, "WORKSPACE", tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/checks.md").write_text("Promoted from `abcd1234`.")
+    now = datetime.now(UTC)
+
+    def add(name, age, purpose="verification", build="stack", **changes):
+        return capture(
+            tmp_path / "single" / name,
+            name,
+            **{
+                "provenance": {
+                    "purpose": purpose,
+                    "build_id": build,
+                    "started_at": (now - timedelta(days=age)).isoformat(),
+                },
+                "fixture_sha256": "fixture",
+                "model_sha256": "model",
+                "eager_sha256": "cpu",
+                "fallbacks": [],
+                "backward": "native",
+                "training_quality": "pass",
+                "backend": "ttsim",
+                "device_timing": False,
+                **changes,
+            },
+        )
+
+    older = add("older", 10)
+    add("winner", 2)
+    add("recent", 4)
+    add("different", 12, build="changed")
+    add("mismatch", 13, numeric_pass=False)
+    add("training", 14, training_quality="fail")
+    add("control", 15)
+    add("pinned", 16)
+    add("published_abcd1234", 17)
+    add("referenced", 18)
+    add("newer", 1, reference_id="referenced")
+    add("running", 21, status="running")
+    add("performance", 22, "benchmark")
+    add("fallback", 22, fallbacks=["add"])
+    trial = add("trial", 12, "candidate")
+    add("debug", 13, "diagnostic")
+    for name, age, span in (("fastest", 15, 50), ("redundant", 12, 100), ("current", 10, 80)):
+        add(
+            name,
+            age,
+            device_timing=True,
+            benchmark={
+                "summary": {"step": {"span_cycles": {"median": span, "steps": 1, "covered": 1}}}
+            },
+        )
+    save(tmp_path / "single/performance/history-purpose.json", "verification")
+    (tmp_path / "campaigns").mkdir()
+    save(tmp_path / "campaigns/selections.json", {"group": {"preferred": "pinned"}})
+    assert {run for run, _, _ in review(tmp_path)} == {"older", "trial", "debug", "redundant"}
+    assert {run for run, _, _ in review(tmp_path, keep=["older"])} == {
+        "trial",
+        "debug",
+        "redundant",
+    }
+    cmd = ["archive", "--output", str(tmp_path), "--review"]
+    assert main(cmd) == 0
+    assert "newer matching check newer" in capsys.readouterr().out
+    assert main([*cmd, "--yes"]) == 1
+    assert main([*cmd, "--yes", "pinned"]) == 1
+    assert main([*cmd, "--yes", "trial"]) == 1
+    assert (trial / "inputs/eager.pt").exists()
+    assert (older / "inputs/eager.pt").exists()
+    assert main([*cmd, "--yes", "older"]) == 0
+    assert main([*cmd, "--yes", "--resolved", "trial"]) == 0
+    assert load(older / "manifest.json")["archive"]["state"] == "complete"
+    assert load(trial / "manifest.json")["archive"]["state"] == "complete"
+    assert not (tmp_path / "single/debug/reports/measurements.zip").exists()

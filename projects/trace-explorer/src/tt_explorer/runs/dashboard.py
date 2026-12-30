@@ -412,6 +412,9 @@ class RunsPage(QScrollArea):
         if path is None and self.selected:
             path = self.selected.path
         model = self.model_filter.currentData()
+        performance = self.history.currentData() == "benchmark"
+        for index, entry in enumerate(self.entries, 1):
+            self.baseline.view().setRowHidden(index, performance and entry.scope != "benchmark")
         self.visible = [
             e
             for e in self.entries
@@ -423,7 +426,7 @@ class RunsPage(QScrollArea):
         self.runs.blockSignals(True)
         self.runs.clear()
         for column in range(10, 14):
-            self.runs.setColumnHidden(column, self.history.currentData() != "benchmark")
+            self.runs.setColumnHidden(column, not performance)
         chosen = None
         for e in self.visible:
             models = list(e.models.values())
