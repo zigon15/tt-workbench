@@ -54,7 +54,7 @@ Check boundary-crossing tiles, single images and oversized inputs.
 
 ### Scatter across row boundaries
 
-**Aligned TT-NN · [candidate guard](../../patches/candidates/crank-scatter-row/README.md).**
+**Aligned TT-NN · [standard guard](../../patches/fixes/crank-scatter-row/README.md).**
 The [encoder-decoder check](../crank.md#level-2-scatter-and-compiler-queries)
 uses one full-row L1 shard. The following tilise and two memory conversions
 were already present. Tracked peak memory was unchanged; cycle cost is

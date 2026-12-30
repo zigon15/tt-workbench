@@ -84,7 +84,10 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     assert {listing.item(i).text() for i in range(listing.count())} == set(groups["crank"])
     assert "conv-transpose-shard-consistency · tt-metal, tt-mlir" in dialog.warning.toolTip()
     assert "batch-norm-running-var" not in dialog.warning.toolTip()
-    assert "28 shared backend fixes" in dialog.warning.text()
+    assert "31 shared backend fixes" in dialog.warning.text()
+    assert groups["crank"]["crank-scatter-row"] == ["tt-metal/01-scatter-row.patch"]
+    assert groups["crank"]["crank-mock-mesh"] == ["tt-mlir/01-mock-mesh.patch"]
+    assert groups["crank"]["crank-transpose-compute"] == ["tt-mlir/01-transpose-compute.patch"]
     assert groups["crank"]["crank-spatial-index"] == ["tt-mlir/01-index.patch"]
     assert groups["crank"]["bf16-roundtrip"] == ["tt-mlir/06-bf16-roundtrip.patch"]
     assert groups["crank"]["crank-batch-norm"] == ["tt-mlir/01-training.patch"]

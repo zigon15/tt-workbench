@@ -97,6 +97,7 @@ Saved names remain reserved. Omit the following sets from new runs:
 | `aligned-conv-halo`, `aligned-sliced-packing` | [Halo capacity](fixes/conv-halo-capacity/README.md) and [sliced weight packing](fixes/conv-sliced-weight-packing/README.md) |
 | `crank-cast-truncation`, `crank-scalar-results`, `crank-spatial-index`, `crank-pool-indices`, `crank-conv-backward`, `crank-erf` | [Aligned series](fixes/README.md) in capture order, including the scatter builder before indexed pooling. [Verification](../docs/crank.md#candidate-decisions). |
 | `crank-bf16-roundtrip`, `crank-batch-norm` | [Shared rounding guard](fixes/bf16-roundtrip/README.md) followed by [Crank training BatchNorm](fixes/crank-batch-norm/README.md). Preserve both saved orders for replay. |
+| `crank-scatter-row`, `crank-mock-mesh`, `crank-transpose-compute` | [Scatter rows](fixes/crank-scatter-row/README.md), [mock mesh logging](fixes/crank-mock-mesh/README.md) and [transposed convolution queries](fixes/crank-transpose-compute/README.md), in the order tested in `37b39c8b`. |
 
 Older `training-forward` snapshots can include the cast guard. The current
 `--precision-patch training-forward` selects only the optional arithmetic.

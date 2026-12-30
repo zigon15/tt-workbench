@@ -12,7 +12,9 @@ direction and magnitude. Three pass strictly; the [three small CNNs](#small-cnn-
 have local numerical differences. This combines controls and targeted
 checks across builds. Crank level 1 has [Tiny MLP training evidence](optimisations.md#native-crank-optimisation-levels)
 only. The [level 2 Tune checks](#tune-level-2-training-verification)
-exposed a separate encoder-decoder backward failure on Crank.
+exposed an encoder-decoder backward failure on Crank. The
+[promoted fixes](crank.md#level-2-scatter-and-compiler-queries) restored
+the same outputs and gradients as aligned XLA in a targeted check.
 
 Magnitude alone can hide a large change in the update. For gradient norm
 ratio `r` and cosine `c`, relative L2 is `sqrt(1 + r² − 2rc)`. At equal
@@ -108,10 +110,10 @@ uses `ttnn.scatter` with sum reduction along axis 1. The 32×256 FP32
 output is block-sharded in L1 across eight 32×32 shards (dispatch
 `9273344`). Crank level 0 used interleaved DRAM, as did the flattened
 level 2 XLA scatter (`12076032`) and both level 2 ResNet-18 pool
-scatters. TT-NN `scatter_device_operation.cpp` rejects sharded inputs
-but accepts this output. `writer_scatter.cpp` writes a logical row
-using a single base address plus byte offsets. This is a suspected
-layout problem in this control. Subsequent [Crank level 2 candidates](crank.md#level-2-scatter-and-compiler-queries)
+scatters. The original `scatter_device_operation.cpp` rejected sharded inputs
+but accepted this output. `writer_scatter.cpp` writes a logical row
+using a single base address plus byte offsets, which overlaps writes
+on split rows. The [Crank level 2 fixes](crank.md#level-2-scatter-and-compiler-queries)
 reproduced it in isolated upsampling and restored exact agreement with
 all eight XLA tensors. The original Tune result remains a regression.
 

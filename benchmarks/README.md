@@ -134,7 +134,7 @@ Campaigns reference these paths relative to the campaign file.
   training at levels 0–2 on one build. See [level verification](../docs/optimisations.md#native-crank-optimisation-levels).
 - [Crank level 2 regressions](presets/crank-level2-regressions.json): isolated
   upsampling, encoder-decoder backward and an unaffected MLP control.
-  See the [candidate index](../patches/candidates/README.md).
+  See [standard fix verification](../docs/crank.md#level-2-scatter-and-compiler-queries).
 - ResNet-18: [inference](presets/resnet18-inference.json), [native backward](presets/resnet18-native.json),
   [precision](presets/resnet18-precision.json), [compiler options](presets/resnet18-options.json),
   [cache peers](presets/resnet18-cache-peers.json).

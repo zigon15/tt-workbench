@@ -1,6 +1,6 @@
 # Identify Crank compiler mock meshes
 
-**Candidate · TT-Crank logging in TT-MLIR · Blackhole TT-Sim.**
+**Standard · TT-Crank logging in aligned TT-MLIR · Blackhole TT-Sim.**
 Keep planning events out of Workbench's execution measurements.
 
 ## Problem
@@ -33,3 +33,9 @@ mesh was identified from the worker log before filtering.
 ## Limitations
 
 Previously saved runs without the necessary log messages remain ambiguous.
+
+## Upstream status
+
+Remove when upstream exposes reliable mock mesh identities for profiled
+simulator runs and the trace tests separate planning from execution
+while respecting explicit log filters.

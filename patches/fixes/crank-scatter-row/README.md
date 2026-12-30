@@ -1,6 +1,6 @@
 # Scatter output row validation
 
-**Candidate · TT-NN in TT-Metal · aligned TT-Crank.** Prevent overlapping
+**Standard · TT-NN in TT-Metal · aligned TT-XLA and TT-Crank.** Prevent overlapping
 writes when a row-major scatter output row spans multiple pages.
 
 ## Problem
@@ -41,3 +41,9 @@ values for FP32 scatter, FP32 sum and BF16 sum.
 This is a safety check. Native split-row scatter requires separate kernel work.
 The input, index and source remain interleaved. No change to gather or
 TOSA scatter.
+
+## Upstream status
+
+The aligned pin accepts split-row destinations. Remove when upstream
+rejects these layouts or both writers handle them correctly. Verify
+the direct boundary cases and exact Crank upsampling gradients.

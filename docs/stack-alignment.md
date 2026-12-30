@@ -17,12 +17,14 @@ measurements and CNN gradient checks are still required before promotion.
 | Tracy | 0.13.3 | 0.14.1 | 0.14.1 |
 | SFPI requested by Metal | 7.72.0 | 7.79.0 | 7.79.0 |
 | Worker PyTorch | 2.11.0 | 2.11.0 | 2.10.0 |
-| [Named fixes](../patches/fixes/README.md) | 19 | 29 | 28 |
-| [Manifest entries](../patches/fixes/series.json) | 21 | 32 backend + wheel adapter | 32 backend |
+| [Named fixes](../patches/fixes/README.md) | 19 | 32 | 31 |
+| [Manifest entries](../patches/fixes/series.json) | 21 | 35 backend + wheel adapter | 35 backend |
 
-The [Crank promotions](crank.md#candidate-decisions) include six
-Crank-only changes and two shared TT-MLIR fixes: cast truncation and
-BF16 rounding. Reference TT-XLA retains its original series.
+The [original Crank fixes](crank.md#candidate-decisions) and the
+[level 2 fixes](crank.md#level-2-scatter-and-compiler-queries) include
+seven Crank-only changes and four shared fixes: cast truncation,
+BF16 rounding, scatter output validation and transposed convolution
+queries. Reference TT-XLA retains its original series.
 
 Use **New run → TT-Sim → Frontend → Compiler stack**. TT-XLA defaults to
 Reference. Crank uses Aligned. CPU runs have no stack setting. Keep each

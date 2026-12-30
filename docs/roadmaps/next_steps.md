@@ -25,8 +25,8 @@ separately from BatchNorm operator correctness.
 
 ### TT-Crank levels 1 and 2
 
-Review the [three verified candidates](../crank.md#level-2-scatter-and-compiler-queries)
-for promotion. Preserve [Tune](../model-correctness.md#tune-level-2-training-verification)
+Preserve the [level 2 verification](../crank.md#level-2-scatter-and-compiler-queries),
+[Tune](../model-correctness.md#tune-level-2-training-verification)
 and [Tiny MLP](../optimisations.md#native-crank-optimisation-levels) results.
 Remaining coverage: level 1 training outside Tiny MLP, level 2 Tiny CNN
 and AlexNet training, inference at both levels and regional graph breaks.

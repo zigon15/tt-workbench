@@ -1,6 +1,6 @@
 # Match transposed convolution queries to execution
 
-**Candidate · TT-MLIR OpModel · aligned TT-Crank.** Carry the selected
+**Standard · TT-MLIR OpModel · aligned TT-XLA and TT-Crank.** Carry the selected
 compute kernel configuration through planning.
 
 ## Problem
@@ -18,7 +18,7 @@ including transposed weight and bias preparation. Keep absent settings
 unset. Reuse the existing Conv2d attribute resolver for preparation
 operations too. The runtime estimate now passes slicing and output padding
 to transposed weight preparation, as the constraint query does.
-Apply after the [slice fix](../../fixes/conv-transpose-shard-consistency/README.md).
+Apply after the [slice fix](../conv-transpose-shard-consistency/README.md).
 
 ## Performance
 
@@ -39,3 +39,9 @@ The code is shared by both aligned frontends. Device verification covers
 Crank level 2, without bias in the transposed convolution. The trace
 exercises constraint queries; standalone runtime estimation and other
 compute policies have no separate device measurement.
+
+## Upstream status
+
+Remove when upstream forwards the selected configuration through
+constraint queries, runtime estimates and preparation, and the trace
+regression confirms agreement with execution.

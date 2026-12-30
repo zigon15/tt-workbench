@@ -177,6 +177,9 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-mlir/01-erf.patch",
         "tt-mlir/06-bf16-roundtrip.patch",
         "tt-mlir/01-training.patch",
+        "tt-metal/01-scatter-row.patch",
+        "tt-mlir/01-mock-mesh.patch",
+        "tt-mlir/01-transpose-compute.patch",
     ]
     assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
@@ -185,7 +188,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
     library = fix_library(root)
     reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 33
+    assert len(reference) == 21 and len(aligned) == 36
     assert list(reference) == patches.patch_catalog()["standard_fixes"]
     assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
     assert len(set(reference.values()) & set(aligned.values())) == 11
@@ -201,7 +204,7 @@ def test_named_library_keeps_the_original_series(tmp_path):
             assert path.name in (filename, filename.replace(".patch", ".aligned.patch"))
 
     groups = patches.patch_catalog()["fix_sets"]
-    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 29, "crank": 28}
+    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 32, "crank": 31}
     assert groups["reference"]["batch-norm-running-var"] == [
         "pytorch-xla/01-batch-norm-running-var.patch",
         "tt-xla/01-batch-norm-wheel.patch",
@@ -327,6 +330,15 @@ FILTER_FIXES = {"aligned-conv-halo": ["tt-mlir/10-conv-halo-capacity.patch"]} | 
             "224d37e51869999fd55ebc251853d23d927eec72a86656f3a45297484848e5f0",
         ),
         (PACKING_FIX, "615b61dc3e3972760346f917561342838918825fbd24acf8050a381389fad12a"),
+        # 37b39c8b: retain the original cross-repository ordering and bytes.
+        (
+            {
+                "crank-scatter-row": ["tt-metal/01-scatter-row.patch"],
+                "crank-mock-mesh": ["tt-mlir/01-mock-mesh.patch"],
+                "crank-transpose-compute": ["tt-mlir/01-transpose-compute.patch"],
+            },
+            "98aa47007c239da36a133bbefb7c10c3a34d1b5ee40bc7516c37a65e5b414fa0",
+        ),
     ],
 )
 def test_aligned_promotion_preserves_saved_selection(tmp_path, monkeypatch, selection, sha):

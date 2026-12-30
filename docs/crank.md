@@ -304,7 +304,7 @@ The suite retains its failed report status. The diagnostic recorded
 
 ### Candidate decisions
 
-All eight fixes are standard on the aligned series. Validation covers compiled
+The eight original fixes are standard on the aligned series. Validation covers compiled
 Crank level 0. Calls and peak bytes above describe the combined builds. Risk
 estimates below cover unmeasured device cost; none of the failed standard
 controls supplies a timing baseline.
@@ -312,7 +312,7 @@ controls supplies a timing baseline.
 Six fixes touch only `tt-crank/`. Cast truncation and BF16 rounding
 change shared TT-MLIR code. FileCheck covers both rewrites.
 The [offline promotion test](../tests/test_crank_stack.py) verifies both
-archived selection hashes. The standard manifest produces TT-MLIR tree
+archived selection hashes. The first eight fixes produced TT-MLIR tree
 `efe40b0a8d18`, identical to `8434e53a` and `fc756227`.
 The earlier six-fix build `de2d173b2db7` passed the addition smoke test.
 
@@ -329,7 +329,7 @@ The earlier six-fix build `de2d173b2db7` passed the addition smoke test.
 
 ### Level 2 scatter and compiler queries
 
-**Three opt-in candidates.** Standard Crank build `aaadb66265fa` on
+**Three standard fixes.** The control used Crank build `aaadb66265fa` on
 Blackhole TT-Sim v1.10.8, aligned TT-MLIR `fd287bf7f279`, TT-Metal
 `d30a3538c186`. The [Tune controls](model-correctness.md#direct-frontend-comparison)
 are `f85c4f53` (Crank) and `f325d96a` (XLA) in the runs store. Experiment
@@ -342,13 +342,14 @@ Experiment `37b39c8b` used snapshot `9e87b4c9450d` at `84b91e5`, series
 `98aa47007c23`, private build `43a39291203a`, TT-MLIR tree
 `3e6b7a2929a7` and TT-Metal tree `d9849616e763`. Model, fixture and
 CPU hashes matched within pairs. No source changes, fallbacks or graph
-breaks. The [regressions](../tests/test_crank_level2.py) read the saved
-suite when `TT_CRANK_LEVEL2_SUITE` points to its directory.
+breaks. The [offline tests](../tests/test_crank_level2.py) verify that
+the aligned standard series produces both tested source trees. Set
+`TT_CRANK_LEVEL2_SUITE` to the saved suite directory to check the
+original archive and trace evidence. For a new standard-build check:
 
 ```sh
-uv run tt-profile suite --experiment --purpose experiment \
-  --config benchmarks/presets/crank-level2-regressions.json \
-  --candidate crank-scatter-row --candidate crank-mock-mesh --candidate crank-transpose-compute
+uv run tt-profile suite --purpose verification --no-patches \
+  --config benchmarks/presets/crank-level2-regressions.json
 ```
 
 | Workload | Strict CPU, control → combined | Gradient cosine / norm ratio, control → combined | Classification |
@@ -365,7 +366,7 @@ one full-width 32×256 shard instead of eight 32×32 shards
 (dispatches `871424` and `9265152`). The full graph still tilises and
 converts through interleaved DRAM before returning to eight cores.
 Forward TTNN and backward TTIR are byte-identical to the Crank control.
-The [15 direct cases](../patches/candidates/crank-scatter-row/README.md#validation)
+The [15 direct cases](../patches/fixes/crank-scatter-row/README.md#validation)
 also cover the BF16 reduction writer and legal full-row layouts.
 
 `tt-profile compare` found all 7,619 isolated input-gradient failures
@@ -398,11 +399,11 @@ includes planning activity, so a dispatch saving cannot be inferred.
 Tracked peaks are recorded values; cycles and individual patch costs
 are unmeasured.
 
-| Candidate | Evidence and scope | Cost and limitation | Recommendation |
+| Fix | Evidence and scope | Cost and limitation | Decision |
 |---|---|---|---|
-| [Scatter row guard](../patches/candidates/crank-scatter-row/README.md) | Exact isolated gradients, full-model agreement with XLA and direct layout checks | Moderate risk: concentrated L1 writes, possible extra conversions on other shapes | Promote for split-row validation |
-| [Mock mesh logging](../patches/candidates/crank-mock-mesh/README.md) | 208 planning records isolated; explicit filters preserved | Low risk: extra host logs; no retroactive inference | Promote for profiled Crank TT-Sim |
-| [Transpose compute configuration](../patches/candidates/crank-transpose-compute/README.md) | Backward constraint query agrees with execution | Layout and L1 effects elsewhere unknown; no runtime estimate benchmark | Promote for matching compiler settings |
+| [Scatter row guard](../patches/fixes/crank-scatter-row/README.md) | Exact isolated gradients, full-model agreement with XLA and direct layout checks | Moderate risk: concentrated L1 writes, possible extra conversions on other shapes | Promoted for split-row validation |
+| [Mock mesh logging](../patches/fixes/crank-mock-mesh/README.md) | 208 planning records isolated; explicit filters preserved | Low risk: extra host logs; no retroactive inference | Promoted for profiled Crank TT-Sim |
+| [Transpose compute configuration](../patches/fixes/crank-transpose-compute/README.md) | Backward constraint query agrees with execution | Layout and L1 effects elsewhere unknown; no runtime estimate benchmark | Promoted for matching compiler settings |
 
 ### Exercise a graph break
 

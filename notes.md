@@ -7,10 +7,6 @@ and check [known issues](docs/known_issues.md) before adding work.
 
 ### TT-Crank
 
-- [ ] Decide on the [three level 2 candidates](docs/crank.md#level-2-scatter-and-compiler-queries)
-  for scatter validation, mock mesh attribution and transposed convolution
-  query precision. Standard `f85c4f53` still has the encoder gradient failure;
-  `37b39c8b` matches all eight aligned XLA tensors.
 - [ ] Track the [ResNet-18 gradient regression](docs/crank.md#local-batchnorm-and-relu-checks)
   separately (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7).
   All 80 local BatchNorm checks pass. The stem convolution already differs

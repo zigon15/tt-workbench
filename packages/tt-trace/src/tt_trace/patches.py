@@ -39,6 +39,9 @@ ALIGNED_PROMOTED = frozenset(
         "crank-erf",
         "crank-bf16-roundtrip",
         "crank-batch-norm",
+        "crank-scatter-row",
+        "crank-mock-mesh",
+        "crank-transpose-compute",
     }
 )
 ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(

@@ -96,6 +96,8 @@ def test_crank_promotion_reproduces_validated_trees(monkeypatch):
     pin = next(row[2] for row in bootstrap.aligned_entries() if row[0] == "tt-mlir")
     fixes = aligned_fixes(WORKSPACE / "patches/fixes")
     series = [path for key, path in fixes.items() if key.startswith("tt-mlir/")]
+    # Reconstruct the earlier promotion before the level 2 additions.
+    series = series[: series.index(fixes["tt-mlir/01-training.patch"]) + 1]
     assert [p.parent.parent.name for p in series[-8:-2]] == PROMOTED[:6]
     guard, bn = series[-2:]
     assert guard == fixes["tt-mlir/06-bf16-roundtrip.patch"]

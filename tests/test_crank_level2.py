@@ -1,4 +1,4 @@
-"""Crank level 2 candidate selection and offline checks of real capture evidence."""
+"""Verify the promoted level 2 fixes against the pinned sources and saved capture."""
 
 import os
 import re
@@ -10,20 +10,26 @@ import pytest
 
 from profiler import patches
 from profiler.api import resolve_job
-from profiler.provenance import CRANK_ROOT
+from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
 from tt_trace.artifacts import WORKSPACE, load
 from tt_trace.effectiveness import dispatch
+from tt_trace.patches import aligned_fixes
 from tt_trace.worker_log import read_worker_log
 
 NAMES = ["crank-scatter-row", "crank-mock-mesh", "crank-transpose-compute"]
-ROOT = WORKSPACE / "patches/candidates"
+ROOT = WORKSPACE / "patches/fixes"
 PRESET = WORKSPACE / "benchmarks/presets/crank-level2-regressions.json"
+TREES = {
+    "tt-metal": "d9849616e763ebf5cf59a79e80e3697b7f908285",
+    "tt-mlir": "3e6b7a2929a780afc3fd37186b120da34f145526",
+}
 
 
 def test_combined_selection(tmp_path):
     preset = load(PRESET)
-    job = resolve_job({**preset, "patches": NAMES}, tmp_path)
-    assert job.profiles == resolve_job(preset, tmp_path).profiles
+    job = resolve_job(preset, tmp_path)
+    assert not job.suite.get("performance_patches")
+    assert job.profiles == resolve_job({**preset, "patches": []}, tmp_path).profiles
     assert job.suite["workers"] == 1 and not job.suite["fail_fast"]
     assert [(p.experiment, p.size) for p in job.profiles] == [
         ("decoder_upsample", 16),
@@ -35,22 +41,26 @@ def test_combined_selection(tmp_path):
         assert p.optimizations == {"optimization_level": 2}
         assert p.backward == "native" and p.steps == 1 and p.seed == 7
         assert not p.device_timing and not p.noc and not p.warmup
-    info, files = patches.read_series(job.suite, tmp_path)
-    assert info["sets"] == NAMES
-    assert len(files) == len(NAMES)
+    catalog = patches.patch_catalog()
     for name in NAMES:
-        single = resolve_job({**preset, "patches": [name]}, tmp_path)
-        _, individual = patches.read_series(single.suite, tmp_path)
-        assert individual == {k: v for k, v in files.items() if k.startswith(name + "/")}
-    for repo in ("tt-metal", "tt-mlir"):
-        tree = CRANK_ROOT / "upstream" / repo
-        if not (tree / ".git").is_dir():
-            continue
-        paths = [ROOT / key for key in files if key.split("/")[1] == repo]
-        head = patches.git(tree, "rev-parse", "HEAD")
-        for path in paths:
-            patches.check_series(tree, head, [path])
-        patches.check_series(tree, head, paths)
+        assert name not in catalog["candidate_patches"]
+        assert name in catalog["fix_sets"]["crank"]
+        with pytest.raises(ValueError, match="standard aligned"):
+            resolve_job({**preset, "patches": [name]}, tmp_path)
+
+
+@pytest.mark.parametrize("root", [CRANK_ROOT, ALIGNED_ROOT], ids=["crank", "xla"])
+@pytest.mark.parametrize("repo", TREES)
+def test_promoted_tree_matches_combined_capture(root, repo, monkeypatch):
+    tree = root / "upstream" / repo
+    if not (tree / ".git").is_dir():
+        pytest.skip("requires the pinned backend sources")
+    monkeypatch.syspath_prepend(str(WORKSPACE / "scripts"))
+    import bootstrap
+
+    pin = next(row[2] for row in bootstrap.aligned_entries() if row[0] == repo)
+    series = [p for key, p in aligned_fixes(ROOT).items() if key.startswith(repo + "/")]
+    assert bootstrap.patched_tree(tree, pin, series, check_only=True) == TREES[repo]
 
 
 def test_candidate_regressions_are_not_build_inputs(tmp_path, monkeypatch):
@@ -72,13 +82,21 @@ def test_candidate_regressions_are_not_build_inputs(tmp_path, monkeypatch):
 
 def test_profiled_simulator_log_filter(tmp_path):
     """Run the actual static initialiser with and without the logger fix."""
-    src = CRANK_ROOT / "upstream/tt-mlir/tt-crank/src/common"
-    if not src.is_dir() or not shutil.which("c++"):
+    repo = CRANK_ROOT / "upstream/tt-mlir"
+    if not (repo / ".git").is_dir() or not shutil.which("c++"):
         pytest.skip("requires TT-Crank sources and a host C++ compiler")
-    target = tmp_path / "tt-crank/src/common"
+    pin = next(
+        line.split()[2]
+        for line in (WORKSPACE / "revisions.aligned.lock").read_text().splitlines()
+        if line.startswith("tt-mlir ")
+    )
+    source = "tt-crank/src/common"
+    target = tmp_path / source
     target.mkdir(parents=True)
     for file in ("preproc.hpp", "config.hpp", "config.cpp"):
-        shutil.copyfile(src / file, target / file)
+        (target / file).write_bytes(
+            subprocess.check_output(["git", "show", f"{pin}:{source}/{file}"], cwd=repo)
+        )
     main = tmp_path / "main.cpp"
     main.write_text(
         '#include <cstdlib>\n#include <cstdio>\nint main() { puts(getenv("TT_LOGGER_TYPES")); }\n'
@@ -114,8 +132,19 @@ def capture():
     suite = load(root / "suite.json")
     assert suite["source_changed"] is False
     provenance = suite["provenance"]
-    info, _ = patches.read_series({"patches": NAMES}, root)
-    assert provenance["performance_patches"] == info
+    fixes = aligned_fixes(ROOT)
+    if info := provenance.get("performance_patches"):
+        assert info["sets"] == NAMES and provenance["patched_trees"] == TREES
+        saved = {"patches": NAMES, "patch_snapshot": {"suite": root.name, "sha256": info["sha256"]}}
+        archived, files = patches.read_series(saved, root.parent.parent)
+        assert archived == info
+        for path, data in files.items():
+            assert fixes[path.split("/", 1)[1]].read_bytes() == data
+    else:
+        hashes = {row["path"]: row["sha256"] for row in provenance["standard_fixes"]}
+        for key, path in fixes.items():
+            if path.parent.parent.name in NAMES:
+                assert hashes[key] == digest(path)
     return root / "models"
 
 
