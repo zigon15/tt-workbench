@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Aligned XLA correctness baseline · inference and native training",
+  "workers": 4,
+  "stages": [
+    {
+      "id": "xla-0", "config": "../presets/model-correctness.json", "patches": [],
+      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "xla-1", "config": "../presets/model-correctness.json", "patches": [],
+      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+    },
+    {
+      "id": "xla-2", "config": "../presets/model-correctness.json", "patches": [],
+      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
+    }
+  ]
+}

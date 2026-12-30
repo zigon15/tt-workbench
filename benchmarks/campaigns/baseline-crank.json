@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Compiled Crank correctness baseline · inference and native training",
+  "workers": 1,
+  "stages": [
+    {
+      "id": "crank-0", "config": "../presets/model-correctness.json", "patches": [],
+      "set": {"frontend": "crank", "stack": "aligned", "execution": "compiled", "optimization_level": 0}
+    },
+    {
+      "id": "crank-1", "config": "../presets/model-correctness.json", "patches": [],
+      "set": {"frontend": "crank", "stack": "aligned", "execution": "compiled", "optimization_level": 1}
+    },
+    {
+      "id": "crank-2", "config": "../presets/model-correctness.json", "patches": [],
+      "set": {"frontend": "crank", "stack": "aligned", "execution": "compiled", "optimization_level": 2}
+    }
+  ]
+}
