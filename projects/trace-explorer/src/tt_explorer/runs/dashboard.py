@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -122,8 +123,15 @@ class RunsPage(QScrollArea):
         self.dirty = QCheckBox("Dirty only")
         search.addWidget(self.dirty)
         self.refresh_button = button(actions, "Refresh", lambda: self.reload(keep_filters=True))
-        self.review = button(actions, "Review history…", lambda: review_history(self))
-        self.review.setToolTip("Preview inferred categories for older runs in both stores")
+        self.review = QPushButton("Review")
+        actions.addWidget(self.review)
+        review = QMenu(self.review)
+        review.addAction("Review history…", lambda: review_history(self))
+        review.addAction("Review storage…", self.show_storage)
+        self.review.setMenu(review)
+        self.review.setToolTip(
+            "Review inferred categories or inspect capture sizes and archive protections"
+        )
         self.campaigns = button(actions, "Benchmarks…", self.show_campaigns)
         self.campaigns.setToolTip("Choose a benchmark tier or manage custom campaigns")
         self.leaderboard = button(launch, "Leaderboard…", self.show_leaderboard)
@@ -301,6 +309,13 @@ class RunsPage(QScrollArea):
         dialog.exec()
         dialog.deleteLater()
         self.reload(keep_filters=True)
+
+    def show_storage(self):
+        from .cleanup import CleanupDialog
+
+        dialog = CleanupDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def paired_row(self, parent, *, minimum=860):
         row = QHBoxLayout()

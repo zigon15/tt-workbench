@@ -76,8 +76,9 @@ Older traces show an ellipsis during the background check. See
 contains correctness checks, Experiments contains trials and Diagnostics
 contains probes and debugging runs. **All runs** includes Unclassified.
 Opening a capture from a different category reveals it temporarily.
-Filter by model or search by commit. **Review history…** previews inferred
-labels for old captures. Select one or more runs and use **Classify history**
+Filter by model or search by commit. **Review → Review history…** previews inferred
+labels for old captures. **Review storage…** shows capture sizes, possible
+replacements and reasons to keep each attempt. Select one or more runs and use **Classify history**
 to correct a label or restore Automatic. See [history categories](../docs/campaigns.md#history-categories)
 and [cleanup previews](../docs/campaigns.md#history-retention).
 

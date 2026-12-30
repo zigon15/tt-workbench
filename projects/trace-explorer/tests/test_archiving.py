@@ -9,11 +9,35 @@ from tt_explorer.analysis.comparison import compare_runs
 from tt_explorer.analysis.data import Run
 from tt_explorer.analysis.history import history_rows, read_entry
 from tt_explorer.exports.performance import export_run
+from tt_explorer.runs.cleanup import CleanupDialog
 from tt_explorer.runs.menu import archive_selection
 from tt_explorer.window import Viewer
 from tt_trace import archive
 from tt_trace.archive import archive_runs, plan_archive
 from tt_trace.artifacts import load
+
+
+def test_review_storage_is_read_only_and_filterable(trace, profile, tmp_path, app):
+    viewer = Viewer(tmp_path)
+    page = viewer.runs_page
+    page.pinned = "trial"
+    dialog = CleanupDialog(page)
+    assert dialog.job.wait(5000)
+    app.processEvents()
+    assert dialog.job is None and dialog.table.topLevelItemCount() == 1
+    assert "explicitly kept" in dialog.reason.text()
+    dialog.scope.setCurrentText("Eligible")
+    assert not dialog.copy.isEnabled()
+    dialog.scope.setCurrentText("Keep")
+    dialog.search.setText("trial")
+    dialog.copy.click()
+    assert QApplication.clipboard().text() == "trial"
+    dialog.search.setText("unmatched")
+    assert not dialog.copy.isEnabled()
+    dialog.refresh.click()
+    dialog.close()
+    assert profile.is_file() and not (trace / archive.SNAPSHOT).exists()
+    viewer.close()
 
 
 def test_archive_maintains_comparisons_and_exports(trace, profile, tmp_path):

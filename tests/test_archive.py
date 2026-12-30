@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 from profiler.cli import main
 from tt_trace.archive import archive_runs, plan_archive
 from tt_trace.artifacts import load, save, suite_lock
+from tt_trace.cleanup import cleanup_report
 from tt_trace.retention import review, superseded
 
 
@@ -229,3 +231,105 @@ def test_history_retention_review(tmp_path, monkeypatch, capsys):
     assert load(older / "manifest.json")["archive"]["state"] == "complete"
     assert load(trial / "manifest.json")["archive"]["state"] == "complete"
     assert not (tmp_path / "single/debug/reports/measurements.zip").exists()
+
+    assert main([*cmd, "--explain", "--yes"]) == 1
+    assert main([*cmd, "--explain", "debug"]) == 1
+    capsys.readouterr()
+    assert main([*cmd, "--explain", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    rows = {row["id"]: row for row in report["captures"]}
+    assert {k for k, v in rows.items() if v["decision"] == "Eligible"} == {
+        k for k, _, _ in review(tmp_path)
+    }
+    assert (
+        report["totals"]["Eligible"]["removable_bytes"]
+        == plan_archive(tmp_path, ["debug", "redundant"]).removable
+    )
+    assert "documented evidence" in rows["published_abcd1234"]["reasons"]
+    assert "leaderboard pin" in rows["pinned"]["reasons"]
+    assert "changed category" in rows["performance"]["reasons"]
+    assert "fastest matching timing" in rows["fastest"]["reasons"]
+    assert "newest matching timing" in rows["current"]["reasons"]
+    assert "gradient quality" in rows["training"]["reasons"]
+    assert rows["running"]["size_bytes"] is None
+    assert rows["older"]["decision"] == "Archived"
+    assert rows["trial"]["removable_bytes"] == 0
+    assert (tmp_path / "single/debug/inputs/eager.pt").exists()
+
+
+def test_cleanup_reports_previous_and_abandoned_attempts_without_selecting_them(tmp_path):
+    suite = tmp_path / "suites/old"
+    batch = suite / "reruns/new"
+    info = {"purpose": "candidate", "build_id": "build", "reservation_gib": 2}
+    fields = {
+        "backend": "ttsim",
+        "backward": "none",
+        "fallbacks": [],
+        "fixture_sha256": "fixture",
+        "model_sha256": "model",
+        "eager_sha256": "cpu",
+        "peak_host_rss_bytes": 3 * 2**30,
+    }
+
+    def add(folder, name, age, **changes):
+        start = (datetime.now(UTC) - timedelta(days=age)).isoformat()
+        return capture(folder, name, provenance={**info, "started_at": start}, **fields, **changes)
+
+    old = add(suite / "models/mlp", "old:mlp", 10, status="failed", cancelled=True)
+    add(batch / "models/mlp", "old:mlp@new", 9)
+    add(suite / "models/other", "old:other", 10)
+    broken = add(suite / "models/missing", "old:missing", 10, status="failed")
+    (broken / "reports/events.json").unlink()
+    save(batch / "suite.json", {"status": "completed", "version": 1, "suite_id": "old"})
+    state = {
+        "version": 1,
+        "suite_id": "old",
+        "status": "cancelled",
+        "provenance": info,
+        "models": {
+            "mlp": {"status": "passed", "rerun_id": "new", "previous": [{"status": "cancelled"}]},
+            "other": {"status": "passed"},
+            "missing": {"status": "cancelled"},
+        },
+    }
+    save(suite / "suite.json", state)
+    report = cleanup_report(tmp_path)
+    rows = {r["id"]: r for r in report["captures"]}
+    assert len(rows) == 4
+    assert rows["old:mlp"]["previous"] and rows["old:mlp"]["rss_overrun"]
+    assert "newer passing match old:mlp@new" in rows["old:mlp"]["notes"]
+    assert rows["old:mlp"]["decision"] == rows["old:other"]["decision"] == "Inspect"
+    assert rows["old:missing"]["decision"] == "Unavailable"
+    assert rows["old:missing"]["removable_bytes"] is None
+    assert "Eligible" not in report["totals"]
+    assert not list(review(tmp_path, days=0))
+    assert (
+        main(["archive", "--output", str(tmp_path), "--review", "--yes", "--resolved", "old:mlp"])
+        == 1
+    )
+    assert (old / "tensors/0_forward.pt").exists()
+    assert "Inspect" not in cleanup_report(tmp_path, keep=["old:mlp"])["totals"]
+    state["provenance"]["purpose"] = "benchmark"
+    save(suite / "suite.json", state)
+    assert "Inspect" not in cleanup_report(tmp_path)["totals"]
+
+
+def test_storage_review_shows_patch_outcomes_and_cross_store_references(tmp_path, monkeypatch):
+    from tt_trace import cleanup, retention
+
+    monkeypatch.setattr(cleanup, "WORKSPACE", tmp_path)
+    monkeypatch.setattr(retention, "WORKSPACE", tmp_path)
+    (tmp_path / ".tt-workbench").write_text("main\n")
+    (tmp_path / "patches/archive/performance/old-trial").mkdir(parents=True)
+    (tmp_path / "patches/fixes/now-standard").mkdir(parents=True)
+    runs = tmp_path / "output/runs"
+    info = {"performance_patches": {"sets": ["old-trial", "now-standard"]}}
+    capture(runs / "single/example", "example", provenance=info)
+    capture(tmp_path / "output/experiments/single/linked", "linked", reference_id="example")
+    (row,) = cleanup_report(runs)["captures"]
+    assert row["decision"] == "Keep"
+    assert "retired patch: old-trial" in row["notes"]
+    assert "promoted fix: now-standard" in row["reasons"]
+    assert "capture reference" in row["reasons"]
+    with pytest.raises(InterruptedError):
+        cleanup_report(runs, cancelled=lambda: True)

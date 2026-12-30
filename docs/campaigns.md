@@ -90,6 +90,19 @@ keeps the newest and fastest matching timed results.
 Protect any additional IDs with `--keep`. The separate `--superseded`
 speed rule still applies to unclassified legacy timing comparisons.
 
+Use `tt-profile archive --review --explain` or **Runs → Review → Review storage**
+for a read-only breakdown by capture and previous attempt, largest first.
+The report covers catalogued manifests in one store and checks references
+across both stores. `--json` includes exact IDs and byte counts. **Eligible**
+counts only review candidates that pass archive preflight. **Inspect** flags
+cancelled attempts with passing replacements and passing captures in
+cancelled suites. Verify the replacement, tensors, worker settings and
+investigation status before considering an exception. **Keep** explains
+protections; **Unavailable** indicates failed preflight. Promoted or retired
+patches and newer passing matches are evidence for review, never proof of
+resolution. Sizes exclude suite overhead. Removable bytes are upper bounds
+before writing the compressed archive. Active captures have unknown sizes.
+
 To confirm, supply the listed capture IDs to `archive --review --yes`.
 For experiments and diagnostics also pass `--resolved` after checking
 that the investigation is complete. No scheduled cleanup runs. Compaction

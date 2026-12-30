@@ -552,6 +552,14 @@ def parser():
         help="preview redundant verification captures and experiments or diagnostics for review",
     )
     archive.add_argument(
+        "--explain",
+        action="store_true",
+        help="with --review, show all attempts, protection reasons and space estimates (read only)",
+    )
+    archive.add_argument(
+        "--json", action="store_true", help="emit the read-only --review --explain report as JSON"
+    )
+    archive.add_argument(
         "--resolved",
         action="store_true",
         help="confirm the named experimental or diagnostic captures are resolved",
@@ -856,6 +864,47 @@ def archive_command(args):
     if args.resolved and not (args.review and args.ids):
         raise ValueError("Use --resolved with --review and explicit capture IDs")
     days = args.older_than if args.older_than is not None else 7
+    if args.explain or args.json:
+        if (
+            not (args.explain and args.review)
+            or args.yes
+            or args.ids
+            or args.models
+            or args.previous_only
+        ):
+            raise ValueError(
+                "Use --review --explain for a read-only store report without IDs or --yes"
+            )
+        from tt_trace.cleanup import cleanup_report
+
+        report = cleanup_report(args.output, days, args.keep)
+        if args.json:
+            print(json.dumps(report))
+            return 0
+        for row in report["captures"]:
+            size = row["size_bytes"]
+            removable = row["removable_bytes"]
+            usage = f"{size / 2**20:,.1f} MiB" if size is not None else "unknown size"
+            if removable:
+                usage += f", up to {removable / 2**20:,.1f} MiB removable"
+            print(
+                f"{row['decision']} · {row['id']} · {row['category']} · {row['status']} · {usage}"
+            )
+            print("  " + "; ".join([*row["notes"], *row["reasons"]]))
+        for decision, total in report["totals"].items():
+            print(
+                f"{decision}: {total['captures']} captures, {total['size_bytes'] / 2**30:.2f} GiB measured, {total['unknown_sizes']} unknown"
+            )
+        amount = report["totals"].get("Eligible", {}).get("removable_bytes", 0)
+        print(
+            f"Host RAM: {report['rss_overruns']} over reservation, {report['rss_unknown']} missing peak or reservation."
+        )
+        if "Inspect" in report["totals"]:
+            print(
+                "Inspect: confirm abandoned work or a replacement manually. Excluded from Eligible."
+            )
+        print(f"Read only. Eligible: up to {amount / 2**30:.2f} GiB before archive overhead.")
+        return 0
     if args.review:
         if args.models or args.previous_only or (args.yes and not args.ids):
             raise ValueError(
