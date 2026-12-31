@@ -34,10 +34,50 @@ from tt_explorer.runs.store import check_entry
 from tt_explorer.runs.trend import Trend
 from tt_explorer.ui.formatting import value
 from tt_explorer.ui.style import AMBER, ERROR, SUB, TEAL, font
-from tt_trace.artifacts import SuiteRerun, suite_for_run, suite_profile
+from tt_trace.artifacts import SuiteRerun, load, suite_for_run, suite_profile
 from tt_trace.benchmarks import METRICS, metric, xla_mode_label
 from tt_trace.history import capture_change
 from tt_trace.layout import read_stores
+
+
+def regression_summary(entry):
+    """Keep standalone checks separate from the suite's model and timing results."""
+    if not entry.suite:
+        return "", ""
+    # Retrying only the operators must not hide a failed compiler check.
+    latest = {}
+    details = []
+    for path in sorted((entry.path / "regressions").glob("*/report.json"), reverse=True):
+        try:
+            report = load(path)
+            if (
+                report["suite_id"] != entry.path.name
+                or report["build_id"] != entry.meta["provenance"]["build_id"]
+            ):
+                return "Regression build differs", str(path)
+            if report["status"] in ("running", "incomplete"):
+                if not report["only"]:
+                    return f"Regressions: {report['status']}", str(path)
+                latest.setdefault(report["only"], report["status"])
+                details.append(str(path))
+                continue
+            rows = [row for row in report["checks"] if row["kind"] not in latest]
+            for row in rows:
+                kind = row["kind"]
+                latest.setdefault(kind, "passed")
+                if not row["passed"]:
+                    latest[kind] = "failed"
+                details.append(f"{row['name']}: {'passed' if row['passed'] else 'failed'}")
+            if rows:
+                details.append(str(path))
+            if not report["only"]:
+                break
+        except (OSError, KeyError, TypeError, ValueError):
+            return "Regression report unavailable", str(path)
+    if not latest:
+        return "", ""
+    summary = ", ".join(f"{k} {v}" for k, v in sorted(latest.items()))
+    return f"Regressions: {summary}", "\n".join(details)
 
 
 def button(layout, text, callback):
@@ -550,6 +590,9 @@ class RunsPage(QScrollArea):
                 info.insert(0, f"TT-XLA · {stack} · " + ", ".join(labels))
             if entry.patch_label:
                 info.insert(0, "Optional patches: " + entry.patch_label)
+            status, report = regression_summary(entry)
+            if status:
+                info.insert(0, status)
             if len(read_stores(self.host.output)) > 1:
                 info.insert(0, f"{entry.label} · {entry.path.parent.parent.name}")
             info.append(entry.description)
@@ -562,6 +605,7 @@ class RunsPage(QScrollArea):
                     f"{k} {v['commit']} · {v.get('subject', '')}"
                     for k, v in entry.revisions.items()
                 )
+                + (f"\n{report}" if report else "")
             )
         elif (
             self.history.currentData() == "benchmark"

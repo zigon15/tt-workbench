@@ -106,6 +106,53 @@ def row(page, name):
     return next(i for i, entry in enumerate(page.visible) if entry.path.name == name)
 
 
+def test_standalone_regression_report(page):
+    suite = page.host.output / "suites/suite-id"
+    meta = load(suite / "suite.json")
+    meta["provenance"] = {"build_id": "private"}
+    save(suite / "suite.json", meta)
+    path = suite / "regressions/attempt/report.json"
+    path.parent.mkdir(parents=True)
+    save(
+        path,
+        {
+            "suite_id": suite.name,
+            "build_id": "private",
+            "only": None,
+            "status": "failed",
+            "checks": [
+                {"kind": "compiler", "name": "halo_native", "passed": False},
+                {"kind": "compiler", "name": "sharded_readback", "passed": True},
+                {"kind": "operator", "name": "reuse_transpose_a", "passed": False},
+            ],
+        },
+    )
+    page.reload(suite)
+    assert "compiler failed, operator failed" in page.source.text()
+    assert "halo_native: failed" in page.source.toolTip()
+    assert str(path) in page.source.toolTip()
+    assert page.selected.meta["status"] == "completed"
+    retry = suite / "regressions/retry/report.json"
+    retry.parent.mkdir()
+    save(
+        retry,
+        {
+            "suite_id": suite.name,
+            "build_id": "private",
+            "only": "operator",
+            "status": "passed",
+            "checks": [{"kind": "operator", "name": "reuse_transpose_a", "passed": True}],
+        },
+    )
+    page.select()
+    assert "compiler failed, operator passed" in page.source.text()
+    assert "reuse_transpose_a: failed" not in page.source.toolTip()
+    assert "halo_native: failed" in page.source.toolTip()
+    path.write_text("{")
+    page.select()
+    assert "report unavailable" in page.source.text()
+
+
 def test_captured_data_follows_selected_model(page):
     suite = page.host.output / "suites/suite-id"
     run = suite / "models/tiny_mlp"

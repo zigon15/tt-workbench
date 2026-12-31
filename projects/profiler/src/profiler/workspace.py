@@ -114,7 +114,7 @@ def selected_store(output, suites):
 def use_managed(args):
     if current() or not hasattr(args, "isolated"):
         return False
-    if args.revision or args.snapshot or args.isolated:
+    if args.revision or args.snapshot or args.isolated or args.command == "regressions":
         if args.local:
             raise ValueError("Cannot select a snapshot with --local")
         return True

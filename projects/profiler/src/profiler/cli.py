@@ -303,6 +303,12 @@ def parser():
     action.add_argument("--apply", action="store_true", help="write reversible history sidecars")
     sets = subs.add_parser("patches", help="list standard fixes and optional patch sets by purpose")
     sets.add_argument("--json", action="store_true")
+    checks = subs.add_parser("regressions", help="check a saved private aligned TT-XLA build")
+    workspace.options(checks)
+    checks.add_argument("suite_id", help="suite with the native aligned candidates")
+    checks.add_argument("--only", choices=("compiler", "operator", "host"))
+    checks.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
+    checks.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     cache = subs.add_parser("cache", help="preview or trim unused patched TT-XLA build products")
     workspace.options(cache)
     cache.add_argument("--output", type=Path, default=argparse.SUPPRESS)
@@ -1058,6 +1064,10 @@ def main(argv=None):
             return dispatch(args)
         if args.command == "leaderboard":
             return leaderboard_command(args)
+        if args.command == "regressions":
+            from .regressions import command
+
+            return command(args, terminal)
         if args.command == "cache":
             from .build_cache import command
 

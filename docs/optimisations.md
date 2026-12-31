@@ -51,6 +51,15 @@ Both MLPs passed all six tensors without fallbacks. The runtime IR and dispatch 
 
 Standalone checks on the same build (runner `ee5cbc2bd917`) passed both halo fallback modes, the segmented geometry regression and readback FileCheck. **Native halo selection failed** on the Blackhole mock: three independent convolutions and a concat remained. The [missing compile definition](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) prevents this path from testing the proposed segmented gathers. No halo or readback device correctness claim follows from these compiler tests.
 
+The [standalone runner](../patches/README.md#standalone-regressions) retried only the operator files with snapshot `6bafc7e5dc86`. All 38 direct BF16 matmul cases matched CPU exactly: 12 multicast A, eight reuse A, eight reuse B and ten multicast B. Earlier attempts `0795ddaabd4e` and `ee5cbc2bd917` stopped during operator collection because of Tracy setup. The first also used an incompatible XLA system descriptor. The results below apply to the combined XLA build only; cycles, NoC and standalone peak RSS were not measured.
+
+| Candidate | Correctness and coverage | Performance and memory | Decision |
+|---|---|---|---|
+| Matmul | Both MLPs and four reader suites pass | MLP peaks above; remote reads and L1 staging costs unknown | Investigate cache reuse and attention backward before wider use. |
+| Native halo | Native selection fails; fallback passes | Split remains; no measured saving | Investigate the decomposition build before device testing. |
+| Segmented halo | Geometry passes; native execution unverified | Repeated gathers and writes may add work | Investigate after native selection works. |
+| Readback | Compiler checks pass; device results missing | Tiled copy absent in IR; device traffic unknown | Investigate padded batches and exact device gradients. |
+
 ## Full TT-XLA inference baseline
 
 Workbench `ce5b7d7`, reference Performance executor, batch 1, seed 7, BF16, HiFi4, FP32 accumulation, six-worker cap, one warm-up and three measured steps with NoC. Median device-step cycles. `567c3f3c` measured standard build `fd72f991da84` at levels 1 and 2 (`751defa6`, `253fc48c`). `ef10f069` repeated level 2 (`202d2c27`) then applied all six [performance sets](../patches/performance/README.md) in order: `compiler-controls`, `phase4-controls`, `matmul-activation`, `attention-permute`, `p1-nhwc`, `fp32-reload` (`586168e7`, build `af43a265d769`, patch hash `890c42290994`). Only the combined build requested `--conv-tuning both-buffers --conv-shards auto-grid`. Binary activation fusion stayed off.

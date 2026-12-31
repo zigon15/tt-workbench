@@ -32,6 +32,12 @@ All trials in a patched suite share one isolated build. Candidate sets may use `
 
 Explicit patch flags replace the preset selection. Supply sets in dependency order or use one `patches` array per campaign stage. `--patch` accepts all active sets for compatibility; category-specific flags check membership. `--precision` selects the tensor dtype independently.
 
+### Standalone regressions
+
+`JOBS=$(nproc --ignore=2) uv run tt-profile regressions --experiment SUITE_ID` checks the [native aligned XLA candidates](candidates/README.md#native-replacements) in a finished suite. Keep the private build, original source snapshot, patch archive and pinned Podman image. The command takes the stack lock, verifies the suite and build, then mounts the private stack read-only. A separate runner snapshot allows checking an older suite without rebuilding. Use trusted builds only.
+
+The checks cover halo geometry, TT-MLIR FileCheck and direct BF16 TT-NN matmul tests on Blackhole TT-Sim. FileCheck uses TT-MLIR's built-in Blackhole mock for device registration because the older P150 descriptor bundled with XLA is incompatible with the aligned schema. Each test file runs in its own container with a 5 GiB memory limit and a temporary cache. The suite's `regressions/` directory retains each attempt's report, logs and pytest XML, separately from numerical rankings and performance history. Missing or skipped operator results cannot pass.
+
 ## Saved selections
 
 Version 1 stores `performance_patches` for all optional categories. Use that key or `patches` once per suite. Older archives stored every category under `patches/performance/`. Keep the source suite and base revisions: `patch_snapshot` pins the original bytes and hashes for retries and reruns, including the `p2-residual-guard` ID. Reproduce saved comparisons on their recorded base. Both standard selections reject double application of promoted fixes.
