@@ -2,6 +2,36 @@
 
 These measurements use the [pinned stack](../revisions.lock) on Blackhole TT-Sim. Start with [native settings](#compiler-settings), then compare [optional patches](../patches/README.md#isolated-builds) against a matched standard build. Simulator cycles exclude host preparation.
 
+## Aligned performance baseline
+
+Blackhole TT-Sim, `39fc875`, standard fixes, seed 7, BF16. XLA Performance used four workers, HiFi4 and FP32 accumulation. Compiled Crank used one worker and native precision settings (explicit HiFi4/FP32 at L1–L2). Each cell is one cold device span in cycles, without NoC. Training includes forward and native backward. Compare levels within each frontend; worker counts differ across frontends. No repeat variability was measured.
+
+All 84 timings were complete, with no fallbacks or RAM reservation overruns. All inference checks passed. Asterisks mark training mismatches excluded from rankings. ResNet-18 appears only in the [correctness baseline](model-correctness.md#aligned-baseline--39fc875).
+
+| Inference | XLA L0 | XLA L1 | XLA L2 | Crank L0 | Crank L1 | Crank L2 |
+|---|---:|---:|---:|---:|---:|---:|
+| Suite | `25bb93fc` | `21feb26a` | `330b1845` | `6ee5bdd2` | `7558d7e0` | `66a34913` |
+| Tiny MLP 128 | 16,851 | 16,851 | 19,810 | 37,072 | 37,072 | 40,107 |
+| Tiny CNN 8² | 31,740 | 22,549 | 23,653 | 31,740 | 22,901 | 23,959 |
+| Residual CNN 16² | 55,206 | 35,296 | 34,189 | 55,206 | 35,645 | 34,500 |
+| Encoder-decoder CNN 32² | 70,740 | 37,977 | 40,854 | 884,954 | 852,474 | 850,489 |
+| Simple Transformer 64 | 120,773 | 112,686 | 119,907 | 120,533 | 112,650 | 120,263 |
+| ViT 32² | 268,755 | 252,589 | 258,741 | 274,047 | 257,865 | 264,961 |
+| AlexNet 224² | 314,826 | 351,298 | 429,669 | 409,342 | 476,414 | 554,760 |
+
+| Training | XLA L0 | XLA L1 | XLA L2 | Crank L0 | Crank L1 | Crank L2 |
+|---|---:|---:|---:|---:|---:|---:|
+| Suite | `2c3f74ba` | `d1eab84a` | `05987dae` | `39bfb858` | `9883a1bd` | `7d01362f` |
+| Tiny MLP 128 | 88,574 | 88,574 | 105,528 | 69,506 | 69,506 | 83,159 |
+| Tiny CNN 8²* | 712,769 | 185,832 | 199,169 | 704,157 | 177,268 | 188,635 |
+| Residual CNN 16²* | 503,436 | 228,386 | 232,875 | 635,660 | 360,989 | 373,845 |
+| Encoder-decoder CNN 32²* | 4,515,478 | 3,533,748 | 3,590,401 | 2,457,524 | 1,450,400 | 1,490,506 |
+| Simple Transformer 64 | 695,330 | 663,322 | 757,817 | 482,024 | 458,263 | 540,178 |
+| ViT 32² | 1,409,484 | 1,344,626 | 1,526,725 | 987,592 | 938,883 | 1,097,638 |
+| AlexNet 224²* | 18,034,597 | 16,916,599 | 17,135,419 | 21,558,195 | 20,532,847 | 21,211,202 |
+
+L1 used fewer cycles than L2 on every training workload on both frontends. For inference, L2 improved over L1 on both Residual CNN runs and marginally on Crank Encoder-decoder CNN. AlexNet inference regressed at both higher levels.
+
 ## Full TT-XLA inference baseline
 
 Workbench `ce5b7d7`, reference Performance executor, batch 1, seed 7, BF16, HiFi4, FP32 accumulation, six-worker cap, one warm-up and three measured steps with NoC. Median device-step cycles. `567c3f3c` measured standard build `fd72f991da84` at levels 1 and 2 (`751defa6`, `253fc48c`). `ef10f069` repeated level 2 (`202d2c27`) then applied all six [performance sets](../patches/performance/README.md) in order: `compiler-controls`, `phase4-controls`, `matmul-activation`, `attention-permute`, `p1-nhwc`, `fp32-reload` (`586168e7`, build `af43a265d769`, patch hash `890c42290994`). Only the combined build requested `--conv-tuning both-buffers --conv-shards auto-grid`. Binary activation fusion stayed off.

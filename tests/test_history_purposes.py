@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from profiler.cli import main, parser
+from profiler.cli import main, parser, request_from_args
 from profiler.jobs import capture_context
 from tt_trace.artifacts import load, save
 from tt_trace.history import classify_many, read_entry
@@ -121,6 +121,26 @@ def test_new_cli_captures_require_purpose_before_setup(command, tmp_path, capsys
     assert main(["--output", str(tmp_path), *command]) == 1
     assert "requires --purpose" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("command", [["run", "tiny_mlp"], ["suite", "--models", "tiny_mlp"]])
+@pytest.mark.parametrize("flags", [[], ["--no-noc"], ["--capture-mode", "benchmark"]])
+def test_performance_defaults(command, flags):
+    args = parser().parse_args([*command, "--backend", "ttsim", "--purpose", "performance", *flags])
+    data = request_from_args(args)
+    profile = data["profiles"][0] if args.command == "suite" else data
+    assert profile["device_timing"] and not profile["noc"]
+    assert (profile["warmup"], profile["steps"]) == (0, 1)
+
+
+def test_explicit_full_capture():
+    command = ["run", "tiny_mlp", "--backend", "ttsim", "--purpose", "performance"]
+    args = parser().parse_args(
+        [*command, "--capture-mode", "full", "--warmup", "1", "--steps", "3"]
+    )
+    profile = request_from_args(args)
+    assert profile["device_timing"] and profile["noc"]
+    assert (profile["warmup"], profile["steps"]) == (1, 3)
 
 
 @pytest.mark.parametrize("flag", ["--retry", "--rerun"])

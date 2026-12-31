@@ -663,7 +663,7 @@ def request_from_args(args):
     if args.capture_mode:
         values.update(device_timing=args.capture_mode != "minimal", noc=args.capture_mode == "full")
     elif args.noc is not None:
-        values["device_timing"] = args.noc
+        values["device_timing"] = args.noc or args.purpose == "benchmark"
     if args.command == "suite" and args.screen and (args.retry or args.rerun):
         raise ValueError("Use --screen with a new suite")
     if (
@@ -709,6 +709,11 @@ def request_from_args(args):
 
     def override(profile):
         result = {**profile, **values}
+        if args.purpose == "benchmark":
+            result.setdefault("warmup", 0)
+            result.setdefault("steps", 1)
+            result.setdefault("device_timing", True)
+            result.setdefault("noc", False)
         if args.command == "suite" and (args.performance_patches or args.no_patches):
             for key in SNAPSHOT_OPTIONS:
                 result.pop(key, None)

@@ -196,7 +196,7 @@ def summary(result):
             f"slot utilization {number(schedule['slot_utilization_pct'])}% · "
             f"peak reserved {schedule['peak_reserved_gib']:.2f}/{schedule['memory_budget_gib']:.2f} GiB"
         )
-    if any(not row["noc"] for row in result["comparisons"]):
+    if result["tier"] != "full" and any(not row["noc"] for row in result["comparisons"]):
         lines.append("Cycle-only results are provisional. Verify gains with matched full traces.")
     for row in result["comparisons"]:
         saving = f" · savings {row['saved_pct']:+.2f}%" if row["saved_pct"] is not None else ""

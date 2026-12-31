@@ -42,9 +42,10 @@ def workloads(tier, mode):
                 "size": MODELS[name].sizes[0],
                 "backend": "ttsim",
                 "backward": "native",
-                "warmup": 1,
-                "steps": 3,
-                "noc": True,
+                "warmup": 0,
+                "steps": 1,
+                "device_timing": True,
+                "noc": False,
             }
             for name in benchmark_names()
         ]

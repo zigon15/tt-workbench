@@ -277,7 +277,8 @@ def test_full_scheduling_and_approval(tmp_path, monkeypatch, capsys):
         assert [p["experiment"] for p in profiles] == benchmark_names()
         for p in profiles:
             assert p["size"] == MODELS[p["experiment"]].sizes[0]
-            assert p["noc"] and p["steps"] == 3 and p["warmup"] == 1
+            assert p["device_timing"] and not p["noc"]
+            assert (p["warmup"], p["steps"]) == (0, 1)
             exclusive = p["backward"] == "native" and p["experiment"] in ("resnet18", "alexnet")
             assert p["exclusive"] == exclusive
             if exclusive:
@@ -546,7 +547,7 @@ def test_shared_full_queue_keeps_builds_and_measurements_separate(tmp_path, monk
             fallbacks=[],
             training_quality="pass",
             benchmark={
-                "summary": {"step": {"span_cycles": {"steps": 3, "covered": 3, "median": 100}}}
+                "summary": {"step": {"span_cycles": {"steps": 1, "covered": 1, "median": 100}}}
             },
         )
         save(run / "manifest.json", meta)
