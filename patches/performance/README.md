@@ -1,5 +1,7 @@
 # Custom performance patches
 
+For TT-Crank see [Crank performance candidates](../candidates/README.md#crank-performance-candidates).
+
 These [opt-in sets](../README.md#isolated-builds) target the reference stack. Results are changes in Blackhole TT-Sim device step cycles. See the [retired experiments](../archive/README.md) for superseded or unsuccessful trials. The [Full inference comparison](../../docs/optimisations.md#full-tt-xla-inference-baseline) measured all six together at level 2: six faster, one unchanged, one inconclusive. All passed strict CPU checks. Individual contributions remain unresolved.
 
 | Set | Purpose | Measured impact |

@@ -1,0 +1,158 @@
+diff --git a/runtime/include/tt/runtime/detail/ttnn/ttnn.h b/runtime/include/tt/runtime/detail/ttnn/ttnn.h
+index 235f95a..0a38a64 100644
+--- a/runtime/include/tt/runtime/detail/ttnn/ttnn.h
++++ b/runtime/include/tt/runtime/detail/ttnn/ttnn.h
+@@ -248,6 +248,9 @@ getDeviceTensors(::tt::runtime::Tensor tensor);
+ 
+ bool hasLayout(Tensor tensor, Layout layout);
+ 
++::tt::runtime::Tensor prepareHostParameter(::tt::runtime::Tensor tensor,
++                                           Layout layout);
++
+ Layout getTensorLayout(Tensor tensor);
+ 
+ Layout getLayout(Binary executableHandle, std::uint32_t programIndex,
+diff --git a/runtime/include/tt/runtime/runtime.h b/runtime/include/tt/runtime/runtime.h
+index 109af67..fbf356d 100644
+--- a/runtime/include/tt/runtime/runtime.h
++++ b/runtime/include/tt/runtime/runtime.h
+@@ -229,6 +229,9 @@ Tensor toLayout(Tensor tensor, Device device, Layout layout,
+ 
+ bool hasLayout(Tensor tensor, Layout layout);
+ 
++// Prepack eligible host parameters without changing their logical values.
++Tensor prepareHostParameter(Tensor tensor, Layout layout);
++
+ Layout getTensorLayout(Tensor tensor);
+ 
+ Layout getLayout(Binary executableHandle, std::uint32_t programIndex,
+diff --git a/runtime/lib/runtime.cpp b/runtime/lib/runtime.cpp
+index d931f6c..b132a58 100644
+--- a/runtime/lib/runtime.cpp
++++ b/runtime/lib/runtime.cpp
+@@ -1001,6 +1001,16 @@ Tensor toLayout(Tensor tensor, Device device, Layout layout,
+       });
+ }
+ 
++Tensor prepareHostParameter(Tensor tensor, Layout layout) {
++  return DISPATCH_TO_CURRENT_RUNTIME(
++      Tensor,
++      [&]() -> Tensor {
++        return ::tt::runtime::ttnn::prepareHostParameter(tensor, layout);
++      },
++      [&]() -> Tensor { return tensor; },
++      [&]() -> Tensor { return tensor; });
++}
++
+ Layout getLayout(Binary executableHandle, std::uint32_t programIndex,
+                  std::uint32_t inputIndex) {
+   using RetType = Layout;
+diff --git a/runtime/lib/ttnn/runtime.cpp b/runtime/lib/ttnn/runtime.cpp
+index 48323eb..ac98b89 100644
+--- a/runtime/lib/ttnn/runtime.cpp
++++ b/runtime/lib/ttnn/runtime.cpp
+@@ -941,6 +941,24 @@ getDeviceTensors(::tt::runtime::Tensor tensor) {
+   return result;
+ }
+ 
++::tt::runtime::Tensor prepareHostParameter(::tt::runtime::Tensor tensor,
++                                           Layout layout) {
++  const auto src = LayoutDesc::fromTensor(tensor);
++  const auto &dst = layout.as<LayoutDesc>(DeviceRuntime::TTNN);
++  if (!src->isOnHost() || src->isTilized() || !dst.isOnDevice() ||
++      !dst.isTilized() || src->dataType != ::ttnn::DataType::BFLOAT16 ||
++      src->dataType != dst.dataType || !dst.memoryConfig ||
++      dst.memoryConfig->is_sharded() ||
++      dst.memoryConfig->buffer_type() != ::ttnn::BufferType::DRAM) {
++    return tensor;
++  }
++  const auto &input =
++      tensor.as<TTNNTensorWrapper>(DeviceRuntime::TTNN).getTensor();
++  auto tiled = ::ttnn::to_layout(input, ::ttnn::Layout::TILE, std::nullopt,
++                                 std::nullopt);
++  return utils::createRuntimeTensorFromTTNN(tiled, std::nullopt, true);
++}
++
+ bool hasLayout(::tt::runtime::Tensor tensor, Layout layout) {
+   const std::shared_ptr<LayoutDesc> tensorLayoutDesc =
+       LayoutDesc::fromTensor(tensor);
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index a3204a8..8d65066 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -1714,8 +1714,23 @@ def _lower_and_compile(
+             Artifact(_compile_options_dict(options), result, _aot_graph_kind())
+         )
+ 
++    # Only prepare static, non-mutated linear parameters for inference.
++    # Do not retain tensors in the closure: storage owns the bound layout.
++    parameter_slots = []
++    if _aot_graph_kind() == "inference":
++        placeholders = (n for n in gm.graph.nodes if n.op == "placeholder")
++        for i, (node, role) in enumerate(zip(placeholders, roles)):
++            if role != _native.ArgumentType.Parameter or not node.users:
++                continue
++            if all(
++                user.target == _aten.linear.default
++                and node in user.args[1:3] and user.args[0] is not node
++                for user in node.users
++            ):
++                parameter_slots.append(i)
++
+     def runner(*inputs: torch.Tensor) -> list:
+-        produced = iter(_native.run_program(program, list(inputs), output_dtypes))
++        produced = iter(_native.run_program(program, list(inputs), output_dtypes, parameter_slots))
+         return [None if is_none else next(produced) for is_none in none_mask]
+ 
+     return runner
+diff --git a/tt-crank/src/torch/_native.cpp b/tt-crank/src/torch/_native.cpp
+index 3b59ea5..b2f3d5e 100644
+--- a/tt-crank/src/torch/_native.cpp
++++ b/tt-crank/src/torch/_native.cpp
+@@ -25,6 +25,7 @@
+ #include <nanobind/stl/tuple.h>
+ #include <nanobind/stl/vector.h>
+ #include <torch/csrc/autograd/python_variable.h>
++#include <tt/runtime/runtime.h>
+ 
+ #include "cast.hpp"
+ #include "config.hpp"
+@@ -724,13 +725,29 @@ nb::object wrap_torch_tensor(at::Tensor t) {
+ }
+ 
+ nb::list run_program(::tt::crank::CompiledProgram &program, nb::list &inputs,
+-                     std::vector<::tt::target::DataType> &output_dtypes) {
++                     std::vector<::tt::target::DataType> &output_dtypes,
++                     const std::vector<std::uint32_t> &parameter_slots) {
+     std::vector<at::Tensor> at_inputs;
+     at_inputs.reserve(nb::len(inputs));
+     for (auto item : inputs) {
+         at_inputs.push_back(unpack_torch_tensor(item));
+     }
+ 
++    if (!parameter_slots.empty() && ::tt::crank::runtime_device_mesh_size() == 1) {
++        for (auto slot : parameter_slots) {
++            const auto &input = at_inputs.at(slot);
++            if (input.scalar_type() != at::kBFloat16 || (input.dim() != 1 && input.dim() != 2) ||
++                !input.is_contiguous() || input.numel() == 0) {
++                continue;
++            }
++            auto &storage = tk::storage_of(input);
++            storage.check_version();
++            auto prepared = ::tt::runtime::prepareHostParameter(storage.tensor(), program.input_layout_at(slot));
++            if (prepared.handle != storage.tensor().handle) {
++                storage.replace(std::move(prepared));
++            }
++        }
++    }
+     auto outputs = tk::run_compiled_program(program, at_inputs, output_dtypes);
+ 
+     nb::list result;
+@@ -1059,6 +1076,7 @@ NB_MODULE(_native, m) {
+             "Gets the TTNN IR.");
+ 
+     m.def("run_program", &run_program, "program"_a, "inputs"_a, "output_dtypes"_a,
++          "parameter_slots"_a = std::vector<std::uint32_t>{},
+           "Bind tt-backend torch.Tensors to the compiled program's inputs and run it. "
+           "`output_dtypes` is the per-output user-facing dtype the result tensors "
+           "should be wrapped as (one per program output). "

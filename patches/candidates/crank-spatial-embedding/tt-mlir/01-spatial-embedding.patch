@@ -1,0 +1,90 @@
+diff --git a/tt-crank/python/tt_crank/torch/_compile.py b/tt-crank/python/tt_crank/torch/_compile.py
+index a3204a8..93bdd31 100644
+--- a/tt-crank/python/tt_crank/torch/_compile.py
++++ b/tt-crank/python/tt_crank/torch/_compile.py
+@@ -813,7 +813,7 @@ def _normalize_neg_index(mb, idx, size):
+     return mb.where(mb.lt(idx, zero), from_end, idx)
+ 
+ 
+-def _suffix_indices(mb, x, indices):
++def _suffix_indices(mb, x, indices, *, shared=False):
+     """Broadcast contiguous trailing integer indices within each prefix row."""
+     shape = list(x.shape)
+     first = next((i for i, idx in enumerate(indices) if idx is not None), len(shape))
+@@ -834,10 +834,64 @@ def _suffix_indices(mb, x, indices):
+             linear = i
+         else:
+             linear = mb.add(mb.mul(linear, mb.scalar_like(linear, float(size))), i)
+-    index = _broadcast_to(mb, mb.reshape(linear, [1, count]), [rows, count])
++    index = mb.reshape(linear, [1, count])
++    if not shared:
++        index = _broadcast_to(mb, index, [rows, count])
+     return mb.reshape(x, [rows, cols]), index, prefix + out
+ 
+ 
++def _nearest_axis(node, extent):
++    # Recognise floor(arange(output) / scale). Power-of-two scaling and
++    # exactly representable positions prove every lookup is in bounds.
++    if not isinstance(node, torch.fx.Node) or node.target != _aten._to_copy.default:
++        return False
++    if node.kwargs.get("dtype") != torch.int64:
++        return False
++    mul = node.args[0]
++    if not isinstance(mul, torch.fx.Node) or mul.target != _aten.mul.Tensor or len(mul.args) != 2:
++        return False
++    add, factor = mul.args
++    if not isinstance(add, torch.fx.Node) or add.target != _aten.add.Tensor or len(add.args) != 2:
++        return False
++    if type(add.args[1]) not in (int, float) or add.args[1] != 0 or add.kwargs:
++        return False
++    positions = add.args[0]
++    if not isinstance(positions, torch.fx.Node) or positions.target != _aten.arange.default:
++        return False
++    if len(positions.args) != 1 or positions.kwargs.get("dtype") != torch.float32:
++        return False
++    count = positions.args[0]
++    if type(count) is not int or not 0 < extent <= count <= 2**24 or count % extent:
++        return False
++    scale = count // extent
++    return scale & (scale - 1) == 0 and type(factor) is float and factor == 1.0 / scale
++
++
++def _nearest_embedding(mb, node, x, indices):
++    # TTNN embedding uses BF16 weights. Only undo an exact BF16 widening.
++    src, axes = node.args
++    if src.target != _aten._to_copy.default or src.kwargs.get("dtype") != torch.float32:
++        return None
++    if src.args[0].meta["val"].dtype != torch.bfloat16 or len(x.shape) != 4:
++        return None
++    n, c, h, w = x.shape
++    if n * c == 0 or (n * c) % 32 or len(axes) != 4 or list(axes[:2]) != [None, None]:
++        return None
++    y, z = axes[2:]
++    if not isinstance(y, torch.fx.Node) or y.target != _aten.unsqueeze.default:
++        return None
++    if len(y.args) != 2 or y.args[1] != -1:
++        return None
++    if not _nearest_axis(y.args[0], h) or not _nearest_axis(z, w):
++        return None
++    base, index, shape = _suffix_indices(mb, x, indices, shared=True)
++    # Each spatial position is a row containing every batch/channel value.
++    table = mb.transpose(mb.typecast(base, _native.DataType.BFloat16), 0, 1)
++    values = mb.embedding(table, index)
++    restored = mb.transpose(mb.reshape(values, [index.shape[1], n * c]), 0, 1)
++    return mb.typecast(mb.reshape(restored, shape), _native.DataType.Float32)
++
++
+ @_lowering(_aten.index_put.default)
+ @_skip_prepare(_aten.index_put.default)
+ def _(mb, x, indices, values, accumulate=False):
+@@ -1611,6 +1665,10 @@ class _TTIRInterpreter(torch.fx.Interpreter):
+             val = next(v for v in val if v is not None)
+         target_dtype = _to_runtime_dtype(val.dtype)
+         args = _prepare_op_args(self.mb, args, target_dtype, target)
++        if target == _aten.index.Tensor and len(args) == 2 and not kwargs:
++            result = _nearest_embedding(self.mb, self._current_node, *args)
++            if result is not None:
++                return result
+         if target == _aten.max_pool2d_with_indices.default:
+             # Leave value-only graphs on the original path.
+             live = any(u.target != operator.getitem or u.args[1] != 0 for u in self._current_node.users)

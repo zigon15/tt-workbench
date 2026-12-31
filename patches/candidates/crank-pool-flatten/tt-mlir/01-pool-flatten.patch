@@ -1,0 +1,26 @@
+diff --git a/tt-crank/src/engine/ttir_module_builder.cpp b/tt-crank/src/engine/ttir_module_builder.cpp
+index 6fe752d..6e64eaf 100644
+--- a/tt-crank/src/engine/ttir_module_builder.cpp
++++ b/tt-crank/src/engine/ttir_module_builder.cpp
+@@ -316,6 +316,21 @@ mlir::Value build_minimum(ModuleBuilder &mb, mlir::Value lhs, mlir::Value rhs) {
+ 
+ mlir::Value build_reshape(ModuleBuilder &mb, mlir::Value input, llvm::ArrayRef<std::int64_t> new_shape) {
+     auto input_type = mlir::cast<mlir::RankedTensorType>(input.getType());
++    // Flattening a value-only NHWC pool in NCHW order needs only a
++    // channel/spatial transpose. Avoid materializing rows of width W.
++    if (input_type.getRank() == 4 && input_type.hasStaticShape() && input_type.getElementType().isBF16() &&
++        new_shape.size() == 2 && input.use_empty()) {
++        auto perm = input.getDefiningOp<mlir::tt::ttir::PermuteOp>();
++        auto dims = input_type.getShape();
++        if (perm && perm.getPermutation() == llvm::ArrayRef<int64_t>{0, 3, 1, 2} &&
++            perm->getOperand(0).getDefiningOp<mlir::tt::ttir::MaxPool2dOp>() &&
++            dims[0] > 0 && dims[1] > 1 && dims[2] > 1 && dims[3] > 1 &&
++            dims[3] % 32 != 0 && dims[1] % 32 == 0 && new_shape[0] == dims[0] &&
++            new_shape[1] == dims[1] * dims[2] * dims[3]) {
++            auto spatial = build_reshape(mb, perm->getOperand(0), {dims[0], dims[2] * dims[3], dims[1]});
++            input = build_transpose(mb, spatial, 1, 2);
++        }
++    }
+     auto result_type = mlir::RankedTensorType::get(new_shape, input_type.getElementType());
+     llvm::SmallVector<int32_t> shape_i32(new_shape.begin(), new_shape.end());
+     auto shape_attr = mb.attrs().getI32ArrayAttr(shape_i32);

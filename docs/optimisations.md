@@ -32,6 +32,10 @@ All 84 timings were complete, with no fallbacks or RAM reservation overruns. All
 
 L1 used fewer cycles than L2 on every training workload on both frontends. For inference, L2 improved over L1 on both Residual CNN runs and marginally on Crank Encoder-decoder CNN. AlexNet inference regressed at both higher levels.
 
+## Crank inference candidates
+
+The [three untested candidates](../patches/candidates/README.md#crank-performance-candidates) target spatial indexing, parameter tiling and pooled feature layout. The standard L1 inference traces `7558d7e0` (Crank) and `21feb26a` (XLA) used one cold BF16 step with device timing only. Both passed all seven models without fallbacks. Worker counts differed (one vs four); the traces identify costs and lowering differences, not measured candidate gains.
+
 ## Full TT-XLA inference baseline
 
 Workbench `ce5b7d7`, reference Performance executor, batch 1, seed 7, BF16, HiFi4, FP32 accumulation, six-worker cap, one warm-up and three measured steps with NoC. Median device-step cycles. `567c3f3c` measured standard build `fd72f991da84` at levels 1 and 2 (`751defa6`, `253fc48c`). `ef10f069` repeated level 2 (`202d2c27`) then applied all six [performance sets](../patches/performance/README.md) in order: `compiler-controls`, `phase4-controls`, `matmul-activation`, `attention-permute`, `p1-nhwc`, `fp32-reload` (`586168e7`, build `af43a265d769`, patch hash `890c42290994`). Only the combined build requested `--conv-tuning both-buffers --conv-shards auto-grid`. Binary activation fusion stayed off.
