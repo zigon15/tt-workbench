@@ -4,7 +4,7 @@
 
 ## Problem
 
-Changing the order of addition can flip a [ReLU mask](../../../docs/optimisations.md#native-backward-diagnostics). A positive activation passes its upstream gradient, whereas an activation rounded to zero blocks it. Small forward differences can therefore produce large gradient errors.
+Changing the order of addition can flip a [ReLU mask](../../../docs/operator-results.md#native-backward-diagnostics). A positive activation passes its upstream gradient, whereas an activation rounded to zero blocks it. Small forward differences can therefore produce large gradient errors.
 
 ## Solution
 

@@ -4,7 +4,7 @@
 
 ## Problem
 
-Halo expansion turns a stride-two transposed convolution into a stride-one micro-op. For a 1×1 kernel, preparation can mistakenly treat that micro-op as a matmul and reuse the input grid. Execution sees the original stride and can select fewer output cores. The [projection reproducer](../../../docs/optimisations.md#resnet-18-projection) showed 16 weight blocks for eight output blocks. The compiler's internal preparation query also discarded the requested slicing policy.
+Halo expansion turns a stride-two transposed convolution into a stride-one micro-op. For a 1×1 kernel, preparation can mistakenly treat that micro-op as a matmul and reuse the input grid. Execution sees the original stride and can select fewer output cores. The [projection reproducer](../../../docs/operator-results.md#resnet-18-projection) showed 16 weight blocks for eight output blocks. The compiler's internal preparation query also discarded the requested slicing policy.
 
 ## Solution
 
@@ -12,7 +12,7 @@ The [TT-NN change](tt-metal/01-use-original-matmul-eligibility.patch) checks mat
 
 ## Validation
 
-`test_transpose_shard_consistency.py` uses one-hot weights, unequal channel counts, zero and nonzero output padding, explicit height sharding and a stride-one control. The [fixture correction](tt-metal/02-test-dram-config.patch) places configuration tensors in DRAM as in the captured graph. All four Blackhole TT-Sim cases passed exactly. See [combined layer results](../../../docs/optimisations.md#transpose-layout-checks).
+`test_transpose_shard_consistency.py` uses one-hot weights, unequal channel counts, zero and nonzero output padding, explicit height sharding and a stride-one control. The [fixture correction](tt-metal/02-test-dram-config.patch) places configuration tensors in DRAM as in the captured graph. All four Blackhole TT-Sim cases passed exactly. See [combined layer results](../../../docs/operator-results.md#transpose-layout-checks).
 
 ## Performance
 

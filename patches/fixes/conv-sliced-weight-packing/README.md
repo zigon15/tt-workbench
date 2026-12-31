@@ -16,7 +16,7 @@ After resolving multiple slices, the [patch](tt-metal/08-conv-sliced-weight-pack
 
 ### Aligned backend
 
-The [aligned one-hot and native checks](../../../docs/optimisations.md#aligned-input-filters) recovered all 6,493 incorrect samples. With packing alone, AlexNet's first filter weight cosine rose from 0.032223 to 0.999961. All remaining 723 elementwise failures matched the independent row-major path exactly. This verifies packing; [whole-model gradient errors](../../../docs/model-correctness.md#alexnet-training) remain open.
+The [aligned one-hot and native checks](../../../docs/operator-results.md#aligned-input-filters) recovered all 6,493 incorrect samples. With packing alone, AlexNet's first filter weight cosine rose from 0.032223 to 0.999961. All remaining 723 elementwise failures matched the independent row-major path exactly. This verifies packing; [whole-model gradient errors](../../../docs/model-correctness.md#alexnet-training) remain open.
 
 ### Host packing
 

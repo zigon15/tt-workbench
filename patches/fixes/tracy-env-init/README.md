@@ -22,7 +22,7 @@ The [startup fix](tt-xla/02-tracy-env-init.patch) sets `XLA_STABLEHLO_COMPILE=1`
 
 On `450c5159`, all three flag cases (absent, `0`, `1`) failed both ordering checks before the fix and passed after it. Run the included `tests/pjrt/test_tt_plugin_startup.py` with `pytest -p torch_xla` to load the plugin through Torch/XLA first. This covers repeated setup. The [fresh import check](tt-xla/tests/check_tracy_startup.py) with `PJRT_DEVICE=TT` observed one late StableHLO write in each control and no late Python environment writes after the fix. It does not initialise a device.
 
-**Pre-existing mismatch:** `bf865822` → `3dab35e0`, builds `4dd05fa2ba63` → `113107d8a3fd`. Encoder-decoder CNN 32×32, reference TT-XLA Performance level 2, native BF16 backward, HiFi4/FP32, one worker, one cold minimal step. Both completed Tracy capture and shutdown. `tt-profile compare` found all eight tensors identical. Strict CPU failures persisted unchanged on `encoder.0.weight.grad` (7) and `encoder.2.weight.grad` (47). The [standard build](../../../docs/optimisations.md#startup-and-convolution-candidate-checks) reproduced the same tensors.
+**Pre-existing mismatch:** `bf865822` → `3dab35e0`, builds `4dd05fa2ba63` → `113107d8a3fd`. Encoder-decoder CNN 32×32, reference TT-XLA Performance level 2, native BF16 backward, HiFi4/FP32, one worker, one cold minimal step. Both completed Tracy capture and shutdown. `tt-profile compare` found all eight tensors identical. Strict CPU failures persisted unchanged on `encoder.0.weight.grad` (7) and `encoder.2.weight.grad` (47). The [standard build](../../../docs/operator-results.md#startup-and-convolution-candidate-checks) reproduced the same tensors.
 
 ## Limitations
 

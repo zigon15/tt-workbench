@@ -22,6 +22,6 @@ The small CNN graphs now deshard before untilizing. Tiny CNN's first weight grad
 
 AlexNet hit a [separate filter limit](../archive/candidates/large-filter-gradient/README.md). Its failed capture gives a partial RAM peak. Retire each guard when upstream passes its regressions and the corresponding matched workloads without it.
 
-**Reference recheck:** [Campaign `af62136e`](../../docs/optimisations.md#resnet-18-correctness-iteration-cost) compared guard-only `dcc79f30` with `909a1640` after TT-MLIR 04. With the same model and fixture hashes, the guards cleared all five training crashes. Residual CNN passed. ResNet-18, Tiny CNN and encoder-decoder still failed strict checks with the gradient metrics above. AlexNet reached the same 98,528-page filter failure. No measured peak exceeded its reservation.
+**Reference recheck:** [Campaign `af62136e`](../../docs/operator-results.md#resnet-18-correctness-iteration-cost) compared guard-only `dcc79f30` with `909a1640` after TT-MLIR 04. With the same model and fixture hashes, the guards cleared all five training crashes. Residual CNN passed. ResNet-18, Tiny CNN and encoder-decoder still failed strict checks with the gradient metrics above. AlexNet reached the same 98,528-page filter failure. No measured peak exceeded its reservation.
 
 The combined runs cannot attribute the remaining errors to an individual guard.

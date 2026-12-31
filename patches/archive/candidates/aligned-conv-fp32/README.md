@@ -14,7 +14,7 @@ The candidate applied [TT-MLIR 02](../../../fixes/conv-fp32/README.md) to reques
 
 The eight aligned configuration files passed with this candidate alone.
 
-In the [8×8 block](../../../../docs/optimisations.md#aligned-convolution-isolation), FP32 packing alone reproduced all 16 combined tensors, including two new incorrect ReLU mask positions. Strict gradients failed.
+In the [8×8 block](../../../../docs/operator-results.md#aligned-convolution-isolation), FP32 packing alone reproduced all 16 combined tensors, including two new incorrect ReLU mask positions. Strict gradients failed.
 
 ## Performance
 

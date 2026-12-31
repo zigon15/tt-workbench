@@ -12,7 +12,7 @@ The [replacement](tt-mlir/01-aligned-native-halo.patch) queries the mock Conv2d 
 
 ## Performance
 
-Unmeasured. The query adds compilation work. The [49 versus 77 calls](../../../docs/optimisations.md#aligned-input-filters) come from earlier AlexNet filter controls.
+Unmeasured. The query adds compilation work. The [49 versus 77 calls](../../../docs/operator-results.md#aligned-input-filters) come from earlier AlexNet filter controls.
 
 ## Validation and limitations
 

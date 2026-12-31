@@ -4,25 +4,16 @@ TT-Crank registers a `tt` PyTorch device and lowers operations directly to TTIR.
 
 ## Build and run
 
-Use Linux x86-64, Python 3.12, uv, Git, rootless Podman, CMake, Ninja and a host C++ toolchain. The initial build downloads the TT-MLIR CI image, source dependencies, a CPU PyTorch wheel and the Blackhole simulator. Allow room for a full TT-Metal and TT-MLIR build. Run from the repository root:
+Crank builds a PyTorch 2.10 extension in `output/stacks/crank/` using the [aligned backend](stack-alignment.md#configurations). The host reference uses PyTorch 2.11. Workbench verifies patched trees and loaded libraries against the build record. Smoke checks Blackhole mapping, BF16 addition and CPU fallback detection. See [prerequisites](setup.md) and [shared backend checks](stack-alignment.md#shared-backend-verification).
 
 ```sh
 uv sync --locked
 uv run tt-profile build crank
 uv run tt-profile smoke --frontend crank
 uv run tt-profile run tiny_mlp --purpose verification --backend ttsim --frontend crank --steps 1
-uv run tt-explorer-ui
 ```
 
-`build crank` uses the [shared lock](../revisions.aligned.lock) and the TT-MLIR and TT-Metal entries of the [aligned series](../patches/fixes/series.json). The TT-XLA wheel adapter stays with XLA. Bootstrap checks the upstream pins, submodules and patch hashes before compiling in `output/stacks/crank/`. The build container defaults to two CPUs and 10 GiB (`JOBS` and `CRANK_BUILD_MEMORY`). Crank uses PyTorch 2.10 and TT-Sim v1.10.8; the host CPU reference uses the workspace's PyTorch 2.11. The run records both versions.
-
-Each successful build records the ordered patch hashes, deterministic commits, trees, image, requirements and library hashes. Before launching a worker, Workbench reconstructs the expected trees offline and checks the build record. Dirty checkouts, local replacement commits and stale artifacts block execution. Rebuild after updating the shared series. Older snapshots retain their own source locks and require the corresponding installation for exact replay.
-
-Smoke checks the simulator mapping, Blackhole architecture and a BF16 addition with strict CPU fallback detection. The first check also builds matching Tracy 0.14.1 host tools. The standard TT-XLA checkout, Python environment, firmware overlays and Tracy tools stay separate. See [shared backend verification](stack-alignment.md#shared-backend-verification) for the strict output and gradient comparisons.
-
 ## Choose execution
-
-In **New run**, choose **TT-Sim → TT-Crank**. For a single experiment clear **Select multiple models**. The same `frontend` and `execution` fields are available in `ProfileRequest`, presets, suites and campaigns.
 
 | `--execution` | Behaviour |
 |---|---|
@@ -32,51 +23,47 @@ In **New run**, choose **TT-Sim → TT-Crank**. For a single experiment clear **
 
 Both compiled paths specialise to input shapes. They default to level 0 and accept `--optimization-level 0`, `1` or `2` (**Compiler → Optimization level** in Trace Explorer). Eager has no graph-level selector. For Full benchmarks use `--crank-optimization-level` with `--crank-execution compiled` or `regional` so XLA settings stay independent.
 
-Levels 1 and 2 request HiFi4 and FP32 accumulation explicitly. Workbench checks each graph's native options, saves them with the IR and mounts the verified [Blackhole mock descriptor](setup.md#compatibility) read-only. See [level verification](optimisations.md#native-crank-optimisation-levels) and [standard model coverage](model-correctness.md#tt-crank-results). Crank currently accepts BF16, inference or native backward and minimal, device timing or full NoC capture. The native initializer resets the runtime path; the worker mounts the verified BRISC profiler source read-only at the path used for JIT compilation. This keeps the checkout unchanged and prevents early host completion on slow dispatch. TT-XLA compiler options are unavailable. Named memory pools require matching Tracy allocation events and a successful `tracy-memory` export. Suites use one worker because Crank writes cached binaries directly. Use one TT frontend per suite or campaign.
+Crank accepts BF16 inference and native backward with minimal, device timing or full NoC capture. Levels 1 and 2 request HiFi4/FP32 explicitly. Workbench verifies [native options](optimisations.md#native-crank-optimisation-levels) per graph and records them with the IR. TT-XLA flags do not apply. Suites run serially because Crank writes directly to the final binary cache path.
+
+The native initializer resets the runtime path. The worker mounts the [mock descriptor and BRISC profiler source](setup.md#compatibility) read-only at the paths Crank actually uses. Named memory pools require Tracy allocation events and a successful `tracy-memory` export.
+
+### Exercise a graph break
+
+[Dynamic MLP](../models/README.md) branches on `.item()` before ReLU. With `--execution regional`, Python between regions contributes host time without a graph node. Regional training `f461f466` passed gradient checks without fallbacks. All 27 dispatches had timing and NoC data but lacked verified source links. `TEST_CRANK=1` enables device integration tests in `projects/profiler/tests/test_frontends.py`.
+
+## Interpret a capture
+
+- Eager captures save ATen calls in `graphs/{phase}_{step}.json`. Explicit markers identify dispatches inside a call. Missing module or source evidence, particularly in backward, can leave a dispatch unresolved. The ATen row groups dispatches within each step and phase. `calls` and `width` count dispatches, including repeats. `op_path.csv` and `op_path[]` retain hidden rows for the selected events.
+- Compiled runs save FX and AOT graphs, the Crank artifact index under `graphs/crank/`, available TTIR and TT-NN files under `graphs/irs/` and Dynamo break reasons in `traces/graph_breaks.json`. Use `tt-profile compilation ID --json` for graph requests, cache hits and compile seconds. Graph capture alone does not establish device kernel fusion.
+- A blocked CPU fallback stops the worker. Inspect `traces/fallbacks.json` and the worker log. Missing telemetry is unknown. Crank's blocking `.cpu()` readback is part of host timing, as is eager dispatch instrumentation. Compare like execution modes on the same stack.
+- The existing backward workload checks forward output and gradients for fixed inputs and weights. It does not update parameters. Operator support, including training BatchNorm, is limited on this experimental frontend.
 
 ### Candidate fixes
 
-`tt-profile suite --purpose experiment --frontend crank --candidate SET` and Trace Explorer's **Optional patches** tab accept `crank-` candidate sets targeting `tt-mlir` or `tt-metal`. Crank's Python frontend and native bindings live in `tt-mlir`. Use `--execution compiled` to test graph lowering. Keep the verified standard build as the control. One private copy under `output/stacks/crank/cache/performance/` serves the suite. The cache key includes the standard receipt and ordered patch hashes. Podman mounts the copy at the original build paths. Smoke and workers use the selected tree read-only. Replay retains the archived patch bytes. Crank copies are outside automatic TT-XLA cache trimming.
+`tt-profile suite --purpose experiment --frontend crank --execution compiled --candidate SET` selects a private build keyed by the standard receipt and ordered patch hashes. Crank accepts `crank-` sets for TT-MLIR and TT-Metal. Podman mounts the selected tree read-only at the original paths. [Replay](../patches/README.md#saved-selections) retains the patch bytes. Automatic TT-XLA cache trimming excludes Crank.
 
-The [operator preset](../benchmarks/presets/crank-lowerings.json) exercises the five [original blockers](model-correctness.md#tt-crank-results). All five paths now have standard fixes.
+## Compiled operator checks
 
-```sh
-uv run tt-profile suite --purpose verification --experiment --config benchmarks/presets/crank-lowerings.json --no-patches
-```
+The [lowering preset](../benchmarks/presets/crank-lowerings.json) covers the [original frontend blockers](model-correctness.md#tt-crank-results). At level 0, `1cb83490` recovered pooling and GELU backward but rounded fractional indices and returned a rank-one BatchNorm counter. `af279aea` truncated before casting and restored `tensor<i64>` before AOT writeback. Decoder output and input gradient then matched CPU exactly and all four BatchNorm tensors passed. The separate singleton test still exposed a rounding error.
 
-### Compiled operator checks
+### Candidate decisions
 
-Blackhole TT-Sim v1.10.8, aligned TT-MLIR `1781b252eafd`, TT-Metal `d30a3538c186`. One cold BF16 step with native backward at level 0, seed 7, one worker, no timing or NoC. Control `98a88675` (build `2e13c18afb1d`) reproduced all five [original blockers](model-correctness.md#tt-crank-results) after the shared backend update. Peak RSS ≤0.56 GiB within 4–5 GiB reservations, partial because the controls stopped early.
+These eight fixes are standard. Cast truncation and BF16 rounding affect shared TT-MLIR; the other six affect Crank. Costs below are risks or layer measurements. The blocked controls cannot establish speedups.
 
-`1cb83490` (snapshot `31857f1f98f6`, build `a2ca8ab82e27`) used the five initial candidates, without scalar result restoration or cast truncation. Model, fixture and CPU hashes matched within pairs. All reached the previously missing operations. Two exposed additional issues.
-
-| Native training | Strict result | Calls | Tracked peak bytes |
-|---|---|---:|---:|
-| Simple Transformer 64 | Pass, 18/18 parameters; cosine 0.999983, norm ratio 0.998851 | 202 | 421,888 |
-| ResNet-18 max-pool 16×16 | Pass, exact output, input cosine 0.999999 | 35 | 3,720,608 |
-| Tiny CNN 8×8 | Pre-existing mismatch, all four tensors identical to level 0 XLA `c556bd88` | 57 | 8,822,944 |
-| Decoder upsampling 8×8 | Wrong coordinates: output cosine 0.593232 and input gradient cosine 0.568724 | 39 | 512,000 |
-| ResNet-18 BatchNorm 8×8 | AOT counter writeback failed: `[1]` instead of `[]` | — | — |
-
-Forward outputs of Tiny CNN and Simple Transformer matched the available controls exactly. Neither control returned gradients. The four completed captures reported zero fallbacks. Peak host RSS ≤0.60 GiB within 4–5 GiB reservations. Failed controls give no speed baseline. The direct Crank tests passed eight cases, including exact convolution gradients, repeated integer indices and tied maxima. Both BatchNorm sizes failed writeback.
-
-`af279aea` (snapshot `3e02a5028a81`, build `c69957bfc4c6`) added cast truncation and scalar rank restoration. All three checks passed without fallbacks. Peak host RSS was at most 0.59 GiB within 3–5 GiB reservations.
-
-| Check | Strict result | Calls | Tracked peak bytes |
-|---|---|---:|---:|
-| Decoder upsampling | Exact output and input gradient; 3,271 and 1,835 failing elements resolved | 39 | 512,000 |
-| ResNet-18 BatchNorm | All four tensors pass; parameter cosine 0.999998, norm ratio 1.000099 | 84 | 4,757,504 |
-| Encoder-decoder inference 32×32 | Output cosine 0.999979, identical to XLA level 0 | 33 | 812,896 |
-
-LLVM IR now truncates fractional coordinates before the rounding cast. BatchNorm forward TTIR restores the counter to `tensor<i64>` before AOT writes back the updated buffers. Neither correction changes strict limits or the reference fixture.
-
-Direct tests on `c69957bfc4c6` passed 17/18 cases including the six upstream controls. The singleton BatchNorm input gradient failed at one of 64 elements. Replaying the original expression on CPU reproduced the same error (maximum 0.163086 at `[1,31,0,0]`), with cosine 0.503806 and norm ratio 0.02437. Differentiating the unrounded FP32 expression lost the effect of BF16 saved statistics. The [training fix](../patches/fixes/crank-batch-norm/README.md) preserves those boundaries and uses ATen's backward.
+| Fix | Evidence and scope | Cost and memory risk |
+|---|---|---|
+| [Spatial indexing](../patches/fixes/crank-spatial-index/README.md) | Exact gather and repeated-update gradients, including negative indices. Static suffix only. | Moderate: broadcast indices and scatter buffers |
+| [Cast truncation](../patches/fixes/crank-cast-truncation/README.md) | Signed halves and TTIR-to-Linalg FileCheck pass. Exact decoder with spatial indexing. | Low: host floor, ceil and select temporaries |
+| [Pool indices](../patches/fixes/crank-pool-indices/README.md) | Ties, overlap, value-only controls and isolated layer pass. Requires spatial indexing. | Moderate: saved indices, permutations and scatter |
+| [Scalar results](../patches/fixes/crank-scalar-results/README.md) | Counter writeback and vector control pass. | Low: possible reshape |
+| [Convolution backward](../patches/fixes/crank-conv-backward/README.md) | Four exact gradient cases and three small CNN comparisons. Ungrouped, unit dilation. | Moderate: permutations and filter intermediates |
+| [erf](../patches/fixes/crank-erf/README.md) | Both direct derivatives and all 59 Transformer and ViT tensors pass. | Low: unary dispatch and output |
+| [BF16 rounding](../patches/fixes/bf16-roundtrip/README.md) | Both dialect checks pass. Fixes 15 singleton errors and restores the rounded value in forward. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer |
+| [Training BatchNorm](../patches/fixes/crank-batch-norm/README.md) | Both updates, 12 isolated tensors and 80 local checks pass. Whole-model direction still fails. | High: FP32 reductions and temporaries, 91–93 calls per layer |
 
 ### BatchNorm saved statistics
 
-Both the eager and AOT [host regressions](../tests/test_crank_batch_norm.py) passed two updates at 1×1 and 8×8. On TT-Sim, `c30ebd48` (snapshot `02e8d68a373d`, build `7b803d3a2ea5`) used the revised arithmetic. The 32-channel singleton test passed the first update but missed one input-gradient element by 0.4375 on the second. The 512-channel 1×1 layer failed strict output and input-gradient checks despite input cosine 0.999643 and norm ratio 1.003065. Both parameter gradients passed. The 2×2 and 8×8 controls passed all tensors. Peak host RSS ≤0.61 GiB within 5 GiB, no fallbacks.
-
-The singleton forward graph shows where rounding disappeared:
+TTIR can fold consecutive casts when `conservative_folding` is false. TTNN has an independent cast rewrite. Both must preserve FP32 → BF16 → FP32. The lossless reverse pair can fold.
 
 | Stage | Value subtracted from the input |
 |---|---|
@@ -84,21 +71,11 @@ The singleton forward graph shows where rounding disappeared:
 | TTNN without guard | `%10`, the original FP32 mean |
 | TTNN with guard | `%12`, after narrowing `%10` to BF16 and widening again |
 
-TTIR allows consecutive casts to fold when `conservative_folding` is false. TTNN also has a separate consecutive-cast rewrite. The layout conversion guard does not apply to either case. The [rounding fix](../patches/fixes/bf16-roundtrip/README.md) uses the same guard as reference XLA in both dialects. On `7b803d3a2ea5`, `ttmlir-opt --canonicalize` returned the original input in both narrowing tests. On `9d8688011452`, FileCheck confirmed that both pairs survive and the reverse, lossless TTIR pair still folds.
+Adding the [rounding guard](../patches/fixes/bf16-roundtrip/README.md) alone (`c30ebd48` → `1e63fb2b`) resolved six output and nine input-gradient errors. All 12 tensors passed; singleton input-gradient maximum error fell from 4.125 to 4.77×10⁻⁷. All 18 direct tests passed.
 
-`1e63fb2b` (snapshot `30ca06b33a5e`, build `9d8688011452`) added only that guard to `c30ebd48`. All 12 tensors passed. Eleven matched CPU exactly; singleton input-gradient maximum error fell from 4.125 to 4.77×10⁻⁷. `tt-profile compare` found six output and nine input-gradient failures resolved, none new or persistent. Fixture and CPU hashes matched, no fallbacks, peak host RSS ≤0.62 GiB within 5 GiB per capture.
+## Native training integration
 
-| BF16 training, batch two | Strict tensors, before → after | Calls | Tracked peak bytes |
-|---|---:|---:|---:|
-| 512 channels, 1×1 | 2 → 4 | 86 → 93 | 29,773,824 → 29,782,016 |
-| 512 channels, 2×2 | 4 → 4 | 86 → 91 | 29,773,824 → 29,782,016 |
-| 64 channels, 8×8 | 4 → 4 | 86 → 91 | 3,746,816 → 3,747,840 |
-
-The final private build passed all 18 direct tests: 12 candidate cases, three upstream indexing controls, two value-only pool controls and inference BatchNorm. Both 32-channel BatchNorm sizes passed two updates, including running buffers and the scalar counter.
-
-### Native training integration
-
-`42b91d40` exercised all seven previously blocked models on the same `c69957bfc4c6` build as `af279aea`, before the BatchNorm revision. All seven returned native gradients, with no fallbacks. The controls `d317cfad` predate the [shared backend promotion](stack-alignment.md#layout-and-filter-promotion). Use `98a88675` for the matched first failures. All captures were untimed.
+Compiled level 0, one cold BF16 step, seed 7, no timing. Before the BatchNorm revision, `42b91d40` returned native gradients for all seven models blocked in `98a88675`, without fallbacks. All 16 small CNN tensors matched aligned XLA `c556bd88` exactly. AlexNet input and convolution gradients matched `077d3928` exactly with no new or worse elementwise errors. ResNet-18 differed from XLA `118cd5b6`.
 
 | Model | CPU checks | Parameter cosine / norm ratio | Calls | Peak live bytes | Host RSS GiB / reserved |
 |---|---|---:|---:|---:|---:|
@@ -110,11 +87,9 @@ The final private build passed all 18 direct tests: 12 candidate cases, three up
 | AlexNet 224×224 | 3/18 strict; pre-existing direction failure | 0.993492 / 1.003835 | 357 | 1,333,474,340 | 2.62 / 31.57 |
 | ResNet-18 64×64 | 1/64 strict; direction failure, attribution inconclusive | 0.810273 / 1.051562 | 2,468 | 5,894,367,348 | 7.27 / 31.57 |
 
-`tt-profile compare` found all 16 small CNN tensors identical to level 0 XLA `c556bd88`. ViT forward matched the original Crank control exactly. Backward TTIR contains one `erf` in Simple Transformer and two in ViT. AlexNet emitted three indexed pools and three sum scatters. All 18 AlexNet tensors agreed within tolerance with XLA level 0 `077d3928`, including exact input and convolution gradients. All 15 elementwise failures were unchanged, with none new or worse. The weakest weight cosine against CPU was 0.914961 in the first filter. ResNet-18 used indexed pooling and seven transposed convolutions. Its output and gradients differed from XLA `118cd5b6`; matching overall trends alone cannot establish a pre-existing mismatch.
-
 ### ResNet-18 isolation
 
-`0702a167` (snapshot `04b22ff974eb`, build `fbe75c338888`) isolated the revised BatchNorm without the rounding guard. Its TT-MLIR tree matches `c30ebd48`. `8434e53a` used both changes (`9d8688011452`). Both repeated ResNet-18 64×64 only. Same model, fixture and CPU hashes as `42b91d40`, 20 forward `rsqrt` operations, HiFi4 and FP32 accumulation on all 63 applicable dispatches, no fallbacks. The combined revision **regressed gradient direction** against `42b91d40` despite the isolated layer passes.
+ResNet-18 64×64, batch two. The revised BatchNorm changes saved statistics. The combined build also preserves BF16 rounding.
 
 | Measurement | Initial `42b91d40` | Revised BN `0702a167` | Both `8434e53a` |
 |---|---:|---:|---:|
@@ -131,56 +106,13 @@ For the initial and combined `conv1.weight.grad`, `tt-profile compare` found 456
 
 ### Local BatchNorm and ReLU checks
 
-`fc756227` (snapshot `faa18d618695`, build `01910a123e9f`) used the promoted base plus `crank-bf16-roundtrip` and `crank-batch-norm`. It reproduced the TT-MLIR tree `efe40b0a8d18` and TT-Metal tree `08b68be55901` of `8434e53a`. Same level 0, seed 7, 64×64, batch two, one untimed native BF16 step and one worker. Both [probe patterns](campaigns.md#batchnorm-probes) were `*`. No graph breaks or fallbacks. `tt-profile compare --model-only` confirmed **all 64 model tensors were identical** to the unprobed run, including the weak gradients. The CPU model tensor hash matched too.
-
-Replaying each layer on CPU with the **device input and incoming gradient** separates local arithmetic from accumulated model error. All 80 strict checks passed, including the shortcut projections.
-
-| Local tensor | Exact / total | Maximum absolute error |
-|---|---:|---:|
-| Output | 20/20 | 0 |
-| Weight gradient | 20/20 | 0 |
-| Bias gradient | 20/20 | 0 |
-| Input gradient | 14/20 | 0.00000763 |
+With both [probe patterns](campaigns.md#batchnorm-probes) set to `*`, `fc756227` reproduced all 64 tensors from `8434e53a`. Replay recovered the report; the original suite retains its failed report status. CPU replay with device inputs and incoming gradients passed 80/80 local checks. Outputs and parameter gradients matched exactly; maximum input-gradient error was 0.00000763.
 
 The largest local input-gradient relative L2 was 3.20×10⁻⁷ or less. The first convolution already differed from CPU at the input to `bn1` (relative L2 0.368%, max 0.0078125). `bn1` returned the exact CPU answer for that input. The first ReLU had 54 different mask positions in 131,072. All 17 ReLUs applied their own masks exactly. At the last ReLU, 124 of 4,096 positions differed. Gradient relative L2 across this gate rose from 0.096% to 21.51%, with 99.998% of the immediate squared error at the changed positions. At `layer1.1.bn2`, incoming gradient relative L2 was already 63.55%. Its bias gradient matched the CPU reduction of that gradient exactly.
 
-This explains why the layer checks can pass while whole-model gradient direction fails. It does not establish the cause of every changed mask, training convergence or a whole-model pass. The [regression](#resnet-18-isolation) remains excluded from rankings.
+## Level 2 scatter and compiler queries
 
-**Report recovery.** The worker completed and saved both phases. The original report mistook `graphs/batchnorm.json` for a graph index. `tt-profile replay` recovered the report after correcting the reader. The suite retains its failed report status. The diagnostic recorded 2,608 calls, 5,876,478,068 tracked peak bytes and peak host RSS 7.23/31.41 GiB. These costs include instrumentation.
-
-### Candidate decisions
-
-The eight original fixes are standard on the aligned series. Validation covers compiled Crank level 0. Calls and peak bytes above describe the combined builds. Risk estimates below cover unmeasured device cost; none of the failed standard controls supplies a timing baseline.
-
-Six fixes touch only `tt-crank/`. Cast truncation and BF16 rounding change shared TT-MLIR code. FileCheck covers both rewrites. The [offline promotion test](../tests/test_crank_stack.py) verifies both archived selection hashes. The first eight fixes produced TT-MLIR tree `efe40b0a8d18`, identical to `8434e53a` and `fc756227`. The earlier six-fix build `de2d173b2db7` passed the addition smoke test.
-
-| Fix | Evidence and scope | Cost and memory risk | Decision |
-|---|---|---|---|
-| [Spatial indexing](../patches/fixes/crank-spatial-index/README.md) | Exact gather and repeated-update gradients, including negative indices. Static suffix only. | Moderate: broadcast indices and scatter buffers | Promoted |
-| [Cast truncation](../patches/fixes/crank-cast-truncation/README.md) | Signed halves and TTIR-to-Linalg FileCheck pass. Exact decoder with spatial indexing. | Low: host floor, ceil and select temporaries | Promoted |
-| [Pool indices](../patches/fixes/crank-pool-indices/README.md) | Ties, overlap, value-only controls and isolated layer pass. Requires spatial indexing. | Moderate: saved indices, permutations and scatter | Promoted |
-| [Scalar results](../patches/fixes/crank-scalar-results/README.md) | Counter writeback and vector control pass. | Low: possible reshape | Promoted |
-| [Convolution backward](../patches/fixes/crank-conv-backward/README.md) | Four exact gradient cases and three small CNN comparisons. Ungrouped, unit dilation. | Moderate: permutations and filter intermediates | Promoted |
-| [erf](../patches/fixes/crank-erf/README.md) | Both direct derivatives and all 59 Transformer and ViT tensors pass. | Low: unary dispatch and output | Promoted |
-| [BF16 rounding](../patches/fixes/bf16-roundtrip/README.md) | Both dialect checks pass. Fixes 15 singleton errors and restores the rounded value in forward. | Moderate: 5–7 more calls, 1–8 KiB more peak storage per layer | Promoted for FP32 → BF16 → FP32 |
-| [Training BatchNorm](../patches/fixes/crank-batch-norm/README.md) | Both updates, 12 isolated tensors and 80 local checks pass. Whole-model direction still fails. | High: FP32 reductions and temporaries, 91–93 calls per layer | Promoted for compiled training BatchNorm |
-
-### Level 2 scatter and compiler queries
-
-**Three standard fixes.** The control used Crank build `aaadb66265fa` on Blackhole TT-Sim v1.10.8, aligned TT-MLIR `fd287bf7f279`, TT-Metal `d30a3538c186`. The [Tune controls](model-correctness.md#direct-frontend-comparison) are `f85c4f53` (Crank) and `f325d96a` (XLA) in the runs store. Experiment `90e56508` (snapshot `0e5667076490`) adds a matching isolated upsampling control at 16×16. One compiled native BF16 training step per input, level 2, HiFi4, FP32 accumulation, seed 7, one worker, no warm-up, device timing or NoC.
-
-Experiment `37b39c8b` used snapshot `9e87b4c9450d` at `84b91e5`, series `98aa47007c23`, private build `43a39291203a`, TT-MLIR tree `3e6b7a2929a7` and TT-Metal tree `d9849616e763`. Model, fixture and CPU hashes matched within pairs. No source changes, fallbacks or graph breaks. The [offline tests](../tests/test_crank_level2.py) verify that the aligned standard series produces both tested source trees. Set `TT_CRANK_LEVEL2_SUITE` to the saved suite directory to check the original archive and trace evidence. For a new standard-build check:
-
-```sh
-uv run tt-profile suite --purpose verification --no-patches \
-  --config benchmarks/presets/crank-level2-regressions.json
-```
-
-| Workload | Strict CPU, control → combined | Gradient cosine / norm ratio, control → combined | Classification |
-|---|---:|---|---|
-| Upsampling 16×16 | 1/2 → 2/2 | Input 0.011048 / 0.709844 → 1 / 1 | Pass |
-| Encoder-decoder 32×32 | 3/8 → 3/8 | Parameters 0.465792 / 0.868625 → 0.999659 / 0.999914 | Pre-existing mismatch against independent XLA control |
-| Tiny MLP 128 | 6/6 → 6/6 | Parameters 0.999999 / 1.000113 unchanged | Pass |
+The [regression preset](../benchmarks/presets/crank-level2-regressions.json) covers isolated upsampling, encoder-decoder and Tiny MLP. `37b39c8b` versus `90e56508` and [Tune](model-correctness.md#direct-frontend-comparison) `f85c4f53`: one compiled BF16 training step, HiFi4/FP32, seed 7, one worker, no timing, fallbacks or graph breaks. [Offline checks](../tests/test_crank_level2.py) verify both promoted trees.
 
 **Scatter.** The unpatched isolated layer and full decoder used the same row-major scatter writer (`6587469777259945603`). Its 1,024-byte logical rows overlapped when the optimiser divided them across eight 128-byte pages. Both patched graphs retain L1 block sharding, with one full-width 32×256 shard instead of eight 32×32 shards (dispatches `871424` and `9265152`). The full graph still tilises and converts through interleaved DRAM before returning to eight cores. Forward TTNN and backward TTIR are byte-identical to the Crank control. The [15 direct cases](../patches/fixes/crank-scatter-row/README.md#validation) also cover the BF16 reduction writer and legal full-row layouts.
 
@@ -194,34 +126,4 @@ uv run tt-profile suite --purpose verification --no-patches \
 | Encoder-decoder | 335 | 192 + 143 | 11,353,740 | 0.65 → 0.64 / 5 |
 | Tiny MLP | 54 | 30 + 24 | 395,264 | 0.57 → 0.56 / 3 |
 
-The change in reported calls is an accounting correction. The control includes planning activity, so a dispatch saving cannot be inferred. Tracked peaks are recorded values; cycles and individual patch costs are unmeasured.
-
-| Fix | Evidence and scope | Cost and limitation | Decision |
-|---|---|---|---|
-| [Scatter row guard](../patches/fixes/crank-scatter-row/README.md) | Exact isolated gradients, full-model agreement with XLA and direct layout checks | Moderate risk: concentrated L1 writes, possible extra conversions on other shapes | Promoted for split-row validation |
-| [Mock mesh logging](../patches/fixes/crank-mock-mesh/README.md) | 208 planning records isolated; explicit filters preserved | Low risk: extra host logs; no retroactive inference | Promoted for profiled Crank TT-Sim |
-| [Transpose compute configuration](../patches/fixes/crank-transpose-compute/README.md) | Backward constraint query agrees with execution | Layout and L1 effects elsewhere unknown; no runtime estimate benchmark | Promoted for matching compiler settings |
-
-### Exercise a graph break
-
-`dynamic_mlp` reads an input mean with `.item()` and chooses whether to negate the hidden tensor before ReLU. It is a single-run diagnostic outside the benchmark suite. Compare regional capture against the eager CPU reference:
-
-```sh
-uv run tt-profile run dynamic_mlp --purpose diagnostic --backend cpu --execution regional --steps 1
-uv run tt-profile run dynamic_mlp --purpose diagnostic --backend ttsim --frontend crank --execution regional --steps 1
-```
-
-CPU regional capture uses the existing FX/AOT graph recorder. Python code between regions contributes to host time but has no graph node. To run the opt-in simulator integration tests after building the stack:
-
-```sh
-TEST_CRANK=1 uv run pytest projects/profiler/tests/test_frontends.py -k device_capture
-```
-
-## Interpret a capture
-
-- Eager captures save ATen calls in `graphs/{phase}_{step}.json`. Explicit markers identify dispatches inside a call. Missing module or source evidence, particularly in backward, can leave a dispatch unresolved. The ATen row groups dispatches within each step and phase. `calls` and `width` count dispatches, including repeats. `op_path.csv` and `op_path[]` retain hidden rows for the selected events.
-- Compiled runs save FX and AOT graphs, the Crank artifact index under `graphs/crank/`, available TTIR and TT-NN files under `graphs/irs/` and Dynamo break reasons in `traces/graph_breaks.json`. Use `tt-profile compilation ID --json` for graph requests, cache hits and compile seconds. Graph capture alone does not establish device kernel fusion.
-- A blocked CPU fallback stops the worker. Inspect `traces/fallbacks.json` and the worker log. Missing telemetry is unknown. Crank's blocking `.cpu()` readback is part of host timing, as is eager dispatch instrumentation. Compare like execution modes on the same stack.
-- The existing backward workload checks forward output and gradients for fixed inputs and weights. It does not update parameters. Operator support, including training BatchNorm, is limited on this experimental frontend.
-
-Omitting `--frontend` keeps CPU graph recording and TT-XLA full-graph execution unchanged. Existing format 1 and 2 runs remain readable offline.
+Mock filtering changes attribution only. These counts establish no dispatch saving. See [mesh logging](../patches/fixes/crank-mock-mesh/README.md) and [transpose query configuration](../patches/fixes/crank-transpose-compute/README.md).

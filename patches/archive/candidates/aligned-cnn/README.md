@@ -16,7 +16,7 @@ Reader sizing, block counting and singleton mean rounding are standard. The [two
 
 ## Performance
 
-See [isolated training costs](../../../../docs/optimisations.md#aligned-cnn-layers) and [recovered projection timing](../../../../docs/optimisations.md#recovered-projection-timing). The [combined block](../../../../docs/optimisations.md#aligned-resnet-18-block) is untimed. It reduced all gradient errors but introduced two new ReLU mask errors. See [individual decisions](../../../../docs/stack-alignment.md#aligned-candidate-decisions).
+See [isolated training costs](../../../../docs/operator-results.md#aligned-cnn-layers) and [recovered projection timing](../../../../docs/operator-results.md#recovered-projection-timing). The [combined block](../../../../docs/operator-results.md#aligned-resnet-18-block) is untimed. It reduced all gradient errors but introduced two new ReLU mask errors. See [individual decisions](../../../../docs/stack-alignment.md#aligned-candidate-decisions).
 
 ## Validation
 

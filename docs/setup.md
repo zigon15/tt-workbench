@@ -6,18 +6,17 @@ For CPU profiling, the [workspace quick start](../README.md#quick-start) is suff
 
 ## Checkout and output
 
-Use one development checkout, `main/`. To keep `output/` beside it, put `main` on its own line in the parent directory's `.tt-workbench` file. Without this file, Workbench uses `main/output/`.
+`python3 scripts/workspace.py` prints the build root. The default is `main/output/`. To share a sibling `output/`, put `main` on its own line in the parent directory's `.tt-workbench` file.
 
-```text
-tenstorrent/
-  .tt-workbench
-  main/                 # Git checkout, notes.md, .venv
-  output/               # Installations, snapshots, captures
-```
+| Under `output/` | Contents |
+|---|---|
+| `upstream/`, `toolchains/` | Reference sources and tools |
+| `stacks/{aligned,crank}/` | Independent aligned installations |
+| `cache/performance/` within each stack | Optional builds |
+| `runs/`, `experiments/` | [Capture stores](campaigns.md#isolated-execution); `--output` changes only the capture store |
+| `builds/<checkout>/` | Legacy installations for recovery |
 
-The [snapshot runtime](campaigns.md#isolated-execution) uses `output/runs/` for standard captures and `output/experiments/` for `--experiment` captures.
-
-`python3 scripts/workspace.py` prints the build root. Existing reference builds stay in `output/`, aligned and Crank builds in `output/stacks/`. Optional builds remain in each stack's `cache/performance/`. Old `output/builds/<checkout>/` installations remain available for recovery. Never link writable installations or run manual bootstrap/build scripts during a job. `--output` changes only the capture store.
+Keep writable installations separate. Manual bootstrap and builds require an idle workspace.
 
 ## Compiler cache retention
 
@@ -50,12 +49,6 @@ uv run tt-profile smoke
 Use `--stack aligned` for the aligned stack. Use `build crank` and `smoke --frontend crank` for TT-Crank. Allow space for independent builds. Existing installations are left in place. On a change of compiler pins or standard fixes, check the required revision and repeat the relevant setup before capturing or resuming.
 
 ## Ubuntu 24.04 source build
-
-```bash
-uv run tt-profile build simulator
-uv run tt-profile build tracy
-uv run tt-profile smoke
-```
 
 The first build needs substantial disk space and network access for the CI image, SFPI and Python wheels. [The stack build](../scripts/stack.sh) uses TT-XLA's pinned CI image and its LLVM/MLIR to build TT-Metal, TT-MLIR and TT-XLA with profiling and runtime debug enabled. `JOBS` limits build concurrency (default 16) independently of capture workers. A local LLVM build requires a fresh tree and `LOCAL_LLVM=1` for subsequent builds and runs.
 

@@ -32,7 +32,7 @@ The [retired filter rewrite](../../archive/candidates/large-filter-gradient/READ
 
 ## Performance
 
-On [aligned TT-XLA](../../../docs/optimisations.md#aligned-input-filters) the split AlexNet layer used 77 calls versus 49 with packing alone at the same tracked peak. Native slicing already worked for that filter with corrected packing. Aligned cycle cost remains unknown.
+On [aligned TT-XLA](../../../docs/operator-results.md#aligned-input-filters) the split AlexNet layer used 77 calls versus 49 with packing alone at the same tracked peak. Native slicing already worked for that filter with corrected packing. Aligned cycle cost remains unknown.
 
 **Combined cost only · high risk.** Splitting images adds launches, copies and temporary outputs. With sliced weight packing, one cold `alexnet_filter` training step took **7,141,228 device span cycles**. The [standard control](#native-layer-gradients) stopped before backward. There is no valid speed comparison or isolated cost for either fix.
 
@@ -57,7 +57,7 @@ Backward included seven convolutions (5,842,558 summed cycles), six padded slice
 
 ### Aligned backend
 
-ResNet-18 224×224 required 103,040 pages for the first filter gradient. Its 49 output positions per image permit a 32-position tile to cross an image boundary. One padded 229×229 image fits in 52,441 pages. Both FileCheck modes passed. The [isolated gradients](../../../docs/optimisations.md#aligned-input-filters) matched unpatched level 0 exactly, including 700 strict weight errors. The full network completed backward with [poor direction](../../../docs/model-correctness.md#resnet-18-resolution-checks).
+ResNet-18 224×224 required 103,040 pages for the first filter gradient. Its 49 output positions per image permit a 32-position tile to cross an image boundary. One padded 229×229 image fits in 52,441 pages. Both FileCheck modes passed. The [isolated gradients](../../../docs/operator-results.md#aligned-input-filters) matched unpatched level 0 exactly, including 700 strict weight errors. The full network completed backward with [poor direction](../../../docs/model-correctness.md#resnet-18-resolution-checks).
 
 ### Operator and memory constraints
 
@@ -83,7 +83,7 @@ The [timed confirmation](#performance) matched all four tensors in `15e4defb` ex
 
 ### Full AlexNet backward
 
-The [whole-model check](../../../docs/optimisations.md#sliced-convolution-verification) `5284537d` returned all 17 gradients. Strict CPU checks failed on 15. The backward TTIR shows why the split cannot feed the other gradients:
+The [whole-model check](../../../docs/operator-results.md#sliced-convolution-verification) `5284537d` returned all 17 gradients. Strict CPU checks failed on 15. The backward TTIR shows why the split cannot feed the other gradients:
 
 ```text
 ReLU backward %104 ┬─ transposed convolution %107 → input gradient

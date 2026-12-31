@@ -1,6 +1,6 @@
 # TT-XLA and TT-Crank compiler alignment
 
-**Decision: keep reference as the TT-XLA default.** Aligned TT-XLA and TT-Crank share the same backend revisions and fixes. The original Blackhole addition and Tiny MLP checks predate the shared series. Matched ResNet-18 measurements and CNN gradient checks are still required before promotion.
+TT-XLA defaults to Reference. Aligned TT-XLA and TT-Crank share backend pins and fixes. Keep each suite on one frontend and stack. Compare each frontend against its own control: worker PyTorch, frontend lowering and execution mode differ.
 
 ## Configurations
 
@@ -19,47 +19,23 @@
 
 The [original Crank fixes](crank.md#candidate-decisions) and the [level 2 fixes](crank.md#level-2-scatter-and-compiler-queries) include seven Crank-only changes and four shared fixes: cast truncation, BF16 rounding, scatter output validation and transposed convolution queries. Reference TT-XLA retains its original series.
 
-Use **New run → TT-Sim → Frontend → Compiler stack**. TT-XLA defaults to Reference. Crank uses Aligned. CPU runs have no stack setting. Keep each suite and campaign on one TT frontend and stack. Runs without a stack field keep their historical defaults.
-
 ## Reproduce
 
-Use the [Ubuntu/Podman prerequisites](setup.md#ubuntu-2404-source-build). To bootstrap from a [frozen revision](campaigns.md#isolated-execution), replace the two bootstrap commands with `uv run tt-profile workspace init --stack aligned`.
+Follow [isolated setup](setup.md#isolated-stack) with `--stack aligned` for XLA or use the [Crank extension](crank.md#build-and-run). XLA requires StableHLO and PJRT. Crank has a separate native extension and virtual environment. Keep writable builds separate in `output/stacks/{aligned,crank}/`. Podman maps relocated XLA sources to the original CMake path; keep Crank at its build path.
 
-```sh
-uv sync --locked
-python3 scripts/bootstrap.py --stack aligned
-python3 scripts/bootstrap.py --stack aligned --check
-uv run tt-profile build simulator --stack aligned
-uv run tt-profile build tracy --stack aligned
-uv run tt-profile smoke --frontend xla --stack aligned
-```
-
-Smoke builds the compiler if needed, checks the plugin on a Blackhole addition and records the verified build. To configure both CMake projects without compiling, use `bash scripts/stack.sh --aligned configure`. For a manual rebuild use `uv run tt-profile build stack --stack aligned`. Default build limits are four jobs and 16 GiB (`JOBS`, `ALIGNED_BUILD_MEMORY`).
-
-See [Crank setup and verification](crank.md#build-and-run) for the separate PyTorch extension. Sources, virtual environments, compiler builds, Tracy tools and optional patch copies live under `output/stacks/aligned/`. Crank uses `output/stacks/crank/`. The reference continues to use `output/upstream/` and `output/toolchains/`. These paths are relative to the active compiler installation. Use separate writable builds even with common pins: XLA needs StableHLO and PJRT, while Crank builds a PyTorch extension. Their CMake options, Python packages and entry points differ. For relocated XLA builds, the launcher maps the current stack to the original CMake source path inside Podman. Crank's native extension and virtual environment should remain at their original build paths.
-
-The aligned build records the image digest, exact source revisions, lock, requirements and library hashes. Optional builds also retain patch bytes, hashes and final source trees. Kernel caches include the build ID and instrumentation. The worker checks loaded libraries. The same verified TT-Sim release binary is required on both aligned paths. Keep its absolute path, environment and simulator descriptor local to each stack.
+`bash scripts/stack.sh --aligned configure` checks both CMake configurations. `uv run tt-profile build stack --stack aligned` rebuilds XLA (`JOBS`, `ALIGNED_BUILD_MEMORY`, defaults four jobs and 16 GiB). Both workers verify loaded libraries and require the same TT-Sim release binary.
 
 ## Compatibility findings
 
 - The TT-MLIR change spans 192 commits. LLVM `4efe170d`, StableHLO `0a4440a5` and Shardy `edfd6730` are unchanged. The main runtime API headers inspected are unchanged. TT-NN FlatBuffer schemas changed, including control flow, transformer and TTML operations. Rebuild binaries from source.
 - Both CMake configurations succeeded with `TTMLIR_SOURCE_DIR_OVERRIDE` and `TTMLIR_TTMETAL_SOURCE_DIR`. The nested build has StableHLO, OpModel, runtime tracing and debug enabled. The CI image is pinned by digest. TT-MLIR's dependency install selects nanobind 2.14.0 to match Metal. The aligned worker explicitly applies that build constraint on reconfigure. TT-XLA's PyTorch/XLA `ed8a445` and tt-lang wheel pins remain unchanged; generated tt-lang kernels still need runtime validation.
 - The [new TT-NN pipeline](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/include/ttmlir/Dialect/TTNN/Pipelines/TTNNPipelines.h#L595) sets matmul program configurations by default when memory layout analysis is off. At level 0 this happens without OpModel validation. DRAM-sharded matmul defaults off and requires memory layout analysis. No corresponding controls were found in the pinned PJRT frontend. Check effective IR before attributing differences to a frontend.
-- The v1.10.8 release passed SHA-256 verification and returned PCI ID `1e52:b140`. Host capture, CSV export and allocation tools built against Tracy `9c3ca7e5`. The simulator and BRISC firmware hashes differ from the reference. The SoC and P150 descriptor hashes match. An offline test exercises the completion-order overlay and 13×10 mock grid against the new source. Tiny MLP inference recorded all eight dispatches with timing and NoC on both frontends. TT-XLA linked seven to source and identified one compiler-generated call. Crank eager linked all eight. Crank compiled and regional calls have no verified source links. Pool coverage remains unchecked.
+
+- TT-Sim and BRISC firmware hashes differ across stacks; SoC and P150 descriptor hashes match. The [mock grid override](setup.md#compatibility) preserves the 13×10 geometry. Tiny MLP inference timed all eight calls with NoC on both frontends. XLA attributed seven to source and identified one generated call. Crank eager attributed eight; compiled and regional source links remain unverified.
 
 ## Fix audit
 
-The [named fix sets](../patches/fixes/README.md) preserve both selections. The initial consolidation reproduced these builds before the [three backend ports](#backend-ports) became standard:
-
-| Selection | TT-XLA | TT-MLIR | TT-Metal | PyTorch/XLA source |
-|---|---|---|---|---|
-| Reference | `f62bbc46521a` | `b2311a2ab396` | `bb88f3feaebb` | `5ee6d4255d1c` |
-| Aligned | `450c5159095c` | `ed855b9814c7` | `868cd359174b` | wheel only |
-| Crank | — | `ed855b9814c7` | `868cd359174b` | — |
-
-The Crank build from experiment snapshot `47a99bfeab3c` passed offline verification. Its TT-MLIR tree `6db993b31359`, TT-Metal tree `f0b2e57d3c08` and Blackhole simulator SHA-256 `8432cd36f4d8…` match aligned TT-XLA. The installations use separate native libraries and Python environments.
-
-Of 21 reference entries, fourteen are selected on aligned TT-XLA, four more apply unchanged, two have known aligned regressions and one targets a source build absent from the aligned lock. No complete upstream replacement was established. **Applies** means the diff passed `git apply --cached --whitespace=error` individually in temporary indexes on both the aligned pin and its standard tree. This checks source compatibility only. The historical operator and layer results below cover TT-XLA; shared source trees alone cannot establish Crank's numerical behaviour.
+The [manifest](../patches/fixes/series.json) defines the ordered selections. Of 21 reference entries, 14 are shared, four apply without being selected, two regress on aligned and one is source-only. Apply the running-variance correction once. No complete upstream replacement was identified.
 
 | Reference fix | Aligned disposition | Evidence and limits |
 |---|---|---|
@@ -80,20 +56,14 @@ Of 21 reference entries, fourteen are selected on aligned TT-XLA, four more appl
 | TT-Metal 02 · block count | Shared | With 01 alone, 81,920/131,072 asymmetric convolution values were wrong. Adding 02 fixed all of them. |
 | TT-Metal 03 · partial sums | Exclude | Factory and kernel hunks conflict even after 02. The [archived port](../patches/archive/candidates/aligned-conv-partials/README.md) fixed three cancellation failures and passed asymmetric, depthwise and live L1 checks, but introduced five block mask errors. |
 | TT-Metal 04 · pool ties | Shared | `test_maxpool_first_maximum` went from 0/3 to 3/3. Values and indices matched exactly at widths 3, 5 and 7. |
-| TT-Metal 05 · singleton mean | Shared, adapted context | Original applies on the clean pin but conflicts after the variance helper. The shorter context yields the same reference tree. BF16 midpoint and FP32 running-variance controls passed. [Input-gradient mismatch remains](optimisations.md#aligned-singleton-batchnorm). |
+| TT-Metal 05 · singleton mean | Shared, adapted context | Original applies on the clean pin but conflicts after the variance helper. The shorter context yields the same reference tree. BF16 midpoint and FP32 running-variance controls passed. [Input-gradient mismatch remains](operator-results.md#aligned-singleton-batchnorm). |
 | TT-Metal 06 · matmul tiles | [Shared](../patches/fixes/matmul-tiles/README.md) | Empty M and N tiles rejected; AlexNet levels 1 and 2 recovered. |
 | TT-Metal 07 · reduction shards | Shared | Local writes require matching tile ownership. The port keeps L1 and split-height checks and preserves rank-one padding. |
 | TT-Metal 08 · sliced packing | [Shared](../patches/fixes/conv-sliced-weight-packing/README.md) | Weight preparation now matches row-major slices. All 6,493 one-hot errors resolved. |
 
-Aligned-only entries include both components of [saved statistics](../patches/fixes/save-population-variance/README.md), the [projection regression](../patches/fixes/conv-blocks/README.md) and the [transpose fixes](../patches/fixes/README.md#aligned-transpose-fixes). The statistics fix distinguishes StableHLO saved statistics from upstream's sample correction for running variance. The projection regression adds tests only. The aligned series keeps native convolution packing selection and partial storage.
-
-The [original aligned CNN checks](../patches/archive/candidates/aligned-cnn/README.md) used the [reference regressions](../patches/fixes/README.md#reproducing-and-retiring-fixes) and the adapted Metal 03 test. The unpatched build failed all ten TT-NN cases. Reader sizing masked the block and two-block cancellation defects; the incremental builds above isolated them on Blackhole TT-Sim. The independent compiler tests used `ttmlir-opt` and FileCheck. These are operator checks, without device timing or host memory reservations. They do not establish the correctness or cost of the complete CNN set.
-
-The [isolated layers](optimisations.md#aligned-cnn-layers) cover native gradients, dispatches, cycles and memory. Pooling and upsampling reproduced the defects. The projection is an unaffected reader control.
-
 ## Backend ports
 
-All three ports are standard on aligned TT-XLA and TT-Crank. Each was tested independently on aligned TT-XLA [experiment snapshot](campaigns.md#isolated-execution) `06425f1523ef`. The Transformer pair used `attention-permute` in both builds to trigger fusion. The [host regression](../tests/test_backend_ports.py) checks the original snapshot IDs, file hashes, ordering and embedded tests.
+The aligned ports are standard on both frontends. Isolated XLA checks used `06425f1523ef`; [shared backend verification](#shared-backend-verification) tests integration separately.
 
 | Fix | Correctness | Performance and memory | Promotion scope |
 |---|---|---|---|
@@ -101,17 +71,13 @@ All three ports are standard on aligned TT-XLA and TT-Crank. Each was tested ind
 | [Conv2d padding](../patches/fixes/conv-padding-order/README.md#aligned-validation) | Blackhole mock 4/5 → 5/5. Level 2 ResNet-18 stride-2 convolution recovered backward and passed strict CPU checks. Both gradients matched the level 1 control exactly. | 37 calls, 204,601,160 B tracked peak at level 2. No timing; failed control. | Conv2d query geometry. Other grid overflows remain possible. |
 | [Height reduction](../patches/fixes/reduction-shards/README.md#aligned-operator-validation) | TT-Sim 12/36 → 36/36. Strict classifier training passes; 865 bias-gradient errors resolved, no others changed. | 33 calls and 50,890,704 B tracked peak unchanged. No timing. | TT-NN height reduction and rank-one views. Cross-grid routing verified at operator level only. |
 
-Committed snapshot `bb9c515c11c9` (`02e12fb`) installed TT-MLIR `91feaf7ddd2b` and TT-Metal `0a90c1d67012` on both frontends. XLA `e7e3e6f4` passed both training layers and `4ca1f832` confirmed HiFi4/FP32 on fused attention with only the matcher optional. Crank `12604351` passed projection inference and Tiny MLP training. All five checks passed strict CPU limits with zero fallbacks and stayed within RAM reservations.
-
 ## Transpose fix promotion
 
-Moving the existing patches into named sets reproduced all three pre-promotion source trees offline. The [transpose fixes](../patches/fixes/README.md#aligned-transpose-fixes) then produced TT-MLIR `4c8412231485` and TT-Metal `551474b75e15` for both aligned frontends. The TT-MLIR tree `b7cf47dbe56d` matches `085c8084`; the Metal tree `a9df4c997bc0` differs from `ff8dfa782967` only by the [tested fixture correction](../patches/fixes/conv-transpose-shard-consistency/tt-metal/02-test-dram-config.patch). The four original patch hashes and order are unchanged. See the [operator and XLA results](optimisations.md#transpose-layout-checks). Crank shared the source changes without a separate execution check at that milestone.
-
-The [three additional reader guards](optimisations.md#sharded-matmul-readers) append the ordered `71104856f048` selection from `4ebff851`. The resulting TT-Metal tree was `a363ddba4f99` for both aligned frontends. The TT-MLIR tree and reference stack stayed unchanged.
+[Transpose fixes](../patches/fixes/README.md#aligned-transpose-fixes) reproduced the `085c8084` TT-MLIR tree `b7cf47dbe56d`. The Metal tree differs only by the [DRAM test fixture](../patches/fixes/conv-transpose-shard-consistency/tt-metal/02-test-dram-config.patch). The three [reader guards](operator-results.md#sharded-matmul-readers) from `4ebff851` produced Metal tree `a363ddba4f99` on both aligned builds.
 
 ## Layout and filter promotion
 
-The standard aligned series appends TT-Metal 06, TT-MLIR 07, TT-MLIR 10 and TT-Metal 08 in the order tested in `f9246e30` and `077d3928`. All four files share the reference bytes. Offline reconstruction on both aligned stacks matched the private build exactly: TT-MLIR `949393734a9a` and TT-Metal `08b68be55901`. See [layout checks](optimisations.md#aligned-layout-recovery) and [filter checks](optimisations.md#aligned-input-filters). The [Crank matrix](model-correctness.md#tt-crank-results) predates these four changes; the missing operations are in Crank's frontend.
+TT-Metal 06, TT-MLIR 07, TT-MLIR 10 and TT-Metal 08 use reference patch bytes in the order tested by `f9246e30` and `077d3928`. Both aligned stacks reproduced TT-MLIR `949393734a9a` and TT-Metal `08b68be55901`. See [layout](operator-results.md#aligned-layout-recovery) and [filter checks](operator-results.md#aligned-input-filters).
 
 ## Shared backend verification
 
@@ -124,13 +90,11 @@ Experiment snapshot `47a99bfeab3c` includes reviewed local changes at `cbb249e`.
 | XLA · `aea36e13` | Tiny MLP 1×32 training | Pass | 0.191% | 27 | 63,296 | 0.78 / 3 |
 | Crank · `93b2f58a` | Tiny MLP 1×32 training | Pass | 0.077% | 19 | 47,104 | 0.55 / 3 |
 
-XLA Performance build `b3e18466ae22` and Crank build `21fb95fddee0` used identical model, fixture and CPU hashes per workload. Both recorded zero fallbacks and no source changes. Crank recorded no graph breaks. HiFi4 and FP32 accumulation were visible on all dispatches reporting precision (5 XLA, 7 Crank). Crank's TTNN IR contained one convolution, two linear operations and four backward matmuls. Dispatch counts alone cannot establish a speed difference.
-
-`tt-profile compare` matched projection output, both MLP bias gradients and `x.grad` exactly between frontends. MLP output and both weight gradients differed by at most 0.00390625. All seven tensors passed the direct comparison and strict CPU checks. Against CPU, parameter gradient cosine / norm ratio was 0.99999969 / 0.999996 for XLA and 0.99999971 / 1.000075 for Crank. Both had zero sign disagreements and a worst gradient relative L2 of 0.279% on `x.grad`. These checks verify integration on the two paths; they do not isolate individual fixes or establish training convergence.
+XLA Performance `b3e18466ae22` and Crank `21fb95fddee0` shared model, fixture and CPU hashes. All seven tensors passed direct and CPU comparisons without fallbacks. Projection output, bias gradients and MLP input gradient matched exactly; MLP output and weight gradients differed by at most 0.00390625. Parameter gradient cosine against CPU was 0.99999969 for XLA and 0.99999971 for Crank.
 
 ## Matched validation
 
-The [aligned check](../benchmarks/campaigns/alignment-xla.json) compares native backward against eager CPU in one step without warm-up. The [preset](../benchmarks/presets/alignment-batchnorm.json) uses BF16, HiFi4, FP32 accumulation, optimisation level 0, seed 7 and one worker. Device timing, NoC and optional patches are off. The [matched comparison](optimisations.md#aligned-batchnorm) predates promotion. The current preset includes the corrections automatically.
+The [aligned check](../benchmarks/campaigns/alignment-xla.json) compares native backward against eager CPU in one step without warm-up. The [preset](../benchmarks/presets/alignment-batchnorm.json) uses BF16, HiFi4, FP32 accumulation, optimisation level 0, seed 7 and one worker. Device timing, NoC and optional patches are off. The [matched comparison](operator-results.md#aligned-batchnorm) predates promotion. The current preset includes the corrections automatically.
 
 The diagnostic adapts the [wheel regression](../patches/fixes/batch-norm-running-var/README.md) into one graph with two 32-channel BatchNorm layers. Each sees two values per channel. The first sees `[1, 3]` with unit momentum. The second sees `[2, 6]` with momentum 0.25 and epsilon 12 so its inverse standard deviation is exactly representable and the input gradient is nonzero.
 
@@ -141,11 +105,9 @@ The diagnostic adapts the [wheel regression](../patches/fixes/batch-norm-running
 
 The Checks view and `reports/comparison.json` include both layers' normalized outputs, saved means and inverse standard deviations, running buffers, evaluation with the updated buffers, and gradients. `implied_variance` is reconstructed on the host as `1 / invstd² − epsilon` after readback and includes rounding of the saved value. `reference_first` and `actual_first` show one example; all elements participate in the checks.
 
-Check model and fixture hashes, fallbacks, `tt-profile compilation ID --json` for peak RSS versus reservation and `tt-profile analyse ID` for compiler evidence. A campaign can pause when its only capture has a mismatch. These checks measure correctness; performance comparisons require separate matched instrumentation. Keep the reference default pending broader validation.
-
 ## Aligned candidate decisions
 
-Scope: aligned TT-XLA only. See the [operator audit](#fix-audit), [BatchNorm statistics](optimisations.md#aligned-batchnorm), [layer measurements](optimisations.md#aligned-cnn-layers) and [block attribution](optimisations.md#aligned-resnet-18-block), [convolution isolation](optimisations.md#aligned-convolution-isolation) and [timing](optimisations.md#recovered-projection-timing). All recorded host peaks stayed within reservations. Operator-only costs are unmeasured.
+Historical aligned XLA selections. The [layer checks](operator-results.md#aligned-cnn-layers), [block probes](operator-results.md#aligned-resnet-18-block) and [convolution isolation](operator-results.md#aligned-convolution-isolation) separate operator correctness from whole-block regression.
 
 | Candidate | Correctness and limitation | Performance and memory | Recommendation |
 |---|---|---|---|
@@ -154,8 +116,8 @@ Scope: aligned TT-XLA only. See the [operator audit](#fix-audit), [BatchNorm sta
 | `aligned-pool-ties` | **Pass** on indices and input gradient. No parameters. | 133,265.5 cycles, 2,549,312 live bytes; failed control. | Standard for Blackhole indexed pooling. |
 | `aligned-scatter` | **Pass** on window ordering and exact upsampling gradient. No parameters. | 873,708 cycles, 5,500,224 live bytes; failed control. | Standard for scatter ordering. |
 | `aligned-conv-reader` | **Pass** on reader widths 1 and 2 and the recovered 4×4 projection. | 2,101,372.5 cycles; failed control. Larger L1 bound can affect sharding. | Standard for reader sizing. |
-| `aligned-conv-blocks` | **Pass** on asymmetric operator and [packed projection gradients](optimisations.md#packed-projection-gradients). Block mismatch pre-existing, all 16 tensors identical. | Unchanged projection span and tracked peak with packing off. Enabled cost unmeasured. | Standard for block counting, retaining native packing settings. |
+| `aligned-conv-blocks` | **Pass** on asymmetric operator and [packed projection gradients](operator-results.md#packed-projection-gradients). Block mismatch pre-existing, all 16 tensors identical. | Unchanged projection span and tracked peak with packing off. Enabled cost unmeasured. | Standard for block counting, retaining native packing settings. |
 | `aligned-conv-partials` | **Pass** on projection, cancellation, depthwise and L1 tests. **Regression** on block: five new mask errors. | +0.074% projection cycles; FP32 spill storage can increase L1. | Archived. |
 | `aligned-conv-fp32` | **Regression**: alone reproduces the two new mask errors. | Unchanged dispatch count and tracked peak; untimed. | Archived. |
-| `aligned-batch-mean` | **Pre-existing mismatch** on [singleton input gradients](optimisations.md#aligned-singleton-batchnorm). Two seeds, 63 resolved positions, none new or worse. Spatial control and two-layer checks pass. | Two-layer diagnostic −4.86% cycles, tracked peak unchanged. Failing layer untimed. | Standard for BF16 singleton mean rounding. Input gradients remain open. |
+| `aligned-batch-mean` | **Pre-existing mismatch** on [singleton input gradients](operator-results.md#aligned-singleton-batchnorm). Two seeds, 63 resolved positions, none new or worse. Spatial control and two-layer checks pass. | Two-layer diagnostic −4.86% cycles, tracked peak unchanged. Failing layer untimed. | Standard for BF16 singleton mean rounding. See [accepted scope](known_issues.md#accepted). |
 | Combined preset | **Regression**: two new final ReLU mask errors despite lower overall errors. | Six more dispatches, tracked peak unchanged, untimed. | Hold the combination. |

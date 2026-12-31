@@ -12,7 +12,7 @@ The [multicast validator](tt-metal/01-check-mcast-transpose-b.patch) rejects mul
 
 ## Validation
 
-`test_mcast_transpose_b.py` checks L1 1D and 2D senders, DRAM width and height sharding, a single tile, exact BF16 readback and legal alternatives. The DRAM width control returned 14,336 wrong values out of 16,384. All ten cases passed on the [combined build](../../../docs/optimisations.md#sharded-matmul-readers).
+`test_mcast_transpose_b.py` checks L1 1D and 2D senders, DRAM width and height sharding, a single tile, exact BF16 readback and legal alternatives. The DRAM width control returned 14,336 wrong values out of 16,384. All ten cases passed on the [combined build](../../../docs/operator-results.md#sharded-matmul-readers).
 
 ## Performance
 

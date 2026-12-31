@@ -20,8 +20,8 @@ Aligned projection training, median device-step cycles:
 
 | Input | Control | Reader fix | Result |
 |---|---:|---:|---|
-| [2×2](../../../docs/optimisations.md#aligned-cnn-layers) | 2,022,332.5 | 2,022,332.5 | Unchanged |
-| [4×4](../../../docs/optimisations.md#recovered-projection-timing) | 264-byte page exceeded 256 B | 2,101,372.5 | Recovered; no speed comparison |
+| [2×2](../../../docs/operator-results.md#aligned-cnn-layers) | 2,022,332.5 | 2,022,332.5 | Unchanged |
+| [4×4](../../../docs/operator-results.md#recovered-projection-timing) | 264-byte page exceeded 256 B | 2,101,372.5 | Recovered; no speed comparison |
 
 **Reference cost unmeasured · moderate risk.** The larger bound can rule out a layout close to its L1 limit and change the chosen core grid.
 

@@ -62,6 +62,6 @@ Saved names remain reserved. Omit the following sets from new runs:
 
 Older `training-forward` snapshots can include the cast guard. The current `--precision-patch training-forward` selects only the optional arithmetic.
 
-The [combined shard validation](../docs/optimisations.md#combined-shard-promotion-evidence) used TT-MLIR `3ef204e5` and TT-Metal `b651e026` before promotion.
+The [combined shard validation](../docs/operator-results.md#combined-shard-promotion-evidence) used TT-MLIR `3ef204e5` and TT-Metal `b651e026` before promotion.
 
-The [startup and padding trials](../docs/optimisations.md#startup-and-convolution-candidate-checks) used TT-XLA `450c5159` and TT-MLIR `b6dd78e0`.
+The [startup and padding trials](../docs/operator-results.md#startup-and-convolution-candidate-checks) used TT-XLA `450c5159` and TT-MLIR `b6dd78e0`.

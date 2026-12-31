@@ -4,64 +4,56 @@ A [campaign](../benchmarks/README.md#campaigns) freezes an ordered sequence of s
 
 ## Isolated execution
 
-From the [development checkout](setup.md#checkout-and-output), TT jobs, builds, benchmark and campaign launches freeze their sources **before queueing**. Workbench stores a verified ZIP and file manifest under `output/snapshots/`. One locked extraction in `output/.tt-runtime/source/` supplies the host coordinator, reports and read-only Podman source mount. The coordinator uses a separate locked environment under `output/environments/`. Editing or committing in `main/` after freezing is safe. Use trusted sources only: even validation executes the selected revision on the host.
+TT builds and captures freeze trusted sources before queueing. Validation executes the selected revision on the host. `output/snapshots/` stores the ZIP and manifest. The coordinator and read-only Podman mount share a locked extraction at `output/.tt-runtime/source/` with an isolated environment under `output/environments/`. After freezing, edits to the [checkout](setup.md#checkout-and-output) are safe. Local CPU captures still read live sources.
 
-```bash
-uv run tt-profile benchmark validate focus --inference-only --revision HEAD
-uv run tt-profile snapshot list
-uv run tt-profile snapshot verify ID
-uv run tt-profile benchmark run focus --inference-only --snapshot ID --background
-```
+| Source | Execution contract |
+|---|---|
+| Clean `HEAD` or `--revision REF` | Official TT runs use committed sources in `output/runs/`. Campaign files and presets must be in the snapshot. |
+| `--snapshot ID` | Reuse a frozen revision. Verify with `snapshot verify ID`. Retries and reruns inherit it; a new source creates a new execution identity. |
+| `--experiment --allow-dirty` | Includes staged, unstaged and non-ignored untracked bytes. Review all files for secrets. Compiler repositories must stay clean. |
+| CPU | Local by default; `--isolated` selects a snapshot. CPU campaigns and previews support `--local`. |
 
-Use clean `HEAD` by default or `--revision REF` to exclude edits. Campaigns and their presets must be inside the snapshot. Interactive JSON on stdin is also supported. `--isolated` still selects snapshot execution explicitly, including for CPU runs. Ordinary CPU profiles stay local; `--local` is available for CPU campaigns and previews.
+`--experiment`, candidates and dirty TT snapshots select `output/experiments/`. Comparisons read both stores; duplicate IDs require explicit paths. Manage captures in their owning store (`--output PATH`). External stores are independent.
 
-`--experiment` selects `output/experiments/`, including for unpatched controls. Candidate fixes and dirty TT snapshots select experiments automatically. Use `--experiment --allow-dirty` to freeze working files including staged, unstaged and non-ignored untracked files. Review `git status` first: these archives retain the **actual bytes**. Keep secrets outside the checkout. Dirty compiler repositories remain forbidden. Official benchmarks in `output/runs/` require committed snapshots. Use `--purpose verification` for integration checks and `--investigation NAME` to connect targeted captures.
-
-Explorer, baseline lookup and comparisons read both stores. Duplicate IDs require explicit paths. Use the owning store (`--output PATH`) for management, reruns and campaign status. External stores are independent. Retries and reruns default to the saved snapshot where available. An explicit source selection records a new execution identity.
-
-`workspace status` shows the current extraction. The background coordinator inherits the runtime lock and an archive lease. A separate repository-wide TT lock serialises compiler changes and TT jobs. Resume verifies the local `refs/tt-workbench/campaigns/<ID>` pin and restores the full snapshot. `snapshot show ID` lists references. `snapshot clean --dry-run` previews unreferenced committed previews; `--yes` removes only verified eligible archives. Dirty, referenced and currently extracted snapshots are retained. Cleanup refuses to run with active or queued jobs.
+The coordinator holds the runtime lock and an archive lease. A repository lock serialises TT jobs and compiler changes. Resume verifies `refs/tt-workbench/campaigns/<ID>` and restores the snapshot. `snapshot clean --dry-run` lists unused committed previews. Cleanup protects dirty, referenced and extracted snapshots and blocks during active or queued jobs.
 
 ### History categories
 
-New `tt-profile run` and `tt-profile suite` commands require `--purpose`, including presets, screens and confirmations. Use `performance` for timed milestones, `verification` for correctness checks, `experiment` for trials and `diagnostic` for probes. Official benchmark tiers select **Performance** automatically. Custom `--purpose performance` captures default to one timed step without warm-up or NoC. Explicit flags and preset settings take precedence. Use `--capture-mode full` for detailed NoC diagnostics. `--retry` and `--rerun` inherit the original category and reject overrides. Legacy suites without a recorded purpose use the normal selection rules. The saved IDs `benchmark` and `candidate` remain compatible.
+Custom runs and suites require `--purpose`, including presets, screens and confirmations. `performance` requires timed TT-Sim without probes in the official store. `verification` checks correctness, `experiment` selects trials in the experiment store and `diagnostic` identifies probes. `--experiment` alone selects storage. Tiers set Performance; retries and reruns inherit recorded purpose.
 
-Explorer suggests a category as you configure a capture. Timed TT-Sim profiles suggest Performance, untimed checks Verification, trials Experiments and probes or CPU runs Diagnostics. An explicit choice persists until you choose **Use suggestion**. Performance requires timed TT-Sim profiles without diagnostic probes in the official store. Experiment selects the [experiments store](#isolated-execution); `--experiment` alone chooses a store and still requires a purpose for custom captures.
-
-Explorer reads historical tier, patch, instrumentation and timing metadata. Ambiguous runs stay unclassified. `tt-profile history --dry-run` previews the inferred labels in the selected store. `--apply` saves the proposed labels in `history-purpose.json` sidecars. Specify IDs with `--purpose` for corrections or `--automatic` to clear overrides. These actions leave original manifests, snapshots, measurements and numerical eligibility intact.
+Custom Performance defaults to one cold timed step without NoC. Presets and explicit flags override this; `--capture-mode full` records detailed NoC. Legacy `benchmark` and `candidate` IDs remain readable. Ambiguous history stays unclassified. `history --dry-run` previews inferred labels; `--apply` writes `history-purpose.json` without changing manifests or ranking eligibility. Use `--purpose` or `--automatic` with IDs to set or clear overrides.
 
 ### History retention
 
 `tt-profile archive --review --dry-run` lists individual captures in the chosen store after seven days by default. Verification needs a newer passing repeat with the same workload, fixture, CPU reference, compiler settings and build. Experiments and diagnostics require review of the investigation. The preview skips Performance history, active and failed runs, controls, pins, referenced baselines and documented evidence. It keeps the newest and fastest matching timed results. Protect any additional IDs with `--keep`. The separate `--superseded` speed rule still applies to unclassified legacy timing comparisons.
 
-Use `tt-profile archive --review --explain` or **Runs → Review → Review storage** for a read-only breakdown by capture and previous attempt, largest first. The report covers catalogued manifests in one store and checks references across both stores. `--json` includes exact IDs and byte counts. **Eligible** counts only review candidates that pass archive preflight. **Inspect** flags cancelled attempts with passing replacements and passing captures in cancelled suites. Verify the replacement, tensors, worker settings and investigation status before considering an exception. **Keep** explains protections; **Unavailable** indicates failed preflight. Promoted or retired patches and newer passing matches are evidence for review, never proof of resolution. Sizes exclude suite overhead. Removable bytes are upper bounds before writing the compressed archive. Active captures have unknown sizes.
+`archive --review --explain` checks references across both stores. **Eligible** passed preflight; **Inspect** requires manual review of cancellations and replacements; **Keep** lists protections; **Unavailable** failed preflight. JSON byte estimates exclude suite overhead and precede compression. Active sizes are unknown. A matching build or promoted fix alone cannot establish resolution.
 
 To confirm, supply the listed capture IDs to `archive --review --yes`. For experiments and diagnostics also pass `--resolved` after checking that the investigation is complete. No scheduled cleanup runs. Compaction retains results and history but **permanently discards raw traces and output tensors**. Those captures can no longer be replayed or compared tensor by tensor. See [retention rules](../AGENTS.md#run-retention).
 
 ### Legacy recovery
 
-Historical captures remain readable. Revisions before snapshot support require their original CLI. Preserve the old commits, campaign refs, manifests and build roots. For a legacy local campaign, restore its exact commit and branch, compiler pins and original store in an independent recovery checkout. For legacy managed execution, restore that revision's group marker and managed workspace using its `workspace init` before resuming. Never override source checks or rewrite saved campaign identities.
+Pre-snapshot campaigns require their original CLI, commit, branch, pins, refs, store and build roots. Restore local runs in an independent checkout. For managed runs restore the group marker and matching `workspace init`. Preserve saved identities and source checks.
 
 ## Report recovery
 
-When a campaign worker finishes successfully, Workbench verifies the phase sequence and required files, then records a SHA-256 checkpoint over the capture configuration, worker log, inputs, tensors, graphs and raw traces. Pausing can stop report generation once this checkpoint exists. Resume rechecks provenance and file contents before rebuilding the report in the same attempt. Changed inputs stop recovery. Interrupted simulations and older captures without a checkpoint still require a new attempt.
+After verifying phases and required files, Workbench checkpoints the configuration, worker log, inputs, tensors, graphs and traces with SHA-256. Resume verifies provenance and bytes before regenerating a report in the same attempt. Changed files block recovery. Incomplete simulations and captures without checkpoints require a new attempt.
 
 Recovered reports retain the original execution measurements and use `report_recovered` in compilation data. Their interrupted wall time is excluded from runtime estimates. NoC report generation processes one dispatch at a time and atomically publishes the full set of link metrics. Interactive trace loading still retains all transfers.
 
 ## Overlapping captures
 
-`benchmark validate` and `benchmark run` accept `--overlap`. For a custom campaign set `"overlap": true` at the top level. This opts all fixed TT-XLA stages into one queue. Use at least two independent stages, the same static worker cap and no fail-fast. Sweeps, matrices, adaptive workers and stages using `from` or `confirm` require the normal ordered execution path.
+`--overlap` (`"overlap": true`) queues at least two independent fixed TT-XLA stages under one static worker cap. Fail-fast, sweeps, matrices, adaptive workers, `from` and `confirm` require ordered execution. Builds and smoke checks are shared by matching options under the stack lock. Stages retain separate provenance and exports.
 
-Workbench prepares builds sequentially under the stack lock. A matching build and option set shares one preparation and smoke check. Each stage keeps its own suite, provenance, patch snapshot, measurements and exports. Eligible inference captures run first; lightweight training fills spare capacity within the common RAM budget. ResNet-18 and AlexNet training run alone at the end. TT-Crank coverage follows separately. Report processing normally retains the capture's worker slot and RAM reservation.
-
-Add `--async-reports` to `--overlap` (custom campaign: `"async_reports": true`) to release the simulation slot after a successful execution checkpoint. One reporter processes these captures in order of handoff. Waiting and running reports retain their full RAM reservations until publication. Exclusive training still runs alone through reporting. Unverified and failed executions report inline. [Pause and recovery](#report-recovery) use the same checkpoint checks. Asynchronous and inline schedules have separate comparison identities.
+Inference takes priority. Lightweight training fills spare capacity; ResNet-18 and AlexNet training run exclusively at the end. Crank runs separately. Inline reporting holds a slot and RAM. `--async-reports` (`"async_reports": true`) releases the slot after a verified checkpoint. One reporter processes handoffs in order; reservations remain until publication. Failed executions report inline and exclusive training remains exclusive.
 
 `benchmark report ID --json` includes `schedules` for new fixed queues. Elapsed time runs from queue setup through the last publication, excluding compiler preparation and exports. Slot utilization measures occupied worker time divided by elapsed time and the worker cap. The first passing inference time includes its report. `report_overlap` records overlapping reporter and worker intervals. `compilation ID --json` separates report queue time (`report_wait_s`), processing (`report_s`) and peak RSS (`report_peak_bytes`).
 
-The combined estimate uses the same queue and requires historical durations for all captures, including report times for asynchronous schedules. It excludes build setup and models the single reporter separately. On interruption, resume uses the individual stage journals and finishes outstanding work in stage order. Shared and ordinary scheduling have separate ranking identities. Compare device cycles with the same scheduling policy and cap on both builds.
+Estimates require historical durations for every capture and asynchronous report. Resume follows stage journals in order. Ordered, overlapping and asynchronous schedules have distinct ranking identities. Match policy and worker cap.
 
 ## Tier comparisons
 
-[Benchmark tiers](../benchmarks/README.md#benchmark-tiers) use the same campaign IDs, status, recovery and export commands as custom campaigns. Full runs TT-XLA, TT-Crank or both (default). The coordinator validates and freezes sources only for selected frontends. When both are selected it runs the groups sequentially and tracks separate build IDs. A workload failure remains visible and does not block the next Full group. Setup errors and changes to sources, patches or builds still pause it.
+[Tiers](../benchmarks/README.md#benchmark-tiers) share campaign status, recovery and exports. Full runs selected frontends sequentially (both by default) with independent builds. Workload failures remain visible; setup or provenance failures pause execution. XLA options and patches apply only to XLA.
 
 - **Focus and Tune:** BF16, one warm-up and one measured training step with device timing. Cycle-only results are provisional. [Inference sweeps](#screening-and-confirmation) require explicit inference coverage and add confirmation by default. Training stays outside the sweep when both modes are selected.
 - **Full:** always separate inference and native training captures, each with one timed step without warm-up or NoC. Compare these cold steps separately from earlier warmed or NoC-instrumented captures. TT-Crank defaults to aligned eager execution and runs serially because its native cache writes directly to the final path.
@@ -69,7 +61,7 @@ The combined estimate uses the same queue and requires historical durations for 
 - **TT-XLA:** all tiers use level 1, HiFi4 and FP32 accumulation for every model in both modes. Overrides apply to the entire candidate. Explicit level-2 tuning sweeps keep level 2 on both inference builds. Use a custom image suite for NHWC experiments. Saved profiles retain their settings.
 - **Controls:** fixed XLA settings add a run of the tier defaults. Optional patches add an unpatched control with the same native settings. Sweep trials use their own `control` when available. Keep patch-dependent settings on the isolated build. Review ResNet-18 results before approving a patched Full.
 
-For a change shared by both frontends, capture Full with both before and after it. Use `tt-profile benchmark report AFTER --baseline BEFORE` to compare median step span within each shared frontend. Earlier Full baselines include both. Savings are `100 × (before − after) / before`. Both comparisons must be [eligible and matched](#comparability), with the same fixtures and models across frontends, to report a gain on both. When both are selected, XLA options and patches leave Crank on its standard build; their transfer is unsupported. Missing timings and failed checks never earn a speedup. Campaign ZIP exports include within-benchmark comparisons in `report.json` and `comparisons.csv`.
+`benchmark report AFTER --baseline BEFORE` compares median step spans within each frontend. Savings = `100 × (before − after) / before`. Claims across frontends require [eligible pairs](#comparability) on identical fixtures and models. Campaign exports include `report.json` and `comparisons.csv`.
 
 ## Stage dependencies
 
@@ -128,7 +120,7 @@ The first matching row applies. Missing, incompatible or non-finite gradients an
 
 **New** positions fail only on the candidate, **resolved** only on the control, and **persistent** on both. Within persistent failures, **worsened** means a larger absolute error and **unchanged** means the exact same result. Missing, non-finite or incompatible tensors have no counts. Relative L2, ReLU masks and parameter quality remain separate checks. Check build provenance and matching settings before attribution.
 
-Trace Explorer's **Checks** view reads `reports/against-*.json` when opening the candidate. Selecting a control adds these counts to each matching step, phase and tensor and to the filtered JSON and CSV exports. The original CPU checks and rankings are unchanged.
+`reports/against-*.json` supplies per-step, phase and tensor counts for Explorer and filtered exports. Original CPU checks and rankings stay unchanged.
 
 ### ReLU probes
 
@@ -182,9 +174,17 @@ Older `allocations.csv` files with explicit physical `device` and `core_x`, `cor
 
 ### TT-NPE timelines
 
-[TT-NPE](setup.md#optional-tt-npe) estimates demand for single-chip Blackhole device 0. Dispatch cycle zero is the earliest retained NoC record. The importer excludes TT-Metal's own `PROFILER-NOC-QUICK-PUSH` and `-SEND` flush markers, which can be unpaired, and keeps CB events outside TT-NPE. The original trace, kernel markers, command order and timestamps are preserved. The step slider concatenates visible dispatches in report order, including the final completion or later recorded CB event. With no NoC commands, `recorded_only` identifies the recorded kernel window or CB events. These intervals play without simulated traffic and are counted separately from validated timelines. An unavailable dispatch reserves one slider position and stops playback. This display clock omits gaps and overlap between dispatches. TT-NPE leaves TT-Sim execution, device spans and rankings unchanged.
+[TT-NPE](setup.md#optional-tt-npe) estimates demand on Blackhole device 0. Dispatch cycle zero is the earliest retained NoC record. Import excludes potentially unpaired `PROFILER-NOC-QUICK-PUSH` and `-SEND` flush markers and keeps circular buffer (CB) events outside the simulation. Raw traces, device spans and rankings remain unchanged.
 
-The fast congestion model applies demand across the route for each timestep. The [Workbench multicast correction](../projects/profiler/src/profiler/npe-multicast.patch) unions the directed torus paths to all worker sinks, counting shared links once. Routing to a rectangle edge can miss receivers across a wrap or add branches into columns without workers. Both fabrics must pass the independent route check before publication. Previously validated cache entries remain readable; `npe_playback.routing_patch` identifies corrected builds. Even at one cycle per timestep, packet positions and link stalls are unknown. [Memory](#dispatch-memory) is sampled separately. Changing resolution can change the estimates. Link width saturates at 60.9 B/cycle. TT-NPE omits demand at or below 0.001 B/cycle. Tile pins select endpoint traffic, including all ports of the same DRAM channel. Link pins select transfers traversing that hop. Visible links retain total demand from all traffic sharing them. **Peak** visits the 100 highest local maxima of link demand within dispatches, excluding injection and absorption ports. A link pin restricts this search to that link. Each plateau counts once, with ties in timeline order.
+The fast congestion model applies demand across each route per timestep. Resolution affects estimates; even single-cycle steps cannot locate packets or identify stalls. The [multicast correction](../projects/profiler/src/profiler/npe-multicast.patch) unions directed torus paths to worker sinks and counts shared links once. Rectangle edges can miss wrapped receivers or add empty branches. Both fabrics require independent route validation. `npe_playback.routing_patch` distinguishes corrected builds from older cached results.
+
+| Display | Interpretation |
+|---|---|
+| Clock | Visible dispatches concatenate in report order through final completion or the last CB event. Inter-dispatch gaps and overlap are omitted. |
+| Missing traffic | `recorded_only` plays kernel or CB events without simulation. An unavailable dispatch occupies one position and stops playback. |
+| Demand | Values ≤0.001 B/cycle are omitted. Width saturates at 60.9 B/cycle. [Memory](#dispatch-memory) is sampled separately. |
+| Pins | Tiles select endpoints, including all ports of a DRAM channel. Links select traversing transfers. Visible links retain total shared demand. |
+| Peak | Top 100 local link maxima within dispatches, limited to the pinned link if selected. Injection and absorption ports are excluded. Plateaus count once; ties follow timeline order. |
 
 The [native worker](../packages/tt-trace/src/tt_trace/npe/worker.py) extends the estimator's statistics window through its cycle limit to retain transfers whose modelled start follows the final profiler marker. Workbench discards aggregate rates based on that window. It checks command IDs, bytes, endpoints, routes and timeline coverage before publishing each result. Stateful commands use the issuing RISC's preceding setup on that NoC; this can recover bytes absent from the recorded command totals.
 
@@ -192,7 +192,13 @@ Performance JSON and CSV include `npe_frames` and `npe_transfers` for the select
 
 ### Data residency
 
-**Liquid flow** uses disk area proportional to bytes. L1 Auto sets a full disk to the largest resident byte count on any one core in the selected step or dispatch. All cores and moving drops share this scale throughout playback, including when pinned. A full disk reaches 97% of the tile radius. At 1× the reference is physical L1 or channel capacity; small drops can be subpixel. GDDR Auto uses one labelled area multiplier across all channels and dispatches, the largest power of two up to 2²⁰ keeping the peak fill at or below half the disk, with a minimum of 1×. Either scale can be set independently. Display saturates at a full disk; the rim always shows the physical reservation fraction. Viscosity stretches the drop while preserving area. Only demand trails fade. A multicast has one modelled completion. Each receiver takes a copy at its router and the copies reach their tile centres together at that completion.
+Disk area represents observed bytes; the rim represents physical reservation. Fill saturates at 97% of tile radius. Viscosity preserves area. Only demand trails fade. Multicast copies branch at receiver routers and share one simulated completion.
+
+| Scale | Reference |
+|---|---|
+| 1× | Physical L1 or channel capacity. Small transfers can be subpixel. |
+| L1 Auto | Largest per-core resident byte count in the selected step or dispatch. All cores and transfers share the scale, including when pinned. |
+| GDDR Auto | Largest power of two from 1× to 2²⁰× keeping peak fill within half a disk, with a 1× floor. Shared across channels and dispatches, independent of L1. |
 
 Reads establish source data at issue. Copies preserve the source and add one addressed range per receiver on simulated completion. Overlapping writes count once. [Instrumented](../patches/candidates/data-residency/README.md) CB pushes publish ranges and pops release them. Reserve alone publishes nothing. Recorded events use their original ticks relative to the dispatch origin. A late simulated arrival cannot restore bytes popped since issue. These clocks do not model compute stalls caused by network congestion.
 

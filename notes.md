@@ -2,11 +2,7 @@
 
 ## Top priority: model correctness at optimisation levels 0, 1 and 2
 
-See the [roadmap](docs/roadmaps/next_steps.md#current-priority-model-correctness) and check [known issues](docs/known_issues.md) before adding work.
-
-### TT-Crank
-
-- [ ] Track the [ResNet-18 gradient regression](docs/crank.md#local-batchnorm-and-relu-checks) separately (`42b91d40` → `8434e53a`, level 0, 64×64, batch two, seed 7). All 80 local BatchNorm checks pass. The stem convolution already differs from CPU; changed ReLU masks amplify the gradient error.
+- [ ] Isolate the [Crank ResNet-18 gradient regression](docs/crank.md#local-batchnorm-and-relu-checks) beyond local BatchNorm arithmetic. Compare level 0 `42b91d40` → `8434e53a`, 64×64, batch two, seed 7.
 
 ## Inference optimisation
 
@@ -19,8 +15,6 @@ See the [roadmap](docs/roadmaps/next_steps.md#current-priority-model-correctness
 - [ ] Compare strict CPU tensors and gradients, fallbacks, complete step cycles, dispatches and memory. Reuse matched standard controls (`7558d7e0` inference, `9883a1bd` training): L1, seed 7, BF16, one worker, one cold timed step, no NoC. Report combined effects; isolate only unexplained differences. Keep ResNet-18 excluded.
 
 ### Other investigations
-
-Use shared level 1 as the baseline. Keep routine training performance sweeps paused. See the [roadmap](docs/roadmaps/next_steps.md).
 
 - [ ] Trace avoidable layout conversions, padding and copies.
 - [ ] Isolate attention and GELU fusion; recover missing level 2 Transformer timings.

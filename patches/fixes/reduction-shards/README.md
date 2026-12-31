@@ -56,7 +56,7 @@ Workbench `eb640f3`, reference TT-XLA Diagnostics level 2, BF16, HiFi4, FP32 acc
 
 The patched run passed all checks. The weight gradient matched exactly on both builds. Output and input-gradient relative L2 stayed at 0.148% and 0.103%. Only the bias gradient changed. The [standard regression](../../../benchmarks/campaigns/reduction-shards-validation.json) uses the isolated classifier with both fixes.
 
-The [combined build](../../../docs/optimisations.md#combined-shard-promotion-evidence) matched the reduction-only classifier on the output, input gradient and both parameter gradients. The [later whole-network check](../../../docs/optimisations.md#sliced-convolution-verification) returned the exact output bias gradient on a local writer. Other gradients failed.
+The [combined build](../../../docs/operator-results.md#combined-shard-promotion-evidence) matched the reduction-only classifier on the output, input gradient and both parameter gradients. The [later whole-network check](../../../docs/operator-results.md#sliced-convolution-verification) returned the exact output bias gradient on a local writer. Other gradients failed.
 
 ### Aligned operator validation
 
@@ -87,7 +87,7 @@ In `g1` the control reduced 32 width shards into one. With the fix it retained a
 
 ## Performance
 
-**Cross-grid cost unmeasured · moderate risk.** Routing tiles across cores adds address generation and can increase network traffic. Both original captures recorded 33 calls without device timing. With the full set, the [timed classifier](../../../docs/optimisations.md#shard-fix-device-costs) kept all 32 output shards and used the local writer. Both parameter gradients matched CPU exactly. Native training took 191,223 median step cycles at level 2 versus 176,306 at standard level 1 (+8.46%). Standard level 2 failed accuracy. Neither the cross-grid writer cost nor whole-model accuracy is established. Operator tests have no Workbench RAM reservations.
+**Cross-grid cost unmeasured · moderate risk.** Routing tiles across cores adds address generation and can increase network traffic. Both original captures recorded 33 calls without device timing. With the full set, the [timed classifier](../../../docs/operator-results.md#shard-fix-device-costs) kept all 32 output shards and used the local writer. Both parameter gradients matched CPU exactly. Native training took 191,223 median step cycles at level 2 versus 176,306 at standard level 1 (+8.46%). Standard level 2 failed accuracy. Neither the cross-grid writer cost nor whole-model accuracy is established. Operator tests have no Workbench RAM reservations.
 
 Aligned classifier training recorded 33 dispatches and 50,890,704 B tracked peak live memory on each build. Timing and NoC were off; the failed control cannot establish a speed comparison.
 

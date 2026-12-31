@@ -14,7 +14,7 @@ The [training fix](tt-metal/05-batch-mean.patch) reduces 1×1 spatial inputs acr
 
 `test_batch_norm_spatial_singleton_midpoints` in `test_batch_norm_rounding.py` covers both signs and mantissa parities. The [unpatched aligned pin](../../../docs/stack-alignment.md#fix-audit) failed the running-mean check. The [running variance correction](../README.md#batchnorm-and-upgrades) is separate.
 
-On aligned TT-XLA the midpoint, running-variance, aliasing and inference tests passed. [ResNet-18 final BatchNorm](../../../docs/optimisations.md#aligned-singleton-batchnorm) passed output and parameter-gradient checks on two seeds. Six input-gradient positions per seed still failed on both builds; none worsened. The 2×2 control stayed exact between builds.
+On aligned TT-XLA the midpoint, running-variance, aliasing and inference tests passed. [ResNet-18 final BatchNorm](../../../docs/operator-results.md#aligned-singleton-batchnorm) passed output and parameter-gradient checks on two seeds. Six input-gradient positions per seed still failed on both builds; none worsened. The 2×2 control stayed exact between builds.
 
 ## Performance
 

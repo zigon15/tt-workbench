@@ -12,7 +12,7 @@ For coincident shapes the [guard](tt-mlir/05-residual-guard.patch) checks argume
 
 ## Performance
 
-[ResNet-18 inference](../../../docs/optimisations.md#isolated-residual-guard), median device-step cycles before → after:
+[ResNet-18 inference](../../../docs/operator-results.md#isolated-residual-guard), median device-step cycles before → after:
 
 | Input | Level 1 | Level 2 |
 |---|---:|---:|

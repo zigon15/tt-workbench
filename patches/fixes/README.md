@@ -1,6 +1,6 @@
 # Standard bug fixes
 
-Each directory contains one fix, its repository patches and a shared guide. The [manifest](series.json) pins the order and SHA-256 of each file. Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 32 (36 entries) and [TT-Crank](../../docs/crank.md#build-and-run) the same aligned backend without the XLA wheel adapter, 31 sets (35 entries). See the [compatibility audit](../../docs/stack-alignment.md#fix-audit) and [aligned verification](../../docs/optimisations.md#aligned-standard-verification). [Candidate fixes](../candidates/README.md) are opt-in.
+Each directory contains one fix, its repository patches and a shared guide. The [manifest](series.json) pins the order and SHA-256 of each file. Reference TT-XLA uses 19 sets (21 entries), aligned TT-XLA 32 (36 entries) and [TT-Crank](../../docs/crank.md#build-and-run) the same aligned backend without the XLA wheel adapter, 31 sets (35 entries). See the [compatibility audit](../../docs/stack-alignment.md#fix-audit) and [aligned verification](../../docs/operator-results.md#aligned-standard-verification). [Candidate fixes](../candidates/README.md) are opt-in.
 
 | Scope | Fixes |
 |---|---|
@@ -13,7 +13,7 @@ Each directory contains one fix, its repository patches and a shared guide. The 
 | Aligned TT-MLIR | [Cast truncation](crank-cast-truncation/README.md), [transposed convolution queries](crank-transpose-compute/README.md) |
 | Crank frontend in aligned TT-MLIR | [Scalar results](crank-scalar-results/README.md), [spatial indexing](crank-spatial-index/README.md), [pool indices](crank-pool-indices/README.md), [Conv2d backward](crank-conv-backward/README.md), [erf](crank-erf/README.md), [training BatchNorm](crank-batch-norm/README.md), [mock mesh logging](crank-mock-mesh/README.md) |
 
-See [sliced convolution verification](../../docs/optimisations.md#sliced-convolution-verification), [startup and padding checks](../../docs/optimisations.md#startup-and-convolution-candidate-checks), [combined shard checks](../../docs/optimisations.md#combined-shard-promotion-evidence) and [historical layout results](layout-safety.md).
+See [sliced convolution verification](../../docs/operator-results.md#sliced-convolution-verification), [startup and padding checks](../../docs/operator-results.md#startup-and-convolution-candidate-checks), [combined shard checks](../../docs/operator-results.md#combined-shard-promotion-evidence) and [historical layout results](layout-safety.md).
 
 ## Aligned transpose fixes
 
@@ -24,7 +24,7 @@ See [sliced convolution verification](../../docs/optimisations.md#sliced-convolu
 5. [Reuse transpose B](matmul-reuse-transpose-b/README.md) · TT-Metal
 6. [Multicast transpose B](matmul-mcast-transpose-b/README.md) · TT-Metal
 
-See the [layer checks](../../docs/optimisations.md#transpose-layout-checks) and [reader regressions and training results](../../docs/optimisations.md#sharded-matmul-readers).
+See the [layer checks](../../docs/operator-results.md#transpose-layout-checks) and [reader regressions and training results](../../docs/operator-results.md#sharded-matmul-readers).
 
 ## Reproducing and retiring fixes
 

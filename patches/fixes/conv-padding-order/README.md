@@ -56,7 +56,7 @@ Reference `c3ddfec2` → `0bf5a01f`, builds `4dd05fa2ba63` → `1e3fa8e672bc`, s
 | Tracked peak live bytes | 204,627,432 | 204,627,432 |
 | Peak host RSS / reserved GiB | 3.64 / 8 | 3.62 / 8 |
 
-All 12 tensors matched exactly; parameter gradient cosine was 0.999997 against CPU. [Standard verification](../../../docs/optimisations.md#startup-and-convolution-candidate-checks) matched the same median and tensors.
+All 12 tensors matched exactly; parameter gradient cosine was 0.999997 against CPU. [Standard verification](../../../docs/operator-results.md#startup-and-convolution-candidate-checks) matched the same median and tensors.
 
 ## Limitations
 

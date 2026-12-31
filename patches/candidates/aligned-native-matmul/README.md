@@ -12,7 +12,7 @@ The [replacement](tt-metal/01-aligned-native-matmul.patch) keeps the physical sh
 
 ## Performance
 
-Unmeasured. Avoiding a transpose or reshard can increase L1 staging space and remote tile traffic. See the [working controls](../../../docs/optimisations.md#sharded-matmul-readers).
+Unmeasured. Avoiding a transpose or reshard can increase L1 staging space and remote tile traffic. See the [working controls](../../../docs/operator-results.md#sharded-matmul-readers).
 
 ## Validation
 

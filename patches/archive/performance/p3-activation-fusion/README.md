@@ -14,7 +14,7 @@ The [TT-XLA patch](tt-xla/01-enable-eltwise-activation-fusion.patch) enabled TT-
 
 ## Validation
 
-Transformer training has a [known gradient failure](../../../../docs/optimisations.md#fusion-experiments) with the switch enabled.
+Transformer training has a [known gradient failure](../../../../docs/focus-results.md#fusion-experiments) with the switch enabled.
 
 ## Retirement decision
 

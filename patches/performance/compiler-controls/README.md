@@ -27,4 +27,4 @@ In a separate 224×224 activation reuse trial, block sharding left reuse off and
 
 ## Validation
 
-[Host tests](../../../tests/test_compiler_search.py) cover option routing. Binary activation fusion [failed a Transformer gradient check](../../../docs/optimisations.md#fusion-experiments).
+[Host tests](../../../tests/test_compiler_search.py) cover option routing. Binary activation fusion [failed a Transformer gradient check](../../../docs/focus-results.md#fusion-experiments).

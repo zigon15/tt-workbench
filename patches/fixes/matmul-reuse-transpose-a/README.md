@@ -12,7 +12,7 @@ The [reuse validator](tt-metal/01-check-reuse-transpose-a.patch) rejects `transp
 
 ## Validation
 
-`test_reuse_transpose_a.py` checks two heads, single- and multi-core matrices, exact BF16 input readback and both legal alternatives. The 64×64 split control returned 2,048 wrong values out of 4,096. All eight cases passed on the combined build. ViT recovered all six gradients in the [operator and model checks](../../../docs/optimisations.md#sharded-matmul-readers).
+`test_reuse_transpose_a.py` checks two heads, single- and multi-core matrices, exact BF16 input readback and both legal alternatives. The 64×64 split control returned 2,048 wrong values out of 4,096. All eight cases passed on the combined build. ViT recovered all six gradients in the [operator and model checks](../../../docs/operator-results.md#sharded-matmul-readers).
 
 ## Performance
 

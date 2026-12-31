@@ -12,7 +12,7 @@ The [TTIR to TTNN conversion](tt-mlir/03-batch-norm.patch) inserts distinct `ttn
 
 ## Validation
 
-`Dialect/TTIR/batch_norm/batch_norm_training_test.mlir` checks shared initial values. The [aligned diagnostic](../../../docs/optimisations.md#aligned-batchnorm) passed 20/20 checks with this fix and a separate variance correction.
+`Dialect/TTIR/batch_norm/batch_norm_training_test.mlir` checks shared initial values. The [aligned diagnostic](../../../docs/operator-results.md#aligned-batchnorm) passed 20/20 checks with this fix and a separate variance correction.
 
 ## Performance
 

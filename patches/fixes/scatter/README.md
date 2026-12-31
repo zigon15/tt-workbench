@@ -16,7 +16,7 @@ The [TTIR lowering](tt-mlir/01-scatter.patch) puts scatter dimensions before win
 
 ## Performance
 
-**Reference cost unmeasured · moderate risk.** A materialised permutation reads and writes the update tensor. On [aligned TT-XLA](../../../docs/optimisations.md#aligned-cnn-layers), 8×8 decoder upsampling training took 873,708 median device cycles with exact gradients. The failed control precludes a speed comparison.
+**Reference cost unmeasured · moderate risk.** A materialised permutation reads and writes the update tensor. On [aligned TT-XLA](../../../docs/operator-results.md#aligned-cnn-layers), 8×8 decoder upsampling training took 873,708 median device cycles with exact gradients. The failed control precludes a speed comparison.
 
 ## Upstream status
 

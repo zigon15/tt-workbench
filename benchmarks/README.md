@@ -21,7 +21,7 @@ uv run tt-profile suite --purpose verification --experiment --models resnet18_pr
 
 Choose the smallest [layer diagnostic](../models/README.md#layer-diagnostics) that reproduces the issue. Follow the [correctness fix promotion criteria](../AGENTS.md#correctness-fix-promotion) for operator, layer and whole-model coverage. Add timing only once the numerical comparison is valid.
 
-For Transformer weight gradients, use the [level 2 MLP preset](presets/transformer-mlp.json) with `--no-patches`. Repeat with `--no-permute-matmul-fusion` to isolate transpose folding. Check the emitted matmul attributes and input layouts against the [full-model dispatches](../docs/optimisations.md#level-2-transformer-gradients).
+For Transformer weight gradients, use the [level 2 MLP preset](presets/transformer-mlp.json) with `--no-patches`. Repeat with `--no-permute-matmul-fusion` to isolate transpose folding. Check the emitted matmul attributes and input layouts against the [full-model dispatches](../docs/operator-results.md#level-2-transformer-gradients).
 
 ## Benchmark tiers
 
@@ -46,7 +46,7 @@ uv run tt-profile benchmark validate full --frontend xla
 
 After [simulator setup](../docs/setup.md), use `benchmark run` with the same selection. Only Full runs that include Crank require [TT-Crank setup](../docs/crank.md#build-and-run). In Trace Explorer, choose **Runs → Benchmarks → New benchmark**. Preview includes candidate settings, projected trials, RAM reservations and timing estimates where history covers the workloads.
 
-New tiers use **Performance (default)** and [shared TT-XLA settings](../docs/campaigns.md#tier-comparisons) for every model. Choose **Diagnostics (metadata)** for source attribution. The [original Focus baseline](../docs/optimisations.md#focus-training-baseline) used `--tt-mode metadata --optimization-level 0`. The [executor comparison](../docs/optimisations.md#focus-executor-confirmation) shows how this can change backward work. Compare results within the same mode.
+New tiers use **Performance (default)** and [shared TT-XLA settings](../docs/campaigns.md#tier-comparisons) for every model. Choose **Diagnostics (metadata)** for source attribution. The [original Focus baseline](../docs/focus-results.md#focus-training-baseline) used `--tt-mode metadata --optimization-level 0`. The [executor comparison](../docs/focus-results.md#focus-executor-confirmation) shows how this can change backward work. Compare results within the same mode.
 
 Use `tt-profile benchmark report ID` or **Compare** to review results. See [tier comparisons](../docs/campaigns.md#tier-comparisons) for controls, transfer checks and limitations. Check the [measured results](../docs/optimisations.md) before repeating a search.
 
@@ -58,7 +58,7 @@ Use custom campaigns for investigations requiring other sizes, diagnostics or st
 |---|---|
 | Aligned correctness baseline · [XLA](campaigns/baseline-xla.json) and [Crank](campaigns/baseline-crank.json) | All eight models, inference and native training at levels 0–2 on Performance XLA and compiled Crank. One cold step per case. For independent timing, run the same [preset](presets/model-correctness.json) with `suite --purpose performance --capture-mode benchmark --warmup 0 --steps 1 --no-patches` and each stage's settings and worker cap. Include strict mismatches in measurements and exclude them from rankings. |
 | [Aligned layout recovery](campaigns/aligned-layout-recovery.json) | Standard-build checks for both AlexNet inference crashes, three level 2 CNN readback failures and a passing Tiny MLP control. See [the aligned matrix](../docs/model-correctness.md). |
-| Model correctness · [aligned XLA](campaigns/model-correctness-xla.json) and [Crank](campaigns/model-correctness-crank.json) | One cold BF16 step per [workload and mode](presets/model-correctness.json), seed 7, no timing or NoC. XLA fills 46 default-size cells plus three ResNet-18 size checks; supply level 2 Transformer and ViT training from the [reader checks](../docs/optimisations.md#sharded-matmul-readers) and level 1 ResNet-18 32×32 training from `702d8467`. Crank runs all 16 cells compiled at level 0. |
+| Model correctness · [aligned XLA](campaigns/model-correctness-xla.json) and [Crank](campaigns/model-correctness-crank.json) | One cold BF16 step per [workload and mode](presets/model-correctness.json), seed 7, no timing or NoC. XLA fills 46 default-size cells plus three ResNet-18 size checks; supply level 2 Transformer and ViT training from the [reader checks](../docs/operator-results.md#sharded-matmul-readers) and level 1 ResNet-18 32×32 training from `702d8467`. Crank runs all 16 cells compiled at level 0. |
 | [ResNet-18 SDPA checks](campaigns/resnet18-sdpa.json) and [Focus SDPA](campaigns/focus-xla-sdpa.json) | Standard build vs fusion at shared HiFi4/FP32. Both include [attention precision propagation](../patches/fixes/sdpa-config/README.md). |
 | [ResNet-18 fusion checks](campaigns/resnet18-fusion.json) and [Focus fusion](campaigns/focus-xla-fusion.json) | Standard build, [matmul and attention patches](../patches/performance/README.md#activation-and-attention-fusion), then binary activation fusion on the same isolated build. Check ResNet-18 first. |
 | [Focus shared settings](campaigns/focus-xla-verification.json) | One worker, full traces. Compare level 0, level 1 and level 1 with device-resident constant inputs across the same three models in inference and training. |
@@ -66,7 +66,7 @@ Use custom campaigns for investigations requiring other sizes, diagnostics or st
 | Focus native options · [training](campaigns/focus-xla-training.json) and [inference](campaigns/focus-xla-inference.json) | Reference TT-XLA at fixed precision. Training uses independent suites with a level 1 control. Inference screens compiler options, execution paths and image layouts, then confirms the level 0 reference and native shortlist with NoC. |
 | [Focus training executors](campaigns/focus-training-executors.json) | Reference TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
-| [Aligned singleton mean](campaigns/alignment-mean.json) | Check the final ResNet-18 BatchNorm at 1×1 and an unaffected 2×2. See [pre-existing input-gradient errors](../docs/optimisations.md#aligned-singleton-batchnorm). |
+| [Aligned singleton mean](campaigns/alignment-mean.json) | Check the final ResNet-18 BatchNorm at 1×1 and an unaffected 2×2. See [pre-existing input-gradient errors](../docs/operator-results.md#aligned-singleton-batchnorm). |
 | [Aligned TT-XLA layers](campaigns/alignment-layers.json) | Four [native layer checks](../models/README.md#layer-diagnostics) on the aligned standard build. |
 | [Aligned layer costs](campaigns/alignment-costs.json) | Time the same four layers. The separate [block preset](presets/alignment-block.json) checks the standard residual block without timing. |
 | [Aligned projection costs](campaigns/alignment-projection-costs.json) | Measure the standard 4×4 projection after [cold checks](presets/alignment-convolution.json). |
@@ -75,10 +75,10 @@ Use custom campaigns for investigations requiring other sizes, diagnostics or st
 | [Residual guard](campaigns/residual-guard-validation.json) | Nine standard-build ResNet-18 inference cases. Check the 32×32 level 2 shard regression and both final residual adds. |
 | [Residual guard coverage](campaigns/residual-guard-coverage.json) | Additional standard-build CNN inference and native backward cases. Count the shared 64×64 inference case once. |
 | [Layout safety](campaigns/layout-safety-validation.json) | Standard-build CNN checks; [historical comparisons](../patches/fixes/layout-safety.md). |
-| [Shard costs](campaigns/shard-costs.json) | Compare standard levels 1 and 2 on the [affected workloads](presets/shard-costs.json), with one Tiny MLP level 2 control. See [historical isolated costs](../docs/optimisations.md#shard-fix-device-costs). |
+| [Shard costs](campaigns/shard-costs.json) | Compare standard levels 1 and 2 on the [affected workloads](presets/shard-costs.json), with one Tiny MLP level 2 control. See [historical isolated costs](../docs/operator-results.md#shard-fix-device-costs). |
 | [CNN correctness](campaigns/cnn-correctness.json) | Standard CNN workloads. Use [quick checks](#quick-correctness-checks) for iteration. |
 | [ReLU diagnostics](campaigns/relu-diagnostics.json) | Compare standard-build [activation masks and local gradients](../docs/campaigns.md#relu-probes) without device timing. |
-| [Large filter](campaigns/large-filter-validation.json) | Standard training and inference checks. [AlexNet backward](../docs/optimisations.md#sliced-convolution-verification) completes with remaining strict gradient failures. |
+| [Large filter](campaigns/large-filter-validation.json) | Standard training and inference checks. [AlexNet backward](../docs/operator-results.md#sliced-convolution-verification) completes with remaining strict gradient failures. |
 | [Reduction shards](campaigns/reduction-shards-validation.json) | One untimed native step on the isolated AlexNet classifier with standard TT-Metal 07. |
 | [Training forward](campaigns/training-forward-validation.json) | `standard` → `precise` adds optional arithmetic with BF16 rounding preserved in both builds. Probes only. |
 | [Native gradients](campaigns/native-gradient-validation.json) | ResNet-18 `standard` → `forward` → combined `ordered`, with timing and no probes. AlexNet requires the retired filter workaround. |

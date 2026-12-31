@@ -39,7 +39,7 @@ Only this fix changed (series `0ed279cc9ec5`). All six other matrix dispatches r
 
 The aligned pair recorded 40 dispatches, 270,336 B tracked peak live memory and 0.76/4 GiB peak host RSS each. Timing and NoC were off. The precision mismatch excludes the control from performance rankings.
 
-[Reference Focus training](../../../docs/optimisations.md#sdpa-config-validation) kept identical gradients and median cycles: MLP 81,897, CNN 198,070 and Transformer 594,909. None dispatched fused SDPA.
+[Reference Focus training](../../../docs/focus-results.md#sdpa-config-validation) kept identical gradients and median cycles: MLP 81,897, CNN 198,070 and Transformer 594,909. None dispatched fused SDPA.
 
 **Isolated inference cost unknown · moderate risk.** Higher precision can select a different kernel. The 32×64 Transformer screen changed from 34,198 to 34,200 cycles at different precision. The 33.1% saving against unfused inference includes both attention and GELU fusion.
 

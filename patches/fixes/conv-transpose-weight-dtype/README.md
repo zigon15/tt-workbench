@@ -12,7 +12,7 @@ The [fix](tt-metal/01-resolve-weight-dtype.patch) records the explicit type or t
 
 ## Validation
 
-`test_transpose_weight_dtype.py` covers inferred BF16 and explicit BF16 conversion from FP32, with automatic and height sharding on a 3×3 kernel. All four Blackhole TT-Sim cases passed. The [projection check](../../../docs/optimisations.md#transpose-layout-checks) also includes [shard consistency](../conv-transpose-shard-consistency/README.md).
+`test_transpose_weight_dtype.py` covers inferred BF16 and explicit BF16 conversion from FP32, with automatic and height sharding on a 3×3 kernel. All four Blackhole TT-Sim cases passed. The [projection check](../../../docs/operator-results.md#transpose-layout-checks) also includes [shard consistency](../conv-transpose-shard-consistency/README.md).
 
 ## Performance
 

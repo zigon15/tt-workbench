@@ -18,11 +18,11 @@ Apply after [buffer isolation](../batch-norm/README.md). Only XLA needs the [whe
 
 ## Validation
 
-The patch tests marked StableHLO, unmarked unit momentum and absolute variance error. The [two-layer diagnostic](../../../docs/optimisations.md#aligned-batchnorm) went from 7/20 to 20/20 strict checks. Public API regressions cover training, inference and aliased buffers.
+The patch tests marked StableHLO, unmarked unit momentum and absolute variance error. The [two-layer diagnostic](../../../docs/operator-results.md#aligned-batchnorm) went from 7/20 to 20/20 strict checks. Public API regressions cover training, inference and aliased buffers.
 
 ## Performance
 
-With Metal 01 and private buffers, isolated 8×8 ResNet-18 BatchNorm training took [274,827 vs 277,824 median cycles](../../../docs/optimisations.md#aligned-cnn-layers) on the aligned control. Calls fell from 87 to 86 and tracked peak live memory stayed at 3,246,336 bytes. **Shared copies untimed · low risk** for a single layer because it needs no private copy. The [block](../../../docs/optimisations.md#aligned-resnet-18-block) still fails strict gradients.
+With Metal 01 and private buffers, isolated 8×8 ResNet-18 BatchNorm training took [274,827 vs 277,824 median cycles](../../../docs/operator-results.md#aligned-cnn-layers) on the aligned control. Calls fell from 87 to 86 and tracked peak live memory stayed at 3,246,336 bytes. **Shared copies untimed · low risk** for a single layer because it needs no private copy. The [block](../../../docs/operator-results.md#aligned-resnet-18-block) still fails strict gradients.
 
 ## Upstream status
 

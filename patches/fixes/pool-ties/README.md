@@ -16,7 +16,7 @@ The [Blackhole kernel](tt-metal/04-pool-ties.patch) orders register comparisons 
 
 ## Performance
 
-**Reference cost unmeasured · low risk.** The comparison sequence changes inside the kernel; no extra pooling operation is needed. On [aligned TT-XLA](../../../docs/optimisations.md#aligned-cnn-layers), 16×16 ResNet-18 max-pool training took 133,265.5 median device cycles. The failed control precludes a speed comparison.
+**Reference cost unmeasured · low risk.** The comparison sequence changes inside the kernel; no extra pooling operation is needed. On [aligned TT-XLA](../../../docs/operator-results.md#aligned-cnn-layers), 16×16 ResNet-18 max-pool training took 133,265.5 median device cycles. The failed control precludes a speed comparison.
 
 ## Upstream status
 

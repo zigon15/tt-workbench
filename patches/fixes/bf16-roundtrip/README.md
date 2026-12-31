@@ -24,7 +24,7 @@ On aligned TT-MLIR, both narrowing tests failed without the guard and passed wit
 
 ## Performance
 
-**Reference TT-XLA.** [Adding the guard to the residual and layout fixes](../../../docs/optimisations.md#focused-correctness-checks) left ResNet-18 32×32 inference at 308,457 cycles. Native 64×64 training returned identical tensors at 55,366,579 cycles with the same strict failure.
+**Reference TT-XLA.** [Adding the guard to the residual and layout fixes](../../../docs/operator-results.md#focused-correctness-checks) left ResNet-18 32×32 inference at 308,457 cycles. Native 64×64 training returned identical tensors at 55,366,579 cycles with the same strict failure.
 
 **Diagnostic timing unmeasured · moderate risk.** Retaining casts increased calls from 9 to 11 in inference and 18 to 22 in training. Output relative L2 fell from 46.59% to zero; gain-gradient error fell from 53.38% to zero. This fix does not enable optional arithmetic changes.
 

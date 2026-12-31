@@ -6,6 +6,10 @@
 # Documentation
 
 - Never hard-wrap Markdown prose. Keep each paragraph, including list paragraphs, on one source line. Preserve intentional breaks.
+- Write non-README technical docs for compiler engineers. Explain mechanisms, constraints, decisions, measured effects and limitations. Keep walkthroughs in READMEs.
+- Report investigations in full as work proceeds. In permanent docs, consolidate by finding and replace obsolete accounts. Preserve original baselines, significant negative results and the evidence needed to reproduce or reassess decisions. Omit routine execution history.
+- Give each finding one authoritative home. Keep patch-specific evidence in the patch README. Elsewhere summarise the implications and link to the evidence.
+- Preserve cited capture and campaign IDs when consolidating docs. [Archive protection](packages/tt-trace/src/tt_trace/retention.py) reads them from Markdown.
 - Cover architecture, setup and decisions. Program READMEs need purpose, output, steps, prerequisites and a minimal working example. Keep plans, phases and priorities in `docs/roadmaps/`; maintain [next steps](docs/roadmaps/next_steps.md).
 
 ## Patch decisions
@@ -31,7 +35,7 @@
 - Before investigating or listing issues, check [known issues](docs/known_issues.md). Omit accepted/deferred findings unless regressed, reopened under listed conditions or requested. Record exclusions, scope, evidence and reopening criteria there; keep notes actionable.
 - Stay within approved issues. Record unrelated defects and reproducers; pursue only blockers or requested work. For every suspected or confirmed defect, review related code read-only across both frontends, shared helpers, operators, kernel variants, layouts, forward/backward and mirrored operands. Use tests, IR and saved dispatches to report confirmed, suspected and unaffected paths separately by impact and exposure. Group related fixes for combined validation.
 - Before proposing optimisations, read [Optimisation overview](docs/optimisations.md). Inspect pinned TT-XLA, TT-MLIR, TT-NN and TT-Metal passes, kernels, defaults and overrides through generated code. Prefer exposing working native options. Report existing, optional, inaccessible, incompatible and missing capabilities. Verify matched combinations in IR and dispatches; identify each workload’s fastest correct unpatched configuration tested. Preserve historical baselines.
-- Update the overview from discovery through decision, including rejected and superseded techniques. Separate native settings from Workbench changes; record layer, flag/patch, purpose, status, limitations and links. Update comparisons from completed matched runs.
+- Keep the optimisation overview concise. Separate native settings from Workbench changes; give layer, flag/patch, purpose, status, limitations and matched results. Summarise significant rejected techniques and link to evidence.
 
 ## Validation guards and native kernel fixes
 

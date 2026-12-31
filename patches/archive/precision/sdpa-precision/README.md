@@ -10,7 +10,7 @@ The [TT-MLIR override](tt-mlir/01-isolate-sdpa-precision.patch) followed [TT-MLI
 
 ## Performance
 
-[Simple Transformer 32×64 inference](../../../../docs/optimisations.md#fused-attention-precision), same fused build:
+[Simple Transformer 32×64 inference](../../../../docs/focus-results.md#fused-attention-precision), same fused build:
 
 | Attention settings | Median cycles | Change vs HiFi4/FP32 |
 |---|---:|---:|

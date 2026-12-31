@@ -12,7 +12,7 @@ The [reuse validator](tt-metal/01-check-reuse-transpose-b.patch) rejects sharded
 
 ## Validation
 
-`test_reuse_transpose_b.py` multiplies by identity in one or two batches, checking exact input readback, interleaving and explicit transposition. The two-batch 64×64 control returned 4,096 wrong values out of 8,192. All eight cases passed on the [combined build](../../../docs/optimisations.md#sharded-matmul-readers).
+`test_reuse_transpose_b.py` multiplies by identity in one or two batches, checking exact input readback, interleaving and explicit transposition. The two-batch 64×64 control returned 4,096 wrong values out of 8,192. All eight cases passed on the [combined build](../../../docs/operator-results.md#sharded-matmul-readers).
 
 ## Performance
 

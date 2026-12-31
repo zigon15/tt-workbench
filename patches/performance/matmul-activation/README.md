@@ -15,7 +15,7 @@ Unsupported programs and later bias additions keep activation separate: `ReLU(x 
 
 ## Performance
 
-In the [combined level 1 trials](../README.md#activation-and-attention-fusion) with `attention-permute`, [Tiny MLP 128](../../../docs/optimisations.md#fusion-experiments) lost one forward ReLU dispatch.
+In the [combined level 1 trials](../README.md#activation-and-attention-fusion) with `attention-permute`, [Tiny MLP 128](../../../docs/focus-results.md#fusion-experiments) lost one forward ReLU dispatch.
 
 | Tiny MLP 128 | Standard median cycles | Combined | Change |
 |---|---:|---:|---:|

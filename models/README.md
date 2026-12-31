@@ -55,7 +55,7 @@ The standalone [BF16 rounding check](src/tt_experiments/roundtrip.py) centres 32
 
 ## Backward paths
 
-Native ResNet-18 training [checks](../docs/campaigns.md#numerical-checks) logits, input gradients and all 62 parameter gradients. The final BatchNorm sees eight samples per channel at 64×64 and two at 32×32, where rounding can amplify [gradient differences](../docs/optimisations.md#native-backward-diagnostics).
+Native ResNet-18 training [checks](../docs/campaigns.md#numerical-checks) logits, input gradients and all 62 parameter gradients. The final BatchNorm sees eight samples per channel at 64×64 and two at 32×32, where rounding can amplify [gradient differences](../docs/operator-results.md#native-backward-diagnostics).
 
 For `tiny_cnn` and `single_conv`, the optional matmul path rewrites batch-one, ungrouped, bias-free 1×1 convolution gradients as `Wᵀ @ dy` and `dy @ xᵀ` with flattened spatial dimensions. This can bypass a reader buffer limit but changes the measured work.
 
