@@ -1,9 +1,6 @@
 # Models
 
-The `tt-experiments` package supplies the PyTorch models shared by the CPU
-reference and TT-Sim workers. The [catalogue](src/tt_experiments/__init__.py)
-maps each `experiment` ID to its implementation, input shapes, backward
-paths and capture policy. Workers load the selected model on demand.
+The `tt-experiments` package supplies the PyTorch models shared by the CPU reference and TT-Sim workers. The [catalogue](src/tt_experiments/__init__.py) maps each `experiment` ID to its implementation, input shapes, backward paths and capture policy. Workers load the selected model on demand.
 
 From the repository root on Linux x86-64 with [uv](https://docs.astral.sh/uv/):
 
@@ -15,9 +12,7 @@ uv run tt-profile run tiny_mlp --purpose diagnostic --backend cpu --steps 1
 
 ## Workloads
 
-The first `--size` is the default. Image sizes are in pixels per side.
-All benchmark models support native backward and `--forward-only`. Batch size is one
-except for ResNet-18 training (two).
+The first `--size` is the default. Image sizes are in pixels per side. All benchmark models support native backward and `--forward-only`. Batch size is one except for ResNet-18 training (two).
 
 | Experiment | Sizes | Input and model |
 |---|---|---|
@@ -30,16 +25,11 @@ except for ResNet-18 training (two).
 | `simple_transformer` | 64, 32, 128 | Features per token; 32 tokens, one two-head encoder block |
 | `vit` | 32 | RGB image, 64 patches of 4×4 pixels, two encoder blocks and ten logits |
 
-Both transformers use learned positions, explicit attention, GELU and no dropout.
-The key projection omits the shared bias that cancels in softmax. `single_conv`
-remains available for individual tests and older captures.
+Both transformers use learned positions, explicit attention, GELU and no dropout. The key projection omits the shared bias that cancels in softmax. `single_conv` remains available for individual tests and older captures.
 
 ## Layer diagnostics
 
-[Quick checks](../benchmarks/README.md#quick-correctness-checks) use the
-parent network's seeded parameters and independent inputs and upstream
-gradients. Only the named submodule runs. Select these explicitly in a
-profile or suite; they are excluded from Focus, Tune and Full.
+[Quick checks](../benchmarks/README.md#quick-correctness-checks) use the parent network's seeded parameters and independent inputs and upstream gradients. Only the named submodule runs. Select these explicitly in a profile or suite; they are excluded from Focus, Tune and Full.
 
 | Experiment | Parent layer | Training input |
 |---|---|---|
@@ -57,36 +47,18 @@ profile or suite; they are excluded from Focus, Tune and Full.
 | `alexnet_filter` | AlexNet `features.0` | 1×3×224×224 |
 | `alexnet_classifier` | AlexNet `classifier.5` | 1×4096 |
 
-Isolating a layer can change layout selection, fusion, saved activations
-and rounding. A layer passing cannot establish whole-model correctness.
-Max pooling and upsampling have no parameters. Their strict checks cover
-the output and input gradient; parameter-gradient quality is unavailable.
+Isolating a layer can change layout selection, fusion, saved activations and rounding. A layer passing cannot establish whole-model correctness. Max pooling and upsampling have no parameters. Their strict checks cover the output and input gradient; parameter-gradient quality is unavailable.
 
-The standalone [BF16 rounding check](src/tt_experiments/roundtrip.py)
-centres 32 inputs near one, rounds to BF16, then scales the residual back
-to expose lost rounding in the output and the gain gradient. Use
-the [standard TT-MLIR 06 regression](../patches/fixes/bf16-roundtrip/README.md)
-to verify the installed reference build.
+The standalone [BF16 rounding check](src/tt_experiments/roundtrip.py) centres 32 inputs near one, rounds to BF16, then scales the residual back to expose lost rounding in the output and the gain gradient. Use the [standard TT-MLIR 06 regression](../patches/fixes/bf16-roundtrip/README.md) to verify the installed reference build.
 
-[Dynamic MLP](../docs/crank.md#exercise-a-graph-break)
-exercises Python control flow. [BatchNorm](../docs/stack-alignment.md#matched-validation)
-checks two layers’ saved statistics, running buffers, evaluation and gradients
-in one training step with batch size two.
+[Dynamic MLP](../docs/crank.md#exercise-a-graph-break) exercises Python control flow. [BatchNorm](../docs/stack-alignment.md#matched-validation) checks two layers’ saved statistics, running buffers, evaluation and gradients in one training step with batch size two.
 
 ## Backward paths
 
-Native ResNet-18 training [checks](../docs/campaigns.md#numerical-checks)
-logits, input gradients and all 62 parameter gradients. The final BatchNorm
-sees eight samples per channel at 64×64 and two at 32×32, where rounding
-can amplify [gradient differences](../docs/optimisations.md#native-backward-diagnostics).
+Native ResNet-18 training [checks](../docs/campaigns.md#numerical-checks) logits, input gradients and all 62 parameter gradients. The final BatchNorm sees eight samples per channel at 64×64 and two at 32×32, where rounding can amplify [gradient differences](../docs/optimisations.md#native-backward-diagnostics).
 
-For `tiny_cnn` and `single_conv`, the optional matmul path rewrites batch-one,
-ungrouped, bias-free 1×1 convolution gradients as `Wᵀ @ dy` and `dy @ xᵀ`
-with flattened spatial dimensions. This can bypass a reader buffer limit but
-changes the measured work.
+For `tiny_cnn` and `single_conv`, the optional matmul path rewrites batch-one, ungrouped, bias-free 1×1 convolution gradients as `Wᵀ @ dy` and `dy @ xᵀ` with flattened spatial dimensions. This can bypass a reader buffer limit but changes the measured work.
 
 ## Capture policy
 
-New `ModelSpec` entries define `channels` for images or `tokens` for sequences.
-The first size and backward path are defaults. `CapturePolicy` sets RAM and
-profiler buffer requirements; heavy training requires `serial_training=True`.
+New `ModelSpec` entries define `channels` for images or `tokens` for sequences. The first size and backward path are defaults. `CapturePolicy` sets RAM and profiler buffer requirements; heavy training requires `serial_training=True`.

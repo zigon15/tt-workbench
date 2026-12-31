@@ -1,12 +1,6 @@
 # Custom performance patches
 
-These [opt-in sets](../README.md#isolated-builds) target the reference stack.
-Results are changes in Blackhole TT-Sim device step cycles. See the
-[retired experiments](../archive/README.md) for superseded or unsuccessful trials.
-The [Full inference comparison](../../docs/optimisations.md#full-tt-xla-inference-baseline)
-measured all six together at level 2: six faster, one unchanged, one
-inconclusive. All passed strict CPU checks. Individual contributions remain
-unresolved.
+These [opt-in sets](../README.md#isolated-builds) target the reference stack. Results are changes in Blackhole TT-Sim device step cycles. See the [retired experiments](../archive/README.md) for superseded or unsuccessful trials. The [Full inference comparison](../../docs/optimisations.md#full-tt-xla-inference-baseline) measured all six together at level 2: six faster, one unchanged, one inconclusive. All passed strict CPU checks. Individual contributions remain unresolved.
 
 | Set | Purpose | Measured impact |
 |---|---|---|
@@ -19,8 +13,4 @@ unresolved.
 
 ## Activation and attention fusion
 
-The [Focus trials](../../benchmarks/campaigns/focus-xla-sdpa.json) paired
-`matmul-activation` and `attention-permute` on TT-MLIR `30c73554` and
-TT-Metal `3cb68579` against standard level 1, BF16, HiFi4 and FP32 accumulation.
-Five compiler FileCheck suites passed. [Host tests](../../tests/test_focus_fusion.py)
-cover rounding, permutations, patch order and campaign settings.
+The [Focus trials](../../benchmarks/campaigns/focus-xla-sdpa.json) paired `matmul-activation` and `attention-permute` on TT-MLIR `30c73554` and TT-Metal `3cb68579` against standard level 1, BF16, HiFi4 and FP32 accumulation. Five compiler FileCheck suites passed. [Host tests](../../tests/test_focus_fusion.py) cover rounding, permutations, patch order and campaign settings.

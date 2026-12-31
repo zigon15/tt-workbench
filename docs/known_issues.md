@@ -1,19 +1,10 @@
 # Known issues
 
-Check this register before listing outstanding issues or starting an
-investigation. **Accepted** means the recorded discrepancy is tolerable for
-the stated use. **Deferred** means investigation is on hold. Both stay out
-of [active work](../notes.md) and routine issue summaries.
+Check this register before listing outstanding issues or starting an investigation. **Accepted** means the recorded discrepancy is tolerable for the stated use. **Deferred** means investigation is on hold. Both stay out of [active work](../notes.md) and routine issue summaries.
 
-Match the stack, model, input, mode and symptom against the linked evidence.
-Reopen on a regression against a matched control, a trigger below, or an
-explicit request to revisit the issue. Record the trigger and evidence in
-`notes.md` and update this register. New failures, missing gradients and
-fallbacks are outside these exclusions.
+Match the stack, model, input, mode and symptom against the linked evidence. Reopen on a regression against a matched control, a trigger below, or an explicit request to revisit the issue. Record the trigger and evidence in `notes.md` and update this register. New failures, missing gradients and fallbacks are outside these exclusions.
 
-Keep [strict CPU checks and ranking rules](../AGENTS.md#numerical-validation)
-unchanged. These decisions cover the recorded BF16 training checks.
-Single backward passes do not establish convergence.
+Keep [strict CPU checks and ranking rules](../AGENTS.md#numerical-validation) unchanged. These decisions cover the recorded BF16 training checks. Single backward passes do not establish convergence.
 
 ## Accepted
 

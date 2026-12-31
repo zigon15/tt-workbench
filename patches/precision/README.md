@@ -1,8 +1,6 @@
 # Precision patches
 
-Native arithmetic remains the default. These [opt-in sets](../README.md)
-change arithmetic or accumulation order. They can increase temporary memory
-and device time. Single-step gradient checks do not establish convergence.
+Native arithmetic remains the default. These [opt-in sets](../README.md) change arithmetic or accumulation order. They can increase temporary memory and device time. Single-step gradient checks do not establish convergence.
 
 | Set | Purpose | Evidence |
 |---|---|---|
@@ -12,5 +10,4 @@ and device time. Single-step gradient checks do not establish convergence.
 
 Both extensions require `training-forward` first.
 
-The [retired streaming attention experiment](../archive/precision/sdpa-precision/README.md)
-remains reproducible from saved suite snapshots.
+The [retired streaming attention experiment](../archive/precision/sdpa-precision/README.md) remains reproducible from saved suite snapshots.

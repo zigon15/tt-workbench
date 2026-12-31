@@ -1,9 +1,6 @@
 # Retired patch experiments
 
-These sets are excluded from new CLI and Trace Explorer selections. Each
-linked README records the original idea, outcome, replacement and conditions
-for revisiting it. Timed results use Blackhole TT-Sim device-step cycles.
-See the [patch lifecycle](../README.md#lifecycle) for the decision process.
+These sets are excluded from new CLI and Trace Explorer selections. Each linked README records the original idea, outcome, replacement and conditions for revisiting it. Timed results use Blackhole TT-Sim device-step cycles. See the [patch lifecycle](../README.md#lifecycle) for the decision process.
 
 | Set | Decision | Evidence |
 |---|---|---|
@@ -18,10 +15,6 @@ See the [patch lifecycle](../README.md#lifecycle) for the decision process.
 | [p6-split-k](performance/p6-split-k/README.md) | Regression | ResNet-18 32×32 inference took 1.4% more cycles. |
 | [sdpa-precision](precision/sdpa-precision/README.md) | No consistent gain | Lower precision saved no cycles in the full Transformer traces. |
 
-Retired sets keep their original category, name and patch bytes. Names and
-aliases remain reserved across all categories. Use a [saved suite snapshot](../README.md#saved-selections)
-for reproduction. A preset with only a retired name cannot recover the
-exact build. Use a distinct name for a revised experiment and link its history.
+Retired sets keep their original category, name and patch bytes. Names and aliases remain reserved across all categories. Use a [saved suite snapshot](../README.md#saved-selections) for reproduction. A preset with only a retired name cannot recover the exact build. Use a distinct name for a revised experiment and link its history.
 
-This archive records source experiments. [Capture retention](../../AGENTS.md#run-retention)
-is independent.
+This archive records source experiments. [Capture retention](../../AGENTS.md#run-retention) is independent.

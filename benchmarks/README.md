@@ -1,28 +1,17 @@
 # Benchmarks
 
-Campaigns run ordered suites of [models](../models/README.md) on Blackhole
-TT-Sim. Each stage selects a preset or earlier results and saves captures
-and reports in the [launcher's store](../docs/setup.md#grouped-worktrees).
+Campaigns run ordered suites of [models](../models/README.md) on Blackhole TT-Sim. Each stage selects a preset or earlier results and saves captures and reports in the [selected run store](../docs/setup.md#checkout-and-output).
 
 ## Quick correctness checks
 
-Use `--experiment` and reuse matched controls from either store. Start
-with operator regressions. For CNN training, use the
-[layer checks](../tests/test_cnn_quick.py). If device evidence is missing,
-the [quick preset](presets/cnn-quick.json) provides a TT-Sim control:
+Use `--experiment` and reuse matched controls from either store. Start with operator regressions. For CNN training, use the [layer checks](../tests/test_cnn_quick.py). If device evidence is missing, the [quick preset](presets/cnn-quick.json) provides a TT-Sim control:
 
 ```bash
 uv run pytest -q tests/test_cnn_quick.py
 uv run tt-profile suite --purpose verification --experiment --config benchmarks/presets/cnn-quick.json --no-patches
 ```
 
-Reuse the preset with the [selected candidates](../AGENTS.md#patch-combination-approval)
-and their dependencies. It runs Residual CNN and one ResNet-18 block
-with native backward, one worker, one cold
-step, BF16, HiFi4 and FP32 accumulation at Performance level 1. It omits device
-timing and NoC. Use the original level and executor for configuration-specific
-defects and check the failing path in the IR. For example, isolate the last
-stride-2 projection:
+Reuse the preset with the [selected candidates](../AGENTS.md#patch-combination-approval) and their dependencies. It runs Residual CNN and one ResNet-18 block with native backward, one worker, one cold step, BF16, HiFi4 and FP32 accumulation at Performance level 1. It omits device timing and NoC. Use the original level and executor for configuration-specific defects and check the failing path in the IR. For example, isolate the last stride-2 projection:
 
 ```bash
 uv run tt-profile suite --purpose verification --experiment --models resnet18_projection --backend ttsim --workers 1 \
@@ -30,24 +19,13 @@ uv run tt-profile suite --purpose verification --experiment --models resnet18_pr
   --math-fidelity hifi4 --fp32-acc --backward native --no-patches
 ```
 
-Choose the smallest [layer diagnostic](../models/README.md#layer-diagnostics)
-that reproduces the issue. Follow the [correctness fix promotion criteria](../AGENTS.md#correctness-fix-promotion)
-for operator, layer and whole-model coverage. Add timing only once the
-numerical comparison is valid.
+Choose the smallest [layer diagnostic](../models/README.md#layer-diagnostics) that reproduces the issue. Follow the [correctness fix promotion criteria](../AGENTS.md#correctness-fix-promotion) for operator, layer and whole-model coverage. Add timing only once the numerical comparison is valid.
 
-For Transformer weight gradients, use the [level 2 MLP preset](presets/transformer-mlp.json)
-with `--no-patches`. Repeat with `--no-permute-matmul-fusion` to isolate
-transpose folding. Check the emitted matmul attributes and input layouts
-against the [full-model dispatches](../docs/optimisations.md#level-2-transformer-gradients).
+For Transformer weight gradients, use the [level 2 MLP preset](presets/transformer-mlp.json) with `--no-patches`. Repeat with `--no-permute-matmul-fusion` to isolate transpose folding. Check the emitted matmul attributes and input layouts against the [full-model dispatches](../docs/optimisations.md#level-2-transformer-gradients).
 
 ## Benchmark tiers
 
-Launch official tiers from `main` after integrating meaningful changes.
-Use [the current mode priority](../docs/roadmaps/next_steps.md) for Focus and
-Tune. Each training capture runs
-forward and native backward on fixed weights and checks the outputs and
-gradients against eager CPU. It does not update parameters. Separate
-inference uses evaluation mode.
+Launch official tiers from `main` after integrating meaningful changes. Use [the current mode priority](../docs/roadmaps/next_steps.md) for Focus and Tune. Each training capture runs forward and native backward on fixed weights and checks the outputs and gradients against eager CPU. It does not update parameters. Separate inference uses evaluation mode.
 
 | Tier | TT frontend | Models and sizes | Default mode | Captures per configuration |
 |---|---|---|---|---:|
@@ -55,13 +33,9 @@ inference uses evaluation mode.
 | [Tune](presets/tune.json) | XLA | Focus plus Encoder-decoder CNN 32×32, ViT 32×32 and ResNet-18 64×64 | Training | 6 |
 | Full | XLA, Crank or both (default) | All eight [benchmark models](../models/README.md#workloads) at default sizes | Always training and inference | 16 per frontend |
 
-Use **Tune** to verify the best changes from a group of Focus experiments.
-Reserve **Full** for milestones after several iterations. Check performance
-patches on ResNet-18 before expanding coverage and follow the
-[approval rules](../AGENTS.md#correctness-performance-and-precision-patches).
+Use **Tune** to verify the best changes from a group of Focus experiments. Reserve **Full** for milestones after several iterations. Check performance patches on ResNet-18 before expanding coverage and follow the [approval rules](../AGENTS.md#correctness-performance-and-precision-patches).
 
-After [workspace setup](../README.md#quick-start), preview the default tier
-or a search without starting workers:
+After [workspace setup](../README.md#quick-start), preview the default tier or a search without starting workers:
 
 ```bash
 uv run tt-profile benchmark validate
@@ -70,29 +44,15 @@ uv run tt-profile benchmark validate focus --inference-only --compiler-sweep bas
 uv run tt-profile benchmark validate full --frontend xla
 ```
 
-After [simulator setup](../docs/setup.md), use `benchmark run` with the same
-selection. Only Full runs that include Crank require
-[TT-Crank setup](../docs/crank.md#build-and-run).
-In Trace Explorer, choose **Runs → Benchmarks → New benchmark**. Preview
-includes candidate settings, projected trials, RAM reservations and timing
-estimates where history covers the workloads.
+After [simulator setup](../docs/setup.md), use `benchmark run` with the same selection. Only Full runs that include Crank require [TT-Crank setup](../docs/crank.md#build-and-run). In Trace Explorer, choose **Runs → Benchmarks → New benchmark**. Preview includes candidate settings, projected trials, RAM reservations and timing estimates where history covers the workloads.
 
-New tiers use **Performance (default)** and [shared TT-XLA settings](../docs/campaigns.md#tier-comparisons)
-for every model. Choose **Diagnostics (metadata)** for source attribution.
-The [original Focus baseline](../docs/optimisations.md#focus-training-baseline)
-used `--tt-mode metadata --optimization-level 0`.
-The [executor comparison](../docs/optimisations.md#focus-executor-confirmation)
-shows how this can change backward work. Compare results within the same mode.
+New tiers use **Performance (default)** and [shared TT-XLA settings](../docs/campaigns.md#tier-comparisons) for every model. Choose **Diagnostics (metadata)** for source attribution. The [original Focus baseline](../docs/optimisations.md#focus-training-baseline) used `--tt-mode metadata --optimization-level 0`. The [executor comparison](../docs/optimisations.md#focus-executor-confirmation) shows how this can change backward work. Compare results within the same mode.
 
-Use `tt-profile benchmark report ID` or **Compare** to review results. See
-[tier comparisons](../docs/campaigns.md#tier-comparisons) for controls,
-transfer checks and limitations. Check the [measured results](../docs/optimisations.md)
-before repeating a search.
+Use `tt-profile benchmark report ID` or **Compare** to review results. See [tier comparisons](../docs/campaigns.md#tier-comparisons) for controls, transfer checks and limitations. Check the [measured results](../docs/optimisations.md) before repeating a search.
 
 ## Campaigns
 
-Use custom campaigns for investigations requiring other sizes, diagnostics
-or stage dependencies. Preview with `tt-profile campaign validate FILE`.
+Use custom campaigns for investigations requiring other sizes, diagnostics or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 | Campaign | What to compare |
 |---|---|
@@ -125,26 +85,13 @@ or stage dependencies. Preview with `tt-profile campaign validate FILE`.
 
 ## Suite presets
 
-For individual experiments, pass a JSON file to `tt-profile suite --purpose experiment --config`.
-Campaigns reference these paths relative to the campaign file.
+For individual experiments, pass a JSON file to `tt-profile suite --purpose experiment --config`. Campaigns reference these paths relative to the campaign file.
 
-- [TT-Crank lowerings](presets/crank-lowerings.json): one compiled level 0
-  backward step per [original blocker](../docs/crank.md#compiled-operator-checks)
-  with the standard fixes.
-- [TT-Crank levels](presets/crank-levels.json): matched Tiny MLP native
-  training at levels 0–2 on one build. See [level verification](../docs/optimisations.md#native-crank-optimisation-levels).
-- [Crank level 2 regressions](presets/crank-level2-regressions.json): isolated
-  upsampling, encoder-decoder backward and an unaffected MLP control.
-  See [standard fix verification](../docs/crank.md#level-2-scatter-and-compiler-queries).
-- ResNet-18: [inference](presets/resnet18-inference.json), [native backward](presets/resnet18-native.json),
-  [precision](presets/resnet18-precision.json), [compiler options](presets/resnet18-options.json),
-  [cache peers](presets/resnet18-cache-peers.json).
-- CNN validation: [residual guard](presets/residual-guard-workloads.json),
-  [aligned ResNet-18 and AlexNet input filters](presets/aligned-input-filters.json),
-  [filter gradients](presets/large-filter-workloads.json), [training forward](presets/training-forward-workloads.json).
-- Standard layout checks: [AlexNet inference](presets/matmul-tiles.json)
-  and [Residual CNN backward](presets/sharded-readback.json) use `--no-patches`.
-  The [grid check](../patches/fixes/shard-grid/README.md) covers
-  mock grids and the isolated stride-2 convolution.
+- [TT-Crank lowerings](presets/crank-lowerings.json): one compiled level 0 backward step per [original blocker](../docs/crank.md#compiled-operator-checks) with the standard fixes.
+- [TT-Crank levels](presets/crank-levels.json): matched Tiny MLP native training at levels 0–2 on one build. See [level verification](../docs/optimisations.md#native-crank-optimisation-levels).
+- [Crank level 2 regressions](presets/crank-level2-regressions.json): isolated upsampling, encoder-decoder backward and an unaffected MLP control. See [standard fix verification](../docs/crank.md#level-2-scatter-and-compiler-queries).
+- ResNet-18: [inference](presets/resnet18-inference.json), [native backward](presets/resnet18-native.json), [precision](presets/resnet18-precision.json), [compiler options](presets/resnet18-options.json), [cache peers](presets/resnet18-cache-peers.json).
+- CNN validation: [residual guard](presets/residual-guard-workloads.json), [aligned ResNet-18 and AlexNet input filters](presets/aligned-input-filters.json), [filter gradients](presets/large-filter-workloads.json), [training forward](presets/training-forward-workloads.json).
+- Standard layout checks: [AlexNet inference](presets/matmul-tiles.json) and [Residual CNN backward](presets/sharded-readback.json) use `--no-patches`. The [grid check](../patches/fixes/shard-grid/README.md) covers mock grids and the isolated stride-2 convolution.
 
 The [archive](archive/README.md) preserves the original scripts and estimates.

@@ -1,9 +1,6 @@
 # Workbench patches
 
-Each patch guide explains the problem, solution, validation and performance.
-For untimed paths the risk describes a plausible cost based on the code.
-See [native compiler settings and comparisons](../docs/optimisations.md)
-for the standard stack.
+Each patch guide explains the problem, solution, validation and performance. For untimed paths the risk describes a plausible cost based on the code. See [native compiler settings and comparisons](../docs/optimisations.md) for the standard stack.
 
 | Performance risk | Basis for the estimate |
 |---|---|
@@ -21,65 +18,23 @@ for the standard stack.
 | [Precision patches](precision/README.md) | `precision/<set>/<repo>/` | `--precision-patch SET` |
 | [Retired experiments](archive/README.md) | `archive/<category>/<set>/` | Saved suite snapshots only |
 
-[Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes.
-`--no-patches` keeps the selected stack's standard fixes and clears optional sets.
-Both frontends use the [named fix sets](fixes/README.md) and
-[ordered selections](fixes/series.json). TT-Crank uses the backend portion
-of the aligned selection. [TT-Crank suites](../docs/crank.md#candidate-fixes)
-accept only `crank-` candidate sets for `tt-mlir` and `tt-metal`. Reserve
-that prefix for Crank. All other optional sets require TT-XLA.
-The [archived aligned experiments](archive/README.md) leave reference
-TT-XLA's FP32 fixes and optional `fp32-reload` unchanged.
+[Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes. `--no-patches` keeps the selected stack's standard fixes and clears optional sets. Both frontends use the [named fix sets](fixes/README.md) and [ordered selections](fixes/series.json). TT-Crank uses the backend portion of the aligned selection. [TT-Crank suites](../docs/crank.md#candidate-fixes) accept only `crank-` candidate sets for `tt-mlir` and `tt-metal`. Reserve that prefix for Crank. All other optional sets require TT-XLA. The [archived aligned experiments](archive/README.md) leave reference TT-XLA's FP32 fixes and optional `fp32-reload` unchanged.
 
-Name diffs `NN-description.patch`. Use unique set names across active and retired categories
-(1–128 letters, digits, `.`, `_` or `-`, starting with a letter or digit).
-Optional diffs use Git paths relative to `tt-metal`, `tt-mlir`, `tt-xla` or
-`ttsim`. The runner applies sets in selection order and files in filename
-order per repository. Keep `README.md` at the set root, outside the target
-repository directories. It is excluded from patch hashes and suite snapshots.
-Keep standalone candidate regressions in `<set>/<repo>/tests/`. Like
-standard regressions these move with the set. They are versioned in the
-Workbench source snapshot, outside the compiler patch manifest.
-Trace Explorer creates a starter README on import.
+Name diffs `NN-description.patch`. Use unique set names across active and retired categories (1–128 letters, digits, `.`, `_` or `-`, starting with a letter or digit). Optional diffs use Git paths relative to `tt-metal`, `tt-mlir`, `tt-xla` or `ttsim`. The runner applies sets in selection order and files in filename order per repository. Keep `README.md` at the set root, outside the target repository directories. It is excluded from patch hashes and suite snapshots. Keep standalone candidate regressions in `<set>/<repo>/tests/`. Like standard regressions these move with the set. They are versioned in the Workbench source snapshot, outside the compiler patch manifest. Trace Explorer creates a starter README on import.
 
 ## Lifecycle
 
-Keep independently reversible changes in separate sets in the
-[primary checkout](../docs/setup.md#grouped-worktrees). Follow the
-[grouped testing rules](../AGENTS.md#patch-combination-approval) and keep
-each regression with its patch. After [review](../AGENTS.md#patch-decisions),
-promote, retain or archive the sets as approved. For promotion move the
-whole set, then register its files in the [ordered series](fixes/series.json).
-A failed test during development can still warrant investigation.
-Concluded unsuccessful experiments retain their original bytes and a
-retirement decision. Benchmark accepted changes from a committed snapshot.
+Keep independently reversible changes in separate sets. Follow the [grouped testing rules](../AGENTS.md#patch-combination-approval) and keep each regression with its patch. After [review](../AGENTS.md#patch-decisions), promote, retain or archive the sets as approved. For promotion move the whole set, then register its files in the [ordered series](fixes/series.json). A failed test during development can still warrant investigation. Concluded unsuccessful experiments retain their original bytes and a retirement decision. Benchmark accepted changes from a committed snapshot.
 
 ## Isolated builds
 
-All trials in a patched suite share one isolated build. Candidate sets
-may use `fixes.json` to pin unchanged standard patches by manifest ID
-and SHA-256. The first build
-copies sources and objects into `cache/performance/` under the
-[stack root](../docs/setup.md#grouped-worktrees) using copy-on-write
-where supported. Allow space for a full stack per build.
-Use trusted patches: build scripts and workers can execute their code.
-Invalid diffs and dirty upstream trees block the build even with
-`--allow-dirty`. For a [matched comparison](../docs/campaigns.md#comparability),
-reuse the standard suite configuration in a separate patched suite.
+All trials in a patched suite share one isolated build. Candidate sets may use `fixes.json` to pin unchanged standard patches by manifest ID and SHA-256. The first build copies sources and objects into `cache/performance/` under the [stack root](../docs/setup.md#checkout-and-output) using copy-on-write where supported. Allow space for a full stack per build. Use trusted patches: build scripts and workers can execute their code. Invalid diffs and dirty upstream trees block the build even with `--allow-dirty`. For a [matched comparison](../docs/campaigns.md#comparability), reuse the standard suite configuration in a separate patched suite.
 
-Explicit patch flags replace the preset selection. Supply sets in dependency
-order or use one `patches` array per campaign stage. `--patch`
-accepts all active sets for compatibility; category-specific flags check membership.
-`--precision` selects the tensor dtype independently.
+Explicit patch flags replace the preset selection. Supply sets in dependency order or use one `patches` array per campaign stage. `--patch` accepts all active sets for compatibility; category-specific flags check membership. `--precision` selects the tensor dtype independently.
 
 ## Saved selections
 
-Version 1 stores `performance_patches` for all optional categories. Use that
-key or `patches` once per suite. Older archives stored every category under
-`patches/performance/`. Keep the source suite and base revisions: `patch_snapshot`
-pins the original bytes and hashes for retries and reruns, including the
-`p2-residual-guard` ID. Reproduce saved comparisons on their recorded base.
-Both standard selections reject double application of promoted fixes.
+Version 1 stores `performance_patches` for all optional categories. Use that key or `patches` once per suite. Older archives stored every category under `patches/performance/`. Keep the source suite and base revisions: `patch_snapshot` pins the original bytes and hashes for retries and reruns, including the `p2-residual-guard` ID. Reproduce saved comparisons on their recorded base. Both standard selections reject double application of promoted fixes.
 
 Saved names remain reserved. Omit the following sets from new runs:
 
@@ -99,11 +54,8 @@ Saved names remain reserved. Omit the following sets from new runs:
 | `crank-bf16-roundtrip`, `crank-batch-norm` | [Shared rounding guard](fixes/bf16-roundtrip/README.md) followed by [Crank training BatchNorm](fixes/crank-batch-norm/README.md). Preserve both saved orders for replay. |
 | `crank-scatter-row`, `crank-mock-mesh`, `crank-transpose-compute` | [Scatter rows](fixes/crank-scatter-row/README.md), [mock mesh logging](fixes/crank-mock-mesh/README.md) and [transposed convolution queries](fixes/crank-transpose-compute/README.md), in the order tested in `37b39c8b`. |
 
-Older `training-forward` snapshots can include the cast guard. The current
-`--precision-patch training-forward` selects only the optional arithmetic.
+Older `training-forward` snapshots can include the cast guard. The current `--precision-patch training-forward` selects only the optional arithmetic.
 
-The [combined shard validation](../docs/optimisations.md#combined-shard-promotion-evidence)
-used TT-MLIR `3ef204e5` and TT-Metal `b651e026` before promotion.
+The [combined shard validation](../docs/optimisations.md#combined-shard-promotion-evidence) used TT-MLIR `3ef204e5` and TT-Metal `b651e026` before promotion.
 
-The [startup and padding trials](../docs/optimisations.md#startup-and-convolution-candidate-checks)
-used TT-XLA `450c5159` and TT-MLIR `b6dd78e0`.
+The [startup and padding trials](../docs/optimisations.md#startup-and-convolution-candidate-checks) used TT-XLA `450c5159` and TT-MLIR `b6dd78e0`.
