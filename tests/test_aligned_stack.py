@@ -17,7 +17,6 @@ from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
 from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
 from tt_trace.patches import (
-    ALIGNED_CANDIDATES,
     ALIGNED_PROMOTED,
     aligned_fixes,
     fix_library,
@@ -405,7 +404,8 @@ def test_layout_recovery_matches_matrix(tmp_path):
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
-    assert not active.intersection(ALIGNED_CANDIDATES)
+    retired = {name, "aligned-conv-fp32", "aligned-conv-partials"}
+    assert not active.intersection(ALIGNED_PROMOTED | retired)
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
     root = WORKSPACE / "patches/archive/candidates"

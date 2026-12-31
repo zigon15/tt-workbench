@@ -49,6 +49,10 @@ ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
         "aligned-cnn",  # Saved pre-split suites.
         "aligned-conv-fp32",
         "aligned-conv-partials",
+        "aligned-native-matmul",
+        "aligned-native-halo",
+        "aligned-segmented-halo",
+        "aligned-native-readback",
     }
 )
 

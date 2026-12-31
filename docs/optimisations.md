@@ -36,6 +36,21 @@ L1 used fewer cycles than L2 on every training workload on both frontends. For i
 
 The [three untested candidates](../patches/candidates/README.md#crank-performance-candidates) target spatial indexing, parameter tiling and pooled feature layout. The standard L1 inference traces `7558d7e0` (Crank) and `21feb26a` (XLA) used one cold BF16 step with device timing only. Both passed all seven models without fallbacks. Worker counts differed (one vs four); the traces identify costs and lowering differences, not measured candidate gains.
 
+## Native kernel candidates
+
+The [four opt-in replacements](../patches/candidates/README.md#native-replacements) use existing TT-NN shard-aware writes, strided matmul readers, automatic convolution slicing and direct unpadded readback. Workbench changes the writer, program selection or compiler lowering for each case. The optional [segmented halo extension](../patches/candidates/aligned-segmented-halo/README.md) also changes TT-NN weight planning and DRAM slice scheduling. Crank scatter has offline checks only. [Existing costs](roadmaps/kernel_improvements.md) describe the working controls.
+
+Experiment `4cab2ffe` used aligned XLA Performance on Blackhole TT-Sim, snapshot `f5da59d3928a` at `39fc875` plus local edits, series `73a52998e153` and private build `6dd37c2d4c88`. Selection in order: `aligned-native-matmul`, `aligned-native-halo`, `aligned-segmented-halo`, `aligned-native-readback`. The 32×32 addition smoke test passed. The [MLP preset](../benchmarks/presets/transformer-mlp.json) uses level 2, BF16, HiFi4, FP32 accumulation, seed 7, one worker and one cold native training step. Device timing and NoC are off. No matched performance comparison was made.
+
+| MLP input | Strict CPU | Parameter gradient cosine / norm ratio | Backward transposed A | Calls | Peak live bytes | Peak host RSS / reservation |
+|---|---|---|---|---:|---:|---|
+| Transformer 1×32×64 | Pass | 0.999992 / 1.000406 | Block-sharded L1, 2D multicast on both weight gradients | 53 | 212,992 | 0.78 / 5 GiB |
+| ViT 1×64×64 | Pass | 0.999993 / 1.000299 | Block-sharded L1, 2D multicast on both weight gradients | 53 | 323,584 | 0.79 / 5 GiB |
+
+Both MLPs passed all six tensors without fallbacks. The runtime IR and dispatch attributes confirm `transpose_a` on sharded inputs. Neither layer exercises the reuse readers, convolution halo handling or direct unpadded readback.
+
+Standalone checks on the same build (runner `ee5cbc2bd917`) passed both halo fallback modes, the segmented geometry regression and readback FileCheck. **Native halo selection failed** on the Blackhole mock: three independent convolutions and a concat remained. The [missing compile definition](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) prevents this path from testing the proposed segmented gathers. No halo or readback device correctness claim follows from these compiler tests.
+
 ## Full TT-XLA inference baseline
 
 Workbench `ce5b7d7`, reference Performance executor, batch 1, seed 7, BF16, HiFi4, FP32 accumulation, six-worker cap, one warm-up and three measured steps with NoC. Median device-step cycles. `567c3f3c` measured standard build `fd72f991da84` at levels 1 and 2 (`751defa6`, `253fc48c`). `ef10f069` repeated level 2 (`202d2c27`) then applied all six [performance sets](../patches/performance/README.md) in order: `compiler-controls`, `phase4-controls`, `matmul-activation`, `attention-permute`, `p1-nhwc`, `fp32-reload` (`586168e7`, build `af43a265d769`, patch hash `890c42290994`). Only the combined build requested `--conv-tuning both-buffers --conv-shards auto-grid`. Binary activation fusion stayed off.

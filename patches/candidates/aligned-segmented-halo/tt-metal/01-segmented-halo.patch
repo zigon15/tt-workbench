@@ -1,0 +1,327 @@
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_utils.hpp b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_utils.hpp
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_utils.hpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d_utils.hpp
+@@ -3,6 +3,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ 
+ #pragma once
++#include "halo_segments.hpp"
+ #include <cstdint>
+ #include <optional>
+ #include <string>
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/halo_segments.hpp b/ttnn/cpp/ttnn/operations/conv/conv2d/halo_segments.hpp
+new file mode 100644
+--- /dev/null
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/halo_segments.hpp
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: Apache-2.0
++
++#pragma once
++#include <algorithm>
++#include <array>
++#include <cstdint>
++
++namespace ttnn::operations::conv {
++
++// A tiled output can straddle independent images. Use per-image DRAM
++// gathers only when a single output tile already overflows a halo CB.
++// Height slicing rounds each output row up to a full tile; include that
++// right padding in the one-image bound before selecting the writer.
++inline bool needs_image_segments(
++    uint32_t batch,
++    uint32_t input_h,
++    uint32_t input_w,
++    uint32_t output_h,
++    uint32_t output_w,
++    const std::array<uint32_t, 4>& padding,
++    const std::array<uint32_t, 2>& stride) {
++    constexpr uint64_t limit = 65535;
++    constexpr uint32_t tile = 32;
++    if (batch < 2 || batch > tile || output_h < 2 || output_w == 0 || output_w >= tile ||
++        stride[0] != 1 || stride[1] != 1 || padding[0] > output_h / 2 || padding[1] >= output_h / 2) {
++        return false;
++    }
++    const uint64_t h = uint64_t{input_h} + padding[0] + padding[1];
++    const uint64_t w = uint64_t{input_w} + padding[2] + padding[3];
++    if (h < output_h || w < output_w || h > limit / (w + tile - output_w)) {
++        return false;
++    }
++    const auto image = h * w;
++    const auto positions = output_h * output_w;
++    const auto window = (h - output_h) * w + w - output_w + 1;
++    auto start = [&](uint32_t index) {
++        const auto local = index % positions;
++        return (index / positions) * image + (local / output_w) * w + local % output_w;
++    };
++    for (uint32_t n = 1; n < batch; ++n) {
++        const auto boundary = n * positions;
++        const auto first = boundary - boundary % tile;
++        const auto last = std::min(first + tile, batch * positions) - 1;
++        if (boundary != first && start(last) - start(first) + window > limit) {
++            return true;
++        }
++    }
++    return false;
++}
++
++}  // namespace ttnn::operations::conv
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d.cpp b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d.cpp
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/conv2d.cpp
+@@ -837,8 +837,15 @@
+ 
+     weight_tensor_on_device = weight_tensor;
+     bias_tensor_on_device = bias_tensor;
++    // Match setup_conv_prep_config: reuse one weight packing across all
++    // image segments, while the final tensor retains the full batch.
++    const bool segment_images =
++        !dram_slice_config_ && !bias_tensor && groups == 1 && !is_1d_conv(kernel_size[0], input_height) &&
++        input_tensor.dtype() == DataType::BFLOAT16 &&
++        output_dtype == DataType::BFLOAT16 && conv_config.output_layout == Layout::TILE &&
++        needs_image_segments(batch_size, input_height, input_width, output_height, output_width, padding_n4, stride);
+     auto slice_attr = Conv2dSliceAttr(
+-        batch_size,
++        segment_images ? 1u : batch_size,
+         {input_height, input_width},
+         in_channels,
+         out_channels,
+@@ -858,7 +865,7 @@
+ 
+     std::vector<std::reference_wrapper<Tensor>> output_tensors = {std::ref(dram_output_tensor)};
+     ttnn::operations::op_slicing::run_sliced_op(
+-        input_tensor_on_device, output_tensors, &slice_attr, dram_slice_config_);
++        input_tensor_on_device, output_tensors, &slice_attr, dram_slice_config_, segment_images);
+ 
+     if (should_deallocate_act) {
+         input_tensor_on_device.deallocate(true);
+diff --git a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
+--- a/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
++++ b/ttnn/cpp/ttnn/operations/conv/conv2d/prepare_conv2d_weights.cpp
+@@ -1315,6 +1315,14 @@
+     bool is_dram_conv = (conv_execution_path == Conv2dExecutionPath::DRAM) && !is_conv1d;
+ 
+     if (is_dram_conv && !mm_conv /*DRAM with Matmul doesn't need slicing*/) {
++        const bool segment_images =
++            allow_matmul && !dram_slice_config_ && !has_bias && groups == 1 && input_dtype == DataType::BFLOAT16 &&
++            conv_output_dtype == DataType::BFLOAT16 && conv_config.output_layout == Layout::TILE &&
++            needs_image_segments(batch_size, input_height, input_width, output_height, output_width, padding_n4, stride);
++        if (segment_images) {
++            // Packing depends on the actual shard grid of one image.
++            batch_size = 1;
++        }
+         Tensor dummy_weight_tensor = ttnn::create_device_tensor(
+             tt::tt_metal::TensorSpec(
+                 ttnn::Shape({out_channels, in_channels / groups, kernel_size[0], kernel_size[1]}),
+@@ -1366,7 +1374,8 @@
+             ttnn::Shape{batch_size, output_height, output_width, out_channels},
+             dram_slice_config_,
+             conv_config.output_layout,
+-            device);
++            device,
++            segment_images);
+         log_debug(
+             tt::LogOp,
+             "Auto determined DRAM Slice Config in Prepare Conv2d Weights as {} for {}",
+diff --git a/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.hpp b/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.hpp
+--- a/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.hpp
++++ b/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.hpp
+@@ -57,12 +57,14 @@
+     const ttnn::Shape& output_shape,
+     std::optional<Op2DSliceConfig> slice_config_,
+     tt::tt_metal::Layout output_layout,
+-    tt::tt_metal::distributed::MeshDevice* device);
++    tt::tt_metal::distributed::MeshDevice* device,
++    bool segment_images = false);
+ 
+ void run_sliced_op(
+     const ttnn::Tensor& input_tensor,
+     std::vector<OpSliceAttr::RefTensor>& output_tensor,
+     OpSliceAttr* op_slice_attr,
+-    std::optional<Op2DSliceConfig> dram_slice_config_);
++    std::optional<Op2DSliceConfig> dram_slice_config_,
++    bool segment_images = false);
+ 
+ }  // namespace ttnn::operations::op_slicing
+diff --git a/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.cpp b/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.cpp
+--- a/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.cpp
++++ b/ttnn/cpp/ttnn/operations/sliding_window/op_slicing/op_slicing.cpp
+@@ -160,7 +160,8 @@
+     const std::optional<Op2DSliceConfig> slice_config_,
+     const tt::tt_metal::Layout output_layout,
+     MeshDevice* device,
+-    bool is_retry_attempt) {
++    bool is_retry_attempt,
++    uint32_t first_slice_count = 1) {
+     if (slice_config_.has_value() && slice_config_.value().num_slices > 0) {
+         return slice_config_.value();
+     }
+@@ -170,7 +171,7 @@
+ 
+     uint32_t output_height = output_shape[1];
+     uint32_t output_width = output_shape[2];
+-    uint32_t current_num_slices = 1;
++    uint32_t current_num_slices = first_slice_count;
+ 
+     if (auto_slice_type) {
+         // Start with width slicing as it is more memory efficient.
+@@ -275,7 +276,22 @@
+     const ttnn::Shape& output_shape,
+     const std::optional<Op2DSliceConfig> slice_config_,
+     const tt::tt_metal::Layout output_layout,
+-    MeshDevice* device) {
++    MeshDevice* device,
++    bool segment_images) {
++    if (segment_images) {
++        // A full image would take the single-slice shortcut and replace
++        // the shared destination. Model at least two height slices so the
++        // tiled writer receives width-padded rows even for short outputs.
++        return determine_slice_config_internal(
++            op_slice_attr,
++            input_shape,
++            output_shape,
++            Op2DSliceConfig{.slice_type = Op2DSliceConfig::SliceType::DRAM_HEIGHT, .num_slices = 0},
++            output_layout,
++            device,
++            false,
++            2);
++    }
+     return determine_slice_config_internal(
+         op_slice_attr, input_shape, output_shape, slice_config_, output_layout, device, false);
+ }
+@@ -284,7 +300,8 @@
+     const ttnn::Tensor& input_tensor,
+     std::vector<OpSliceAttr::RefTensor>& output_tensors,
+     OpSliceAttr* op_slice_attr,
+-    const std::optional<Op2DSliceConfig> dram_slice_config_) {
++    const std::optional<Op2DSliceConfig> dram_slice_config_,
++    bool segment_images) {
+     Op2DSliceConfig dram_slice_config;
+ 
+     tt::tt_metal::Layout output_layout = output_tensors[0].get().layout();
+@@ -306,13 +323,17 @@
+         log_debug(tt::LogOp, "Using provided slice config: num_slices={}", dram_slice_config.num_slices);
+     } else {
+         log_debug(tt::LogOp, "Calling determine_slice_config to auto-determine configuration");
++        const auto segment_batch = segment_images ? 1u : batch_size;
+         dram_slice_config = determine_slice_config(
+             op_slice_attr,
+-            input_tensor.logical_shape(),
+-            output_tensors[0].get().logical_shape(),
++            segment_images ? Shape{segment_batch, input_height, input_width, input_channels}
++                           : input_tensor.logical_shape(),
++            segment_images ? Shape{segment_batch, output_height, output_width, output_channels}
++                           : output_tensors[0].get().logical_shape(),
+             dram_slice_config_,
+             output_layout,
+-            input_tensor.device());
++            input_tensor.device(),
++            segment_images);
+         log_debug(tt::LogOp, "Auto determined DRAM Slice Config as {} for {}", dram_slice_config, op_slice_attr->name());
+ 
+         // If auto-determination resulted in num_slices==1, convert to L1_FULL to avoid DRAM slicing overhead
+@@ -481,51 +502,62 @@
+         auto sliced_input_tensor_memory_config = op_slice_attr->get_input_memory_config(
+             {output_slice_height_start, output_slice_width_start}, {output_slice_height_end, output_slice_width_end});
+ 
+-        const Tensor sliced_input_tensor = ttnn::experimental::padded_slice(
+-            input_tensor,
+-            ttsl::SmallVector<uint32_t>{0, input_slice_height_start, input_slice_width_start, 0},  // Start
+-            ttsl::SmallVector<uint32_t>{batch_size, input_slice_height_end, input_slice_width_end, input_channels},
+-            ttsl::SmallVector<uint32_t>{1, 1, 1, 1},  // Step
+-            sliced_input_tensor_memory_config);
+-
+-        auto sliced_output_tensors = op_slice_attr->run_L1_op(
+-            sliced_input_tensor,
+-            {output_slice_height_start, output_slice_width_start},
+-            {output_slice_height_end, output_slice_width_end});
++        // A clamped full-height slice skips the right padding needed by
++        // the tiled slice writer. Reject it before issuing a segment write.
+         TT_FATAL(
+-            sliced_output_tensors.size() == num_output_tensors,
+-            "Number of output tensors from run_L1_op {} does not match the expected number of output tensors {}",
+-            sliced_output_tensors.size(),
+-            num_output_tensors);
+-        for (uint32_t output_tensor_index = 0; output_tensor_index < num_output_tensors; output_tensor_index++) {
+-            auto& sliced_output_tensor = sliced_output_tensors[output_tensor_index];
+-            auto& output_tensor = output_tensors[output_tensor_index].get();
+-            // slice_write supports all sharding layouts for tiled inputs. For row major, height & block sharding are
+-            // supported.
+-            if (sliced_output_tensor.memory_config().memory_layout() != TensorMemoryLayout::HEIGHT_SHARDED &&
+-                sliced_output_tensor.memory_config().memory_layout() != TensorMemoryLayout::BLOCK_SHARDED &&
+-                output_layout == Layout::ROW_MAJOR) {
+-                sliced_output_tensor = ttnn::to_memory_config(
+-                    sliced_output_tensor, MemoryConfig{TensorMemoryLayout::INTERLEAVED, BufferType::L1});
++            !segment_images || input_slice_height_start != 0 || input_slice_height_end != input_height,
++            "Image segment requires a partial-height input for tiled output");
++        const uint32_t images_per_segment = segment_images ? 1u : batch_size;
++        for (uint32_t first_image = 0; first_image < batch_size; first_image += images_per_segment) {
++            const uint32_t end_image = first_image + images_per_segment;
++            const Tensor sliced_input_tensor = ttnn::experimental::padded_slice(
++                input_tensor,
++                ttsl::SmallVector<uint32_t>{first_image, input_slice_height_start, input_slice_width_start, 0},  // Start
++                ttsl::SmallVector<uint32_t>{end_image, input_slice_height_end, input_slice_width_end, input_channels},
++                ttsl::SmallVector<uint32_t>{1, 1, 1, 1},  // Step
++                sliced_input_tensor_memory_config);
++
++            // A segment owns its halo and uses local 16-bit page offsets.
++            // Only the DRAM endpoints carry the absolute image index.
++            auto sliced_output_tensors = op_slice_attr->run_L1_op(
++                sliced_input_tensor,
++                {output_slice_height_start, output_slice_width_start},
++                {output_slice_height_end, output_slice_width_end});
++            TT_FATAL(
++                sliced_output_tensors.size() == num_output_tensors,
++                "Number of output tensors from run_L1_op {} does not match the expected number of output tensors {}",
++                sliced_output_tensors.size(),
++                num_output_tensors);
++            for (uint32_t output_tensor_index = 0; output_tensor_index < num_output_tensors; output_tensor_index++) {
++                auto& sliced_output_tensor = sliced_output_tensors[output_tensor_index];
++                auto& output_tensor = output_tensors[output_tensor_index].get();
++                // slice_write supports all sharding layouts for tiled inputs. For row major, height & block sharding are
++                // supported.
++                if (sliced_output_tensor.memory_config().memory_layout() != TensorMemoryLayout::HEIGHT_SHARDED &&
++                    sliced_output_tensor.memory_config().memory_layout() != TensorMemoryLayout::BLOCK_SHARDED &&
++                    output_layout == Layout::ROW_MAJOR) {
++                    sliced_output_tensor = ttnn::to_memory_config(
++                        sliced_output_tensor, MemoryConfig{TensorMemoryLayout::INTERLEAVED, BufferType::L1});
++                }
++                if (sliced_output_tensor.layout() != Layout::ROW_MAJOR && output_layout == Layout::ROW_MAJOR) {
++                    sliced_output_tensor = ttnn::untilize(sliced_output_tensor);
++                }
++                if (sliced_output_tensor.memory_config().memory_layout() == TensorMemoryLayout::INTERLEAVED) {
++                    // slice_write expects the output tensor to be correctly shaped when its in interleaved memory layout.
++                    sliced_output_tensor = ttnn::reshape(
++                        sliced_output_tensor,
++                        ttnn::Shape({images_per_segment, output_slice_height, output_slice_width, output_channels}),
++                        ttnn::Shape(
++                            {images_per_segment, output_slice_height, output_slice_width, sliced_output_tensor.padded_shape()[3]}));
++                }
++                ttnn::experimental::slice_write(
++                    sliced_output_tensor,
++                    output_tensor,
++                    ttsl::SmallVector<uint32_t>{first_image, output_slice_height_start, output_slice_width_start, 0},
++                    ttsl::SmallVector<uint32_t>{
++                        end_image, output_slice_height_end, output_slice_width_end, output_channels},
++                    ttsl::SmallVector<uint32_t>{1, 1, 1, 1});
+             }
+-            if (sliced_output_tensor.layout() != Layout::ROW_MAJOR && output_layout == Layout::ROW_MAJOR) {
+-                sliced_output_tensor = ttnn::untilize(sliced_output_tensor);
+-            }
+-            if (sliced_output_tensor.memory_config().memory_layout() == TensorMemoryLayout::INTERLEAVED) {
+-                // slice_write expects the output tensor to be correctly shaped when its in interleaved memory layout.
+-                sliced_output_tensor = ttnn::reshape(
+-                    sliced_output_tensor,
+-                    ttnn::Shape({batch_size, output_slice_height, output_slice_width, output_channels}),
+-                    ttnn::Shape(
+-                        {batch_size, output_slice_height, output_slice_width, sliced_output_tensor.padded_shape()[3]}));
+-            }
+-            ttnn::experimental::slice_write(
+-                sliced_output_tensor,
+-                output_tensor,
+-                ttsl::SmallVector<uint32_t>{0, output_slice_height_start, output_slice_width_start, 0},
+-                ttsl::SmallVector<uint32_t>{
+-                    batch_size, output_slice_height_end, output_slice_width_end, output_channels},
+-                ttsl::SmallVector<uint32_t>{1, 1, 1, 1});
+         }
+         output_slice_dim_start += output_slice_size;
+         slice_index++;

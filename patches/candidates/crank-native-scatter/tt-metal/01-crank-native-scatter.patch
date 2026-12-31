@@ -1,0 +1,62 @@
+diff --git a/ttnn/cpp/ttnn/operations/data_movement/scatter/device/kernels/common.hpp b/ttnn/cpp/ttnn/operations/data_movement/scatter/device/kernels/common.hpp
+--- a/ttnn/cpp/ttnn/operations/data_movement/scatter/device/kernels/common.hpp
++++ b/ttnn/cpp/ttnn/operations/data_movement/scatter/device/kernels/common.hpp
+@@ -9,6 +9,7 @@
+ #include "api/dataflow/dataflow_buffer.h"
+ #include "api/dataflow/endpoints.h"
+ #include "api/core_local_mem.h"
++#include "ttnn/operations/data_movement/common/kernels/common.hpp"
+ 
+ constexpr uint32_t ONE_PAGE = 1;
+ 
+@@ -157,15 +158,9 @@
+     const uint32_t& stick_id) {
+     DataflowBuffer dfb_exp(dfb_id);
+     dfb_exp.wait_front(ONE_PAGE);
+-    const uint64_t destination_noc_address = addr_gtor.get_noc_addr(stick_id) + offset_bytes;
+-    const uint32_t l1_read_address = dfb_exp.get_read_ptr();
+-
+-    noc.async_write(
+-        CoreLocalMem<uint32_t>(l1_read_address),
+-        PrecomposedUnicastEndpoint{},
+-        chunk_size_bytes,
+-        {.offset_bytes = 0},
+-        {.noc_addr = destination_noc_address});
++    // Consume the chunk only after every destination page has been written.
++    tt::data_movement::common::noc_async_write_sharded(
++        noc, dfb_exp.get_read_ptr(), addr_gtor, stick_id, offset_bytes, chunk_size_bytes);
+     noc.async_write_barrier();
+ 
+     dfb_exp.pop_front(ONE_PAGE);
+diff --git a/ttnn/cpp/ttnn/operations/data_movement/scatter/device/scatter_device_operation.cpp b/ttnn/cpp/ttnn/operations/data_movement/scatter/device/scatter_device_operation.cpp
+--- a/ttnn/cpp/ttnn/operations/data_movement/scatter/device/scatter_device_operation.cpp
++++ b/ttnn/cpp/ttnn/operations/data_movement/scatter/device/scatter_device_operation.cpp
+@@ -22,7 +22,7 @@
+ }
+ 
+ void ScatterDeviceOperation::validate_on_program_cache_miss(
+-    const operation_attributes_t& /*args*/, const tensor_args_t& tensor_args) {
++    const operation_attributes_t& args, const tensor_args_t& tensor_args) {
+     const auto& input_tensor{tensor_args.input_tensor};
+     const auto& index_tensor{tensor_args.index_tensor};
+     const auto& src_tensor{tensor_args.src_tensor};
+@@ -45,6 +45,19 @@
+     TT_FATAL(!input_tensor.is_sharded(), "Sharded tensors are not supported - input_tensor is sharded.");
+     TT_FATAL(!index_tensor.is_sharded(), "Sharded tensors are not supported - index_tensor is sharded.");
+     TT_FATAL(!src_tensor.is_sharded(), "Sharded tensors are not supported - src_tensor is sharded.");
++
++    // The split writer steps by aligned page bytes. Require complete, naturally
++    // aligned pages so that padding never counts as part of a logical row.
++    if (args.output_memory_config.is_sharded()) {
++        const auto output = compute_output_specs(args, tensor_args);
++        const auto row_bytes = static_cast<size_t>(output.logical_shape()[-1]) * input_tensor.element_size();
++        const auto page = output.compute_page_size_bytes();
++        const bool split_supported = args.output_memory_config.is_l1() && page != 0 && page % 32 == 0 &&
++                                     row_bytes % page == 0;
++        TT_FATAL(
++            page >= row_bytes || split_supported,
++            "Scatter requires each output row to fit in one page or use whole 32-byte-aligned L1 pages");
++    }
+ 
+     TT_FATAL(input_tensor.buffer() != nullptr, "Input tensor's buffer is null.");
+     TT_FATAL(index_tensor.buffer() != nullptr, "Index tensor's buffer is null.");

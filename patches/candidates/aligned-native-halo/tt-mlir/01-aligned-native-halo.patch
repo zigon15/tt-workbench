@@ -1,0 +1,336 @@
+diff --git a/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt b/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt
+--- a/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt
++++ b/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt
+@@ -11,4 +11,5 @@
+   LINK_LIBS PUBLIC
+   MLIRIR
+   MLIRPass
++  TTNNOpModelLib
+ )
+diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
+--- a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
++++ b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
+@@ -20,6 +20,16 @@
+ #include "ttmlir/Dialect/TTIR/IR/TTIROps.h"
+ #include "ttmlir/Dialect/TTNN/IR/TTNN.h"
+ #include "ttmlir/Dialect/TTNN/IR/TTNNOps.h"
++#include "ttmlir/Dialect/TTNN/Types/Types.h"
++#include "ttmlir/OpModel/TTNN/TTNNOpModel.h"
++#ifdef TTMLIR_ENABLE_OPMODEL
++#include "ttmlir/OpModel/TTNN/SingletonDeviceContext.h"
++#endif
++#include "ttmlir/Utils.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <limits>
+ 
+ using namespace mlir;
+ using namespace mlir::tt;
+@@ -32,6 +42,197 @@
+ } // namespace mlir::tt::ttir
+ 
+ namespace {
++
++// A full-image halo can overflow even when TT-NN's automatic DRAM
++// slicing fits. Ask the backend to prepare weights and model the actual
++// batched convolution before committing to independent image dispatches.
++bool canSliceInDram(ttir::Conv2dOp op, int32_t top, int32_t bottom,
++                    int32_t left, int32_t right) {
++#ifdef TTMLIR_ENABLE_OPMODEL
++  auto module = op->getParentOfType<ModuleOp>();
++  if (!module || !module->getAttrOfType<ttcore::SystemDescAttr>(
++                     ttcore::SystemDescAttr::name)) {
++    return false;
++  }
++  auto input = op.getInput().getType();
++  auto weight = op.getWeight().getType();
++  auto output = op.getResult().getType();
++  if (input.getDimSize(3) <= 0 || weight.getDimSize(0) <= 0 ||
++      weight.getDimSize(0) > std::numeric_limits<int32_t>::max() ||
++      input.getDimSize(3) != weight.getDimSize(1) ||
++      output.getDimSize(3) != weight.getDimSize(0)) {
++    return false;
++  }
++  auto dilation = ttmlir::utils::getPairOfInteger<int32_t>(op.getDilation());
++  if (!dilation) {
++    llvm::consumeError(dilation.takeError());
++    return false;
++  }
++  if (dilation->first <= 0 || dilation->second <= 0) {
++    return false;
++  }
++  ttnn::op_model::ScopedSingletonDeviceGuard device(op.getOperation());
++  if (!ttnn::op_model::isMockDevice()) {
++    return false;
++  }
++  auto *ctx = op.getContext();
++  auto tiledDram = [&](ArrayRef<int64_t> shape) {
++    return ttnn::TTNNLayoutAttr::Builder(ctx, shape, input.getElementType())
++        .setBufferType(ttnn::BufferType::DRAM)
++        .setMemoryLayout(ttnn::TensorMemoryLayout::Interleaved)
++        .setGridShape({1, 1})
++        .setLayout(ttnn::Layout::Tile)
++        .build();
++  };
++  // TTIR flattens NHW before lowering the convolution to TT-NN.
++  auto flatten = [](RankedTensorType t) {
++    return SmallVector<int64_t>{1, 1, t.getDimSize(0) * t.getDimSize(1) *
++                                          t.getDimSize(2), t.getDimSize(3)};
++  };
++  auto in = flatten(input);
++  auto out = flatten(output);
++  auto hostWeight = ttnn::TTNNLayoutAttr::Builder(
++                        ctx, weight.getShape(), weight.getElementType())
++                        .setBufferType(ttnn::BufferType::SystemMemory)
++                        .setGridShape({1, 1})
++                        .setLayout(ttnn::Layout::RowMajor)
++                        .build();
++  auto config = ttnn::Conv2dConfigAttr::get(ctx).withConfigTensorsInDram(true);
++  auto result =
++      ttnn::op_model::OpModel<ttnn::Conv2dOp>::getOpConstraints(
++          in, tiledDram(in), weight.getShape(), hostWeight, std::nullopt,
++          std::nullopt, input.getDimSize(3), weight.getDimSize(0),
++          input.getDimSize(0), input.getDimSize(1), input.getDimSize(2),
++          {static_cast<int32_t>(weight.getDimSize(2)),
++           static_cast<int32_t>(weight.getDimSize(3))},
++          {1, 1}, {top, bottom, left, right},
++          {dilation->first, dilation->second}, 1, config, std::nullopt,
++          std::nullopt, tiledDram(out));
++  if (!result) {
++    llvm::consumeError(result.takeError());
++    return false;
++  }
++  return true;
++#else
++  return false;
++#endif
++}
++
++// TT-NN assigns whole tiles of flattened NHW to each halo reader. If even
++// one tile spans more than the 16-bit CB limit, increasing the number of
++// cores cannot make that full-image layout legal. Look only at tiles that
++// cross an image boundary. A single padded image must fit on its own.
++bool needsHaloBatchSplit(ttir::Conv2dOp op) {
++  constexpr int64_t maxPages = std::numeric_limits<uint16_t>::max();
++  constexpr int64_t tile = ttnn::TILE_HEIGHT;
++  auto input = op.getInput().getType();
++  auto output = op.getResult().getType();
++  auto weight = op.getWeight().getType();
++  if (!op.isNHWC() || op.getFlattenedCompatInfo() || op.getBias() ||
++      op.getGroups() != 1 || !input.hasStaticShape() ||
++      !output.hasStaticShape() || !weight.hasStaticShape() ||
++      input.getRank() != 4 || weight.getRank() != 4 || output.getRank() != 4 ||
++      input.getEncoding() || output.getEncoding() ||
++      !input.getElementType().isBF16() || !output.getElementType().isBF16() ||
++      !weight.getElementType().isBF16()) {
++    return false;
++  }
++
++  // Bound unrolling and the i32 slice coordinates. Leave larger batches
++  // and unsupported geometries to normal validation.
++  const int64_t batch = input.getDimSize(0);
++  if (batch < 2 || batch > tile || output.getDimSize(0) != batch ||
++      input.getDimSize(3) > std::numeric_limits<int32_t>::max() ||
++      input.getDimSize(1) > maxPages || input.getDimSize(2) > maxPages ||
++      weight.getDimSize(2) > maxPages || weight.getDimSize(3) > maxPages) {
++    return false;
++  }
++  auto stride = ttmlir::utils::getPairOfInteger<int32_t>(op.getStride());
++  if (!stride) {
++    llvm::consumeError(stride.takeError());
++    return false;
++  }
++  if (stride->first != 1 || stride->second != 1) {
++    return false;
++  }
++  auto pad = ttmlir::utils::getQuadrupleOfInteger<int32_t>(op.getPadding());
++  if (!pad) {
++    llvm::consumeError(pad.takeError());
++    return false;
++  }
++  auto [top, left, bottom, right] = *pad;
++  if (std::min({top, left, bottom, right}) < 0) {
++    return false;
++  }
++  const int64_t h = input.getDimSize(1) + top + bottom;
++  const int64_t w = input.getDimSize(2) + left + right;
++  if (h <= 0 || w <= 0 || h > maxPages / w) {
++    return false;
++  }
++  const int64_t image = h * w;
++  const int64_t oh = output.getDimSize(1);
++  const int64_t ow = output.getDimSize(2);
++  if (batch * image <= maxPages || oh <= 0 || ow <= 0 || oh > h || ow > w) {
++    return false;
++  }
++
++  // For unit stride the effective (dilated) window is (h-oh+1, w-ow+1).
++  // Its flattened last element is relative to the window's first position.
++  const int64_t halo = (h - oh) * w + (w - ow);
++  const int64_t positions = oh * ow;
++  auto start = [&](int64_t index) {
++    const int64_t local = index % positions;
++    return (index / positions) * image + (local / ow) * w + local % ow;
++  };
++  for (int64_t b = 1; b < batch; ++b) {
++    const int64_t boundary = b * positions;
++    if (boundary % tile == 0) {
++      continue;
++    }
++    const int64_t first = boundary - boundary % tile;
++    const int64_t last = std::min(first + tile, batch * positions) - 1;
++    if (start(last) - start(first) + halo + 1 > maxPages) {
++      return !canSliceInDram(op, top, bottom, left, right);
++    }
++  }
++  return false;
++}
++
++struct SplitHaloBatch : OpConversionPattern<ttir::Conv2dOp> {
++  using OpConversionPattern<ttir::Conv2dOp>::OpConversionPattern;
++
++  LogicalResult
++  matchAndRewrite(ttir::Conv2dOp op, OpAdaptor adaptor,
++                  ConversionPatternRewriter &rewriter) const override {
++    if (!needsHaloBatchSplit(op)) {
++      return failure();
++    }
++    auto input = op.getInput().getType();
++    auto output = op.getResult().getType();
++    auto single = [](RankedTensorType type) {
++      SmallVector<int64_t> shape(type.getShape());
++      shape[0] = 1;
++      return RankedTensorType::get(shape, type.getElementType());
++    };
++    const auto loc = op.getLoc();
++    SmallVector<int32_t> end(input.getShape().begin(), input.getShape().end());
++    SmallVector<Value> results;
++    for (int32_t b = 0; b < input.getDimSize(0); ++b) {
++      end[0] = b + 1;
++      auto slice = rewriter.create<ttir::SliceStaticOp>(
++          loc, single(input), adaptor.getInput(),
++          rewriter.getI32ArrayAttr({b, 0, 0, 0}), rewriter.getI32ArrayAttr(end),
++          rewriter.getI32ArrayAttr({1, 1, 1, 1}));
++      auto conv = rewriter.create<ttir::Conv2dOp>(
++          loc, single(output), slice.getResult(), adaptor.getWeight(), Value{},
++          adaptor.getStride(), adaptor.getPadding(), adaptor.getDilation(),
++          op.getGroups(), 0, 1, 2, 3);
++      results.push_back(conv.getResult());
++    }
++    rewriter.replaceOpWithNewOp<ttir::ConcatOp>(op, output, results, 0);
++    return success();
++  }
++};
+ 
+ struct TTIRToTTIRDecompositionPass
+     : public ttir::impl::TTIRToTTIRDecompositionBase<
+@@ -80,8 +281,10 @@
+ 
+       // Conv ops are legal only if already in channel-last format.
+       // Non-channel-last ops will be decomposed with permutes.
+-      target.addDynamicallyLegalOp<ttir::Conv2dOp>(
+-          [](ttir::Conv2dOp op) { return op.isNHWC(); });
++      target.addDynamicallyLegalOp<ttir::Conv2dOp>([&](ttir::Conv2dOp op) {
++        return op.isNHWC() && (decompConfig != DecompMode::TTNN ||
++                               !needsHaloBatchSplit(op));
++      });
+       target.addDynamicallyLegalOp<ttir::Conv3dOp>(
+           [](ttir::Conv3dOp op) { return op.isNDHWC(); });
+       target.addDynamicallyLegalOp<ttir::ConvTranspose2dOp>(
+@@ -208,6 +411,9 @@
+     typeConverter.addConversion([](Type type) { return type; });
+ 
+     RewritePatternSet patterns(&getContext());
++    if (decompConfig == DecompMode::TTNN) {
++      patterns.add<SplitHaloBatch>(typeConverter, &getContext());
++    }
+     populateTTIRToTTIRDecompositionPatterns(&getContext(), patterns,
+                                             typeConverter, decompConfig);
+ 
+diff --git a/test/ttmlir/Dialect/TTIR/conv2d/halo_batch.mlir b/test/ttmlir/Dialect/TTIR/conv2d/halo_batch.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTIR/conv2d/halo_batch.mlir
+@@ -0,0 +1,62 @@
++// RUN: ttmlir-opt --ttir-to-ttir-decomposition="config=ttnn" %s | FileCheck %s
++// RUN: ttmlir-opt --ttir-to-ttir-decomposition="config=cpu-fallback" %s | FileCheck %s --check-prefix=CPU
++
++// CHECK-LABEL: func.func @gradient
++// CHECK: "ttir.permute"
++// CHECK: "ttir.slice_static"
++// CHECK: "ttir.conv2d"{{.*}} -> tensor<1x11x11x64xbf16>
++// CHECK: "ttir.slice_static"
++// CHECK: "ttir.conv2d"{{.*}} -> tensor<1x11x11x64xbf16>
++// CHECK: "ttir.slice_static"
++// CHECK: "ttir.conv2d"{{.*}} -> tensor<1x11x11x64xbf16>
++// CHECK: "ttir.concat"{{.*}} -> tensor<3x11x11x64xbf16>
++// CHECK: "ttir.permute"{{.*}} -> tensor<11x11x3x64xbf16>
++// CPU-LABEL: func.func @gradient
++// CPU-NOT: "ttir.slice_static"
++// CPU: "ttir.conv2d"{{.*}} -> tensor<11x11x3x64xbf16>
++func.func @gradient(%x: tensor<224x224x3x1xbf16>, %w: tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16> {
++  %0 = "ttir.conv2d"(%x, %w) <{batch_dim = 2 : i64, channel_dim = 3 : i64, height_dim = 0 : i64, width_dim = 1 : i64,
++    dilation = array<i32: 4, 4>, groups = 1 : i32, padding = array<i32: 2, 2, 1, 1>, stride = array<i32: 1, 1>}>
++    : (tensor<224x224x3x1xbf16>, tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16>
++  return %0 : tensor<11x11x3x64xbf16>
++}
++
++// Three 85x257 windows span exactly 65535 sticks.
++// CHECK-LABEL: func.func @at_limit
++// CHECK-NOT: "ttir.slice_static"
++// CHECK: "ttir.conv2d"{{.*}} -> tensor<3x1x1x32xbf16>
++func.func @at_limit(%x: tensor<3x85x257x8xbf16>, %w: tensor<32x8x2x2xbf16>) -> tensor<3x1x1x32xbf16> {
++  %0 = "ttir.conv2d"(%x, %w) <{dilation = array<i32: 84, 256>, groups = 1 : i32, padding = 0 : i32, stride = 1 : i32}>
++    : (tensor<3x85x257x8xbf16>, tensor<32x8x2x2xbf16>) -> tensor<3x1x1x32xbf16>
++  return %0 : tensor<3x1x1x32xbf16>
++}
++
++// Two 128x256 windows span 65536 sticks.
++// CHECK-LABEL: func.func @above_limit
++// CHECK-COUNT-2: "ttir.conv2d"{{.*}} -> tensor<1x1x1x32xbf16>
++// CHECK: "ttir.concat"{{.*}} -> tensor<2x1x1x32xbf16>
++func.func @above_limit(%x: tensor<2x128x256x8xbf16>, %w: tensor<32x8x2x2xbf16>) -> tensor<2x1x1x32xbf16> {
++  %0 = "ttir.conv2d"(%x, %w) <{dilation = array<i32: 127, 255>, groups = 1 : i32, padding = 0 : i32, stride = 1 : i32}>
++    : (tensor<2x128x256x8xbf16>, tensor<32x8x2x2xbf16>) -> tensor<2x1x1x32xbf16>
++  return %0 : tensor<2x1x1x32xbf16>
++}
++
++// Each image occupies its own output tile despite the large total input.
++// CHECK-LABEL: func.func @tile_aligned
++// CHECK-NOT: "ttir.slice_static"
++// CHECK: "ttir.conv2d"{{.*}} -> tensor<2x1x32x32xbf16>
++func.func @tile_aligned(%x: tensor<2x256x192x8xbf16>, %w: tensor<32x8x2x2xbf16>) -> tensor<2x1x32x32xbf16> {
++  %0 = "ttir.conv2d"(%x, %w) <{dilation = array<i32: 255, 160>, groups = 1 : i32, padding = 0 : i32, stride = 1 : i32}>
++    : (tensor<2x256x192x8xbf16>, tensor<32x8x2x2xbf16>) -> tensor<2x1x32x32xbf16>
++  return %0 : tensor<2x1x32x32xbf16>
++}
++
++// Splitting cannot repair a window that is too large on its own.
++// CHECK-LABEL: func.func @oversized_image
++// CHECK-NOT: "ttir.slice_static"
++// CHECK: "ttir.conv2d"{{.*}} -> tensor<2x1x1x32xbf16>
++func.func @oversized_image(%x: tensor<2x256x256x8xbf16>, %w: tensor<32x8x2x2xbf16>) -> tensor<2x1x1x32xbf16> {
++  %0 = "ttir.conv2d"(%x, %w) <{dilation = 255 : i32, groups = 1 : i32, padding = 0 : i32, stride = 1 : i32}>
++    : (tensor<2x256x256x8xbf16>, tensor<32x8x2x2xbf16>) -> tensor<2x1x1x32xbf16>
++  return %0 : tensor<2x1x1x32xbf16>
++}
+diff --git a/test/ttmlir/Dialect/TTIR/conv2d/halo_native.mlir b/test/ttmlir/Dialect/TTIR/conv2d/halo_native.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTIR/conv2d/halo_native.mlir
+@@ -0,0 +1,14 @@
++// REQUIRES: opmodel
++// RUN: ttmlir-opt --ttcore-register-device="system-desc-path=%system_desc_path%" --ttir-to-ttir-decomposition="config=ttnn" %s | FileCheck %s
++
++// CHECK-LABEL: func.func @gradient
++// CHECK-NOT: "ttir.slice_static"
++// CHECK: "ttir.conv2d"{{.*}} -> tensor<3x11x11x64xbf16>
++// CHECK-NOT: "ttir.concat"
++// CHECK: return
++func.func @gradient(%x: tensor<224x224x3x1xbf16>, %w: tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16> {
++  %0 = "ttir.conv2d"(%x, %w) <{batch_dim = 2 : i64, channel_dim = 3 : i64, height_dim = 0 : i64, width_dim = 1 : i64,
++    dilation = array<i32: 4, 4>, groups = 1 : i32, padding = array<i32: 2, 2, 1, 1>, stride = array<i32: 1, 1>}>
++    : (tensor<224x224x3x1xbf16>, tensor<64x1x55x55xbf16>) -> tensor<11x11x3x64xbf16>
++  return %0 : tensor<11x11x3x64xbf16>
++}

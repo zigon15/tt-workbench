@@ -10,6 +10,20 @@ Untested, independent `--candidate` sets for the standard aligned TT-Crank build
 - [Parameter tiling](crank-parameter-tiling/README.md) — prepare static linear parameters on the host.
 - [Pool flatten](crank-pool-flatten/README.md) — combine spatial axes before transposing pooled features.
 
+## Native replacements
+
+Each replacement starts with `00-restore-base.patch` because isolated builds copy the standard stack. This removes the matching workaround and its embedded tests in the private copy. `01-*.patch` supplies the independent replacement. Select the whole set. Both diffs travel with saved suites. The standard manifest and installed stack are unchanged.
+
+[Workbench tests](../../tests/test_native_replacements.py) confirmed selection and exact source-tree equivalence to omitting the seven replaced fixes at the aligned pins. Clang syntax checks passed for eight TT-Metal host sources and three TT-MLIR sources with regenerated operation declarations. The four XLA candidates built together and passed the Blackhole smoke test. See [combined verification](../../docs/optimisations.md#native-kernel-candidates). Crank scatter has offline checks only. Performance is unmeasured.
+
+| Candidate | Frontend | Replaces |
+|---|---|---|
+| [crank-native-scatter](crank-native-scatter/README.md) | TT-Crank | Split-row output rejection |
+| [aligned-native-matmul](aligned-native-matmul/README.md) | Aligned TT-XLA | Four sharded transpose guards |
+| [aligned-native-halo](aligned-native-halo/README.md) | Aligned TT-XLA | Geometry-only batch splitting |
+| [aligned-segmented-halo](aligned-segmented-halo/README.md) | Aligned TT-XLA | Adds per-image TT-NN gathers to `aligned-native-halo` |
+| [aligned-native-readback](aligned-native-readback/README.md) | Aligned TT-XLA | Mandatory tiled DRAM copy for unaligned readback |
+
 ## Instrumentation
 
 - [Memory occupancy](memory-occupancy/README.md) — optional Blackhole TT-Metal profiler instrumentation for dispatch-local memory reservations.

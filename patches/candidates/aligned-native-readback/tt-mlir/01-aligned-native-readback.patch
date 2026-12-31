@@ -1,0 +1,211 @@
+diff --git a/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td b/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td
+--- a/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td
++++ b/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td
+@@ -58,11 +58,9 @@
+ def TTNN_ToLayoutOp : TTNN_Op<"to_layout", [TTNN_LayoutOpInterface]> {
+     let summary = "ToLayout op.";
+     let description = [{
+-      This is the narrow layout op: it may only change the page layout
+-      (tile <-> row-major) of the input tensor and, optionally, its data type.
+-      It doesn't change the memory config (buffer type / tensor memory layout /
+-      grid) or device placement - those aggregate changes belong to
+-      ttnn.to_tensor_spec.
++      Changes page layout and optionally dtype. A BF16 untilize with
++      unpadding can also write height-sharded L1 input directly to
++      interleaved DRAM. Other memory changes use ttnn.to_tensor_spec.
+ 
+       ttnn.to_layout is produced by the TTNNDecomposeLayouts pass (alongside
+       to_device / to_memory_config / typecast) when it breaks down an aggregate
+@@ -84,6 +82,8 @@
+       // Returns true iff the input and result element data types differ,
+       // i.e. this to_layout actually performs a dtype conversion as part of
+       // the layout change.
++      static bool canUntilizeToDram(::mlir::RankedTensorType input,
++                                    ::mlir::RankedTensorType output);
+       bool hasDtypeChange();
+     }];
+ }
+diff --git a/lib/Dialect/TTNN/IR/TTNNOps.cpp b/lib/Dialect/TTNN/IR/TTNNOps.cpp
+--- a/lib/Dialect/TTNN/IR/TTNNOps.cpp
++++ b/lib/Dialect/TTNN/IR/TTNNOps.cpp
+@@ -2313,16 +2313,45 @@
+ // ToLayoutOp
+ //===----------------------------------------------------------------------===//
+ 
++bool ToLayoutOp::canUntilizeToDram(RankedTensorType input,
++                                  RankedTensorType output) {
++  if (!input.hasStaticShape() || input.getShape() != output.getShape() ||
++      input.getRank() < 2 || input.getRank() > 4 ||
++      !input.getElementType().isBF16() || !output.getElementType().isBF16() ||
++      llvm::is_contained(input.getShape(), 0)) {
++    return false;
++  }
++  auto src = mlir::dyn_cast_if_present<TTNNLayoutAttr>(input.getEncoding());
++  auto dst = mlir::dyn_cast_if_present<TTNNLayoutAttr>(output.getEncoding());
++  if (!src || !dst || !src.isTiled() || dst.isTiled() ||
++      src.getBufferType() != BufferType::L1 ||
++      src.getMemLayoutOpt() != TensorMemoryLayout::HeightSharded ||
++      dst.getBufferType() != BufferType::DRAM ||
++      dst.getMemLayoutOpt() != TensorMemoryLayout::Interleaved ||
++      dst.getGridShape() != ArrayRef<int64_t>({1, 1})) {
++    return false;
++  }
++  // The interleaved writer needs full padded rows. Require complete
++  // matrices per shard for batches with padding between matrices.
++  auto shard = src.getScalarShardShape();
++  auto shape = input.getShape();
++  int64_t width = shape.back();
++  int64_t height = shape[shape.size() - 2];
++  int64_t paddedHeight = ((height + 31) / 32) * 32;
++  return shard.size() == 2 && shard[0] > 0 &&
++         shard[1] == ((width + 31) / 32) * 32 && width % 32 != 0 &&
++         (height % 32 == 0 || shard[0] % paddedHeight == 0);
++}
++
+ ::mlir::LogicalResult ToLayoutOp::verify() {
+   if (mlir::failed(verifyTTNNLayoutInterface<ToLayoutOp>(*this))) {
+     return mlir::failure();
+   }
+ 
+-  // ttnn.to_layout is the narrow layout op: it may only change the page layout
+-  // (tile <-> row-major) and, optionally, the data type. It must not change
+-  // memory config or device placement - those aggregate changes belong to
+-  // ttnn.to_tensor_spec, which the TTNNDecomposeLayouts pass breaks down into
+-  // to_device / to_memory_config / typecast / to_layout.
++  // The unpadding writer supports one combined layout and memory move.
++  if (canUntilizeToDram(getInput().getType(), getResult().getType())) {
++    return mlir::success();
++  }
+   auto inputLayout = mlir::dyn_cast_if_present<TTNNLayoutAttr>(
+       getInput().getType().getEncoding());
+   auto outputLayout = mlir::dyn_cast_if_present<TTNNLayoutAttr>(
+diff --git a/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp b/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp
+--- a/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp
++++ b/lib/Dialect/TTNN/Transforms/TTNNDecomposeLayouts.cpp
+@@ -298,9 +298,8 @@
+   // tt-metal#30541 sharded tilize pad workaround.
+   //===--------------------------------------------------------------------===//
+ 
+-  // ttnn.tilize does not support HEIGHT_SHARDED L1 tensors with non-tile-
+-  // aligned shard shapes. Detect that case from the tensor about to be tilized.
+-  bool needsShardedTilizePadWorkaround(RankedTensorType type) const {
++  // Padding changes on height-sharded L1 tensors need special handling.
++  bool hasUnalignedHeightShardedInput(RankedTensorType type) const {
+     auto encoding = mlir::dyn_cast<TTNNLayoutAttr>(type.getEncoding());
+     if (!encoding || encoding.getBufferType() != ttnn::BufferType::L1) {
+       return false;
+@@ -446,7 +445,7 @@
+ 
+     bool tilizing = needsLayoutChange && output.isTiled();
+     bool padWorkaround = onDevice && tilizing &&
+-                         needsShardedTilizePadWorkaround(
++                         hasUnalignedHeightShardedInput(
+                              mlir::cast<RankedTensorType>(current.getType()));
+ 
+     // A single to_layout can do both layout and dtype only for a float-family
+@@ -619,6 +618,27 @@
+     }
+ 
+     if (shouldLayoutAndDtypeChangesRunBeforeMemoryMove(input, output)) {
++      // Request interleaved output directly from untilize_with_unpadding.
++      // Keep the tiled copy for conversions outside the writer contract.
++      auto type = mlir::cast<RankedTensorType>(current.getType());
++      if (output.isSystemBufferType() && input.isTiled() && !output.isTiled() &&
++          hasUnalignedHeightShardedInput(type)) {
++        input = TTNNLayoutAttr::Builder(input, type.getShape())
++                    .setBufferType(BufferType::DRAM)
++                    .setMemoryLayout(TensorMemoryLayout::Interleaved)
++                    .setGridShape({1, 1})
++                    .build();
++        if (input.getDataType() == output.getDataType()) {
++          auto dramType = withTargetMemory(type, input);
++          auto rowType = utils::RankedTensorTypeFactory::create(
++              dramType, output.getLayout());
++          if (ttnn::ToLayoutOp::canUntilizeToDram(type, rowType)) {
++            current = createOp<ttnn::ToLayoutOp>(rewriter, rowType, current);
++            return createFromDeviceOp(rewriter, current);
++          }
++        }
++        current = createToMemoryConfigOp(rewriter, current, input);
++      }
+       // The layout/dtype changes run in the input memory; the memory move (if
+       // any) comes after.
+       current = layoutAndDtypeTransformations(rewriter, current, input, output,
+diff --git a/test/ttmlir/Dialect/TTNN/Transforms/DecomposeLayouts/sharded_readback.mlir b/test/ttmlir/Dialect/TTNN/Transforms/DecomposeLayouts/sharded_readback.mlir
+new file mode 100644
+--- /dev/null
++++ b/test/ttmlir/Dialect/TTNN/Transforms/DecomposeLayouts/sharded_readback.mlir
+@@ -0,0 +1,73 @@
++// RUN: ttmlir-opt --ttcore-register-device="system-desc-path=%system_desc_path%" --ttnn-decompose-layouts --mlir-print-local-scope %s | FileCheck %s
++
++#l1 = #ttnn.buffer_type<l1>
++#host = #ttnn.buffer_type<system_memory>
++#cores = #ttnn.core_range_set<[#ttnn.core_range<(0,0), (7,0)>]>
++#in = #ttnn.ttnn_layout<(d0, d1, d2, d3) -> (d0 * 32 + d1 * 32 + d2, d3), <8x1>, memref<4x1x!ttcore.tile<32x32, bf16>, #l1>, <height_sharded>, core_ranges = #cores>
++#out8 = #ttnn.ttnn_layout<(d0, d1, d2, d3) -> (d0 * 8 + d1 * 8 + d2, d3), <1x1>, memref<256x8xbf16, #host>>
++#out16 = #ttnn.ttnn_layout<(d0, d1, d2, d3) -> (d0 * 16 + d1 * 16 + d2, d3), <1x1>, memref<512x16xbf16, #host>>
++#out32 = #ttnn.ttnn_layout<(d0, d1, d2, d3) -> (d0 * 32 + d1 * 32 + d2, d3), <1x1>, memref<1024x32xbf16, #host>>
++
++// CHECK-LABEL: func.func @weight8
++// CHECK-NOT: "ttnn.to_memory_config"
++// CHECK: %[[B:.*]] = "ttnn.to_layout"(%arg0)
++// CHECK-SAME: -> tensor<{{.*}}interleaved
++// CHECK-NEXT: %[[C:.*]] = "ttnn.from_device"(%[[B]])
++// CHECK-NEXT: return %[[C]]
++func.func @weight8(%arg0: tensor<32x1x8x8xbf16, #in>) -> tensor<32x1x8x8xbf16, #out8> {
++  %0 = "ttnn.to_tensor_spec"(%arg0) : (tensor<32x1x8x8xbf16, #in>) -> tensor<32x1x8x8xbf16, #out8>
++  return %0 : tensor<32x1x8x8xbf16, #out8>
++}
++
++// CHECK-LABEL: func.func @weight16
++// CHECK-NOT: "ttnn.to_memory_config"
++// CHECK: %[[B:.*]] = "ttnn.to_layout"(%arg0)
++// CHECK-SAME: -> tensor<{{.*}}interleaved
++// CHECK-NEXT: %[[C:.*]] = "ttnn.from_device"(%[[B]])
++// CHECK-NEXT: return %[[C]]
++func.func @weight16(%arg0: tensor<32x1x16x16xbf16, #in>) -> tensor<32x1x16x16xbf16, #out16> {
++  %0 = "ttnn.to_tensor_spec"(%arg0) : (tensor<32x1x16x16xbf16, #in>) -> tensor<32x1x16x16xbf16, #out16>
++  return %0 : tensor<32x1x16x16xbf16, #out16>
++}
++
++// CHECK-LABEL: func.func @aligned
++// CHECK-NOT: "ttnn.to_memory_config"
++// CHECK: %[[B:.*]] = "ttnn.to_layout"(%arg0)
++// CHECK-NEXT: %[[C:.*]] = "ttnn.from_device"(%[[B]])
++// CHECK-NEXT: return %[[C]]
++func.func @aligned(%arg0: tensor<32x1x32x32xbf16, #in>) -> tensor<32x1x32x32xbf16, #out32> {
++  %0 = "ttnn.to_tensor_spec"(%arg0) : (tensor<32x1x32x32xbf16, #in>) -> tensor<32x1x32x32xbf16, #out32>
++  return %0 : tensor<32x1x32x32xbf16, #out32>
++}
++
++// Rank-two inputs with a partial second tile and a three-core grid.
++#matrix = #ttnn.ttnn_layout<(d0, d1) -> (d0, d1), <3x1>, memref<1x2x!ttcore.tile<32x32, bf16>, #l1>, <height_sharded>, core_ranges = #ttnn.core_range_set<[#ttnn.core_range<(0,0), (2,0)>]>>
++#plain = #ttnn.ttnn_layout<(d0, d1) -> (d0, d1), <1x1>, memref<3x2x!ttcore.tile<32x32, bf16>, #l1>, <interleaved>>
++#host47 = #ttnn.ttnn_layout<(d0, d1) -> (d0, d1), <1x1>, memref<96x47xbf16, #host>>
++#host64 = #ttnn.ttnn_layout<(d0, d1) -> (d0, d1), <1x1>, memref<96x64xbf16, #host>>
++
++// CHECK-LABEL: func.func @partial_matrix
++// CHECK-NOT: "ttnn.to_memory_config"
++// CHECK: %[[B:.*]] = "ttnn.to_layout"(%arg0)
++// CHECK-SAME: -> tensor<{{.*}}interleaved
++// CHECK-NEXT: %[[C:.*]] = "ttnn.from_device"(%[[B]])
++func.func @partial_matrix(%arg0: tensor<96x47xbf16, #matrix>) -> tensor<96x47xbf16, #host47> {
++  %0 = "ttnn.to_tensor_spec"(%arg0) : (tensor<96x47xbf16, #matrix>) -> tensor<96x47xbf16, #host47>
++  return %0 : tensor<96x47xbf16, #host47>
++}
++
++// CHECK-LABEL: func.func @aligned_matrix
++// CHECK-NOT: "ttnn.to_memory_config"
++// CHECK: "ttnn.to_layout"(%arg0)
++func.func @aligned_matrix(%arg0: tensor<96x64xbf16, #matrix>) -> tensor<96x64xbf16, #host64> {
++  %0 = "ttnn.to_tensor_spec"(%arg0) : (tensor<96x64xbf16, #matrix>) -> tensor<96x64xbf16, #host64>
++  return %0 : tensor<96x64xbf16, #host64>
++}
++
++// CHECK-LABEL: func.func @interleaved_matrix
++// CHECK-NOT: "ttnn.to_memory_config"
++// CHECK: "ttnn.to_layout"(%arg0)
++func.func @interleaved_matrix(%arg0: tensor<96x47xbf16, #plain>) -> tensor<96x47xbf16, #host47> {
++  %0 = "ttnn.to_tensor_spec"(%arg0) : (tensor<96x47xbf16, #plain>) -> tensor<96x47xbf16, #host47>
++  return %0 : tensor<96x47xbf16, #host47>
++}
