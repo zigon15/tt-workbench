@@ -19,7 +19,7 @@ Verify `noc_async_write_sharded` in both writers with partial-page offsets, full
 | [Reuse B](../../patches/fixes/matmul-reuse-transpose-b/README.md) | Operator only | Reorder tiles within each matrix on the owning core, preserving batch offsets. |
 | [Multicast B](../../patches/fixes/matmul-mcast-transpose-b/README.md) | Operator only | Map output columns to source rows in L1 and across DRAM banks. Retain the stride-aware height-sharded path. |
 
-Prioritise cache reuse and attention backward on the two A readers exercised by models. Retain one-tile, untransposed, interleaved and explicit-transpose controls.
+The [combined training checks](../../patches/candidates/aligned-native-matmul/README.md#validation) covered both A readers, including a ViT attention cache hit. Confirm cache rebinding with deliberately changed addresses. Retain one-tile, untransposed, interleaved and explicit-transpose controls.
 
 ## 3. Convolution halo capacity
 
@@ -31,7 +31,7 @@ Resolve the [operation model build issue](../../patches/candidates/aligned-nativ
 
 **All stacks · standard.** The [readback fix](../../patches/fixes/sharded-readback/README.md) copies tiled L1 shards to interleaved DRAM before row-major conversion. The [Residual CNN copy](../operator-results.md#shard-fix-device-costs) took 274 median cycles. The [aligned controls](../model-correctness.md#aligned-tt-xla-execution-failures) failed before returning gradients. The [combined build](../operator-results.md#aligned-layout-recovery) inserted one DRAM copy in Tiny CNN and Residual CNN and two in encoder-decoder. Aligned cycle and traffic costs are unknown.
 
-The [compiler checks](../../patches/candidates/aligned-native-readback/README.md#validation-and-limitations) passed. Verify direct `untilize_with_unpadding` dispatches, widths 8, 16 and 47, aligned controls and exact gradient readback on device.
+The [direct writer](../../patches/candidates/aligned-native-readback/README.md#validation-and-limitations) removed one Tiny CNN dispatch with identical gradients and unchanged tracked peak memory. Check widths 16 and 47 and aligned controls on device.
 
 ## 5. Remaining copies and conversions
 
