@@ -36,7 +36,9 @@ Explicit patch flags replace the preset selection. Supply sets in dependency ord
 
 `JOBS=$(nproc --ignore=2) uv run tt-profile regressions --experiment SUITE_ID` checks the [native aligned XLA candidates](candidates/README.md#native-replacements) in a finished suite. Keep the private build, original source snapshot, patch archive and pinned Podman image. The command takes the stack lock, verifies the suite and build, then mounts the private stack read-only. A separate runner snapshot allows checking an older suite without rebuilding. Use trusted builds only.
 
-The checks cover halo geometry, TT-MLIR FileCheck and direct BF16 TT-NN matmul tests on Blackhole TT-Sim. FileCheck uses TT-MLIR's built-in Blackhole mock for device registration because the older P150 descriptor bundled with XLA is incompatible with the aligned schema. Each test file runs in its own container with a 5 GiB memory limit and a temporary cache. The suite's `regressions/` directory retains each attempt's report, logs and pytest XML, separately from numerical rankings and performance history. Missing or skipped operator results cannot pass.
+Select `--only compiler` for TT-MLIR FileCheck, `--only host` for halo geometry or `--only operator` for direct BF16 TT-NN matmul tests. FileCheck uses TT-MLIR's built-in Blackhole mock because XLA's bundled P150 descriptor predates the aligned schema. The mock reserves one dispatch column, matching the built-in 10×11 grid. Only operator tests load the Blackhole TT-Sim environment and enable slow dispatch. The [model captures](../docs/setup.md#compatibility) use a separate 10×13 simulator grid.
+
+Each test file runs in its own container with a 5 GiB memory limit and a temporary cache. The suite's `regressions/` directory retains each attempt's report, logs and pytest XML, separately from numerical rankings and performance history. Missing or skipped operator results cannot pass.
 
 ## Saved selections
 

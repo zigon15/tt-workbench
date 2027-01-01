@@ -1,5 +1,7 @@
 """Exercise the standalone checker without requiring a TT stack."""
 
+import os
+import subprocess
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -22,6 +24,25 @@ def test_snapshot_and_test_selection():
     assert reg.selection(["aligned-native-readback"], None) == [("compiler", "sharded_readback")]
     with pytest.raises(ValueError, match="No matching"):
         reg.selection(["aligned-native-halo"], "operator")
+
+
+def test_compiler_mock_does_not_inherit_simulator_dispatch(tmp_path):
+    # Inspect the environment at the FileCheck entry point without a TT build.
+    python = tmp_path / "python3"
+    python.write_text("#!/bin/sh\nenv\n")
+    python.chmod(0o755)
+    simulator = ("TT_METAL_SIMULATOR", "TT_METAL_SIMULATOR_HOME", "TT_METAL_SLOW_DISPATCH_MODE")
+    env = dict.fromkeys(simulator, "1")
+    env.update(PATH=f"{tmp_path}:{os.defpath}", STACK_OUTPUT="/stack")
+    result = subprocess.run(
+        ["bash", WORKSPACE / "scripts/regressions.sh", "compiler", "halo_native"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "TT_METAL_HOME=/stack/upstream/tt-metal" in result.stdout.splitlines()
+    assert all(f"{key}=" not in result.stdout for key in simulator)
 
 
 def test_filecheck_invocations(tmp_path, monkeypatch):
