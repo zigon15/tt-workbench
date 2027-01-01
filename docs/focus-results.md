@@ -97,7 +97,7 @@ Workbench `c79be0c`, standard reference build `106d12b8`, same Focus shapes, BF1
 
 ## Focus training levels
 
-[Campaign `5ea71dc6`](../benchmarks/campaigns/focus-training-levels.json), Workbench `4895427`, reference TT-XLA `106d12b8`, Performance executor, standard build, batch 1, seed 7, BF16, HiFi4 and FP32 accumulation. Three workers, one warm-up and three measured steps without NoC. Median training step span in cycles. Levels 1 and 2 use the [13×10 compiler mock descriptor](../projects/profiler/src/profiler/op_model.py); level 0 skips the optimiser, so Workbench ranks it separately.
+[Campaign `5ea71dc6`](../benchmarks/campaigns/focus-training-levels.json), Workbench `4895427`, reference TT-XLA `106d12b8`, Performance executor, standard build, batch 1, seed 7, BF16, HiFi4 and FP32 accumulation. Three workers, one warm-up and three measured steps without NoC. Median training step span in cycles. This campaign used the [13×10 compiler mock descriptor](setup.md#compatibility) only at levels 1 and 2. Workbench ranks its level 0 captures separately.
 
 | Model · input | Level 0 `c31eee02` | Level 1 `9a8a89e5` | Level 2 `5ba0136f` | Best saving vs 0 | Peak RSS at 0 / 1 / 2 (reserved GiB) |
 |---|---:|---:|---:|---:|---:|

@@ -20,7 +20,7 @@ Each replacement starts with `00-restore-base.patch` because isolated builds cop
 |---|---|---|
 | [crank-native-scatter](crank-native-scatter/README.md) | TT-Crank | Split-row output rejection |
 | [aligned-native-matmul](aligned-native-matmul/README.md) | Aligned TT-XLA | Four sharded transpose guards |
-| [aligned-native-halo](aligned-native-halo/README.md) | Aligned TT-XLA | Geometry-only batch splitting; [level 0 backward abort](aligned-native-halo/README.md#level-0-grid-validation) |
+| [aligned-native-halo](aligned-native-halo/README.md) | Aligned TT-XLA | Geometry-only batch splitting; requires the [verified simulator grid](aligned-native-halo/README.md#level-0-grid-validation) |
 | [aligned-segmented-halo](aligned-segmented-halo/README.md) | Aligned TT-XLA | Adds per-image TT-NN gathers to `aligned-native-halo` |
 | [aligned-native-readback](aligned-native-readback/README.md) | Aligned TT-XLA | Mandatory tiled DRAM copy for unaligned readback |
 

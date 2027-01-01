@@ -33,6 +33,8 @@ Follow [isolated setup](setup.md#isolated-stack) with `--stack aligned` for XLA 
 
 - TT-Sim and BRISC firmware hashes differ across stacks; SoC and P150 descriptor hashes match. The [mock grid override](setup.md#compatibility) preserves the 13×10 geometry. Tiny MLP inference timed all eight calls with NoC on both frontends. XLA attributed seven to source and identified one generated call. Crank eager attributed eight; compiled and regional source links remain unverified.
 
+With the verified descriptor prepared at level 0, aligned TT-XLA `c114c44a` (snapshot `db6d5ebfa876`, standard build `3c9c11aa5bc3`) reproduced the forward and backward runtime IR and all ten tensors from Tiny MLP `7632562a` and AlexNet input filter `cdf00abf` exactly. One cold native BF16 step at HiFi4/FP32, seed 7, no timing. Neither workload issued mock dispatches or used CPU fallback. Tiny MLP passed 6/6 CPU checks in 27 calls; its historical control used four workers versus one here. The filter retained the [known weight mismatch](model-correctness.md#input-convolution-checks) in 63 calls. Tracked peaks stayed at 640,256 and 46,135,228 bytes respectively. Peak host RSS was 0.78/3 and 0.92/10.47 GiB reserved. The [native halo check](../patches/candidates/aligned-native-halo/README.md#level-0-grid-validation) exercises a level 0 pass that opens the mock.
+
 ## Fix audit
 
 The [manifest](../patches/fixes/series.json) defines the ordered selections. Of 21 reference entries, 14 are shared, four apply without being selected, two regress on aligned and one is source-only. Apply the running-variance correction once. No complete upstream replacement was identified.

@@ -18,7 +18,7 @@ from tt_trace.worker_log import fatal_worker_error
 from .build import TracyTools, stack_command, stack_root
 from .events import Progress
 from .kernel_cache import cache_path, use_cache
-from .op_model import prepare_runtime, runtime_root
+from .op_model import prepare_runtime, runtime_root, uses_compiler
 from .provenance import digest
 
 
@@ -48,8 +48,8 @@ def prepare(run, cfg, tracy: TracyTools | None):
             )
         shutil.copyfile(simulator / "soc_descriptor.yaml", run / "inputs/soc_descriptor.yaml")
         prepare_runtime(run, cfg, root / "upstream/tt-metal")
-        if crank and cfg["optimizations"].get("optimization_level") and "op_model" not in cfg:
-            raise ValueError("Optimized TT-Crank requires the verified Blackhole P150 mock grid")
+        if crank and uses_compiler(cfg) and "op_model" not in cfg:
+            raise ValueError("TT-Crank compilation requires the verified Blackhole P150 mock grid")
         if crank and cfg["device_timing"] and "noc_firmware" not in cfg:
             raise ValueError("TT-Crank timing requires the verified Blackhole profiler firmware")
     save(run / "manifest.json", cfg)

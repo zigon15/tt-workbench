@@ -40,7 +40,7 @@ On the [aligned stack](stack-alignment.md), TT-MLIR `7dfb8586` configures matmul
 
 The [pinned Crank backend](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/tt-crank/src/engine/compile.cpp) passes `CompileOption.OPT_LEVEL` into TT-MLIR and hashes the resolved pipeline options into the compilation key. The aligned Crank build has `TTMLIR_ENABLE_OPMODEL=ON` and `TTMLIR_DISABLE_MOCK_DEVICE=OFF`. [TT-MLIR](https://github.com/tenstorrent/tt-mlir/blob/7dfb85863cb481b0ff32476ad47ee984f671acff/include/ttmlir/Dialect/TTNN/Pipelines/TTNNPipelines.h) enables the optimiser and convolution/multiply fusion at levels 1 and 2. Level 2 adds memory layout analysis. Above level 0, unset math fidelity and FP32 accumulation defer to TT-NN. Crank exposes `MATH_FIDELITY` and `FP32_DEST_ACC_EN` for explicit overrides.
 
-Compiled and regional Crank default to level 0. Higher levels query a mock device and require the [Blackhole descriptor override](setup.md#compatibility). The [worker](../scripts/crank.sh) preserves slow dispatch and grid validation; unknown descriptor hashes or higher-priority overrides block execution.
+Compiled and regional Crank default to level 0. Both require the [Blackhole descriptor override](setup.md#compatibility) at all levels. The [worker](../scripts/crank.sh) preserves slow dispatch and grid validation; unknown descriptor hashes or higher-priority overrides block execution.
 
 Compiled Tiny MLP training (`9fee05ce`, [preset](../benchmarks/presets/crank-levels.json), `e65ae2593663`, 1×128, one cold BF16 step, seed 7) passed 6/6 tensors at each level. Both higher levels matched level 0 exactly. Parameter cosine against CPU was 0.99999947 (minimum 0.99999940). Historical call counts include compiler queries; see [mock attribution](crank.md#level-2-scatter-and-compiler-queries).
 
@@ -128,7 +128,7 @@ The [level 1 input filters](../patches/candidates/aligned-native-halo/README.md#
 | Candidate | Correctness and coverage | Performance and memory | Decision |
 |---|---|---|---|
 | [Matmul](../patches/candidates/aligned-native-matmul/README.md#performance) | Both MLPs, four reader suites and both attention models pass | Small span reductions; remote reads and staging unknown | Retain guards pending cache rebinding and repeatability checks. |
-| [Native halo](../patches/candidates/aligned-native-halo/README.md#level-0-grid-validation) | `945ddb16` passes compiler checks; level 0 AlexNet filter loses all three gradients | Level 1 AlexNet filter used 28 fewer calls; unchanged tracked peaks | Block promotion until level 0 matches the standard guard. |
+| [Native halo](../patches/candidates/aligned-native-halo/README.md#level-0-grid-validation) | `945ddb16` passes compiler checks; corrected mock grid restores all AlexNet filter gradients at level 0 | AlexNet filter used 12 fewer calls at level 0 and 28 fewer at level 1; unchanged tracked peaks | Consider for aligned TT-XLA with the split fallback retained. |
 | [Segmented halo](../patches/candidates/aligned-segmented-halo/README.md#validation-and-limitations) | Geometry passes; neither filter dispatched segments | Repeated gathers and writes may add work | Keep opt-in until a device reproducer exercises it. |
 | [Readback](../patches/candidates/aligned-native-readback/README.md#performance) | Padded width 8 matches standard gradients exactly | More dispatch cycles, almost unchanged span | Keep the standard copy. Widths 16 and 47 lack device coverage. |
 

@@ -640,7 +640,8 @@ def test_promoted_series_against_actual_sources(stack, root):
 @pytest.mark.skipif(
     not (ALIGNED_ROOT / "upstream/tt-metal/.git").exists(), reason="requires aligned bootstrap"
 )
-def test_overlay_against_actual_sources(tmp_path, monkeypatch):
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_overlay_against_actual_sources(tmp_path, monkeypatch, level):
     for key in ("TT_METAL_RUNTIME_ROOT", "TT_PJRT_PLUGIN_DIR", "TTMLIR_DISABLE_MOCK_DEVICE"):
         monkeypatch.delenv(key, raising=False)
     metal = ALIGNED_ROOT / "upstream/tt-metal"
@@ -652,7 +653,7 @@ def test_overlay_against_actual_sources(tmp_path, monkeypatch):
     cfg = {
         "stack": "aligned",
         "noc": True,
-        "optimizations": {"optimization_level": 2},
+        "optimizations": {"optimization_level": level},
         "simulator_sha256": crank_stack.BLACKHOLE_SHA256,
     }
     op_model.prepare_runtime(tmp_path, cfg, metal)

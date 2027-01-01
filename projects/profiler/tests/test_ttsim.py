@@ -58,7 +58,7 @@ def test_compiler_levels(tmp_path, level):
     raw = (run / "traces/messages.csv").read_text()
     assert len(mock) + len(events) == raw.count("`TT_DNN_DEVICE_OP:")
     if "op_model" in meta:
-        assert level > 0
+        assert meta["op_model"]["grid_xy"] == [13, 10]
         assert "harvest_mask: 64" in (run / "inputs/blackhole_P150.yaml").read_text()
         assert not any(p.is_symlink() for p in (run / "logs").rglob("*"))
 

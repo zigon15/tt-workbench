@@ -46,20 +46,20 @@ def runtime(tmp_path, monkeypatch):
     return {"noc": True, "optimizations": {}, "simulator_sha256": op_model.SIMULATOR_SHA256}
 
 
-@pytest.mark.parametrize("noc,level", [(True, 0), (True, 1), (False, 2), (False, 0)])
+@pytest.mark.parametrize("noc", [False, True])
+@pytest.mark.parametrize("level", [0, 1, 2])
 def test_worker_overlays(tmp_path, runtime, noc, level):
     cfg = {**runtime, "noc": noc, "optimizations": {"optimization_level": level}}
     op_model.prepare_runtime(tmp_path, cfg)
     assert ("noc_firmware" in cfg) == noc
-    assert ("op_model" in cfg) == bool(level)
+    assert cfg["op_model"]["grid_xy"] == [13, 10]
+    assert cfg["op_model"]["original_sha256"] == op_model.P150_SHA256
     env = {"TT_METAL_CACHE": str(tmp_path / "cache")}
     with op_model.runtime_root(tmp_path, cfg, env):
-        if not (noc or level):
-            assert "TT_METAL_RUNTIME_ROOT" not in env
-            return
         root = Path(env["TT_METAL_RUNTIME_ROOT"])
         assert (root / "tt_metal/other").read_text() == "original"
-        assert (root / op_model.P150).read_text() == f"harvest_mask: {64 if level else 192}"
+        assert (root / op_model.P150).read_text() == "harvest_mask: 64"
+        assert (op_model.METAL / op_model.P150).read_text() == "harvest_mask: 192"
         source = (root / firmware.BRISC).read_text()
         if noc:
             digest = hashlib.sha256(source.encode()).hexdigest()
@@ -78,9 +78,17 @@ def test_worker_overlays(tmp_path, runtime, noc, level):
 
 
 @pytest.mark.parametrize(
-    "noc,level,private", [(False, 0, False), (True, 1, False), (False, 2, True)]
+    "execution,noc,level,private",
+    [
+        ("eager", False, None, False),
+        ("compiled", False, None, False),
+        ("compiled", False, 0, False),
+        ("regional", False, 0, True),
+        ("compiled", True, 1, False),
+        ("compiled", False, 2, True),
+    ],
 )
-def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, noc, level, private):
+def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, execution, noc, level, private):
     from profiler import crank_stack, runner
     from profiler.build import TracyTools
     from profiler.provenance import digest
@@ -97,9 +105,10 @@ def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, noc, level, private
     cfg = {
         **runtime,
         "frontend": "crank",
+        "execution": execution,
         "stack": "aligned",
         "experiment": "tiny_mlp",
-        "optimizations": {"optimization_level": level},
+        "optimizations": {} if level is None else {"optimization_level": level},
         "device_timing": True,
         "noc": noc,
         "provenance": {"artifacts": {"libttsim.so": crank_stack.BLACKHOLE_SHA256}},
@@ -114,7 +123,7 @@ def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, noc, level, private
     env = {key: "stale"}
     with op_model.runtime_root(tmp_path, cfg, env):
         assert "TT_METAL_RUNTIME_ROOT" not in env
-        if level:
+        if execution != "eager":
             assert env[key] == digest(tmp_path / "inputs" / op_model.P150.name)
             assert cfg["op_model"]["grid_xy"] == [13, 10]
         else:
@@ -124,7 +133,7 @@ def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, noc, level, private
     cfg.pop("noc_firmware")
     with pytest.raises(ValueError, match="verified Blackhole"):
         runner.prepare(tmp_path, cfg, tools)
-    if level:
+    if execution != "eager":
         cfg.update(device_timing=False, noc=False)
         cfg.pop("op_model")
         shadow = (
@@ -138,6 +147,40 @@ def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, noc, level, private
         (op_model.METAL / op_model.P150).write_text("unknown revision")
         with pytest.raises(ValueError, match="verified Blackhole P150"):
             runner.prepare(tmp_path, cfg, tools)
+
+
+def test_default_and_explicit_levels_share_verified_descriptor(tmp_path, runtime):
+    configs = [dict(runtime, noc=False, optimizations={})]
+    configs.extend(
+        dict(runtime, noc=False, optimizations={"optimization_level": n}) for n in range(3)
+    )
+    for cfg in configs:
+        op_model.prepare_runtime(tmp_path, cfg)
+        assert cfg["op_model"]["grid_xy"] == [13, 10]
+    assert all(cfg["op_model"] == configs[0]["op_model"] for cfg in configs)
+
+
+@pytest.mark.parametrize("override", ["descriptor", "soc", "TTMLIR_DISABLE_MOCK_DEVICE"])
+def test_grid_requires_verified_mock(tmp_path, runtime, monkeypatch, override):
+    if override == "descriptor":
+        (op_model.METAL / op_model.P150).write_text("unknown")
+    elif override == "soc":
+        (tmp_path / "inputs/soc_descriptor.yaml").write_text("unknown")
+    else:
+        monkeypatch.setenv(override, "1")
+    op_model.prepare_runtime(tmp_path, runtime)
+    assert "op_model" not in runtime
+    assert not (tmp_path / "inputs" / op_model.P150.name).exists()
+    assert ("noc_firmware" in runtime) == (override != "soc")
+
+
+def test_xla_rejects_shadowed_grid_before_publishing(tmp_path, runtime):
+    custom = op_model.METAL / "tt_metal/third_party/tt-cluster-descriptors/bh"
+    custom.mkdir(parents=True)
+    (custom / op_model.P150.name).write_text("another descriptor")
+    with pytest.raises(ValueError, match="shadows"):
+        op_model.prepare_runtime(tmp_path, runtime)
+    assert "op_model" not in runtime
 
 
 def test_stable_overlay_is_independent_of_capture(tmp_path, runtime):
@@ -174,3 +217,4 @@ def test_skip_unknown_runtime(tmp_path, runtime, monkeypatch, override):
     op_model.prepare_runtime(tmp_path, runtime)
     assert "noc_firmware" not in runtime
     assert not (tmp_path / "inputs/brisc.cc").exists()
+    assert ("op_model" in runtime) == (override == "firmware")

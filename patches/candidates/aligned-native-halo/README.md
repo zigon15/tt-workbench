@@ -1,6 +1,6 @@
 # Native convolution slicing
 
-**Candidate · aligned TT-XLA · TT-MLIR · [level 0 blocker](#level-0-grid-validation) · [combined verification](../../../docs/optimisations.md#native-kernel-candidates).**
+**Candidate · aligned TT-XLA · TT-MLIR · [level 0 verification](#level-0-grid-validation) · [combined verification](../../../docs/optimisations.md#native-kernel-candidates).**
 
 ## Problem
 
@@ -65,10 +65,14 @@ All seven tensors matched both `4dba09a5` and `8d0175f3` exactly, with the same 
 
 ### Level 0 grid validation
 
-**Regression · do not promote.** Level 0 AlexNet input filter, standard `cdf00abf` → native halo alone `57d41082`. Both used snapshot `4ae4d843f156`, identical fixtures and CPU references, and one untimed native BF16 training step at HiFi4/FP32, seed 7, one worker. Backward TTIR matched byte for byte. Forward outputs passed strict CPU checks and matched each other exactly.
+**Original regression.** Level 0 AlexNet input filter, standard `cdf00abf` → native halo alone `57d41082`. Both used snapshot `4ae4d843f156`, identical fixtures and CPU references, and one untimed native BF16 training step at HiFi4/FP32, seed 7, one worker. Backward TTIR matched byte for byte. Forward outputs passed strict CPU checks and matched each other exactly.
 
 The standard build split the filter gradient into three convolutions and concatenated them at dispatch `57344`. All 63 calls completed without CPU fallback. Input and bias gradients passed, and the weight gradient retained the known mismatch. Tracked peak live memory was 46,135,228 bytes; peak host RSS was 0.93 GiB of 10.83 GiB reserved. The candidate aborted during compilation after 11 forward calls. All three gradients were missing. Peak host RSS reached 0.88 GiB of 10.74 GiB reserved before the abort. Fallback coverage and complete device cost are unavailable.
 
-TT-MLIR runs TTIR decomposition even when the optimiser is disabled. [Workbench](../../../projects/profiler/src/profiler/op_model.py) applies its verified P150 descriptor overlay at levels 1 and 2. On the same build, `ce377b76` used harvest mask `0x40`, leaving 13 of 14 worker columns available. At level 0 `57d41082` had no overlay. `canSliceInDram` opened the unmodified slow-dispatch mock with mask `0xc0`, leaving 12 columns. `SingletonDeviceContext::validateComputeGridAgainstSystemDesc` rejected the mismatch with PJRT's 10×13 descriptor before the constraint query could return an error. The [standalone compiler check](../../README.md#standalone-regressions) uses a different, internally consistent 10×11 grid.
+TT-MLIR runs TTIR decomposition even when the optimiser is disabled. Workbench originally applied the [P150 descriptor overlay](../../../docs/setup.md#compatibility) only at levels 1 and 2. On the same build, `ce377b76` used harvest mask `0x40`, leaving 13 of 14 worker columns available. At level 0 `57d41082` had no overlay. `canSliceInDram` opened the unmodified slow-dispatch mock with mask `0xc0`, leaving 12 columns. `SingletonDeviceContext::validateComputeGridAgainstSystemDesc` rejected the mismatch with PJRT's 10×13 descriptor before the constraint query could return an error. The [standalone compiler check](../../README.md#standalone-regressions) uses a different, internally consistent 10×11 grid.
+
+**Resolved by the worker descriptor.** [Workbench's grid correction](../../../docs/setup.md#compatibility) at level 0 (snapshot `db6d5ebfa876`) reused the same compiler binaries, fixtures and numerical settings. Standard `c114c44a` retained the original split and matched `cdf00abf` exactly. Native halo `3b5a7ac9` opened a 13×10 mock and emitted one batched `ttnn.conv2d` at `%15`. TT-NN chose two height slices at runtime. Writes `47104` and `52224` covered all three images through rows 6 and 11. No concat or CPU fallback remained. Dispatches fell from 63 to 51 with unchanged tracked peak live memory of 46,135,228 bytes. Peak host RSS was 0.92 GiB on both builds against 10.47 and 11.24 GiB reserved. Device cycles were not recorded.
+
+All four tensors matched between the corrected runs. Three passed strict CPU BF16 checks. The same 723 weight-gradient elements failed on both builds, with cosine 0.999961, norm ratio 1.000063 and relative L2 0.885%. The grid correction restores backward without a level-specific compiler bypass. It leaves the standard geometry rule intact; native halo is still needed to avoid the unnecessary AlexNet split with that rule in place. Retain the per-image fallback for [ResNet-18 at level 1](#input-filter-selection).
 
 The saved standard AlexNet level 0 graph `7632562a` contains the same weight-gradient geometry. Whole-model execution with the candidate remains untested. The shared TT-NN pipeline is also used by Crank, which does not select this XLA candidate. CPU fallback and TT-Metal decomposition skip the query.
