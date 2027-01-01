@@ -3,6 +3,7 @@
 ## Top priority: model correctness at optimisation levels 0, 1 and 2
 
 - [ ] Isolate the [Crank ResNet-18 gradient regression](docs/crank.md#local-batchnorm-and-relu-checks) beyond local BatchNorm arithmetic. Compare level 0 `42b91d40` → `8434e53a`, 64×64, batch two, seed 7.
+- [ ] Before promoting `aligned-native-halo`, resolve the [level 0 backward abort](patches/candidates/aligned-native-halo/README.md#level-0-grid-validation) on the isolated AlexNet filter. Preserve grid validation and the standard split when the optimiser is disabled.
 
 ## Inference optimisation
 

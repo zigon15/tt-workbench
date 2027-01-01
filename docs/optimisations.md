@@ -123,12 +123,12 @@ Level 2 `2782f190` → `292f1fbc`, three workers each. Standard spans reproduced
 | Simple Transformer 32×64 | 20/20 · pass | 0.999965 / 0.998683 | 365 → 364 | 757,817 → 756,832 (−0.13%) | 1.51 / 4 |
 | ViT 32×32 | 39/39 · pass | 0.999982 / 0.996650 | 698 → 691 | 1,526,725 → 1,517,874 (−0.58%) | 1.77 / 4 |
 
-The [level 1 input filters](../patches/candidates/aligned-native-halo/README.md#performance) matched all seven standard tensors, retaining two strict weight-gradient mismatches. AlexNet's isolated filter used ordinary batched height slicing (7,123,251 → 2,543,574 cycles). ResNet-18 retained the split (21,910,512 cycles on both builds). Both are unranked diagnostics.
+The [level 1 input filters](../patches/candidates/aligned-native-halo/README.md#performance) reproduced the combined result with native halo alone. All seven tensors matched the standard build, retaining two strict weight-gradient mismatches. AlexNet's isolated filter used ordinary batched height slicing (7,123,251 → 2,543,574 cycles). ResNet-18 retained the split (21,910,512 cycles on all three builds). Both are unranked diagnostics.
 
 | Candidate | Correctness and coverage | Performance and memory | Decision |
 |---|---|---|---|
 | [Matmul](../patches/candidates/aligned-native-matmul/README.md#performance) | Both MLPs, four reader suites and both attention models pass | Small span reductions; remote reads and staging unknown | Retain guards pending cache rebinding and repeatability checks. |
-| [Native halo](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) | `945ddb16` passes compiler checks; both filter gradients match standard | AlexNet filter used 28 fewer calls; unchanged tracked peaks | Prioritise confirmation without the segmented extension. |
+| [Native halo](../patches/candidates/aligned-native-halo/README.md#level-0-grid-validation) | `945ddb16` passes compiler checks; level 0 AlexNet filter loses all three gradients | Level 1 AlexNet filter used 28 fewer calls; unchanged tracked peaks | Block promotion until level 0 matches the standard guard. |
 | [Segmented halo](../patches/candidates/aligned-segmented-halo/README.md#validation-and-limitations) | Geometry passes; neither filter dispatched segments | Repeated gathers and writes may add work | Keep opt-in until a device reproducer exercises it. |
 | [Readback](../patches/candidates/aligned-native-readback/README.md#performance) | Padded width 8 matches standard gradients exactly | More dispatch cycles, almost unchanged span | Keep the standard copy. Widths 16 and 47 lack device coverage. |
 
