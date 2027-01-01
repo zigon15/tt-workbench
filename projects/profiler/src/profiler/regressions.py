@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from tt_trace.artifacts import SHARED_OUTPUT, WORKSPACE, load, resolve_suite, save
+from tt_trace.patches import CRANK_REPOS
 
 from . import build, patches, workspace
 from .process import run_stage
@@ -31,6 +32,8 @@ CHECKS = {
     ),
 }
 HOST_TEST = "patches/candidates/aligned-segmented-halo/tt-metal/tests/test_segmented_halo.cpp"
+SCATTER_TEST = "patches/candidates/crank-native-scatter/tt-metal/tests/test_native_scatter.py"
+CHECKS["crank-native-scatter"] = ("operator", ("native_scatter",))
 INSTALL = "upstream/tt-xla/third_party/tt-mlir/install"
 
 
@@ -49,18 +52,19 @@ def selection(names, only):
 def verified_build(folder, only):
     suite = load(folder / "suite.json")
     p = suite["provenance"]
+    crank = p.get("frontend") == "crank"
     key = p.get("performance_stack", "")
     if (
         suite["suite_id"] != folder.name
         or suite["status"] not in ("completed", "mismatch", "failed")
         or suite.get("source_changed")
         or suite.get("mixed_revisions")
-        or p.get("frontend") != "xla"
-        or p.get("runtime") != "source"
+        or p.get("frontend") not in ("xla", "crank")
+        or p.get("runtime") != ("crank" if crank else "source")
         or p.get("stack") != "aligned"
         or not re.fullmatch("[0-9a-f]{64}", key)
     ):
-        raise ValueError("Expected a finished, private aligned TT-XLA suite")
+        raise ValueError("Expected a finished, private aligned TT-XLA or TT-Crank suite")
     root = build.stack_root(p)
     if root.resolve() != root:
         raise ValueError("Linked private build")
@@ -74,19 +78,37 @@ def verified_build(folder, only):
         or record != load(root / "build/profile-stack.json")
         or record["performance_stack"] != key
         or patches.fingerprint({"inputs": base, "patches": info["sha256"]}) != key
-        or inputs["image"] != p["image"]
         or not re.fullmatch("[0-9a-f]{64}", p["image"])
         or inputs["patched_trees"] != p["patched_trees"]
-        or set(p["patched_trees"]) != set(STACK)
+        or set(p["patched_trees"]) != set(CRANK_REPOS if crank else STACK)
         or info != p["performance_patches"]
-        or build.artifacts(root) != record["artifacts"]
-        or digest(root / "upstream/tt-xla/build/aligned-requirements.lock")
-        != record["environment_sha256"]
     ):
         raise ValueError("Private build identity or artifacts changed")
     patches.verify_stack(root, p["patched_trees"])
-    if build.image_id(root) != p["image"]:
-        raise ValueError("Private build image changed")
+    if crank:
+        from . import crank_stack
+
+        if (
+            record["image"] != p["image"]
+            or (root / "image.id").read_text().strip() != p["image"]
+            or digest(root / "requirements.lock") != record["requirements"]
+            or crank_stack.artifacts(root) != record["artifacts"]
+        ):
+            raise ValueError("Private Crank build identity or artifacts changed")
+        if any(kind != "host" for kind, _ in checks):
+            raise ValueError(
+                "The Crank build lacks ttmlir-opt and standalone TT-NN bindings; select --only host for geometry checks"
+            )
+    else:
+        if (
+            inputs["image"] != p["image"]
+            or build.artifacts(root) != record["artifacts"]
+            or digest(root / "upstream/tt-xla/build/aligned-requirements.lock")
+            != record["environment_sha256"]
+        ):
+            raise ValueError("Private build identity or artifacts changed")
+        if build.image_id(root) != p["image"]:
+            raise ValueError("Private build image changed")
     source = p["isolation"]
     store = Store(SHARED_OUTPUT)
     manifest = store.verify(source["snapshot_id"])
@@ -94,15 +116,23 @@ def verified_build(folder, only):
         raise ValueError("Suite source identity changed")
     _, files = store.metadata(source["snapshot_id"])
     ref = {"suite": folder.name, "sha256": info["sha256"]}
-    patches.read_series({"patches": info["sets"], "patch_snapshot": ref}, folder.parent.parent)
+    kinds = {}
+    patches.read_series(
+        {"patches": info["sets"], "patch_snapshot": ref}, folder.parent.parent, kinds=kinds
+    )
     for entry in info["files"]:
-        path = "patches/candidates/" + entry["path"]
+        name = entry["path"].split("/")[0]
+        path = f"patches/{patches.SECTIONS[kinds[name]]}/" + entry["path"]
         if files.get(path, {}).get("sha256") != entry["sha256"]:
             raise ValueError(f"Candidate differs from suite source: {path}")
     if ("host", "segmented_halo") in checks and files[HOST_TEST]["sha256"] != digest(
         WORKSPACE / HOST_TEST
     ):
         raise ValueError("Host regression differs from suite snapshot")
+    if ("operator", "native_scatter") in checks and files[SCATTER_TEST]["sha256"] != digest(
+        WORKSPACE / SCATTER_TEST
+    ):
+        raise ValueError("Scatter regression differs from suite snapshot")
     return root, p, checks
 
 
@@ -132,6 +162,9 @@ def container(root, image, work, kind, name):
     mounts = [(root, "/stack"), (WORKSPACE / "scripts", "/checks")]
     if kind == "host":
         mounts.append((WORKSPACE / HOST_TEST, "/check.cpp"))
+    if name == "native_scatter":
+        mounts.append((WORKSPACE / SCATTER_TEST, "/test_native_scatter.py"))
+        env["TT_CRANK_USE_SIMULATOR"] = "1"
     return [
         "podman",
         "run",
@@ -234,10 +267,11 @@ def command(args, notify):
             "memory_gib": MEMORY_GIB,
             "tools": {
                 path: digest(root / path)
-                for path in (
-                    "upstream/tt-mlir/build/bin/ttmlir-opt",
-                    f"{INSTALL}/tt-metal/ttnn/ttnn/_ttnn.so",
+                for kind, path in (
+                    ("compiler", "upstream/tt-mlir/build/bin/ttmlir-opt"),
+                    ("operator", f"{INSTALL}/tt-metal/ttnn/ttnn/_ttnn.so"),
                 )
+                if any(k == kind for k, _ in checks)
             },
         }
         path = attempt / "report.json"

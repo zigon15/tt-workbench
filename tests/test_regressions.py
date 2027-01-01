@@ -19,8 +19,8 @@ def test_snapshot_and_test_selection():
     assert reg.workspace.use_managed(args)
     with pytest.raises(ValueError, match="--local"):
         reg.workspace.use_managed(cli.parse_args(["regressions", "suite", "--local"]))
-    assert len(reg.selection(reg.CHECKS, None)) == 8
-    assert len(reg.selection(reg.CHECKS, "operator")) == 4
+    assert len(reg.selection(reg.CHECKS, None)) == 9
+    assert len(reg.selection(reg.CHECKS, "operator")) == 5
     assert reg.selection(["aligned-native-readback"], None) == [("compiler", "sharded_readback")]
     with pytest.raises(ValueError, match="No matching"):
         reg.selection(["aligned-native-halo"], "operator")
@@ -122,10 +122,41 @@ def suite(tmp_path, monkeypatch):
     monkeypatch.setattr(reg.build, "artifacts", lambda _: record["artifacts"])
     monkeypatch.setattr(reg.build, "image_id", lambda _: image)
     monkeypatch.setattr(reg.patches, "verify_stack", lambda *_: None)
-    monkeypatch.setattr(reg.patches, "read_series", lambda *_: None)
+    monkeypatch.setattr(reg.patches, "read_series", lambda *_, **kwargs: None)
     monkeypatch.setattr(reg.Store, "verify", lambda *_: {"source_sha256": "source"})
     monkeypatch.setattr(reg.Store, "metadata", lambda *_: (None, {}))
     return folder
+
+
+def test_crank_geometry_uses_its_own_private_build(suite, monkeypatch):
+    from profiler import crank_stack
+
+    meta = load(suite / "suite.json")
+    p = meta["provenance"]
+    root = reg.build.stack_root(p)
+    record = load(suite / "build.json")
+    (root / "image.id").write_text(p["image"])
+    lock = root / "requirements.lock"
+    lock.touch()
+    record.update(image=p["image"], requirements=reg.digest(lock))
+    record["inputs"]["performance_patches"]["sets"].append("aligned-segmented-halo")
+    record["inputs"]["patched_trees"] = dict.fromkeys(reg.CRANK_REPOS, "abc")
+    p.update(record["inputs"], runtime="crank", frontend="crank", build_id=fingerprint(record))
+    save(suite / "suite.json", meta)
+    save(suite / "build.json", record)
+    save(root / "build/profile-stack.json", record)
+    monkeypatch.setattr(crank_stack, "artifacts", lambda _: record["artifacts"])
+    monkeypatch.setattr(
+        reg.Store,
+        "metadata",
+        lambda *_: (None, {reg.HOST_TEST: {"sha256": reg.digest(WORKSPACE / reg.HOST_TEST)}}),
+    )
+    assert reg.verified_build(suite, "host")[2] == [("host", "segmented_halo")]
+    with pytest.raises(ValueError, match="ttmlir-opt"):
+        reg.verified_build(suite, None)
+    lock.write_text("changed")
+    with pytest.raises(ValueError, match="identity"):
+        reg.verified_build(suite, "host")
 
 
 def test_refuse_changed_build_and_sources(suite, monkeypatch):

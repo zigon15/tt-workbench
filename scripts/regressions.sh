@@ -22,6 +22,7 @@ case "$1" in
         # Tracy creates build/profiler/build_wasm/traces during import.
         # Keep its scratch directory separate from the read-only runtime.
         tests="$TT_METAL_HOME/tests/ttnn/unit_tests/operations/matmul"
+        if [[ $2 == native_scatter ]]; then tests=""; fi
         export TT_METAL_HOME=/work
         mkdir -p "$TT_METAL_CACHE"
         exec /opt/ttmlir-toolchain/venv/bin/python -m pytest \
