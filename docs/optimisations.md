@@ -122,8 +122,8 @@ Aligned XLA `4cab2ffe` (snapshot `f5da59d3928a`, series `73a52998e153`, build `6
 | Candidate | Correctness and coverage | Performance and memory | Decision |
 |---|---|---|---|
 | [Matmul](../patches/candidates/aligned-native-matmul/README.md#validation) | Both MLPs, four reader suites and both attention models pass | Remote reads and L1 staging costs unknown | Check cache rebinding across readers. |
-| [Native halo](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) | Standalone query requires TT-NN attributes; fallback passes | No measured saving | Verify dialect loading before device testing. |
-| Segmented halo | Geometry passes; native execution unverified | Repeated gathers and writes may add work | Investigate after native selection works. |
+| [Native halo](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) | `945ddb16` passes native selection, both fallback modes and page boundaries; only Tiny CNN repeated | No measured saving | Check actual slicing and filter gradients before wider use. |
+| [Segmented halo](../patches/candidates/aligned-segmented-halo/README.md#validation-and-limitations) | Geometry passes; native execution unverified | Repeated gathers and writes may add work | Distinguish segmented gathers from ordinary slicing in dispatches. |
 | [Readback](../patches/candidates/aligned-native-readback/README.md#validation-and-limitations) | Padded width 8 matches standard gradients exactly | One tiled copy removed; traffic unknown | Retain opt-in pending wider device coverage. |
 
 ## Full TT-XLA inference baseline

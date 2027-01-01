@@ -1,12 +1,19 @@
 diff --git a/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt b/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt
 --- a/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt
 +++ b/lib/Conversion/TTIRToTTIRDecomposition/CMakeLists.txt
-@@ -11,4 +11,5 @@
+@@ -11,4 +11,12 @@
    LINK_LIBS PUBLIC
    MLIRIR
    MLIRPass
++  MLIRTTNNDialect
 +  TTNNOpModelLib
  )
++
++# MLIR compiles the pass in a separate object target before linking the library.
++if (TTMLIR_ENABLE_OPMODEL)
++  set_property(SOURCE TTIRToTTIRDecompositionPass.cpp APPEND PROPERTY
++    COMPILE_DEFINITIONS TTMLIR_ENABLE_OPMODEL)
++endif()
 diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
 --- a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
 +++ b/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.cpp
@@ -27,7 +34,7 @@ diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.
  
  using namespace mlir;
  using namespace mlir::tt;
-@@ -32,6 +42,197 @@
+@@ -32,12 +42,212 @@
  } // namespace mlir::tt::ttir
  
  namespace {
@@ -225,7 +232,22 @@ diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.
  
  struct TTIRToTTIRDecompositionPass
      : public ttir::impl::TTIRToTTIRDecompositionBase<
-@@ -80,8 +281,10 @@
+           TTIRToTTIRDecompositionPass> {
+   using TTIRToTTIRDecompositionBase::TTIRToTTIRDecompositionBase;
+ 
++#ifdef TTMLIR_ENABLE_OPMODEL
++  void getDependentDialects(DialectRegistry &registry) const override {
++    TTIRToTTIRDecompositionBase::getDependentDialects(registry);
++    if (decompConfig == DecompMode::TTNN) {
++      registry.insert<ttnn::TTNNDialect>();
++    }
++  }
++#endif
++
+   void runOnOperation() override {
+     mlir::ConversionTarget target(getContext());
+     target.addLegalDialect<ttir::TTIRDialect>();
+@@ -80,8 +290,10 @@
  
        // Conv ops are legal only if already in channel-last format.
        // Non-channel-last ops will be decomposed with permutes.
@@ -238,7 +260,7 @@ diff --git a/lib/Conversion/TTIRToTTIRDecomposition/TTIRToTTIRDecompositionPass.
        target.addDynamicallyLegalOp<ttir::Conv3dOp>(
            [](ttir::Conv3dOp op) { return op.isNDHWC(); });
        target.addDynamicallyLegalOp<ttir::ConvTranspose2dOp>(
-@@ -208,6 +411,9 @@
+@@ -208,6 +420,9 @@
      typeConverter.addConversion([](Type type) { return type; });
  
      RewritePatternSet patterns(&getContext());

@@ -16,6 +16,6 @@ Unmeasured, high risk. This avoids a separate graph concat when selected. Each s
 
 ## Validation and limitations
 
-The [host regression](tt-metal/tests/test_segmented_halo.cpp) passed for geometry selection only. The [TTIR fallback](../aligned-native-halo/README.md#validation-and-limitations) split the batch before the operation model could exercise this candidate. Device coverage of image offsets, the final partial slice, packed weights, native gradients and the dispatch sequence remains missing.
+The [host regression](tt-metal/tests/test_segmented_halo.cpp) passed for geometry selection. The [combined compiler check](../aligned-native-halo/README.md#validation-and-limitations) kept the batch intact on the Blackhole mock. The resulting TTIR does not distinguish ordinary slicing from segmented gathers. Device coverage of image offsets, the final partial slice, packed weights, native gradients and the dispatch sequence remains missing.
 
 Scope: automatic DRAM slicing, BF16, tiled output, unit stride, no groups or bias, 2–32 images and output widths below 32. One padded image including the writer's extra columns must fit. A clamped full-height segment is rejected. This schedules the existing halo kernel separately per segment; it does not fuse multiple segments into one device dispatch.

@@ -25,7 +25,7 @@ The [combined training checks](../../patches/candidates/aligned-native-matmul/RE
 
 **All stacks · standard.** The [halo rewrite](../../patches/fixes/conv-halo-capacity/README.md#performance) splits images and concatenates results when a tile spans more than 65,535 input pages. Six padded slices consumed 751,173 cycles in `dc6cf370`; the fraction attributable to splitting is unknown. Aligned ResNet-18 training at 224×224 (`763f9c74`) exceeded the page limit before dispatch. The [aligned filter checks](../operator-results.md#aligned-input-filters) used three convolutions plus concat on ResNet-18 (80,396,248 tracked peak bytes). AlexNet rose from 49 to 77 calls with peak live bytes falling from 47,408,176 to 47,190,400. These are combined checks; cycle and NoC costs are unknown.
 
-Resolve the [operation model build issue](../../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) and verify that TT-MLIR keeps the batch intact before testing device behaviour. Check whether native DRAM slicing already fits: packing alone (`4237fe1d`) matched all AlexNet filter tensors in 49 calls. Compare per-image TT-NN gathers where spatial slicing cannot fit. Check boundary-crossing tiles, shared output offsets, single images and oversized inputs.
+The [Blackhole mock](../../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) now keeps the batch intact. Check whether native DRAM slicing already fits: packing alone (`4237fe1d`) matched all AlexNet filter tensors in 49 calls. Compare per-image TT-NN gathers where spatial slicing cannot fit. Check boundary-crossing tiles, shared output offsets, single images and oversized inputs.
 
 ## 4. Unaligned sharded readback
 
