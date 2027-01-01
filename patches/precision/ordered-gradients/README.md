@@ -1,6 +1,6 @@
 # Ordered native gradients
 
-**Opt-in · reference TT-XLA and TT-MLIR.** Requires `training-forward` first.
+**Opt-in · TT-XLA and TT-MLIR.** Requires `training-forward` first.
 
 ## Problem
 

@@ -8,7 +8,7 @@
       "id": "infer-1", "config": "../presets/model-correctness.json",
       "where": {"experiment": "alexnet", "backward": "none"},
       "patches": [],
-      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
     },
     {
       "id": "level-2",
@@ -23,7 +23,7 @@
         ]
       },
       "patches": [],
-      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
+      "set": {"tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
     }
   ]
 }

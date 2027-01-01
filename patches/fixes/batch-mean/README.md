@@ -8,7 +8,7 @@ At 1×1 each channel has one value per image. When the batch mean lies exactly b
 
 ## Solution
 
-The [training fix](tt-metal/05-batch-mean.patch) reduces 1×1 spatial inputs across the batch in FP32, then casts the mean to BF16 with ties to even before centering. Other spatial sizes keep the existing reduction. The [aligned diff](tt-metal/05-batch-mean.aligned.patch) has the same implementation and regression with shorter include context so it applies after the [saved variance helper](../save-population-variance/README.md). Related: [TT-Metal #70123](https://github.com/tenstorrent/tt-metal/issues/70123).
+The [training fix](../../archive/fixes/batch-mean/tt-metal/05-batch-mean.patch) reduces 1×1 spatial inputs across the batch in FP32, then casts the mean to BF16 with ties to even before centering. Other spatial sizes keep the existing reduction. The [aligned diff](tt-metal/05-batch-mean.patch) has the same implementation and regression with shorter include context so it applies after the [saved variance helper](../save-population-variance/README.md). Related: [TT-Metal #70123](https://github.com/tenstorrent/tt-metal/issues/70123).
 
 ## Validation
 

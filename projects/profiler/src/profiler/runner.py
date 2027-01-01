@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from threading import Lock
 
 from tt_experiments import MODELS
-from tt_trace.artifacts import OUTPUT, SIMULATOR, WORKSPACE, save
+from tt_trace.artifacts import SIMULATOR, WORKSPACE, save
 from tt_trace.worker_log import fatal_worker_error
 
 from .build import TracyTools, stack_command, stack_root
@@ -24,8 +24,7 @@ from .provenance import digest
 
 def prepare(run, cfg, tracy: TracyTools | None):
     crank = cfg.get("frontend") == "crank"
-    stack = "aligned" if crank else cfg.get("stack")
-    lock = WORKSPACE / ("revisions.aligned.lock" if stack == "aligned" else "revisions.lock")
+    lock = WORKSPACE / "revisions.lock"
     if lock.exists():
         shutil.copyfile(lock, run / "inputs/revisions.lock")
     source = MODELS[cfg["experiment"]].source
@@ -37,7 +36,11 @@ def prepare(run, cfg, tracy: TracyTools | None):
         cfg["tracy_capture"] = tracy.version
         cfg["simulator_sha256"] = cfg["provenance"]["artifacts"]["libttsim.so"]
         root = stack_root(cfg["provenance"])
-        simulator = SIMULATOR if root == OUTPUT else root / "toolchains/ttsim/blackhole"
+        simulator = (
+            root / "toolchains/ttsim/blackhole"
+            if cfg["provenance"].get("performance_stack")
+            else SIMULATOR
+        )
         if crank:
             from .crank_stack import SIMULATOR as crank_simulator
 

@@ -52,6 +52,13 @@ def test_git_state(tmp_path, monkeypatch):
 def test_build_cache(monkeypatch, tmp_path):
     for name in ("TT_METAL_RUNTIME_ROOT", "TT_METAL_SIMULATOR", "TT_PJRT_PLUGIN_DIR"):
         monkeypatch.delenv(name, raising=False)
+    from profiler import crank_stack
+
+    monkeypatch.setattr(crank_stack, "BLACKHOLE_SHA256", "sim")
+    monkeypatch.setattr(build, "ALIGNED_ROOT", tmp_path / "stack")
+    req = build.ALIGNED_ROOT / "upstream/tt-xla/build/aligned-requirements.lock"
+    req.parent.mkdir(parents=True)
+    req.touch()
     inputs = {
         "image": "known-ci-image",
         "sources": {name: {"commit": "old"} for name in provenance.STACK},
@@ -61,7 +68,7 @@ def test_build_cache(monkeypatch, tmp_path):
     files = {"soc_descriptor.yaml": "soc", "libttsim.so": "sim", "libtt_metal.so": "lib"}
     cached = {"inputs": inputs, "artifacts": files}
     monkeypatch.setattr(build, "previous_build", lambda: cached)
-    monkeypatch.setattr(build, "build_inputs", lambda repos: repos)
+    monkeypatch.setattr(build, "build_inputs", lambda repos: repos.copy())
     monkeypatch.setattr(build, "artifacts", lambda: files.copy())
     monkeypatch.setattr(build, "digest", lambda _: "soc")
     calls = []
@@ -69,6 +76,7 @@ def test_build_cache(monkeypatch, tmp_path):
 
     def check(key):
         build.ensure_stack(tmp_path, key, None, None)
+        assert calls.pop(0)[1:] == ["scripts/bootstrap.py", "--check"]
 
     check(inputs)
     assert not calls
@@ -107,14 +115,15 @@ def test_suite_reuses_verified_tools_and_simulator(tmp_path, monkeypatch):
     monkeypatch.setattr(build, "run_stage", lambda *a: None)
     monkeypatch.setattr(runner, "SIMULATOR", tmp_path)
     (tmp_path / "soc_descriptor.yaml").write_text("arch: blackhole")
-    lookups = []
-
-    def lookup(name):
-        lookups.append(name)
-        return tmp_path / name if name != "memory" else None
-
-    version = "tracy-capture 0.13.3 test"
-    monkeypatch.setattr(build, "tool", lookup)
+    monkeypatch.setattr(build, "ALIGNED_ROOT", tmp_path)
+    monkeypatch.setattr(build, "PLUGIN", tmp_path / "plugin")
+    monkeypatch.setattr(build, "BACKEND", tmp_path / "backend")
+    directory = tmp_path / "toolchains/tracy"
+    directory.mkdir(parents=True)
+    for name in ("capture", "csvexport", "memory"):
+        (directory / f"tracy-{name}").touch()
+    record["environment_sha256"] = "test"
+    version = "tracy-capture 0.14.1 test"
     monkeypatch.setattr(
         subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, version + "\n")
     )
@@ -130,7 +139,7 @@ def test_suite_reuses_verified_tools_and_simulator(tmp_path, monkeypatch):
         cfg = load(run / "manifest.json")
         assert cfg["simulator_sha256"] == "sim"
         assert cfg["tracy_capture"] == version
-    assert lookups == ["capture", "csvexport", "memory"]
+    assert tools.memory == directory / "tracy-memory"
     version = "tracy-capture 0.12.0 test"
     with pytest.raises(ValueError, match="Unsupported Tracy version"):
         build.prepare_tracy(tmp_path, None, None)

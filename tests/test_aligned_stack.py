@@ -14,7 +14,7 @@ from profiler.campaign import validate
 from profiler.capture import manifest
 from profiler.cli import parser, request_from_args
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT, digest
-from tt_trace.artifacts import OUTPUT, WORKSPACE, load, save, saved_profile
+from tt_trace.artifacts import WORKSPACE, load, save, saved_profile
 from tt_trace.benchmarks import compare_metric
 from tt_trace.patches import (
     ALIGNED_PROMOTED,
@@ -25,50 +25,30 @@ from tt_trace.ranking import workload
 
 
 def test_stack_selection_and_replay(tmp_path):
-    ref = resolve_job(ProfileRequest(backend="ttsim")).profiles[0]
-    args = parser().parse_args(["run", "--backend", "ttsim", "--stack", "aligned"])
+    args = parser().parse_args(["run", "--backend", "ttsim"])
     aligned = resolve_job(request_from_args(args)).profiles[0]
     crank = resolve_job(ProfileRequest(backend="ttsim", frontend="crank")).profiles[0]
-    assert (ref.stack, aligned.stack, crank.stack) == ("reference", "aligned", "aligned")
-    assert [p.source_stack for p in (ref, aligned, crank)] == ["reference", "aligned", "crank"]
-    before, after = (manifest(tmp_path, p, {}) for p in (ref, aligned))
-    legacy = {k: v for k, v in before.items() if k not in ("stack", "frontend", "execution")}
-    assert resolve_job(saved_profile(legacy)).profiles == (ref,)
+    assert aligned.stack == crank.stack == "aligned"
+    assert [p.source_stack for p in (aligned, crank)] == ["aligned", "crank"]
+    after = manifest(tmp_path, aligned, {})
+    legacy = {k: v for k, v in after.items() if k not in ("stack", "frontend", "execution")}
     assert resolve_job(saved_profile(after)).profiles == (aligned,)
-    assert workload(legacy) == workload(before) != workload(after)
+    assert workload(legacy) != workload(after)
     assert "compiler stack" in compare_metric(legacy, after, "step", "span_cycles", 5)["warnings"]
-    for invalid in (
-        ProfileRequest(backend="cpu", stack="aligned"),
-        ProfileRequest(backend="ttsim", frontend="crank", stack="reference"),
-        {"version": 1, "profiles": [ref.preset(), {**aligned.preset(), "variant": "new"}]},
-        {
-            "version": 1,
-            "profiles": [ref.preset()],
-            "patches": ["aligned-conv-blocks"],
-            "patch_snapshot": {"suite": "original", "sha256": "a" * 64},
-        },
-    ):
-        with pytest.raises(ValueError, match="stack"):
-            resolve_job(invalid)
+    with pytest.raises(ValueError, match="stack"):
+        resolve_job({**aligned.preset(), "stack": "reference"})
+    with pytest.raises(SystemExit):
+        parser().parse_args(["run", "--stack", "reference"])
 
 
 def test_stack_roots_are_disjoint():
-    assert build.stack_root({}) == OUTPUT
-    assert build.stack_root({"runtime": "crank", "stack": "aligned"}) == CRANK_ROOT
-    assert build.stack_root({"runtime": "source", "stack": "aligned"}) == ALIGNED_ROOT
+    assert build.stack_root({}) == ALIGNED_ROOT
+    assert build.stack_root({"runtime": "crank"}) == CRANK_ROOT
     key = "a" * 64
-    original = build.stack_root({"performance_stack": key})
-    upgraded = build.stack_root({"performance_stack": key, "stack": "aligned"})
-    assert original == patches.CACHE / key
-    assert upgraded == ALIGNED_ROOT / "cache/performance" / key
-    assert build.stack_command(ALIGNED_ROOT, "build")[2:] == ["--aligned", "build"]
-    assert build.stack_command(upgraded, "worker")[2:] == [
-        "--aligned",
-        "--performance-stack",
-        upgraded,
-        "worker",
-    ]
-    assert "--aligned" not in build.stack_command(original, "worker")
+    private = build.stack_root({"performance_stack": key})
+    assert private == patches.CACHE / key == ALIGNED_ROOT / "cache/performance" / key
+    assert build.stack_command(ALIGNED_ROOT, "build")[2:] == ["build"]
+    assert build.stack_command(private, "worker")[2:] == ["--performance-stack", private, "worker"]
 
 
 def test_alignment_campaign_is_one_unpatched_diagnostic(tmp_path):
@@ -126,7 +106,7 @@ def test_aligned_costs_match_standard_layers(tmp_path):
         "resnet18_projection",
     ]
     for p in controls:
-        assert p["stack"] == "aligned" and p["backward"] == "native"
+        assert "stack" not in p and p["backward"] == "native"
         assert p["steps"] == 1 and not p["warmup"] and not p["device_timing"]
     assert timed["standard"]["profiles"] == [
         dict(p, warmup=1, steps=2, device_timing=True) for p in controls
@@ -141,7 +121,7 @@ def test_block_uses_aligned_standard_only(tmp_path):
     assert profile.stack == "aligned" and profile.experiment == "resnet18_block"
     assert profile.size == 8 and profile.backward == "native" and not profile.device_timing
     assert not job.suite.get("performance_patches")
-    standard = patches.patch_catalog()["aligned_fixes"]
+    standard = patches.patch_catalog()["standard_fixes"]
     assert standard == [
         "tt-xla/01-batch-norm-wheel.patch",
         "tt-mlir/01-scatter.patch",
@@ -180,77 +160,54 @@ def test_block_uses_aligned_standard_only(tmp_path):
         "tt-mlir/01-mock-mesh.patch",
         "tt-mlir/01-transpose-compute.patch",
     ]
-    assert not any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
+    assert any("population-variance" in p for p in patches.patch_catalog()["standard_fixes"])
 
 
 def test_named_library_keeps_the_original_series(tmp_path):
     root = WORKSPACE / "patches/fixes"
-    library = fix_library(root)
-    reference, aligned = library["reference"], library["aligned"]
-    assert len(reference) == 21 and len(aligned) == 36
-    assert list(reference) == patches.patch_catalog()["standard_fixes"]
-    assert set(root.rglob("*.patch")) == set(reference.values()) | set(aligned.values())
-    assert len(set(reference.values()) & set(aligned.values())) == 11
-    guard = "tt-mlir/06-bf16-roundtrip.patch"
-    assert reference[guard] == aligned[guard]
+    aligned = fix_library(root)
+    assert len(aligned) == 36
+    assert list(aligned) == patches.patch_catalog()["standard_fixes"]
+    assert set(root.rglob("*.patch")) == set(aligned.values())
     assert patches.patch_catalog()["crank_fixes"] == [
         key for key in aligned if key.startswith(("tt-mlir/", "tt-metal/"))
     ]
-    for series in library.values():
-        for name, path in series.items():
-            repo, filename = name.split("/")
-            assert path.parent.name == repo and path.parent.parent.parent == root
-            assert path.name in (filename, filename.replace(".patch", ".aligned.patch"))
-
+    for key, path in aligned.items():
+        assert path.parent.parent.parent == root
+        assert key == f"{path.parent.name}/{path.name}"
     groups = patches.patch_catalog()["fix_sets"]
-    assert {k: len(v) for k, v in groups.items()} == {"reference": 19, "aligned": 32, "crank": 31}
-    assert groups["reference"]["batch-norm-running-var"] == [
-        "pytorch-xla/01-batch-norm-running-var.patch",
-        "tt-xla/01-batch-norm-wheel.patch",
-    ]
-    assert groups["aligned"]["batch-norm-running-var"] == ["tt-xla/01-batch-norm-wheel.patch"]
+    assert {k: len(v) for k, v in groups.items()} == {"xla": 32, "crank": 31}
+    assert groups["xla"]["batch-norm-running-var"] == ["tt-xla/01-batch-norm-wheel.patch"]
     assert groups["crank"] == {
-        k: v for k, v in groups["aligned"].items() if k != "batch-norm-running-var"
+        k: v for k, v in groups["xla"].items() if k != "batch-norm-running-var"
     }
     with pytest.raises(ValueError, match="standard fix"):
         patches.import_patch("conv-blocks", "tt-metal", root / "README.md")
-
-    # Same implementation and regression; the saved-statistics helper changes include context.
     key = "tt-metal/05-batch-mean.patch"
-    assert reference[key] != aligned[key]
-
-    def edits(path):
-        return [line for line in path.read_bytes().splitlines() if line.startswith((b"+", b"-"))]
-
-    assert edits(reference[key]) == edits(aligned[key])
-    for series in (reference, aligned):
-        path = tmp_path / "fixes.json"
-        save(path, {key: digest(series[key])})
-        assert dict(patches.referenced_fixes(path)) == {key: series[key].read_bytes()}
+    path = tmp_path / "fixes.json"
+    save(path, {key: digest(aligned[key])})
+    assert dict(patches.referenced_fixes(path)) == {key: aligned[key].read_bytes()}
 
 
-@pytest.mark.parametrize("stack", ["reference", "aligned"])
 @pytest.mark.parametrize(
-    "fault", ["path", "duplicate", "checksum", "linked", "missing", "extra", "collision", "split"]
+    "fault", ["path", "duplicate", "checksum", "linked", "missing", "extra", "collision"]
 )
-def test_fix_manifest_rejects_invalid_inputs(tmp_path, stack, fault):
+def test_fix_manifest_rejects_invalid_inputs(tmp_path, fault):
     root = tmp_path / "fixes"
     shutil.copytree(WORKSPACE / "patches/fixes", root)
     path = root / "series.json"
     data = json.loads(path.read_text())
     key = "tt-metal/05-batch-mean.patch"
-    file = fix_library(root)[stack][key]
+    file = fix_library(root)[key]
     if fault == "path":
-        data[stack]["../" + key] = data[stack][key]
+        data["../" + key] = data[key]
     if fault == "checksum":
         file.write_text("changed")
     if fault == "extra":
         file.with_name("unlisted.patch").write_text("extra")
-    if fault in ("collision", "split"):
+    if fault == "collision":
         dest = root / "conv-blocks/tt-metal" / file.name
         shutil.copyfile(file, dest)
-        if fault == "split":
-            file.unlink()
     if fault in ("linked", "missing"):
         other = tmp_path / "moved"
         file.rename(other)
@@ -258,7 +215,7 @@ def test_fix_manifest_rejects_invalid_inputs(tmp_path, stack, fault):
             file.symlink_to(other)
     text = json.dumps(data)
     if fault == "duplicate":
-        entry = f'"{key}": "{data[stack][key]}"'
+        entry = f'"{key}": "{data[key]}"'
         text = text.replace(entry, f"{entry}, {entry}")
     path.write_text(text)
     with pytest.raises(ValueError, match="fix|registered patches"):
@@ -351,12 +308,9 @@ def test_aligned_promotion_preserves_saved_selection(tmp_path, monkeypatch, sele
         with pytest.raises(ValueError, match="standard aligned"):
             patches.read_series({"patches": [name]}, tmp_path)
         for key in ids:
-            source = library["aligned"][key]
+            source = library[key]
             relative = f"{name}/{key}"
-            if name in LAYOUT_FIXES or name in FILTER_FIXES:
-                assert source == library["reference"][key]
-            else:
-                assert key not in library["reference"]
+            if name not in LAYOUT_FIXES and name not in FILTER_FIXES:
                 assert source == WORKSPACE / "patches/fixes" / relative
             files[relative] = source.read_bytes()
             dest = folder / "patches/candidates" / relative
@@ -401,6 +355,16 @@ def test_layout_recovery_matches_matrix(tmp_path):
         assert not suite["fail_fast"] and suite["workers"] == 4
 
 
+def archived_fixes(path):
+    """Reassemble historical byte fixtures without making them build inputs."""
+    active = aligned_fixes(WORKSPACE / "patches/fixes")
+    evidence = WORKSPACE / "patches/archive/fixes"
+    for key, expected in load(path).items():
+        file = next(evidence.glob("*/" + key), active.get(key))
+        assert file and digest(file) == expected
+        yield key, file.read_bytes()
+
+
 def test_split_cnn_snapshot(tmp_path):
     name = "aligned-cnn"
     active = set(patches.available("candidate"))
@@ -409,7 +373,7 @@ def test_split_cnn_snapshot(tmp_path):
     with pytest.raises(ValueError, match="split"):
         patches.read_series({"patches": [name]}, tmp_path)
     root = WORKSPACE / "patches/archive/candidates"
-    original = dict(patches.referenced_fixes(root / name / "fixes.json"))
+    original = dict(archived_fixes(root / name / "fixes.json"))
     path = "tt-metal/03-conv-partials.patch"
     original[path] = (root / "aligned-conv-partials" / path).read_bytes()
     folder = tmp_path / "suites/original"
@@ -564,7 +528,7 @@ def test_archived_convolution_snapshots(tmp_path, names, series_hash):
             )
             entries = {key: aligned_fixes(root / "fixes")[key].read_bytes()}
         elif (source / "fixes.json").exists():
-            entries = dict(patches.referenced_fixes(source / "fixes.json"))
+            entries = dict(archived_fixes(source / "fixes.json"))
         else:
             entries = {
                 str(p.relative_to(source)): p.read_bytes() for p in sorted(source.glob("*/*.patch"))
@@ -591,7 +555,7 @@ def test_candidate_rejects_changed_or_escaping_fix(tmp_path, monkeypatch):
     file.write_text("original")
     (file.parent.parent / "README.md").write_text("guide")
     ids = {"tt-metal/01-example.patch": digest(file)}
-    save(tmp_path / "fixes/series.json", {"reference": ids, "aligned": ids})
+    save(tmp_path / "fixes/series.json", ids)
     path = tmp_path / "fixes.json"
     save(path, {"tt-metal/01-example.patch": digest(file)})
     file.write_text("edited")
@@ -615,7 +579,7 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
     (other / "README.md").write_text("test guard")
     (repo / "01-guard").symlink_to(other)
     ids = {"tt-metal/01-guard.patch": digest(file)}
-    save(tmp_path / "fixes/series.json", {"reference": ids, "aligned": ids})
+    save(tmp_path / "fixes/series.json", ids)
     with pytest.raises(ValueError, match="linked"):
         patches.patch_catalog()
     path = tmp_path / "fixes.json"
@@ -624,14 +588,12 @@ def test_linked_fix_folder_cannot_enter_catalog_or_candidate(tmp_path, monkeypat
         list(patches.referenced_fixes(path))
 
 
-@pytest.mark.parametrize(
-    "stack,root", [("reference", OUTPUT), ("aligned", ALIGNED_ROOT), ("crank", CRANK_ROOT)]
-)
+@pytest.mark.parametrize("stack,root", [("xla", ALIGNED_ROOT), ("crank", CRANK_ROOT)])
 def test_promoted_series_against_actual_sources(stack, root):
     if not (root / "upstream/tt-metal/.git").exists():
         pytest.skip(f"requires {stack} bootstrap")
     subprocess.run(
-        [sys.executable, "-B", "scripts/bootstrap.py", "--stack", stack, "--check"],
+        [sys.executable, "-B", "scripts/bootstrap.py", "--frontend", stack, "--check"],
         cwd=WORKSPACE,
         check=True,
     )
@@ -658,7 +620,7 @@ def test_overlay_against_actual_sources(tmp_path, monkeypatch, level):
     }
     op_model.prepare_runtime(tmp_path, cfg, metal)
     assert cfg["op_model"]["grid_xy"] == [13, 10]
-    assert cfg["noc_firmware"]["original_sha256"] == firmware.ALIGNED_BRISC_SHA256
+    assert cfg["noc_firmware"]["original_sha256"] == firmware.BRISC_SHA256
     patched = (inputs / "brisc.cc").read_text()
     assert patched.rindex("RUN_MSG_DONE") > patched.index("Host dispatch: the BRISC-FW")
-    assert digest(metal / firmware.BRISC) == firmware.ALIGNED_BRISC_SHA256
+    assert digest(metal / firmware.BRISC) == firmware.BRISC_SHA256

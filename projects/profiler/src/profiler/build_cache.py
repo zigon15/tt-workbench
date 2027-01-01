@@ -16,7 +16,7 @@ from tt_trace.layout import read_stores
 
 from . import patches
 from .events import Progress
-from .provenance import ALIGNED_ROOT, STACK
+from .provenance import STACK
 
 # Only discard reproducible build products. Retain source repositories,
 # submodules, Python environments, historical build records and unknown files.
@@ -203,7 +203,7 @@ def automatic(cache, output, current, notify):
 def command(args):
     from .build import build_lock
 
-    cache = ALIGNED_ROOT / "cache/performance" if args.stack == "aligned" else patches.CACHE
+    cache = patches.CACHE
     policy = cache.parent / "retention.json"
     with build_lock(True):
         if args.auto_days is not None:
@@ -215,7 +215,7 @@ def command(args):
                 save(policy, {"days": args.auto_days, "store": str(args.output.resolve())})
             else:
                 policy.unlink(missing_ok=True)
-            print(json.dumps({"auto_days": args.auto_days, "stack": args.stack}))
+            print(json.dumps({"auto_days": args.auto_days}))
             return 0
         rows = retain(cache, args.output, args.days, apply=args.yes)
         if args.json:

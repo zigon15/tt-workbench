@@ -9,7 +9,7 @@ from profiler import patches
 from profiler.api import resolve_job
 from profiler.provenance import ALIGNED_ROOT, CRANK_ROOT
 from tt_trace.artifacts import WORKSPACE
-from tt_trace.patches import ALIGNED_CANDIDATES, aligned_fixes
+from tt_trace.patches import aligned_fixes
 
 XLA = [
     "aligned-native-matmul",
@@ -51,9 +51,8 @@ def test_segmented_halo_geometry(tmp_path):
 
 
 def test_frontend_and_dependency_selection(tmp_path):
-    assert set(XLA) <= ALIGNED_CANDIDATES
     assert set(XLA + CRANK) <= set(patches.available("candidate"))
-    profile = {"version": 1, "backend": "ttsim", "experiment": "tiny_mlp", "stack": "aligned"}
+    profile = {"version": 1, "backend": "ttsim", "experiment": "tiny_mlp"}
 
     def resolve(names, **options):
         return resolve_job(
@@ -66,21 +65,30 @@ def test_frontend_and_dependency_selection(tmp_path):
     )
     with pytest.raises(ValueError, match="requires --candidate aligned-native-halo"):
         resolve(["aligned-segmented-halo"])
-    with pytest.raises(ValueError, match="requires --stack aligned"):
+    with pytest.raises(ValueError, match="stack"):
         resolve(XLA, stack="reference")
-    with pytest.raises(ValueError, match="--frontend crank"):
-        resolve(CRANK)
+    for frontend in ("xla", "crank"):
+        job = resolve(XLA + CRANK, frontend=frontend, execution="compiled")
+        assert job.suite["performance_patches"] == XLA + CRANK
+        with pytest.raises(ValueError, match="requires --candidate"):
+            resolve(["aligned-segmented-halo", "aligned-native-halo"], frontend=frontend)
+    for name in ("crank-parameter-tiling", "crank-spatial-embedding", "crank-pool-flatten"):
+        with pytest.raises(ValueError, match="--frontend crank"):
+            resolve([name])
+        resolve([name], frontend="crank")
+    with pytest.raises(ValueError, match="targets TT-XLA"):
+        resolve(["compiler-controls"], frontend="crank")
 
 
+@pytest.mark.parametrize("root", [ALIGNED_ROOT, CRANK_ROOT], ids=["xla", "crank"])
 @pytest.mark.parametrize(
-    "root,repo,names,removed",
+    "repo,names,removed",
     [
-        (CRANK_ROOT, "tt-metal", CRANK, {"01-scatter-row.patch"}),
         (
-            ALIGNED_ROOT,
             "tt-metal",
-            XLA,
+            XLA + CRANK,
             {
+                "01-scatter-row.patch",
                 "01-validate-transposed-a.patch",
                 "01-check-reuse-transpose-a.patch",
                 "01-check-reuse-transpose-b.patch",
@@ -88,13 +96,12 @@ def test_frontend_and_dependency_selection(tmp_path):
             },
         ),
         (
-            ALIGNED_ROOT,
             "tt-mlir",
-            XLA,
+            XLA + CRANK,
             {"07-sharded-readback.patch", "10-conv-halo-capacity.patch"},
         ),
     ],
-    ids=["crank-metal", "xla-metal", "xla-mlir"],
+    ids=["metal", "mlir"],
 )
 def test_private_tree_replaces_only_matching_fixes(
     root, repo, names, removed, tmp_path, monkeypatch

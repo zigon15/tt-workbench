@@ -14,14 +14,14 @@ def write(path, content):
     path.write_text(content)
 
 
-@pytest.mark.parametrize("stack", ["reference", "aligned", "crank"])
+@pytest.mark.parametrize("stack", ["xla", "aligned", "crank"])
 def test_snapshot_worker_mounts(tmp_path, stack):
     output = tmp_path / "output"
     source = output / ".tt-runtime/source"
     capture = output / "experiments/single/test"
     cache = output / "cache/kernels/test"
     (capture / "logs").mkdir(parents=True)
-    installation = output if stack == "reference" else output / "stacks" / stack
+    installation = output / "stacks" / stack
     upstream = installation / "upstream"
     mlir = upstream / "tt-mlir"
     xla = upstream / "tt-xla"
@@ -34,7 +34,7 @@ def test_snapshot_worker_mounts(tmp_path, stack):
         "scripts/blackhole-env.sh",
         "packages/tt-trace/src/tt_trace/__init__.py",
         "packages/tt-trace/src/tt_trace/layout.py",
-        "revisions.aligned.lock",
+        "revisions.lock",
     ):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(WORKSPACE / name, source / name)
@@ -62,7 +62,7 @@ Path("finished").touch()
     )
     real = os.environ.get("TEST_SNAPSHOT_PODMAN") == "1"
     tag = "dt-906d92a39a949921327eeb98f01a73fb81c6a6c37beab00ab8a5ea8c9033b228"
-    if stack != "aligned" and real:
+    if stack == "crank" and real:
         repo = "tt-mlir" if stack == "crank" else "tt-xla"
         image = f"ghcr.io/tenstorrent/{repo}/{repo}-ci-ubuntu-24-04"
         tags = subprocess.check_output(
@@ -92,7 +92,7 @@ Path("finished").touch()
         write(tmp_path / "podman", '#!/bin/bash\nprintf "%s\\n" "$@"\n')
         (tmp_path / "podman").chmod(0o755)
         env["PATH"] = f"{tmp_path}:{env['PATH']}"
-    args = ["--aligned"] if stack == "aligned" else []
+    args = []
     result = subprocess.run(
         ["bash", source / "scripts" / script, *args, "worker", capture],
         env=env,

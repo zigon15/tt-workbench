@@ -1,6 +1,6 @@
 # Full-precision convolution reload
 
-**Opt-in · reference TT-Metal.** Preserve the last intermediate sum when Blackhole convolution uses the L1 accumulator.
+**Historical · unavailable on the shared TT-Metal pin.** Preserve the last intermediate sum when Blackhole convolution uses the L1 accumulator.
 
 ## Problem
 
@@ -8,7 +8,7 @@ The packer can combine intermediate blocks in local memory. A bias-free convolut
 
 ## Solution
 
-[TT-Metal](tt-metal/01-reload.patch) reloads the last bias-free partial at full precision for eligible multi-block Blackhole convolutions, including L1 accumulation. This extends the [standard partial-sum fix](../../fixes/conv-fp32/README.md).
+[TT-Metal](tt-metal/01-reload.patch) reloads the last bias-free partial at full precision for eligible multi-block Blackhole convolutions, including L1 accumulation. This extends the [standard partial-sum fix](../../archive/fixes/conv-fp32/README.md).
 
 The sharded and width-sharded factories configure unpacking for FP32 destinations when there are multiple reduction blocks, no bias and tiled output. The sharded path retains the 1D depthwise exclusion.
 

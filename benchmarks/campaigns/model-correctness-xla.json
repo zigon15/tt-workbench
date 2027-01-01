@@ -6,7 +6,7 @@
   "stages": [
     {
       "id": "level-1", "config": "../presets/model-correctness.json", "patches": [],
-      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
     },
     {
       "id": "resnet-sizes", "patches": [],
@@ -18,21 +18,21 @@
           {"version": 1, "experiment": "resnet18", "size": 224, "variant": "train-224", "backend": "ttsim", "backward": "native", "steps": 1}
         ]
       },
-      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
+      "set": {"tt_mode": "default", "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true}
     },
     {
       "id": "level-0", "config": "../presets/model-correctness.json", "patches": [],
-      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true}
+      "set": {"tt_mode": "default", "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true}
     },
     {
       "id": "level-2-infer", "config": "../presets/model-correctness.json", "patches": [],
       "where": {"backward": "none"},
-      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
+      "set": {"tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
     },
     {
       "id": "level-2-train", "config": "../presets/model-correctness.json", "patches": [],
       "where": {"variant": "train"},
-      "set": {"stack": "aligned", "tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
+      "set": {"tt_mode": "default", "optimization_level": 2, "math_fidelity": "hifi4", "fp32_acc": true}
     }
   ]
 }

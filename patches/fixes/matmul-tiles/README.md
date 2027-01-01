@@ -1,6 +1,6 @@
 # Empty matmul tiles
 
-**Standard · TT-NN · both TT-XLA stacks and TT-Crank.** Reject invalid matmul layouts during search.
+**Standard · TT-NN · TT-XLA and TT-Crank.** Reject invalid matmul layouts during search.
 
 ## Problem
 

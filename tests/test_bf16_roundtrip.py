@@ -28,7 +28,7 @@ def test_roundtrip_is_a_standalone_diagnostic(tmp_path):
     suite = {"version": 1, "profiles": [profile]}
     control = resolve_job(suite, tmp_path)
     assert not control.suite.get("performance_patches")
-    with pytest.raises(ValueError, match="standard reference fix"):
+    with pytest.raises(ValueError, match="standard fix"):
         resolve_job({**suite, "patches": ["bf16-roundtrip"]}, tmp_path)
     with pytest.raises(ValueError, match="benchmark models"):
         resolve_job(

@@ -31,9 +31,12 @@ index 00000000..8fd622ea
 +    assert torch.equal(ttnn.to_torch(running_mean).flatten(), mean)
 +    torch.testing.assert_close(ttnn.to_torch(out), ref, atol=0, rtol=0.01)
 diff --git a/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
+index b6c5ad58..de396da0 100644
 --- a/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
 +++ b/ttnn/cpp/ttnn/operations/normalization/batch_norm/batch_norm.cpp
-@@ -7,4 +7,5 @@
+@@ -5,6 +5,7 @@
+ #include "batch_norm.hpp"
+
  #include "device/batch_norm_device_operation.hpp"
 +#include "ttnn/operations/copy/typecast/typecast.hpp"
  #include "ttnn/operations/data_movement/clone/clone.hpp"

@@ -1,12 +1,12 @@
 # TT-XLA and TT-Crank compiler alignment
 
-TT-XLA defaults to Reference. Aligned TT-XLA and TT-Crank share backend pins and fixes. Keep each suite on one frontend and stack. Compare each frontend against its own control: worker PyTorch, frontend lowering and execution mode differ.
+TT-XLA and TT-Crank share a single [revision lock](../revisions.lock), simulator release and ordered backend fixes. Each frontend owns its build and Python environment. Compare against a control on the same frontend: worker PyTorch, graph lowering and execution mode differ.
 
 ## Configurations
 
-| Component | TT-XLA reference | TT-XLA aligned | TT-Crank aligned |
+| Component | Historical TT-XLA (offline results only) | TT-XLA | TT-Crank |
 |---|---|---|---|
-| Source lock | [reference](../revisions.lock) | [aligned](../revisions.aligned.lock) | [aligned](../revisions.aligned.lock) |
+| Source lock | Preserved in captures | [Shared](../revisions.lock) | [Shared](../revisions.lock) |
 | TT-XLA base | `9570c9b7` | `9570c9b7` | — |
 | TT-MLIR | `c282803f` | `7dfb8586` | `7dfb8586` |
 | TT-Metal / TT-NN | `d04395ed` | `cffd1752` | `cffd1752` |
@@ -17,13 +17,13 @@ TT-XLA defaults to Reference. Aligned TT-XLA and TT-Crank share backend pins and
 | [Named fixes](../patches/fixes/README.md) | 19 | 32 | 31 |
 | [Manifest entries](../patches/fixes/series.json) | 21 | 35 backend + wheel adapter | 35 backend |
 
-The [original Crank fixes](crank.md#candidate-decisions) and the [level 2 fixes](crank.md#level-2-scatter-and-compiler-queries) include seven Crank-only changes and four shared fixes: cast truncation, BF16 rounding, scatter output validation and transposed convolution queries. Reference TT-XLA retains its original series.
+The [original Crank fixes](crank.md#candidate-decisions) and the [level 2 fixes](crank.md#level-2-scatter-and-compiler-queries) include seven Crank-only changes and four shared fixes: cast truncation, BF16 rounding, scatter output validation and transposed convolution queries. The reference column documents the earlier comparison baseline. Its compiler is no longer selectable.
 
 ## Reproduce
 
-Follow [isolated setup](setup.md#isolated-stack) with `--stack aligned` for XLA or use the [Crank extension](crank.md#build-and-run). XLA requires StableHLO and PJRT. Crank has a separate native extension and virtual environment. Keep writable builds separate in `output/stacks/{aligned,crank}/`. Podman maps relocated XLA sources to the original CMake path; keep Crank at its build path.
+Follow [isolated setup](setup.md#isolated-stack) for XLA or use the [Crank extension](crank.md#build-and-run). XLA requires StableHLO and PJRT. Crank has a separate native extension and virtual environment. Keep writable builds separate in `output/stacks/{xla,crank}/`. Existing XLA installations under `stacks/aligned` stay in place to preserve absolute paths.
 
-`bash scripts/stack.sh --aligned configure` checks both CMake configurations. `uv run tt-profile build stack --stack aligned` rebuilds XLA (`JOBS`, `ALIGNED_BUILD_MEMORY`, defaults four jobs and 16 GiB). Both workers verify loaded libraries and require the same TT-Sim release binary.
+`bash scripts/stack.sh configure` checks both CMake configurations. `uv run tt-profile build stack` rebuilds XLA. Both workers verify loaded libraries and require the same TT-Sim release binary.
 
 ## Compatibility findings
 
@@ -37,7 +37,7 @@ With the verified descriptor prepared at level 0, aligned TT-XLA `c114c44a` (sna
 
 ## Fix audit
 
-The [manifest](../patches/fixes/series.json) defines the ordered selections. Of 21 reference entries, 14 are shared, four apply without being selected, two regress on aligned and one is source-only. Apply the running-variance correction once. No complete upstream replacement was identified.
+The [manifest](../patches/fixes/series.json) defines the ordered selections. Of 21 historical reference entries, 14 are shared, four apply without being selected, two regress on aligned and one is source-only. Apply the running-variance correction once. No complete upstream replacement was identified.
 
 | Reference fix | Aligned disposition | Evidence and limits |
 |---|---|---|

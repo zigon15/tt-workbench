@@ -1,6 +1,6 @@
 # FP32 convolution partial sums
 
-**Standard · reference TT-XLA on Blackhole.** Requires [correct reduction block counts](../conv-blocks/README.md).
+**Historical · reference TT-XLA on Blackhole.** Requires [correct reduction block counts](../../../fixes/conv-blocks/README.md).
 
 ## Problem
 
@@ -26,11 +26,15 @@ The [program factory](tt-metal/03-conv-partials.patch) checks whether the larger
 
 ## Validation
 
-`test_two_block_partial_cancellation` and `test_width_sharded_partial_cancellation` in `test_conv2d_partials.py` expose lost residuals. The [aligned port](../../../docs/stack-alignment.md#fix-audit) passed all three cancellation cases after 01 and 02 alone failed them. `set_compute_kernel_config/conv2d_packer_l1_acc_tristate.mlir` checks the compiler default and explicit disable. The [aligned experiment](../../archive/candidates/aligned-conv-fp32/README.md) introduced new mask errors and is excluded from that stack.
+`test_two_block_partial_cancellation` and `test_width_sharded_partial_cancellation` in `test_conv2d_partials.py` expose lost residuals. The [aligned port](../../../../docs/stack-alignment.md#fix-audit) passed all three cancellation cases after 01 and 02 alone failed them. `set_compute_kernel_config/conv2d_packer_l1_acc_tristate.mlir` checks the compiler default and explicit disable. The [aligned experiment](../../candidates/aligned-conv-fp32/README.md) introduced new mask errors and is excluded from that stack.
 
 ## Limitations
 
-The spill path excludes 1D depthwise convolution. If the extra buffer cannot fit, the original rounding risk remains. The separate [optional reload change](../../performance/fp32-reload/README.md) covers the final bias-free reload with L1 accumulation enabled.
+The spill path excludes 1D depthwise convolution. If the extra buffer cannot fit, the original rounding risk remains. The separate [optional reload change](../../../performance/fp32-reload/README.md) covers the final bias-free reload with L1 accumulation enabled.
+
+## Retirement decision
+
+The shared stack excludes both changes because the ports introduced mask errors. Reconsider only with matched gradient and activation evidence.
 
 ## Upstream status
 

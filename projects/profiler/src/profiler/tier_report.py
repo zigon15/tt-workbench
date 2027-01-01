@@ -126,11 +126,20 @@ def comparisons(spec, records, baseline=None, *, baseline_spec=None):
             ] = (row, meta)
     for pair in pairs.values():
         outcome = "insufficient evidence"
-        if controls or (baseline_spec and baseline_spec["controls"]):
-            outcome = "XLA only; unsupported on Crank"
+        controlled = {stage.split("-")[0] for stage in controls}
+        if baseline_spec:
+            controlled.update(stage.split("-")[0] for stage in baseline_spec["controls"])
+        if controlled == {"xla"}:
+            outcome = "XLA only; transfer comparison unsupported"
+        elif controlled == {"crank"}:
+            outcome = "Crank only; transfer comparison unsupported"
         elif "xla" in pair and "crank" in pair:
             xla, crank = pair["xla"], pair["crank"]
-            if all(v[0]["saved_pct"] is not None for v in (xla, crank)):
+            if controlled and xla[1].get("provenance", {}).get("performance_patches") != crank[
+                1
+            ].get("provenance", {}).get("performance_patches"):
+                outcome = "different patch selections"
+            elif all(v[0]["saved_pct"] is not None for v in (xla, crank)):
                 if any(
                     xla[1].get(k) != crank[1].get(k) for k in ("model_sha256", "fixture_sha256")
                 ):

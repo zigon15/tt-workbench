@@ -1,6 +1,6 @@
 # Channels-last inference
 
-**Opt-in · reference TT-XLA.** Keep compatible operations in a shared layout between inference convolutions.
+**Opt-in · TT-XLA.** Keep compatible operations in a shared layout between inference convolutions.
 
 ## Problem
 

@@ -10,10 +10,11 @@ from tempfile import TemporaryDirectory
 from tt_trace.artifacts import METAL, OUTPUT, load, save
 from tt_trace.ranking import fingerprint
 
+from .crank_stack import BLACKHOLE_SHA256
 from .firmware import BRISC, prepare_firmware
 
 P150 = Path("tt_metal/third_party/umd/tests/cluster_descriptor_examples/blackhole_P150.yaml")
-SIMULATOR_SHA256 = "98eb002f3a60374521d393da9649fbef22a5b197aad56460df72b3227d9b6be6"
+SIMULATOR_SHA256 = BLACKHOLE_SHA256
 SOC_SHA256 = "2aa71c2d4321c186d2958ee05a82db4c4c405c4420ed31c1d592f490994942ef"
 RUNTIME_CACHE = OUTPUT / "cache/runtime"
 P150_SHA256 = "b73a6384954e0166a2e835a121c40a99619fec5ee020d863a0ee43a4192b39ad"
@@ -40,12 +41,7 @@ def prepare_runtime(run, cfg, metal=None):
         return
     if "TT_METAL_RUNTIME_ROOT" in os.environ or "TT_PJRT_PLUGIN_DIR" in os.environ:
         return
-    expected = SIMULATOR_SHA256
-    if cfg.get("stack") == "aligned":
-        from .crank_stack import BLACKHOLE_SHA256
-
-        expected = BLACKHOLE_SHA256
-    if cfg.get("simulator_sha256") != expected or not _matches(
+    if cfg.get("simulator_sha256") != SIMULATOR_SHA256 or not _matches(
         run / "inputs/soc_descriptor.yaml", SOC_SHA256
     ):
         return

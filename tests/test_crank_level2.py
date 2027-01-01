@@ -87,7 +87,7 @@ def test_profiled_simulator_log_filter(tmp_path):
         pytest.skip("requires TT-Crank sources and a host C++ compiler")
     pin = next(
         line.split()[2]
-        for line in (WORKSPACE / "revisions.aligned.lock").read_text().splitlines()
+        for line in (WORKSPACE / "revisions.lock").read_text().splitlines()
         if line.startswith("tt-mlir ")
     )
     source = "tt-crank/src/common"

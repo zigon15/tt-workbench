@@ -9,12 +9,11 @@ from pathlib import Path
 
 from tt_experiments import MODELS, benchmark_names
 from tt_trace.artifacts import load, resolve_run, step_counts, suite_key, validate_variant
-from tt_trace.patches import ALIGNED_CANDIDATES, CRANK_PREFIX, CRANK_REPOS
 from tt_trace.ranking import TOLERANCES
 
 from .frontends import FRONTENDS, selection
 from .optimizations import ALL_OPTIONS, MAXIMUM_PERFORMANCE, OPTIONS, SNAPSHOT_OPTIONS
-from .patches import patch_catalog, read_series, validate_selection
+from .patches import patch_catalog, validate_compatibility, validate_selection
 
 PRECISION = {"cpu": "float32", "ttsim": "bfloat16"}
 DEFAULT_WORKERS = 6
@@ -25,7 +24,6 @@ DEFAULTS = {"seed": 7, "steps": 2, "timeout": None, "tt_mode": "metadata"}
 CHOICES = {
     "backend": list(PRECISION),
     "frontend": list(FRONTENDS),
-    "stack": list(FRONTENDS["xla"].stacks),
     "execution": list(dict.fromkeys(m for f in FRONTENDS.values() for m in f.execution)),
     "precision": list(TOLERANCES),
     "backward": list(dict.fromkeys(p for m in MODELS.values() for p in m.backward_paths)),
@@ -101,6 +99,9 @@ def preset(data):
             valid = type(value) is int
         elif key in TOLERANCES["float32"]:
             valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
+        elif key == "stack" and value == "aligned" and options.get("backend") == "ttsim":
+            # Historical aligned manifests carry this provenance field.
+            continue
         elif key == "tt_python":
             raise ValueError("Remove tt_python from this preset to use the source-built TT stack")
         elif key in ("reference", "name", "description", "probe_relu", "probe_batchnorm"):
@@ -118,7 +119,7 @@ class Profile:
     experiment: str
     backend: str
     frontend: str
-    stack: str | None
+    stack: str | None  # Resolved provenance for manifests and runtime estimates.
     execution: str
     steps: int
     seed: int
@@ -154,6 +155,7 @@ class Profile:
 
     def preset(self):
         values = asdict(self)
+        values.pop("stack")
         values.update(values.pop("tolerances"))
         values.update(values.pop("optimizations"))
         if self.reference:
@@ -179,6 +181,10 @@ def load_reference(path, experiment, backward):
 
 def resolve(output, options):
     request = {k: v for k, v in options.items() if v is not None}
+    if "stack" in request and (request["stack"] != "aligned" or request.get("backend") != "ttsim"):
+        raise ValueError(
+            "Unsupported compiler stack; historical reference results are offline only"
+        )
     values = {**DEFAULTS, **request}
     backend = values.get("backend", "cpu")
     reference = None
@@ -204,10 +210,6 @@ def resolve(output, options):
         )
     precision = values.get("precision", PRECISION[backend])
     frontend, execution = selection(backend, request, precision)
-    stacks = FRONTENDS[frontend].stacks
-    stack = request.get("stack", stacks[0] if stacks else None)
-    if stack is not None and stack not in stacks:
-        raise ValueError(f"Unsupported stack {stack} for {frontend}")
     if experiment == "dynamic_mlp" and execution == "compiled":
         raise ValueError("Dynamic MLP reads a Python scalar. Choose regional or eager execution.")
     if experiment == "batchnorm_check" and "steps" not in request:
@@ -301,7 +303,7 @@ def resolve(output, options):
         refresh_fixture=values.get("refresh_fixture"),
         backend=backend,
         frontend=frontend,
-        stack=stack,
+        stack="aligned" if backend == "ttsim" else None,
         execution=execution,
         steps=values["steps"],
         seed=values["seed"],
@@ -373,26 +375,10 @@ def resolve_suite_config(output, data):
         raise ValueError("Suite models must share the same backend")
     if len({p.frontend for p in profiles}) != 1:
         raise ValueError("Suite models must share the same frontend")
-    if len({p.stack for p in profiles}) != 1:
-        raise ValueError("Suite models must share the same stack")
     validate_selection(data)
     names = data.get("performance_patches", [])
-    if names and profiles[0].frontend == "crank":
-        if not all(name.startswith(CRANK_PREFIX) for name in names):
-            raise ValueError("TT-Crank accepts only crank- candidate fixes")
-        kinds = {}
-        _, files = read_series(data, output, kinds=kinds)
-        if set(kinds.values()) != {"candidate"} or any(
-            path.split("/")[1] not in CRANK_REPOS for path in files
-        ):
-            raise ValueError("TT-Crank candidates must target tt-mlir or tt-metal")
-    elif any(name.startswith(CRANK_PREFIX) for name in names):
-        raise ValueError("Crank candidate fixes require --frontend crank")
-    aligned = ALIGNED_CANDIDATES.intersection(names)
-    if aligned and profiles[0].stack != "aligned":
-        raise ValueError(f"The {min(aligned)} candidate requires --stack aligned")
-    if "aligned-segmented-halo" in aligned and "aligned-native-halo" not in aligned:
-        raise ValueError("aligned-segmented-halo requires --candidate aligned-native-halo")
-    if data.get("performance_patches") and profiles[0].backend != "ttsim":
+    if names and profiles[0].backend != "ttsim":
         raise ValueError("Optional patches require a TT-Sim suite")
+    if names:
+        validate_compatibility(data, output, profiles[0].frontend)
     return profiles

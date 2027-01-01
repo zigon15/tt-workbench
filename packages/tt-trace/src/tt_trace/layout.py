@@ -3,6 +3,18 @@
 from pathlib import Path
 
 
+def xla_root(output):
+    """Keep installed Ninja and venv paths intact. Fresh installations use xla."""
+    stacks = output / "stacks"
+    root = stacks / "xla"
+    installed = stacks / "aligned"
+    if not root.exists() and (installed / "upstream").is_dir():
+        root = installed
+    if root.resolve() != root:
+        raise ValueError("Linked TT-XLA installation")
+    return root
+
+
 def grouped(root):
     marker = root.parent / ".tt-workbench"
     if marker.is_symlink():

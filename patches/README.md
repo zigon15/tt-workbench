@@ -18,7 +18,17 @@ Each patch guide explains the problem, solution, validation and performance. For
 | [Precision patches](precision/README.md) | `precision/<set>/<repo>/` | `--precision-patch SET` |
 | [Retired experiments](archive/README.md) | `archive/<category>/<set>/` | Saved suite snapshots only |
 
-[Bootstrap](../docs/setup.md#bootstrap) applies the standard fixes. `--no-patches` keeps the selected stack's standard fixes and clears optional sets. Both frontends use the [named fix sets](fixes/README.md) and [ordered selections](fixes/series.json). TT-Crank uses the backend portion of the aligned selection. [TT-Crank suites](../docs/crank.md#candidate-fixes) accept only `crank-` candidate sets for `tt-mlir` and `tt-metal`. Reserve that prefix for Crank. All other optional sets require TT-XLA. The [archived aligned experiments](archive/README.md) leave reference TT-XLA's FP32 fixes and optional `fp32-reload` unchanged.
+[Bootstrap](../docs/setup.md#bootstrap) applies [one ordered series](fixes/series.json) from [the shared revision lock](../revisions.lock). `--no-patches` keeps the standard fixes and clears optional sets. TT-Crank uses the backend portion of the series. Historical reference measurements remain available for offline inspection.
+
+### Frontend compatibility
+
+Run `uv run tt-profile patches` for eligibility, or `uv run tt-profile patches --json` for the catalogue. `patch_compatibility` maps each set to its excluded frontends and reasons. An empty mapping means both are eligible. Workbench checks actual target repositories and uses Git to inspect the old and new paths of TT-MLIR changes. A change under `tt-crank/` requires Crank, a `tt-xla` change requires XLA, and TT-Metal and shared TT-MLIR paths can target either. A selection must work in its entirety, including dependencies. Both frontends require the locked simulator binary. The private build checks patch application against the actual sources before copying them. Eligibility alone establishes neither build success nor device correctness.
+
+Names such as `crank-native-scatter` are stable identifiers. Use the same set on both frontends. For a local preview of independent controls and candidates without running any models:
+
+```bash
+uv run tt-profile benchmark validate full --local --frontend both --crank-execution compiled --patch aligned-native-halo --crank-patch aligned-native-halo
+```
 
 Name diffs `NN-description.patch`. Use unique set names across active and retired categories (1–128 letters, digits, `.`, `_` or `-`, starting with a letter or digit). Optional diffs use Git paths relative to `tt-metal`, `tt-mlir`, `tt-xla` or `ttsim`. The runner applies sets in selection order and files in filename order per repository. Keep `README.md` at the set root, outside the target repository directories. It is excluded from patch hashes and suite snapshots. Keep standalone candidate regressions in `<set>/<repo>/tests/`. Like standard regressions these move with the set. They are versioned in the Workbench source snapshot, outside the compiler patch manifest. Trace Explorer creates a starter README on import.
 
@@ -34,7 +44,9 @@ Explicit patch flags replace the preset selection. Supply sets in dependency ord
 
 ### Standalone regressions
 
-`JOBS=$(nproc --ignore=2) uv run tt-profile regressions --experiment SUITE_ID` checks the [native aligned XLA candidates](candidates/README.md#native-replacements) in a finished suite. Keep the private build, original source snapshot, patch archive and pinned Podman image. The command takes the stack lock, verifies the suite and build, then mounts the private stack read-only. A separate runner snapshot allows checking an older suite without rebuilding. Use trusted builds only.
+`JOBS=$(nproc --ignore=2) uv run tt-profile regressions --experiment SUITE_ID` checks [native candidates](candidates/README.md#native-replacements) in a finished suite. Keep the private build, original source snapshot, patch archive and pinned Podman image. The command takes the stack lock, verifies the suite and build, then mounts the private stack read-only. A separate runner snapshot allows checking an older suite without rebuilding. Use trusted builds only.
+
+Crank's `tt_crank_python` build supports `--only host` for segmented halo geometry. It lacks the standalone compiler and operator test tools; requests for those checks fail explicitly. TT-XLA operator checks cover native scatter and the four matmul readers when selected.
 
 Select `--only compiler` for TT-MLIR FileCheck, `--only host` for halo geometry or `--only operator` for direct BF16 TT-NN matmul tests. FileCheck uses TT-MLIR's built-in Blackhole mock because XLA's bundled P150 descriptor predates the aligned schema. The mock reserves one dispatch column, matching the built-in 10×11 grid. Only operator tests load the Blackhole TT-Sim environment and enable slow dispatch. The [model captures](../docs/setup.md#compatibility) use a separate 10×13 simulator grid.
 
@@ -48,9 +60,9 @@ Saved names remain reserved. Omit the following sets from new runs:
 
 | Snapshot IDs | Standard implementation |
 |---|---|
-| `sdpa-config`, `residual-guard` / `p2-residual-guard`, `bf16-roundtrip` | [Attention](fixes/sdpa-config/README.md), [residuals](fixes/residual-guard/README.md), [rounding](fixes/bf16-roundtrip/README.md) |
+| `sdpa-config`, `residual-guard` / `p2-residual-guard`, `bf16-roundtrip` | [Attention](fixes/sdpa-config/README.md), [residuals](archive/fixes/residual-guard/README.md), [rounding](fixes/bf16-roundtrip/README.md) |
 | `layout-safety`, `matmul-tiles`, `reduction-shards`, `sharded-readback`, `shard-grid` | [Layout safety](fixes/layout-safety.md) and [reduction routing](fixes/reduction-shards/README.md) |
-| `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](fixes/tracy-env-init/README.md) and [TT-MLIR 09](fixes/conv-padding-order/README.md) |
+| `tracy-env-init`, `conv-padding-order` | [Reference TT-XLA 02](archive/fixes/tracy-env-init/README.md) and [TT-MLIR 09](fixes/conv-padding-order/README.md) |
 | `conv-halo-capacity`, `conv-sliced-weight-packing` | [Reference TT-MLIR 10](fixes/conv-halo-capacity/README.md) and [TT-Metal 08](fixes/conv-sliced-weight-packing/README.md) |
 | Aligned CNN selections | [Standard series](fixes/series.json) and [historical snapshot](archive/candidates/aligned-cnn/README.md) |
 | `sdpa-precision-config`, `conv-padding-queries`, `reduce-height-ownership` | Aligned [TT-MLIR 04](fixes/sdpa-config/README.md), [TT-MLIR 09](fixes/conv-padding-order/README.md) and [TT-Metal 07](fixes/reduction-shards/README.md) |

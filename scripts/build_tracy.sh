@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-base=$(python3 scripts/workspace.py)
-if [[ ${1:-} == crank || ${1:-} == aligned ]]; then base="$base/stacks/$1"; fi
+case "${1:-xla}" in
+    xla) base=$(python3 scripts/workspace.py xla) ;;
+    crank) base="$(python3 scripts/workspace.py)/stacks/crank" ;;
+    *) echo "Expected xla or crank" >&2; exit 1 ;;
+esac
 dest="$base/toolchains/tracy"
 mkdir -p "$dest"
 for tool in capture csvexport; do

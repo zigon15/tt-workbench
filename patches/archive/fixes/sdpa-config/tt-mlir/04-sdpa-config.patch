@@ -1,8 +1,8 @@
 diff --git a/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td b/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td
-index 43dc4209f..7d7efa562 100644
+index de3ba3b..b854c7d 100644
 --- a/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td
 +++ b/include/ttmlir/Dialect/TTNN/IR/TTNNOps.td
-@@ -4767,7 +4767,8 @@ def TTNN_PagedFlashMultiLatentAttentionDecodeOp : TTNN_Op<"paged_flash_multi_lat
+@@ -4428,7 +4428,8 @@ def TTNN_PagedFlashMultiLatentAttentionDecodeOp : TTNN_Op<"paged_flash_multi_lat
    let hasVerifier = 1;
  }
  
@@ -12,7 +12,7 @@ index 43dc4209f..7d7efa562 100644
      let summary = "Scaled dot product attention operation.";
      let description = [{
        FlashAttention-2 SDPA. Supports MHA, MQA, and GQA.
-@@ -4803,7 +4804,8 @@ def TTNN_ScaledDotProductAttentionOp : TTNN_Op<"scaled_dot_product_attention", [
+@@ -4464,7 +4465,8 @@ def TTNN_ScaledDotProductAttentionOp : TTNN_Op<"scaled_dot_product_attention", [
                           DefaultValuedAttr<BoolAttr, "true">:$is_causal,
                           OptionalAttr<F32Attr>:$scale,
                           OptionalAttr<UI32Attr>:$sliding_window_size,
@@ -23,10 +23,10 @@ index 43dc4209f..7d7efa562 100644
      let results = (outs AnyRankedTensor:$result);
  
 diff --git a/include/ttmlir/Dialect/TTNN/Transforms/Passes.td b/include/ttmlir/Dialect/TTNN/Transforms/Passes.td
-index 184e44bcb..c84150a3c 100644
+index 1ea402d..6266e64 100644
 --- a/include/ttmlir/Dialect/TTNN/Transforms/Passes.td
 +++ b/include/ttmlir/Dialect/TTNN/Transforms/Passes.td
-@@ -690,6 +690,8 @@ def TTNNSetComputeKernelConfig: Pass<"ttnn-set-compute-kernel-config", "::mlir::
+@@ -688,6 +688,8 @@ def TTNNSetComputeKernelConfig: Pass<"ttnn-set-compute-kernel-config", "::mlir::
    }];
  
    let options = [
@@ -36,7 +36,7 @@ index 184e44bcb..c84150a3c 100644
             "Set default math_fidelity (lofi, hifi2, hifi3, hifi4, undefined)">,
      Option<"mathApproxMode", "math-approx-mode", "std::optional<bool>", /*default=*/"std::optional<bool>(std::nullopt)",
 diff --git a/include/ttmlir/OpModel/TTNN/TTNNOpModel.h b/include/ttmlir/OpModel/TTNN/TTNNOpModel.h
-index dc1141dcb..778facb5f 100644
+index 13ccbcb..1c48cd3 100644
 --- a/include/ttmlir/OpModel/TTNN/TTNNOpModel.h
 +++ b/include/ttmlir/OpModel/TTNN/TTNNOpModel.h
 @@ -986,6 +986,7 @@ struct OpModel<ScaledDotProductAttentionOp> {
@@ -59,7 +59,7 @@ index dc1141dcb..778facb5f 100644
  
  //===----------------------------------------------------------------------===//
 diff --git a/include/ttmlir/Target/TTNN/operations/transformer.fbs b/include/ttmlir/Target/TTNN/operations/transformer.fbs
-index b19792661..a52e53134 100644
+index 4f3e759..4a533e6 100644
 --- a/include/ttmlir/Target/TTNN/operations/transformer.fbs
 +++ b/include/ttmlir/Target/TTNN/operations/transformer.fbs
 @@ -79,6 +79,7 @@ table ScaledDotProductAttentionOp {
@@ -71,10 +71,10 @@ index b19792661..a52e53134 100644
  
  table FlashMlaPrefillOp {
 diff --git a/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp b/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
-index 6cf8492e0..1fb507a2e 100644
+index b1d6430..3528d30 100644
 --- a/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
 +++ b/lib/Conversion/TTIRToTTNN/TTIRToTTNN.cpp
-@@ -3599,7 +3599,8 @@ private:
+@@ -3600,7 +3600,8 @@ private:
          op, this->getTypeConverter()->convertType(op.getType()),
          adaptor.getQuery(), adaptor.getKey(), adaptor.getValue(), mask,
          op.getIsCausal(), adaptor.getScaleAttr(),
@@ -85,10 +85,10 @@ index 6cf8492e0..1fb507a2e 100644
      return success();
    }
 diff --git a/lib/Conversion/TTNNToEmitC/TTNNToEmitC.cpp b/lib/Conversion/TTNNToEmitC/TTNNToEmitC.cpp
-index b4696f512..c23e01932 100644
+index 054c759..f4f84b5 100644
 --- a/lib/Conversion/TTNNToEmitC/TTNNToEmitC.cpp
 +++ b/lib/Conversion/TTNNToEmitC/TTNNToEmitC.cpp
-@@ -4607,6 +4607,9 @@ public:
+@@ -4188,6 +4188,9 @@ public:
          emitter.emit(srcOp.getScale()),
          emitter.emit(srcOp.getSlidingWindowSize()),
          emitter.emit(srcOp.getMemoryConfigAttr()),
@@ -99,10 +99,10 @@ index b4696f512..c23e01932 100644
      // NOLINTEND(clang-analyzer-cplusplus.NewDelete)
  
 diff --git a/lib/Conversion/TTNNToEmitPy/TTNNToEmitPy.cpp b/lib/Conversion/TTNNToEmitPy/TTNNToEmitPy.cpp
-index 4ee57f6aa..bcc5b5bd3 100644
+index 6ad51a6..1c31fd9 100644
 --- a/lib/Conversion/TTNNToEmitPy/TTNNToEmitPy.cpp
 +++ b/lib/Conversion/TTNNToEmitPy/TTNNToEmitPy.cpp
-@@ -4598,7 +4598,7 @@ public:
+@@ -4584,7 +4584,7 @@ public:
          emitter.emit(srcOp.getSlidingWindowSize(), "sliding_window_size"),
          emitter.emit(srcOp.getMemoryConfigAttr(), "memory_config"),
          emitter.emit(std::nullopt, "program_config"),
@@ -112,7 +112,7 @@ index 4ee57f6aa..bcc5b5bd3 100644
      };
  
 diff --git a/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp b/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp
-index 171bbce8a..9ad64a979 100644
+index 3969bdf..7888603 100644
 --- a/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp
 +++ b/lib/Dialect/TTNN/Interfaces/TTNNOpModelInterface.cpp
 @@ -2604,7 +2604,7 @@ ScaledDotProductAttentionOp::getOpConstraints(
@@ -134,10 +134,10 @@ index 171bbce8a..9ad64a979 100644
  
  //===----------------------------------------------------------------------===//
 diff --git a/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp b/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp
-index f767a5a31..ddf914001 100644
+index 4433b78..6b8d083 100644
 --- a/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp
 +++ b/lib/Dialect/TTNN/Pipelines/TTNNPipelines.cpp
-@@ -422,6 +422,18 @@ void createTTIRToTTNNCommonPipeline(
+@@ -383,6 +383,18 @@ void createTTIRToTTNNCommonPipeline(
      devicePm.addPass(mlir::createSymbolDCEPass());
      createTTNNFusingPass(devicePm, options);
  
@@ -156,7 +156,7 @@ index f767a5a31..ddf914001 100644
      // Create TTNN decomposition pass, optionally with op-model validation.
      if (options.ttnnDecompositionEnabled) {
  #ifdef TTMLIR_ENABLE_OPMODEL
-@@ -483,13 +495,7 @@ void createTTIRToTTNNCommonPipeline(
+@@ -442,13 +454,7 @@ void createTTIRToTTNNCommonPipeline(
      // Apply ComputeKernelConfig settings before analysis passes.
      // Always run: large-K matmul/linear packer_l1_acc logic runs even when
      // pipeline options leave every compute-kernel-config knob unset.
@@ -172,10 +172,10 @@ index f767a5a31..ddf914001 100644
  
      if (options.enableCreateD2MSubgraphs) {
 diff --git a/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecodeDecompositionPattern.cpp b/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecodeDecompositionPattern.cpp
-index 50548ede7..5b63e4763 100644
+index 66b326a..f92d6a3 100644
 --- a/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecodeDecompositionPattern.cpp
 +++ b/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecodeDecompositionPattern.cpp
-@@ -390,7 +390,8 @@ LogicalResult SDPADecodeDecompositionPattern::matchAndRewrite(
+@@ -375,7 +375,8 @@ LogicalResult SDPADecodeDecompositionPattern::matchAndRewrite(
        loc, permutedQuery.getType(), permutedQuery, op.getKey(), op.getValue(),
        scaledMask,
        /*is_causal=*/rewriter.getBoolAttr(false), op.getScaleAttr(),
@@ -186,7 +186,7 @@ index 50548ede7..5b63e4763 100644
    // Permute result back from [B, H, 1, D] to [1, B, H, D].
    Value finalResult =
 diff --git a/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecompositionPattern.cpp b/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecompositionPattern.cpp
-index af6bd1e0e..cfa5ca7d3 100644
+index af6bd1e..cfa5ca7 100644
 --- a/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecompositionPattern.cpp
 +++ b/lib/Dialect/TTNN/Transforms/Decomposition/SDPADecompositionPattern.cpp
 @@ -192,7 +192,7 @@ SDPADecompositionPattern::matchAndRewrite(ttnn::ScaledDotProductAttentionOp op,
@@ -199,7 +199,7 @@ index af6bd1e0e..cfa5ca7d3 100644
      if (validationResult.isSuccess()) {
        // Op is valid — keep it as-is.
 diff --git a/lib/Dialect/TTNN/Transforms/Fusing/SDPAFusingPattern.cpp b/lib/Dialect/TTNN/Transforms/Fusing/SDPAFusingPattern.cpp
-index 2fc18e52e..f2fd9f99a 100644
+index 2fc18e5..f2fd9f9 100644
 --- a/lib/Dialect/TTNN/Transforms/Fusing/SDPAFusingPattern.cpp
 +++ b/lib/Dialect/TTNN/Transforms/Fusing/SDPAFusingPattern.cpp
 @@ -754,7 +754,8 @@ mlir::LogicalResult SDPAFusing::createSDPAOp(mlir::PatternRewriter &rewriter,
@@ -223,7 +223,7 @@ index 2fc18e52e..f2fd9f99a 100644
      Value finalResult =
          squeezeToOriginalRank(sdpaOp.getResult(), originalOutputType, rewriter,
 diff --git a/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp b/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
-index c4be522be..885884be1 100644
+index 5dbb274..250381a 100644
 --- a/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
 +++ b/lib/Dialect/TTNN/Transforms/TTNNSetComputeKernelConfig.cpp
 @@ -72,6 +72,9 @@ public:
@@ -247,11 +247,11 @@ index c4be522be..885884be1 100644
 +        config = config.withMathFidelity(MathFidelity::HiFi2);
 +      }
 +
-       // This fix is required for correctness of large matmuls/linears.
-       if (auto matmulOp = dyn_cast<MatmulOp>(op)) {
-         applyLargeInnerDimBf16MatmulConfig(matmulOp, config);
+       // The convolution kernel otherwise spills partial sums in the output
+       // dtype between blocks, even when the destination registers are FP32.
+       // Leave explicit packer settings intact. TTNN selects eligible blocks.
 diff --git a/lib/Dialect/TTNN/Transforms/Workarounds/Decomposition/ScaledDotProductAttentionPadTileDimsRewritePattern.cpp b/lib/Dialect/TTNN/Transforms/Workarounds/Decomposition/ScaledDotProductAttentionPadTileDimsRewritePattern.cpp
-index be5871788..70b19487b 100644
+index be58717..70b1948 100644
 --- a/lib/Dialect/TTNN/Transforms/Workarounds/Decomposition/ScaledDotProductAttentionPadTileDimsRewritePattern.cpp
 +++ b/lib/Dialect/TTNN/Transforms/Workarounds/Decomposition/ScaledDotProductAttentionPadTileDimsRewritePattern.cpp
 @@ -108,7 +108,8 @@ ScaledDotProductAttentionPadTileDimsRewritePattern::matchAndRewrite(
@@ -265,10 +265,10 @@ index be5871788..70b19487b 100644
    // Slice the result back to original head_dim
    Value result = sdpaOp.getResult();
 diff --git a/lib/OpModel/TTNN/TTNNOpModel.cpp b/lib/OpModel/TTNN/TTNNOpModel.cpp
-index 9d75095be..ada22b741 100644
+index 40fd432..3ba8dd4 100644
 --- a/lib/OpModel/TTNN/TTNNOpModel.cpp
 +++ b/lib/OpModel/TTNN/TTNNOpModel.cpp
-@@ -3763,6 +3763,7 @@ OpModel<ScaledDotProductAttentionOp>::getOpConstraints(
+@@ -3749,6 +3749,7 @@ OpModel<ScaledDotProductAttentionOp>::getOpConstraints(
      std::optional<TTNNLayoutAttr> attentionSinkLayout, bool isCausal,
      std::optional<llvm::APFloat> scale,
      std::optional<uint32_t> slidingWindowSize, TTNNLayoutAttr outputLayout,
@@ -276,7 +276,7 @@ index 9d75095be..ada22b741 100644
      const MockAllocatorState *initialState) {
  #ifdef TTMLIR_ENABLE_OPMODEL
    ::tt::tt_metal::distributed::MeshDevice *device =
-@@ -3791,14 +3792,14 @@ OpModel<ScaledDotProductAttentionOp>::getOpConstraints(
+@@ -3777,14 +3778,14 @@ OpModel<ScaledDotProductAttentionOp>::getOpConstraints(
        initialState ? std::optional<MockAllocatorState>(*initialState)
                     : std::nullopt;
  
@@ -293,7 +293,7 @@ index 9d75095be..ada22b741 100644
    };
  
    return operation::getOpConstraintsWithState(queryLayout.getContext(),
-@@ -3817,7 +3818,8 @@ llvm::Expected<size_t> OpModel<ScaledDotProductAttentionOp>::getOpRuntime(
+@@ -3803,7 +3804,8 @@ llvm::Expected<size_t> OpModel<ScaledDotProductAttentionOp>::getOpRuntime(
      std::optional<llvm::ArrayRef<int64_t>> attentionSinkShape,
      std::optional<TTNNLayoutAttr> attentionSinkLayout, bool isCausal,
      std::optional<llvm::APFloat> scale,
@@ -303,7 +303,7 @@ index 9d75095be..ada22b741 100644
  
  #ifdef TTMLIR_ENABLE_OPMODEL
    ::tt::tt_metal::distributed::MeshDevice *device =
-@@ -3842,13 +3844,13 @@ llvm::Expected<size_t> OpModel<ScaledDotProductAttentionOp>::getOpRuntime(
+@@ -3828,13 +3830,13 @@ llvm::Expected<size_t> OpModel<ScaledDotProductAttentionOp>::getOpRuntime(
    std::optional<float> scaleFloat =
        scale ? std::make_optional(scale.value().convertToFloat()) : std::nullopt;
  
@@ -320,10 +320,10 @@ index 9d75095be..ada22b741 100644
  
    return operation::getOpRuntime(scaledDotProductAttentionOpQuery);
 diff --git a/lib/Target/TTNN/TTNNToFlatbuffer.cpp b/lib/Target/TTNN/TTNNToFlatbuffer.cpp
-index c95bbf8aa..2b789fa40 100644
+index 3153978..43b1e31 100644
 --- a/lib/Target/TTNN/TTNNToFlatbuffer.cpp
 +++ b/lib/Target/TTNN/TTNNToFlatbuffer.cpp
-@@ -3885,7 +3885,8 @@ createOp(FlatbufferObjectCache &cache, ScaledDotProductAttentionOp op) {
+@@ -3765,7 +3765,8 @@ createOp(FlatbufferObjectCache &cache, ScaledDotProductAttentionOp op) {
    // NOLINTEND(clang-analyzer-cplusplus.NewDelete)
    return ::tt::target::ttnn::CreateScaledDotProductAttentionOp(
        *cache.fbb, query, key, value, isCausal, attentionMask, scale,
@@ -334,7 +334,7 @@ index c95bbf8aa..2b789fa40 100644
  
  ::flatbuffers::Offset<::tt::target::ttnn::FlashMlaPrefillOp>
 diff --git a/runtime/lib/ttnn/operations/transformer/scaled_dot_product_attention.cpp b/runtime/lib/ttnn/operations/transformer/scaled_dot_product_attention.cpp
-index fd03e1b9a..db8b773a4 100644
+index fd03e1b..db8b773 100644
 --- a/runtime/lib/ttnn/operations/transformer/scaled_dot_product_attention.cpp
 +++ b/runtime/lib/ttnn/operations/transformer/scaled_dot_product_attention.cpp
 @@ -38,11 +38,16 @@ static void runScaledDotProductAttentionOp(
@@ -357,9 +357,31 @@ index fd03e1b9a..db8b773a4 100644
    tensorPool.insertTTNNTensorAndValidate(op->out(), out);
  }
  
+diff --git a/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp b/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp
+index 1fea45b..263d538 100644
+--- a/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp
++++ b/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp
+@@ -2314,7 +2314,7 @@ TEST_F(OpModelBase, ScaledDotProductAttentionOpInterface) {
+       /*is_causal=*/false,
+       /*scale=*/nullptr,
+       /*sliding_window_size=*/nullptr,
+-      /*attention_sink=*/Value());
++      /*attention_sink=*/Value(), /*compute_config=*/nullptr);
+ 
+   OpModel backend = dyn_cast<OpModel>(sdpAttention.getOperation());
+   auto constraintsExp = backend.getOpConstraints(getInputLayouts(sdpAttention),
+@@ -2394,7 +2394,7 @@ TEST_F(OpModelBase, ScaledDotProductAttentionOpInterfaceWithAttentionSink) {
+       /*is_causal=*/false,
+       /*scale=*/nullptr,
+       /*sliding_window_size=*/nullptr,
+-      /*attention_sink=*/attentionSink);
++      /*attention_sink=*/attentionSink, /*compute_config=*/nullptr);
+ 
+   OpModel backend = dyn_cast<OpModel>(sdpAttention.getOperation());
+   auto constraintsExp = backend.getOpConstraints(getInputLayouts(sdpAttention),
 diff --git a/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir
 new file mode 100644
-index 000000000..4087b4dd7
+index 0000000..4087b4d
 --- /dev/null
 +++ b/test/ttmlir/Dialect/TTNN/set_compute_kernel_config/sdpa.mlir
 @@ -0,0 +1,27 @@
@@ -390,25 +412,3 @@ index 000000000..4087b4dd7
 +  }> : (tensor<1x2x32x32xbf16>, tensor<1x2x32x32xbf16>, tensor<1x2x32x32xbf16>) -> tensor<1x2x32x32xbf16>
 +  return %0 : tensor<1x2x32x32xbf16>
 +}
-diff --git a/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp b/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp
-index 2f2a75252..1afc2b2bd 100644
---- a/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp
-+++ b/test/unittests/OpModel/TTNN/Op/TestOpModelInterface.cpp
-@@ -2314,7 +2314,7 @@ TEST_F(OpModelBase, ScaledDotProductAttentionOpInterface) {
-       /*is_causal=*/false,
-       /*scale=*/nullptr,
-       /*sliding_window_size=*/nullptr,
--      /*attention_sink=*/Value());
-+      /*attention_sink=*/Value(), /*compute_config=*/nullptr);
- 
-   OpModel backend = dyn_cast<OpModel>(sdpAttention.getOperation());
-   auto constraintsExp = backend.getOpConstraints(getInputLayouts(sdpAttention),
-@@ -2394,7 +2394,7 @@ TEST_F(OpModelBase, ScaledDotProductAttentionOpInterfaceWithAttentionSink) {
-       /*is_causal=*/false,
-       /*scale=*/nullptr,
-       /*sliding_window_size=*/nullptr,
--      /*attention_sink=*/attentionSink);
-+      /*attention_sink=*/attentionSink, /*compute_config=*/nullptr);
- 
-   OpModel backend = dyn_cast<OpModel>(sdpAttention.getOperation());
-   auto constraintsExp = backend.getOpConstraints(getInputLayouts(sdpAttention),

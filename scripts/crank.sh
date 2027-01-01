@@ -19,13 +19,13 @@ fi
 if [[ $1 == --inside ]]; then stack=${TT_CRANK_STACK_ROOT:-$stack}; fi
 mlir="$stack/upstream/tt-mlir"
 metal="$stack/upstream/tt-metal"
-sim=$(awk '$1=="ttsim" {print $4}' revisions.aligned.lock)
+sim=$(awk '$1=="ttsim" {print $4}' revisions.lock)
 if [[ $1 == build ]]; then
-    python3 -B scripts/bootstrap.py --stack crank
+    python3 -B scripts/bootstrap.py --frontend crank
     mkdir -p "$stack/home"
     if [[ $(git -C "$mlir" rev-parse --is-shallow-repository) == true ]]; then
         # The local Workbench patch commit does not exist on the remote.
-        base=$(awk '$1=="tt-mlir" {print $3}' revisions.aligned.lock)
+        base=$(awk '$1=="tt-mlir" {print $3}' revisions.lock)
         git -C "$mlir" fetch --unshallow --tags origin "$base"
     fi
 fi

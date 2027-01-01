@@ -269,22 +269,16 @@ def run_job(
                 raise KeyboardInterrupt
             if missing:
                 setup = "tt-profile build crank" if crank else "python3 scripts/bootstrap.py"
-                if source_stack == "aligned":
-                    setup += " --stack aligned"
                 raise ValueError(f"Missing TT sources. Run {setup}. " + "; ".join(missing))
             patches = None
             if suite and suite.get("performance_patches"):
                 from .build_cache import automatic
                 from .patches import CACHE
-                from .provenance import ALIGNED_ROOT
 
                 kinds = {}
                 patches = archive(suite, output, folder, kinds=kinds)
                 if not crank:
-                    cache = (
-                        ALIGNED_ROOT / "cache/performance" if source_stack == "aligned" else CACHE
-                    )
-                    automatic(cache, output, patches["sha256"], notify)
+                    automatic(CACHE, output, patches["sha256"], notify)
                 # Metadata stays outside the build inputs so moving a set keeps its build ID.
                 provenance["patch_categories"] = kinds
                 provenance["performance_patches"] = patches
@@ -304,9 +298,8 @@ def run_job(
                 raise ValueError("Sources changed during setup. Start a new run.")
             if provenance["runtime"] == "source":
                 record = BUILD_RECORD
-                if patches or source_stack == "aligned":
-                    record = stack_root(stack) / "build/profile-stack.json"
                 if patches:
+                    record = stack_root(stack) / "build/profile-stack.json"
                     verify_stack(stack_root(stack), stack["patched_trees"])
                 save(record, load(folder / "build.json"))
             if cancelled():

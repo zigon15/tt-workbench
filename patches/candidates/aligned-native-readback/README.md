@@ -1,12 +1,14 @@
 # Direct unpadded readback
 
-**Candidate · aligned TT-XLA · TT-MLIR · [combined verification](../../../docs/optimisations.md#native-kernel-candidates).**
+**Candidate · TT-XLA and TT-Crank · TT-MLIR · [combined verification](../../../docs/optimisations.md#native-kernel-candidates).**
 
 ## Problem
 
 The [standard rewrite](../../fixes/sharded-readback/README.md) copies unaligned L1 shards to tiled DRAM before converting to row-major layout.
 
 ## Solution
+
+Apply [the inverse of the standard guard](tt-mlir/00-restore-base.patch) first in the private build.
 
 The [replacement](tt-mlir/01-aligned-native-readback.patch) lets `to_layout` request interleaved DRAM directly from TT-NN's `untilize_with_unpadding`. The verifier and decomposition share a predicate for static rank 2–4 BF16 tensors with full padded shard widths. Padded matrix heights require whole matrices per shard. Other unaligned readbacks retain the tiled copy.
 
@@ -24,7 +26,7 @@ The [combined level 2 check](../../../docs/optimisations.md#native-kernel-candid
 
 The direct writer ran at `1000448`. The unpadding group cost 1,441 more cycles, exceeding the removed copy's cost. The 1,095-cycle increase across all dispatches nearly cancelled the 1,118-cycle reduction in gaps. This single measurement provides little reason to replace the standard copy. DRAM traffic and per-core L1 pressure remain unmeasured.
 
-## Validation and limitations
+## Validation
 
 `sharded_readback.mlir` passed FileCheck for widths 8, 16 and 47 and unchanged controls. The eligible rewrites omit the tiled copy.
 

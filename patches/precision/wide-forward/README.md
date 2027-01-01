@@ -1,6 +1,6 @@
 # Large batch-one training convolutions
 
-**Opt-in · reference TT-XLA.** Requires [training-forward](../training-forward/README.md).
+**Opt-in · TT-XLA.** Requires [training-forward](../training-forward/README.md).
 
 ## Problem
 

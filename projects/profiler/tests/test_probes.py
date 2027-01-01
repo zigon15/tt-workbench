@@ -35,7 +35,7 @@ def test_probe_request():
             )
     with pytest.raises(ValueError, match="ReLU probes"):
         resolve_job(ProfileRequest(backend="cpu", execution="regional", probe_relu="*"))
-    aligned = resolve_job(ProfileRequest(backend="ttsim", stack="aligned", probe_relu="*"))
+    aligned = resolve_job(ProfileRequest(backend="ttsim", probe_relu="*"))
     assert aligned.profiles[0].probe_relu == "*"
     with pytest.raises(ValueError, match="No ReLU"):
         fixture_and_reference("tiny_cnn", 7, 8, backward="native", probe_relu="unknown")

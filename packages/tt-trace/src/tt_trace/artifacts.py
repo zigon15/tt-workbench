@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from .layout import output_paths, read_stores, run_store
+from .layout import output_paths, read_stores, run_store, xla_root
 
 # Editable installs and the Podman worker need the checkout even when cwd
 # is inside a run. Installed wheels and standalone viewers use the launch dir.
@@ -19,9 +19,10 @@ WORKSPACE = next(
     Path.cwd(),
 )
 OUTPUT, SHARED_OUTPUT = output_paths(WORKSPACE)
-METAL = OUTPUT / "upstream/tt-metal"
+XLA_ROOT = xla_root(OUTPUT)
+METAL = XLA_ROOT / "upstream/tt-metal"
 TOOLCHAINS = OUTPUT / "toolchains"
-SIMULATOR = TOOLCHAINS / "ttsim/blackhole"
+SIMULATOR = XLA_ROOT / "toolchains/ttsim/blackhole"
 # Standalone installations retain their launch-directory default.
 DEFAULT_RUNS = (
     SHARED_OUTPUT / run_store(WORKSPACE)
@@ -74,7 +75,6 @@ def saved_profile(meta):
         "variant",
         "backend",
         "frontend",
-        "stack",
         "execution",
         "precision",
         "backward",
@@ -90,6 +90,9 @@ def saved_profile(meta):
         "timeout",
     )
     values = {k: meta[k] for k in keys if meta.get(k) is not None}
+    if meta.get("stack") == "reference":
+        # Keep offline exports distinct. The current compiler cannot run these pins.
+        values["stack"] = "reference"
     warmup, measured, _ = step_counts(meta)
     values.update(version=1, steps=measured, warmup=warmup)
     values.update(meta.get("tolerances", {}))

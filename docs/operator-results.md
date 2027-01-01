@@ -93,7 +93,7 @@ Reference L2 native training, BF16, HiFi4/FP32, seed 7, one worker. Independent 
 
 | Candidate / workload | Strict CPU checks | Median device span cycles | Peak host GiB (reserved) | Decision |
 |---|---|---|---|---|
-| [Tracy setup](../patches/fixes/tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promoted for import ordering only. The crash rate is unknown. |
+| [Tracy setup](../patches/archive/fixes/tracy-env-init/README.md) · encoder-decoder 32×32 Performance `bf865822` → `3dab35e0` | Pre-existing mismatch: 8/8 tensors identical, 54 unchanged failures | Untimed | 0.93 → 0.95 (5) | Promoted for import ordering only. The crash rate is unknown. |
 | [Conv2d padding](../patches/fixes/conv-padding-order/README.md) · ResNet-18 stride-2 3×3, 8×8 Diagnostics `c3ddfec2` → `0bf5a01f` | Pass: 12/12 tensors identical, complete timing | 736,448 → 736,448 (0%) | 3.64 → 3.62 (8) | Promoted for query geometry. Mock runtime-cost tests remain inconclusive. |
 | [Halo capacity](../patches/fixes/conv-halo-capacity/README.md) · AlexNet input filter 224×224 Performance `d6b4373d` → `bce25f39` | Inconclusive attribution: control stopped before gradients; candidate weight gradient failed | Untimed, invalid control | 0.88 (30.90, incomplete) → 0.99 (30.97) | Halo alone exposes the TT-NN packing defect. See [combined verification](#sliced-convolution-verification). |
 
@@ -238,7 +238,7 @@ Both forward and input gradients were exact. Counting passed 4/4 cases versus 2/
 
 ### Isolated residual guard
 
-[Residual guard](../patches/fixes/residual-guard/README.md) campaign `6919d40e` compared `331c3ca1` and `4b207fa0` under [reference confirmation conditions](optimisations.md#standard-build-confirmation). Use the [original snapshots](../patches/README.md#saved-selections) for the paired builds. All 17 successful captures passed with complete timing and zero fallbacks. Peak RSS was 8.26/9 GiB. Median inference device span in cycles:
+[Residual guard](../patches/archive/fixes/residual-guard/README.md) campaign `6919d40e` compared `331c3ca1` and `4b207fa0` under [reference confirmation conditions](optimisations.md#standard-build-confirmation). Use the [original snapshots](../patches/README.md#saved-selections) for the paired builds. All 17 successful captures passed with complete timing and zero fallbacks. Peak RSS was 8.26/9 GiB. Median inference device span in cycles:
 
 | Input | Control, both builds | Level 1 standard → guard | Level 2 standard → guard |
 |---|---:|---:|---:|

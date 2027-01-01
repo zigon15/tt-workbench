@@ -1,12 +1,14 @@
 # Native convolution slicing
 
-**Candidate · aligned TT-XLA · TT-MLIR · [level 0 verification](#level-0-grid-validation) · [combined verification](../../../docs/optimisations.md#native-kernel-candidates).**
+**Candidate · TT-XLA and TT-Crank · TT-MLIR · [level 0 verification](#level-0-grid-validation) · [combined verification](../../../docs/optimisations.md#native-kernel-candidates).**
 
 ## Problem
 
 The [standard split](../../fixes/conv-halo-capacity/README.md) checks the unsliced input. A boundary-crossing tile can exceed 65,535 pages even when TT-NN can execute the batch using DRAM slicing.
 
 ## Solution
+
+Apply [the inverse of the standard guard](tt-mlir/00-restore-base.patch) first in the private build.
 
 The [replacement](tt-mlir/01-aligned-native-halo.patch) queries the mock Conv2d model for an otherwise oversized batch, including host weight preparation and automatic slicing. A successful query keeps the convolution intact. A missing descriptor or a returned constraint error retains the per-image rewrite. A fatal error during device initialisation bypasses this fallback. Keep [sliced weight packing](../../fixes/conv-sliced-weight-packing/README.md) and padding order fixes. The hardware page limit is unchanged.
 
@@ -29,7 +31,7 @@ The pass links `MLIRTTNNDialect` and extends the generated `getDependentDialects
 
 AlexNet's forward span stayed at 60,023 cycles. Across backward, convolution dispatches fell from eight to four (5,821,452 → 1,948,397 summed cycles), padded slices from eight to four (752,279 → 251,501) and halo calls from eight to four (262,775 → 108,226). The removed concat itself cost only 230 cycles. The dominant change was processing all three images together in each height slice. ResNet-18 retained the split and identical device costs. The isolated run had less available host RAM than the controls. The four-candidate run peaked at 1.06 and 1.11 GiB of 32.30 GiB reserved. The early query adds compiler work; its isolated host cost was not measured.
 
-## Validation and limitations
+## Validation
 
 **Control `4cab2ffe`, build `6dd37c2d4c88`.** `halo_batch.mlir` passed both TT-NN and CPU fallback checks. On the Blackhole mock, `halo_native.mlir` emitted three single-image convolutions plus `ttir.concat` for the 3×224×224×1 input. The CMake cache enabled `TTMLIR_ENABLE_OPMODEL`, but the decomposition object lacked the definition and had no references to the operation model.
 
@@ -39,7 +41,7 @@ AlexNet's forward span stayed at 60,023 cycles. Across backward, convolution dis
 
 **Pass with both dependencies `945ddb16`** (snapshot `cb1000b9a766`, series `59e45cead998`, build `a850623e495a`). `halo_native.mlir` kept the batched convolution with output `3×11×11×64` and no per-image slices or concat. `halo_batch.mlir` passed TT-NN and CPU fallback checks. Without a device descriptor the TT-NN pass kept 65,535 pages intact and split 65,536. Tile-aligned outputs and oversized single images retained the original validation path. Readback FileCheck and the segmented geometry test also passed.
 
-The initial build check used Tiny CNN 8×8. One cold level 2 native training step with one worker matched all four tensors from `14de9d61` exactly, including the [two pre-existing gradient mismatches](../aligned-native-readback/README.md#validation-and-limitations). The direct readback remained at `1000448`, with 58 calls, no fallbacks, 10,617,372 tracked peak live bytes and 0.80 GiB peak host RSS of 5 GiB reserved. This model does not trigger oversized halos.
+The initial build check used Tiny CNN 8×8. One cold level 2 native training step with one worker matched all four tensors from `14de9d61` exactly, including the [two pre-existing gradient mismatches](../aligned-native-readback/README.md#validation). The direct readback remained at `1000448`, with 58 calls, no fallbacks, 10,617,372 tracked peak live bytes and 0.80 GiB peak host RSS of 5 GiB reserved. This model does not trigger oversized halos.
 
 ### Input filter selection
 
@@ -55,7 +57,7 @@ The early query models tiled DRAM before final layout selection. In `4dba09a5` t
 - **AlexNet, 1×3×224×224.** The weight gradient kept one batch of three. Runtime IR `%13` and `%14` prepared the weights and convolved with `dram_height, 0` and block height 1024. Padded slices `166912` and `172032` read all three images over rows `[0,220)` and `[4,224)`. Writes `171008` and `176128` covered output rows `[0,6)` and `[6,11)` for the full batch. Ordinary height slicing handled the gradient without a graph concat.
 - **ResNet-18, 2×3×224×224.** The operation model exhausted seven height slices with 1,395,712 bytes of available L1. The compiler retained three single-image convolutions (`%17`, `%24`, `%31`) and concat (`%33`). Dispatches `242688`, `251904`, `261120` and `264192` confirm the split. This remains a necessary fallback for the tested configuration.
 
-The timed pair reproduced both paths. Neither trace verifies [per-image TT-NN gathers](../aligned-segmented-halo/README.md#validation-and-limitations).
+The timed pair reproduced both paths. Neither trace verifies [per-image TT-NN gathers](../aligned-segmented-halo/README.md#validation).
 
 ### Native halo alone
 

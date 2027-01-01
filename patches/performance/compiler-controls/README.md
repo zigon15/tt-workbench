@@ -1,6 +1,6 @@
 # Compiler controls
 
-**Opt-in · reference TT-XLA and TT-MLIR.** Make native compiler options available for experiments with shared settings across models.
+**Opt-in · TT-XLA and TT-MLIR.** Make native compiler options available for experiments with shared settings across models.
 
 ## Problem
 

@@ -8,7 +8,7 @@ Input channel blocks contribute to the same sum. Output channel shards compute d
 
 ## Solution
 
-The [TT-NN program factory](tt-metal/02-conv-blocks.patch) derives the reduction count from weight height, which already covers the input channels. Apply before [FP32 partials](../conv-fp32/README.md). Both aligned builds include the [projection regression](tt-metal/03-test-projection-gradient.patch) and native partial storage.
+The [TT-NN program factory](tt-metal/02-conv-blocks.patch) derives the reduction count from weight height, which already covers the input channels. Apply before [FP32 partials](../../archive/fixes/conv-fp32/README.md). Both aligned builds include the [projection regression](tt-metal/03-test-projection-gradient.patch) and native partial storage.
 
 ## Validation
 

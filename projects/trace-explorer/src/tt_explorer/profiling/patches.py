@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tt_trace.patches import ALIGNED_CANDIDATES, CRANK_PREFIX, CRANK_REPOS, patch_id, patch_label
+from tt_trace.patches import CRANK_REPOS, patch_id, patch_label
 
 
 def fix_summary(groups):
@@ -30,7 +30,7 @@ def fix_summary(groups):
 class PatchPicker(QWidget):
     changed = Signal()
 
-    def __init__(self, output, available, candidates=(), *, fix_sets, precision=()):
+    def __init__(self, output, available, candidates=(), *, fix_sets, compatibility, precision=()):
         super().__init__()
         self.output = output
         self.available = {patch_id(name): "performance" for name in available}
@@ -47,6 +47,7 @@ class PatchPicker(QWidget):
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.fix_sets = fix_sets
+        self.compatibility = dict(compatibility)
         self.standard = QPushButton()
         self.standard.setAutoDefault(False)
         self.standard.setCheckable(True)
@@ -58,7 +59,7 @@ class PatchPicker(QWidget):
         self.standard.toggled.connect(self.standard_list.setVisible)
         layout.addWidget(self.standard_list)
         self.standard_stack = None
-        self.set_stack(False)
+        self.set_frontend("xla")
         self.sets = QListWidget()
         self.sets.setAccessibleName("Optional patches in application order")
         layout.addWidget(self.sets, 1)
@@ -89,8 +90,9 @@ class PatchPicker(QWidget):
         self.sets.itemChanged.connect(self.refresh)
         self.sets.currentRowChanged.connect(self.refresh)
 
-    def set_stack(self, aligned, *, xla=True, crank=False):
-        stack = "crank" if crank else ("aligned" if aligned else "reference") if xla else None
+    def set_frontend(self, stack):
+        from profiler.patches import DEPENDENCIES
+
         if self.standard_stack != stack:
             self.standard_stack = stack
             groups = self.fix_sets.get(stack, {})
@@ -104,16 +106,21 @@ class PatchPicker(QWidget):
                 item = QListWidgetItem(name, self.standard_list)
                 item.setToolTip("\n".join(ids))
         if hasattr(self, "sets"):
-            if crank:
-                self.kind.setCurrentIndex(self.kind.findData("candidate"))
-            self.kind.setEnabled(not self.locked and not crank)
+            self.kind.setEnabled(not self.locked)
+            self.sets.blockSignals(True)
             for row in range(self.sets.count()):
                 item = self.sets.item(row)
                 name = item.data(Qt.ItemDataRole.UserRole)
-                incompatible = name.startswith(CRANK_PREFIX) != crank or (
-                    name in ALIGNED_CANDIDATES and not (aligned and xla)
+                excluded = self.compatibility.get(name, {})
+                reason = excluded.get(stack)
+                hint = reason or "Eligible: " + ", ".join(
+                    f for f in ("xla", "crank") if f not in excluded
                 )
-                item.setHidden(incompatible and item.checkState() != Qt.CheckState.Checked)
+                if required := DEPENDENCIES.get(name):
+                    hint += f"\nSelect {required} first."
+                item.setToolTip(hint)
+                item.setHidden(bool(reason) and item.checkState() != Qt.CheckState.Checked)
+            self.sets.blockSignals(False)
             if self.sets.currentItem() and self.sets.currentItem().isHidden():
                 self.sets.setCurrentRow(
                     next(
@@ -193,7 +200,7 @@ class PatchPicker(QWidget):
         config = self.configuration()
         names = config.get("performance_patches", [])
         self.add.setEnabled(not self.locked)
-        self.kind.setEnabled(not self.locked and self.standard_stack != "crank")
+        self.kind.setEnabled(not self.locked)
         self.local.setVisible(not self.locked and "patch_snapshot" in config)
         self.local.setEnabled(all(patch_id(key) in self.available for key in names))
         self.local.setToolTip(
@@ -250,7 +257,7 @@ class PatchPicker(QWidget):
     def import_patch(self):
         from pathlib import Path
 
-        from profiler.patches import STACK, import_patch, libraries
+        from profiler.patches import import_patch, libraries, patch_catalog
 
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose a trusted patch", "", "Git patches (*.patch *.diff)"
@@ -259,7 +266,12 @@ class PatchPicker(QWidget):
             return
         crank = self.standard_stack == "crank"
         repo, ok = QInputDialog.getItem(
-            self, "Add patch", "Target repository", CRANK_REPOS if crank else STACK, 0, False
+            self,
+            "Add patch",
+            "Target repository",
+            CRANK_REPOS if crank else (*CRANK_REPOS, "tt-xla"),
+            0,
+            False,
         )
         if not ok:
             return
@@ -268,18 +280,17 @@ class PatchPicker(QWidget):
             self,
             "Add patch",
             f"Copy to patches/{libraries()[kind].name}/ under a new set name:",
-            text=(CRANK_PREFIX if crank else "") + Path(path).stem,
+            text=Path(path).stem,
         )
         if not ok:
             return
         try:
-            if name.startswith(CRANK_PREFIX) != crank:
-                raise ValueError("Use the crank- prefix only for TT-Crank candidates.")
-            import_patch(name, repo, Path(path), kind=kind)
+            import_patch(name, repo, Path(path), kind=kind, frontend=self.standard_stack)
         except (ValueError, OSError) as exc:
             QMessageBox.warning(self, "Cannot import patch", str(exc))
             return
         name = patch_id(name)
+        self.compatibility[name] = patch_catalog()["patch_compatibility"][name]
         self.available[name] = kind
         item = self.add_set(name, kind, True)
         self.sets.setCurrentItem(item)

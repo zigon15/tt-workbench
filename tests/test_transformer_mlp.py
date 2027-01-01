@@ -59,7 +59,7 @@ def test_mlp_fusion_diagnostic_only_changes_fusion(tmp_path):
             "math_fidelity": "hifi4",
             "fp32_acc": True,
         }
-        assert base.tt_mode == "default" and base.stack == "reference"
+        assert base.tt_mode == "default" and base.stack == "aligned"
         assert base.precision == "bfloat16" and base.backward == "native"
         assert base.tolerances == TOLERANCES["bfloat16"]
         assert base.warmup == 0 and base.steps == 1 and not base.device_timing and not base.noc

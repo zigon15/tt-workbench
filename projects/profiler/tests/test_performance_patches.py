@@ -300,22 +300,31 @@ def stack(tmp_path, monkeypatch, library):
     # Keep mock stack operations in this interpreter and away from real Podman images.
     monkeypatch.setattr(build.workspace, "isolated_default", lambda: False)
     monkeypatch.setattr(build, "image_id", lambda _: "fake-ci-image")
+    from profiler import crank_stack
+
+    monkeypatch.setattr(crank_stack, "BLACKHOLE_SHA256", "sim")
     upstream = tmp_path / "upstream"
     cache = tmp_path / "cache"
     baseline = tmp_path / "build/profile-stack.json"
     baseline.parent.mkdir()
     save(baseline, {"original": True})
+    monkeypatch.setattr(build, "ALIGNED_ROOT", tmp_path)
+    monkeypatch.setattr(build, "PLUGIN", tmp_path / "plugin")
+    monkeypatch.setattr(build, "BACKEND", tmp_path / "backend")
     for module in (build, patches):
         monkeypatch.setattr(module, "UPSTREAM", upstream)
         monkeypatch.setattr(module, "CACHE", cache)
     for module in (build, jobs):
         monkeypatch.setattr(module, "BUILD_RECORD", baseline)
     repos = {"workbench": {"commit": "a" * 40, "dirty": False}}
+    repos["sfpi"] = {"commit": "pinned"}
     for name in provenance.STACK:
         path = upstream / name
         path.mkdir(parents=True)
         (path / "value").write_text("base\n")
         if name == "tt-xla":
+            (path / "build").mkdir()
+            (path / "build/aligned-requirements.lock").write_text("requirements")
             (path / "python_package").mkdir()
             (path / "python_package/requirements.txt").write_text("example\n")
         if name == "tt-metal":
@@ -344,6 +353,8 @@ def stack(tmp_path, monkeypatch, library):
     captures = []
 
     def stage(folder, command, *_):
+        if command[1:] == ["scripts/bootstrap.py", "--check"]:
+            return
         if "--output" in command:
             return
         assert command[2] == "--performance-stack"
@@ -423,7 +434,8 @@ def test_one_patched_build_and_pinned_reruns(stack, tmp_path, library):
     assert len(captures) == 6
 
     (folder / "patches/performance" / info["files"][0]["path"]).write_text("modified")
-    assert run_profile(rerun, output=tmp_path).code == 1
+    with pytest.raises(ValueError, match="Saved patches have changed"):
+        run_profile(rerun, output=tmp_path)
     assert load(folder / "suite.json") == current and len(captures) == 6
 
 

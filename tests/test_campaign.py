@@ -52,6 +52,9 @@ def test_campaign_memory_budget_and_worker_limit(tmp_path, monkeypatch):
     assert campaign_runner.estimates(tmp_path, profiles, 3)["seconds"] == 240
     assert campaign_runner.estimates(tmp_path, profiles, 1)["seconds"] == 720
     assert campaign_runner.estimates(tmp_path, profiles, 6, budget=4)["seconds"] == 720
+    # Historical timings must not be used for the current compiler.
+    save(run / "manifest.json", {**manifest(run, p, {}), "stack": "reference"})
+    assert campaign_runner.estimates(tmp_path, profiles, 6)["seconds"] is None
 
 
 def test_estimate_fills_spare_capacity_and_respects_exclusive_training(tmp_path):

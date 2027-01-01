@@ -5,7 +5,7 @@
   "profiles": [
     {
       "version": 1, "experiment": "batchnorm_check", "size": 1,
-      "backend": "ttsim", "frontend": "xla", "stack": "aligned",
+      "backend": "ttsim", "frontend": "xla",
       "execution": "compiled", "tt_mode": "metadata",
       "precision": "bfloat16", "seed": 7, "backward": "native",
       "optimization_level": 0, "math_fidelity": "hifi4", "fp32_acc": true,

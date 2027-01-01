@@ -150,12 +150,11 @@ def test_private_crank_copy_and_replay(tmp_path, monkeypatch):
     profile = {"version": 1, "backend": "ttsim", "frontend": "crank", "experiment": "tiny_mlp"}
     request = {"version": 1, "patches": ["crank-test"], "profiles": [profile]}
     suite = resolve_job(request, tmp_path).suite
-    with pytest.raises(ValueError, match="frontend crank"):
-        resolve_job({**request, "profiles": [{**profile, "frontend": "xla"}]}, tmp_path)
-    with pytest.raises(ValueError, match="crank-"):
+    assert resolve_job({**request, "profiles": [{**profile, "frontend": "xla"}]}, tmp_path).suite
+    with pytest.raises(ValueError, match="Missing optional"):
         resolve_job({**request, "patches": ["other"]}, tmp_path)
-    with pytest.raises(ValueError, match="tt-mlir or tt-metal"):
-        patches.import_patch("crank-invalid", "tt-xla", patch, kind="candidate")
+    with pytest.raises(ValueError, match="targets TT-XLA"):
+        patches.import_patch("crank-invalid", "tt-xla", patch, kind="candidate", frontend="crank")
     run = tmp_path / "suites/trial"
     (run / "logs").mkdir(parents=True)
     kinds = {}

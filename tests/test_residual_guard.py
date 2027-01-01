@@ -69,26 +69,23 @@ def test_promoted_names_require_original_snapshot(name, tmp_path):
     catalog = patches.patch_catalog()
     assert name not in catalog["candidate_patches"]
     assert not (WORKSPACE / "patches/candidates" / name).exists()
-    with pytest.raises(ValueError, match="standard reference fix"):
+    with pytest.raises(ValueError, match="standard fix"):
         patches.local_set(name)
-    with pytest.raises(ValueError, match="standard reference fix"):
+    with pytest.raises(ValueError, match="standard fix"):
         patches.import_patch(name, "tt-mlir", WORKSPACE / "README.md")
     suite = standard_suite(tmp_path, "validation")
-    with pytest.raises(ValueError, match="standard reference fix"):
+    with pytest.raises(ValueError, match="standard fix"):
         resolve_job({**suite, "performance_patches": [name]}, tmp_path)
 
 
 def test_standard_guards_include_regressions(tmp_path):
     fixes = patches.patch_catalog()["standard_fixes"]
     for file, regression in (
-        ("tt-mlir/05-residual-guard.patch", "dynamic_residual_bias.mlir"),
         ("tt-mlir/06-bf16-roundtrip.patch", "preserve_bf16_roundtrip.mlir"),
         ("tt-metal/06-matmul-tiles.patch", "test_matmul_rejects_incomplete_output_tiles"),
         ("tt-mlir/07-sharded-readback.patch", "@partial_matrix"),
-        ("tt-mlir/08-shard-grid.patch", "RejectReshardBeyondEitherAxis"),
         ("tt-metal/07-reduction-shards.patch", "test_sum_height_small_grids"),
         ("tt-metal/07-reduction-shards.patch", "test_squeeze_tiled_width_shards"),
-        ("tt-xla/02-tracy-env-init.patch", "test_stablehlo_before_pjrt_load"),
         ("tt-mlir/09-conv-padding-order.patch", "OpModelTest, Conv2dPaddingOrder"),
         ("tt-mlir/10-conv-halo-capacity.patch", "halo_batch.mlir"),
     ):
@@ -107,7 +104,7 @@ def test_both_promoted_guards_round_trip_from_saved_snapshot(tmp_path, monkeypat
         old.setattr(patches, "PROMOTED", frozenset())
         for name in ("residual-guard", "bf16-roundtrip"):
             patch = tmp_path / f"{name}.patch"
-            patch.write_text(f"saved {name}")
+            patch.write_text(f"--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+saved {name}\n")
             patches.import_patch(name, "tt-mlir", patch, kind="candidate")
         info = patches.archive(suite, tmp_path, folder, kinds=kinds)
     save(
@@ -120,7 +117,10 @@ def test_both_promoted_guards_round_trip_from_saved_snapshot(tmp_path, monkeypat
     suite["patch_snapshot"] = {"suite": folder.name, "sha256": info["sha256"]}
     saved, files = read_series(suite, tmp_path)
     assert saved == info
-    assert list(files.values()) == [b"saved residual-guard", b"saved bf16-roundtrip"]
+    assert [v.splitlines()[-1] for v in files.values()] == [
+        b"+saved residual-guard",
+        b"+saved bf16-roundtrip",
+    ]
 
 
 def test_combined_coverage_reuses_exact_resnet_inference_pair(tmp_path):
@@ -200,6 +200,11 @@ def test_layout_presets_match_original_cases(tmp_path, name, experiment, variant
     assert profile.preset() == {**reference, "noc": False, "device_timing": False}
 
 
+def original_fix(repo, filename):
+    old = next((WORKSPACE / "patches/archive/fixes").glob(f"*/{repo}/{filename}"), None)
+    return old or patches.standard_fix(repo, filename)
+
+
 def shard_snapshot_files():
     # File names and byte lengths from 771b49dc, before concatenating each set.
     parts = {
@@ -219,7 +224,7 @@ def shard_snapshot_files():
     }
     files = {}
     for name, (repo, patch) in SHARD_FIXES.items():
-        data = patches.standard_fix(repo, patch).read_bytes()
+        data = original_fix(repo, patch).read_bytes()
         for filename, length in parts[name]:
             files[f"{name}/{repo}/{filename}"], data = data[:length], data[length:]
         assert not data
@@ -253,7 +258,7 @@ def shard_snapshot_files():
     ],
 )
 def test_promoted_candidate_snapshot(tmp_path, name, repo, standard, original, series_hash):
-    data = patches.standard_fix(repo, standard).read_bytes()
+    data = original_fix(repo, standard).read_bytes()
     files = {f"{name}/{repo}/{original}": data}
     check_snapshot(tmp_path, [name], files, False, series_hash)
 

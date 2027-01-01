@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from workspace import OUTPUT, ROOT, RUNS
+from workspace import OUTPUT, ROOT, RUNS, XLA_ROOT
 
 from tt_trace.patches import CRANK_REPOS, backend_fixes, fix_library
 
@@ -42,7 +42,7 @@ def submodule_status(path):
     return modules
 
 
-def fix_series(rows, stack):
+def fix_series(rows, frontend):
     """Check the whole library before changing any checkout."""
     root = ROOT / "patches" / "fixes"
     if not root.is_dir() or root.is_symlink():
@@ -54,7 +54,7 @@ def fix_series(rows, stack):
             raise ValueError(f"Move the legacy fixes from {legacy} to {root}/<set>/{repo}")
     library = fix_library(root)
     selected = {}
-    fixes = backend_fixes(library["aligned"]) if stack == "crank" else library[stack]
+    fixes = backend_fixes(library) if frontend == "crank" else library
     for name, patch in fixes.items():
         repo = name.split("/")[0]
         if repo not in repos:
@@ -175,13 +175,10 @@ def entries(lock):
 
 
 def aligned_entries():
-    rows = list(entries(ROOT / "revisions.aligned.lock"))
-    original = {row[0]: row[1:3] for row in entries(ROOT / "revisions.lock")}
+    rows = list(entries(ROOT / "revisions.lock"))
     if sorted(row[0] for row in rows) != sorted(["tt-xla", "tt-mlir", "tt-metal", "ttsim", "sfpi"]):
         raise ValueError("Incomplete or duplicate aligned source pins")
     for name, repo, sha, *tags in rows:
-        if name == "tt-xla" and [repo, sha] != original[name]:
-            raise ValueError("Aligned TT-XLA must match the reference frontend")
         if repo != f"tenstorrent/{name}" or not re.fullmatch("[0-9a-f]{40}", sha):
             raise ValueError(f"Invalid aligned source: {name}")
         if name == "ttsim" and tags != ["v1.10.8"]:
@@ -191,18 +188,18 @@ def aligned_entries():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stack", choices=("reference", "aligned", "crank"), default="reference")
+    parser.add_argument("--frontend", choices=("xla", "crank"), default="xla")
     parser.add_argument(
         "--check", action="store_true", help="verify pins and correctness fixes offline"
     )
     args = parser.parse_args()
-    aligned = args.stack != "reference"
-    output = OUTPUT / "stacks" / args.stack if aligned else OUTPUT
+    crank = args.frontend == "crank"
+    output = OUTPUT / "stacks/crank" if crank else XLA_ROOT
     upstream = output / "upstream"
-    rows = aligned_entries() if aligned else list(entries(ROOT / "revisions.lock"))
-    if args.stack == "crank":
+    rows = aligned_entries()
+    if crank:
         rows = [row for row in rows if row[0] in CRANK_REPOS]
-    series = fix_series(rows, args.stack)
+    series = fix_series(rows, args.frontend)
     if not args.check:
         for path in (
             upstream,
@@ -231,20 +228,19 @@ def main():
             tags[0] if tags else None,
             args.check,
             patches,
-            strict=args.stack == "crank",
+            strict=crank,
         )
         if patches:
             print(f"-> {git(path, 'rev-parse', 'HEAD')[:12]}", end="  ")
         print(f"OK (fixes: {len(patches)}, submodules: {count})")
-    if aligned:
-        metal = upstream / "tt-metal"
-        if (
-            git(metal, "rev-parse", "HEAD:tt_metal/third_party/tracy")
-            != "9c3ca7e5fe48cecf90aa518c82552aae706cf110"
-        ):
-            raise ValueError("Unexpected aligned Tracy revision")
-        if "sfpi_version='7.79.0'" not in (metal / "tt_metal/sfpi-version").read_text():
-            raise ValueError("Unexpected aligned SFPI revision")
+    metal = upstream / "tt-metal"
+    if (
+        git(metal, "rev-parse", "HEAD:tt_metal/third_party/tracy")
+        != "9c3ca7e5fe48cecf90aa518c82552aae706cf110"
+    ):
+        raise ValueError("Unexpected Tracy revision")
+    if "sfpi_version='7.79.0'" not in (metal / "tt_metal/sfpi-version").read_text():
+        raise ValueError("Unexpected SFPI revision")
 
 
 if __name__ == "__main__":

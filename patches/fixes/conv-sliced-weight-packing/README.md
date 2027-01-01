@@ -1,6 +1,6 @@
 # Sliced convolution weight packing
 
-**Standard · TT-NN · both TT-XLA stacks and TT-Crank.** Pack weights for the layout consumed by a sliced convolution. No optional dependencies.
+**Standard · TT-NN · TT-XLA and TT-Crank.** Pack weights for the layout consumed by a sliced convolution. No optional dependencies.
 
 ## Problem
 

@@ -43,7 +43,6 @@ class ProfileRequest:
     variant: str | None = None
     backend: str | None = None
     frontend: str | None = None
-    stack: str | None = None
     execution: str | None = None
     name: str | None = None
     description: str | None = None
@@ -110,28 +109,6 @@ def resolve_job(request: ProfileRequest | SuiteRerun | Mapping, output=DEFAULT_R
         profiles = [resolve(output, preset(request))]
         suite = None
     patches = (suite or {}).get("performance_patches", [])
-    if (
-        "crank-pool-indices" in patches
-        and "crank-spatial-index" not in patches[: patches.index("crank-pool-indices")]
-    ):
-        raise ValueError(
-            "Historical snapshots require crank-spatial-index before crank-pool-indices"
-        )
-    if (
-        "sdpa-precision" in patches
-        and "sdpa-config" not in patches[: patches.index("sdpa-precision")]
-    ):
-        raise ValueError("Historical snapshots require sdpa-config before sdpa-precision")
-    if (
-        "phase4-controls" in patches
-        and "compiler-controls" not in patches[: patches.index("phase4-controls")]
-    ):
-        raise ValueError("Use --patch compiler-controls before --patch phase4-controls")
-    for extension in ("ordered-gradients", "wide-forward"):
-        if extension in patches and "training-forward" not in patches[: patches.index(extension)]:
-            raise ValueError(
-                f"Use --precision-patch training-forward before --precision-patch {extension}"
-            )
     for profile in profiles:
         for key in profile.optimizations:
             if key in SNAPSHOT_OPTIONS and not (suite or {}).get("patch_snapshot"):

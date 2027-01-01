@@ -28,42 +28,37 @@ def app():
 def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     dialog = ProfileDialog(None, catalog(), tmp_path)
     fields = dialog.fields
-    assert dialog.value("stack") == "reference"
+    assert "stack" not in fields
     assert ALIGNED_PROMOTED.isdisjoint(dialog.patches.available)
     groups = catalog()["fix_sets"]
     listing = dialog.patches.standard_list
     assert listing.isHidden()
     dialog.patches.standard.click()
     assert not listing.isHidden()
-    assert [listing.item(i).text() for i in range(listing.count())] == list(groups["reference"])
-    assert "conv-fp32 · tt-metal, tt-mlir" in dialog.patches.standard.toolTip()
+    assert [listing.item(i).text() for i in range(listing.count())] == list(groups["xla"])
     standard = catalog()["standard_fixes"]
     assert "tt-metal/06-matmul-tiles.patch" in standard
     for repo, number, name in (
         ("tt-mlir", "07", "sharded-readback"),
-        ("tt-mlir", "08", "shard-grid"),
         ("tt-metal", "07", "reduction-shards"),
-        ("tt-xla", "02", "tracy-env-init"),
         ("tt-mlir", "09", "conv-padding-order"),
         ("tt-mlir", "10", "conv-halo-capacity"),
         ("tt-metal", "08", "conv-sliced-weight-packing"),
     ):
         assert f"{repo}/{number}-{name}.patch" in standard
         assert name not in dialog.patches.available
-    select(fields["stack"], "aligned")
     for multi in (True, False):
         dialog.multi.setChecked(multi)
         data = dialog.validated()
         assert data, dialog.message.text()
         assert all(p.stack == "aligned" for p in resolve_job(data).profiles)
         dialog.populate(data)
-        assert dialog.value("stack") == "aligned"
-        fixes = catalog()["aligned_fixes"]
+        fixes = catalog()["standard_fixes"]
         shown = {
             listing.item(i).text(): listing.item(i).toolTip().splitlines()
             for i in range(listing.count())
         }
-        assert shown == groups["aligned"]
+        assert shown == groups["xla"]
         assert shown["conv-transpose-shard-consistency"] == [
             "tt-metal/01-use-original-matmul-eligibility.patch",
             "tt-mlir/01-query-transpose-slice.patch",
@@ -91,7 +86,6 @@ def test_aligned_dialog_and_suite_round_trip(tmp_path, app):
     assert groups["crank"]["crank-spatial-index"] == ["tt-mlir/01-index.patch"]
     assert groups["crank"]["bf16-roundtrip"] == ["tt-mlir/06-bf16-roundtrip.patch"]
     assert groups["crank"]["crank-batch-norm"] == ["tt-mlir/01-training.patch"]
-    assert not fields["stack"].isEnabled() and dialog.configuration()["stack"] == "aligned"
     assert not fields["probe_relu"].isEnabled()
     assert not fields["probe_batchnorm"].isEnabled()
     select(fields["execution"], "compiled")
@@ -225,14 +219,29 @@ def test_crank_mixed_levels(tmp_path, app):
     dialog.close()
 
 
+def test_shared_patch_survives_frontend_switch(tmp_path, app):
+    dialog = ProfileDialog(None, catalog(), tmp_path)
+    dialog.multi.setChecked(True)
+    rows = dialog.patches.sets
+    name = "crank-native-scatter"
+    item = next(rows.item(i) for i in range(rows.count()) if name in rows.item(i).text())
+    assert not item.isHidden()
+    item.setCheckState(Qt.CheckState.Checked)
+    for frontend in ("xla", "crank", "xla"):
+        select(dialog.fields["frontend"], frontend)
+        assert not item.isHidden()
+        assert dialog.validated()["performance_patches"] == [name]
+    dialog.close()
+
+
 def test_crank_candidate_picker(tmp_path, app, monkeypatch):
     from profiler import patches
 
     monkeypatch.setattr(patches, "PATCHES", tmp_path / "patches/performance")
     path = tmp_path / "sample.patch"
-    path.write_text("test diff")
+    path.write_text("--- a/tt-crank/example\n+++ b/tt-crank/example\n@@ -1 +1 @@\n-old\n+new\n")
     patches.import_patch("crank-example", "tt-mlir", path, kind="candidate")
-    patches.import_patch("xla-example", "tt-mlir", path, kind="candidate")
+    patches.import_patch("xla-example", "tt-xla", path, kind="candidate")
     dialog = ProfileDialog(None, catalog(), tmp_path)
     dialog.multi.setChecked(True)
     select(dialog.fields["frontend"], "crank")

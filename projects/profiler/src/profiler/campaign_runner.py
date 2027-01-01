@@ -367,7 +367,7 @@ class Runner(Cancellation):
             raise Paused("Campaign sources changed")
         if (
             self.stage["patch"]
-            and self.stage["patch"] not in self.state.get("builds", {})
+            and self.build_key() not in self.state.get("builds", {})
             and shutil.disk_usage(self.output).free < self.spec["build_free_gib"] * 2**30
         ):
             raise Paused(
@@ -375,12 +375,20 @@ class Runner(Cancellation):
             )
         self.checkpoint(status="running", reason=None)
 
+    def build_key(self):
+        # The same series can build distinct PJRT and Crank binaries in Full.
+        stack = self.stage.get("source_stack")
+        patch = self.stage["patch"]
+        if stack and patch:
+            return f"{stack}:{patch}"
+        return patch or stack or "stock"
+
     def prepared(self, info, profiles):
         build = info.get("build_id")
         patch = info.get("performance_patches", {}).get("sha256")
         if patch != self.stage["patch"] or self.stage.get("build_id", build) != build:
             raise ValueError("Patch or build changed")
-        key = patch or self.stage.get("source_stack", "stock")
+        key = self.build_key()
         if build and self.state.setdefault("builds", {}).setdefault(key, build) != build:
             raise ValueError("Campaign build changed")
         self.stage["build_id"] = build

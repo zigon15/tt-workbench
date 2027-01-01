@@ -2,7 +2,7 @@
 
 For TT-Crank see [Crank performance candidates](../candidates/README.md#crank-performance-candidates).
 
-These [opt-in sets](../README.md#isolated-builds) target the reference stack. Results are changes in Blackhole TT-Sim device step cycles. See the [retired experiments](../archive/README.md) for superseded or unsuccessful trials. The [Full inference comparison](../../docs/optimisations.md#full-tt-xla-inference-baseline) measured all six together at level 2: six faster, one unchanged, one inconclusive. All passed strict CPU checks. Individual contributions remain unresolved.
+These [opt-in sets](../README.md#isolated-builds) were originally measured on earlier revisions. Check [current frontend eligibility](../README.md#frontend-compatibility) before use. Results are changes in Blackhole TT-Sim device step cycles. See the [retired experiments](../archive/README.md) for superseded or unsuccessful trials. The [Full inference comparison](../../docs/optimisations.md#full-tt-xla-inference-baseline) measured all six together at level 2: six faster, one unchanged, one inconclusive. All passed strict CPU checks. Individual contributions remain unresolved.
 
 | Set | Purpose | Measured impact |
 |---|---|---|
@@ -11,7 +11,7 @@ These [opt-in sets](../README.md#isolated-builds) target the reference stack. Re
 | [matmul-activation](matmul-activation/README.md) | Fuse ReLU or GELU into matmul | Combined Tiny MLP trial: 7.37% fewer inference cycles, 1.45% fewer training cycles |
 | [attention-permute](attention-permute/README.md) | Recognise a combined key permutation | Transformer inference: 33.1% fewer cycles with GELU fusion and corrected precision |
 | [p1-nhwc](p1-nhwc/README.md) | Keep channels last | Combined only |
-| [fp32-reload](fp32-reload/README.md) | Reload convolution partials at full precision | Combined only |
+| [fp32-reload](fp32-reload/README.md) | Reload convolution partials at full precision | Unavailable: requires the old partial-sum fix |
 
 ## Activation and attention fusion
 

@@ -188,7 +188,7 @@ def test_retired_sdpa_control_survives_only_with_snapshot(tmp_path, monkeypatch)
         local.setattr(patches, "PATCHES", tmp_path / "old/performance")
         local.setattr(patches, "PROMOTED", frozenset())
         diff = tmp_path / "change.patch"
-        diff.write_text("saved diff")
+        diff.write_text("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+saved diff\n")
         patches.import_patch("sdpa-config", "tt-mlir", diff, kind="candidate")
         patches.import_patch("sdpa-precision", "tt-mlir", diff, kind="precision")
         kinds = {}
@@ -230,7 +230,7 @@ def test_import_and_order_all_patch_categories(tmp_path, monkeypatch):
     assert dialog.tabs.tabText(dialog.patch_tab) == "Optional patches"
     assert "Performance" in picker.sets.item(0).text()
     picker.sets.item(0).setCheckState(Qt.CheckState.Checked)
-    diff.write_text("candidate source")
+    diff.write_text("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+candidate source\n")
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(diff), ""))
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_: ("tt-mlir", True))
     monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("guard", True))
@@ -242,7 +242,7 @@ def test_import_and_order_all_patch_categories(tmp_path, monkeypatch):
     picker.up.click()
     assert dialog.validated()["performance_patches"] == ["guard", "speed"]
     assert "Candidate fix" in dialog.patch_button.toolTip()
-    diff.write_text("precision source")
+    diff.write_text("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+precision source\n")
     monkeypatch.setattr(QInputDialog, "getText", lambda *_, **kw: ("precise", True))
     select(picker.kind, "precision")
     picker.add.click()

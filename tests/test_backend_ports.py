@@ -29,15 +29,13 @@ def test_port_is_standard_only(tmp_path, name):
     assert not (WORKSPACE / "patches/candidates" / name).exists()
     repo, stem = PORTS[name]
     assert f"{repo}/{stem}.patch" in patches.patch_catalog()["crank_fixes"]
-    assert port(name).name == f"{stem}.aligned.patch"
+    assert port(name).name == f"{stem}.patch"
     with pytest.raises(ValueError, match="standard aligned"):
         patches.import_patch(name, repo, port(name))
-    profile = ProfileRequest(backend="ttsim", stack="aligned").preset()
+    profile = ProfileRequest(backend="ttsim").preset()
     suite = {"version": 1, "profiles": [profile], "patches": [name]}
-    for stack in ("reference", "aligned"):
-        profile["stack"] = stack
-        with pytest.raises(ValueError, match="standard aligned"):
-            resolve_job(suite, tmp_path)
+    with pytest.raises(ValueError, match="standard aligned"):
+        resolve_job(suite, tmp_path)
 
 
 def edits(path):
@@ -57,7 +55,7 @@ def test_port_preserves_regressions_and_unaffected_code(tmp_path, name):
     repo, stem = PORTS[name]
     path = port(name)
     subprocess.run(["git", "apply", "--numstat", path], cwd=tmp_path, check=True)
-    original = edits(patches.standard_fix(repo, f"{stem}.patch"))
+    original = edits(next((WORKSPACE / "patches/archive/fixes").glob(f"*/{repo}/{stem}.patch")))
     current = edits(path)
     if repo == "tt-mlir":
         assert current == original

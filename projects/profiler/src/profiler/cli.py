@@ -165,9 +165,6 @@ def benchmark_commands(subs):
             help="run training and separate evaluation",
         )
         p.add_argument(
-            "--stack", choices=CHOICES["stack"], help="TT-XLA stack (default: reference)"
-        )
-        p.add_argument(
             "--workers",
             type=worker_cap,
             help="TT-XLA concurrency cap within the RAM budget (auto or positive integer; "
@@ -211,7 +208,13 @@ def benchmark_commands(subs):
             "--patch",
             action="append",
             metavar="SET",
-            help="optional XLA patch set; repeat in application order",
+            help="patch selected frontend (XLA when running both); repeat in application order",
+        )
+        p.add_argument(
+            "--crank-patch",
+            action="append",
+            metavar="SET",
+            help="patch the Crank stages of Full; repeat in application order",
         )
         if action == "run":
             p.add_argument("--background", action="store_true")
@@ -303,7 +306,9 @@ def parser():
     action.add_argument("--apply", action="store_true", help="write reversible history sidecars")
     sets = subs.add_parser("patches", help="list standard fixes and optional patch sets by purpose")
     sets.add_argument("--json", action="store_true")
-    checks = subs.add_parser("regressions", help="check a saved private aligned TT-XLA build")
+    checks = subs.add_parser(
+        "regressions", help="check a saved private build (Crank: host checks only)"
+    )
     workspace.options(checks)
     checks.add_argument("suite_id", help="suite with the native aligned candidates")
     checks.add_argument("--only", choices=("compiler", "operator", "host"))
@@ -312,7 +317,6 @@ def parser():
     cache = subs.add_parser("cache", help="preview or trim unused patched TT-XLA build products")
     workspace.options(cache)
     cache.add_argument("--output", type=Path, default=argparse.SUPPRESS)
-    cache.add_argument("--stack", choices=("reference", "aligned"), default="reference")
     retention = cache.add_mutually_exclusive_group()
     retention.add_argument("--days", type=positive, default=7, help="minimum idle age (default 7)")
     retention.add_argument("--auto-days", type=int, help="set automatic retention; 0 disables")
@@ -321,11 +325,9 @@ def parser():
     build = subs.add_parser("build", help="prepare a simulator, tools or compiler environment")
     workspace.options(build)
     build.add_argument("target", choices=BUILDS)
-    build.add_argument("--stack", choices=CHOICES["stack"])
     smoke = subs.add_parser("smoke", help="run a Blackhole addition using the simulator")
     workspace.options(smoke)
     smoke.add_argument("--frontend", choices=("xla", "crank"), default="xla")
-    smoke.add_argument("--stack", choices=CHOICES["stack"])
     smoke.add_argument("--allow-dirty", action="store_true", default=argparse.SUPPRESS)
     smoke.add_argument("--output", type=Path, default=argparse.SUPPRESS)
     run = argparse.ArgumentParser(add_help=False)
@@ -347,9 +349,6 @@ def parser():
     run.add_argument("--json", action="store_true", help="stream newline-delimited JSON events")
     run.add_argument("--backend", choices=CHOICES["backend"])
     run.add_argument("--frontend", choices=CHOICES["frontend"], help="PyTorch integration")
-    run.add_argument(
-        "--stack", choices=CHOICES["stack"], help="TT-XLA compiler stack; Crank uses aligned"
-    )
     run.add_argument(
         "--execution",
         choices=CHOICES["execution"],
@@ -723,11 +722,8 @@ def request_from_args(args):
         if args.command == "suite" and (args.performance_patches or args.no_patches):
             for key in SNAPSHOT_OPTIONS:
                 result.pop(key, None)
-        if values.get("frontend") == "crank":
-            if "tt_mode" not in values:
-                result.pop("tt_mode", None)
-            if "stack" not in values:
-                result.pop("stack", None)
+        if values.get("frontend") == "crank" and "tt_mode" not in values:
+            result.pop("tt_mode", None)
         if args.no_timeout:
             result.pop("timeout", None)
         if values.get("device_timing") is False and args.profiler_program_support_count is None:
@@ -1145,8 +1141,7 @@ def main(argv=None):
                 print(json.dumps(sets))
             else:
                 for stack, label in (
-                    ("reference", "reference"),
-                    ("aligned", "aligned TT-XLA"),
+                    ("xla", "TT-XLA"),
                     ("crank", "TT-Crank"),
                 ):
                     names = sets["fix_sets"].get(stack, {})
@@ -1154,6 +1149,12 @@ def main(argv=None):
                 print("Candidate fixes:", ", ".join(sets["candidate_patches"]) or "none")
                 print("Performance experiments:", ", ".join(sets["performance_patches"]) or "none")
                 print("Precision patches:", ", ".join(sets["precision_patches"]) or "none")
+                for name, excluded in sorted(sets["patch_compatibility"].items()):
+                    targets = ", ".join(f for f in ("xla", "crank") if f not in excluded)
+                    details = list(dict.fromkeys(excluded.values()))
+                    if required := sets["patch_dependencies"].get(name):
+                        details.append(f"select {required} first")
+                    print(" · ".join([f"  {name}: {targets or 'unavailable'}", *details]))
             return 0
         if args.command == "history":
             return history_command(args)
@@ -1171,18 +1172,6 @@ def main(argv=None):
         if args.command == "build":
             target = args.target
             command = BUILDS[target]
-            if args.stack == "aligned" and target == "stack":
-                command = ["bash", "scripts/stack.sh", "--aligned", "build"]
-            elif args.stack == "aligned" and target == "tracy":
-                command = [*command, "aligned"]
-            elif args.stack == "aligned" and target == "simulator":
-                command = [*command, "--aligned"]
-            elif args.stack and (
-                target not in ("stack", "tracy", "simulator") or args.stack != "reference"
-            ):
-                raise ValueError(
-                    "Use --stack with build stack, or --stack aligned with tracy or simulator"
-                )
             with build_lock(target in ("stack", "crank", "llvm", "simulator", "tracy")):
                 if target == "crank":
                     from .crank_stack import install_crank
@@ -1192,7 +1181,7 @@ def main(argv=None):
         if args.command == "smoke":
             from .build import smoke_test
 
-            return smoke_test(args.output, args.allow_dirty, terminal, args.frontend, args.stack)
+            return smoke_test(args.output, args.allow_dirty, terminal, args.frontend)
         if args.command in ("run", "suite"):
             return run_experiment(args)
         if args.command == "compare":

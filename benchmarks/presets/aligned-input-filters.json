@@ -6,14 +6,14 @@
   "profiles": [
     {
       "version": 1, "experiment": "resnet18_filter", "size": 224,
-      "backend": "ttsim", "stack": "aligned", "tt_mode": "default",
+      "backend": "ttsim", "tt_mode": "default",
       "backward": "native", "precision": "bfloat16", "seed": 7,
       "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true,
       "steps": 1, "warmup": 0, "device_timing": false, "noc": false
     },
     {
       "version": 1, "experiment": "alexnet_filter", "size": 224,
-      "backend": "ttsim", "stack": "aligned", "tt_mode": "default",
+      "backend": "ttsim", "tt_mode": "default",
       "backward": "native", "precision": "bfloat16", "seed": 7,
       "optimization_level": 1, "math_fidelity": "hifi4", "fp32_acc": true,
       "steps": 1, "warmup": 0, "device_timing": false, "noc": false

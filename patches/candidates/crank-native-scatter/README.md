@@ -1,12 +1,14 @@
 # Split-row scatter
 
-**Candidate · TT-Crank · aligned TT-Metal · [offline checks only](../README.md#native-replacements).**
+**Candidate · TT-XLA and TT-Crank · aligned TT-Metal · [offline checks only](../README.md#native-replacements).**
 
 ## Problem
 
 The [standard guard](../../fixes/crank-scatter-row/README.md) rejects split rows because both writers address a whole row as one page.
 
 ## Solution
+
+Apply [the inverse of the standard guard](tt-metal/00-restore-base.patch) first in the private build.
 
 The [replacement](tt-metal/01-crank-native-scatter.patch) uses `noc_async_write_sharded` in the shared writer. Each chunk can cross pages before the barrier releases the source buffer. Split rows must consist of whole 32-byte-aligned L1 pages. Input restrictions remain in force.
 

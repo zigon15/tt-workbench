@@ -29,7 +29,7 @@ def training_expression(tmp_path):
     # Start at the locked pin even when the installed tree already includes the fix.
     pin = next(
         line.split()[2]
-        for line in (WORKSPACE / "revisions.aligned.lock").read_text().splitlines()
+        for line in (WORKSPACE / "revisions.lock").read_text().splitlines()
         if line.startswith("tt-mlir ")
     )
     target.write_bytes(subprocess.check_output(["git", "show", f"{pin}:{path}"], cwd=repo))

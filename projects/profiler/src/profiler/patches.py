@@ -5,13 +5,13 @@ import json
 import os
 import re
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tt_trace.artifacts import OUTPUT, WORKSPACE, load, saved_suite
+from tt_trace.artifacts import WORKSPACE, load, saved_suite
 from tt_trace.patches import (
     ALIGNED_PROMOTED,
-    CRANK_PREFIX,
     CRANK_REPOS,
     backend_fixes,
     categories,
@@ -22,14 +22,26 @@ from tt_trace.patches import (
 
 from .events import Progress
 from .process import run_stage
-from .provenance import ALIGNED_ROOT, CRANK_ROOT, STACK, UPSTREAM, digest
+from .provenance import ALIGNED_ROOT, CRANK_ROOT, STACK, UPSTREAM
 
 PATCHES = WORKSPACE / "patches/performance"
-CACHE = OUTPUT / "cache/performance"
+CACHE = ALIGNED_ROOT / "cache/performance"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SECTIONS = {"performance": "performance", "candidate": "candidates", "precision": "precision"}
 SPLIT = frozenset({"aligned-cnn"})
-# Keep historical suite names unambiguous after promotion, even on other stacks.
+DEPENDENCIES = {
+    "aligned-segmented-halo": "aligned-native-halo",
+    "phase4-controls": "compiler-controls",
+    "ordered-gradients": "training-forward",
+    "wide-forward": "training-forward",
+    "crank-pool-indices": "crank-spatial-index",
+    "sdpa-precision": "sdpa-config",
+}
+# The old reload diff depends on the partial-sum change excluded from the shared pin.
+INCOMPATIBLE_DIFFS = {
+    "4fa82560c081b3e6b5fd54d447eec7c1dafcef7033016c71c3696758bcd2acfe": "requires the unavailable convolution partial-sum fix"
+}
+# Keep historical suite names unambiguous after promotion.
 PROMOTED = frozenset(
     map(
         patch_id,
@@ -64,7 +76,7 @@ def retired_ids():
     if archive.is_symlink():
         raise ValueError("The retired patch archive cannot be a symlink")
     names = set()
-    for section in SECTIONS.values():
+    for section in (*SECTIONS.values(), "fixes"):
         root = archive / section
         if root.is_symlink():
             raise ValueError(f"Linked retired patch directory: {root}")
@@ -92,7 +104,7 @@ def check_active(names):
         )
     if promoted := PROMOTED.intersection(map(patch_id, names)):
         raise ValueError(
-            f"{patch_name(min(promoted))} is now a standard reference fix; omit the optional set"
+            f"{patch_name(min(promoted))} is a reserved standard fix ID; omit the optional set"
         )
     if names and (standard := standard_ids().intersection(map(patch_id, names))):
         raise ValueError(f"{min(standard)} is a standard fix; omit the optional set")
@@ -119,8 +131,8 @@ def available(kind="performance"):
 
 
 def standard_fix(repo, name):
-    """Look up a reference patch by its stable manifest ID."""
-    return fix_library(PATCHES.with_name("fixes"))["reference"][f"{repo}/{name}"]
+    """Look up a standard patch by its stable manifest ID."""
+    return fix_library(PATCHES.with_name("fixes"))[f"{repo}/{name}"]
 
 
 def _group_fixes(series):
@@ -134,17 +146,88 @@ def _group_fixes(series):
 def patch_catalog():
     root = PATCHES.with_name("fixes")
     # Offline patch editors can have an optional library only.
-    library = fix_library(root) if root.exists() or root.is_symlink() else {}
-    library["crank"] = backend_fixes(library.get("aligned", {}))
+    fixes = fix_library(root) if root.exists() or root.is_symlink() else {}
+    backend = backend_fixes(fixes)
+    optional = {kind: available(kind) for kind in SECTIONS}
+    compatibility = {}
+    for names in optional.values():
+        for name in names:
+            try:
+                _, files = read_series({"patches": [name]}, None)
+                compatibility[name] = patch_targets(files)
+            except (ValueError, OSError) as exc:
+                compatibility[name] = {"xla": str(exc), "crank": str(exc)}
+    for name, required in DEPENDENCIES.items():
+        if name in compatibility:
+            for frontend, reason in compatibility.get(required, {}).items():
+                compatibility[name].setdefault(frontend, f"Requires {required}: {reason}")
     return {
-        "fix_sets": {stack: _group_fixes(series) for stack, series in library.items()},
-        "aligned_fixes": list(library.get("aligned", ())),
-        "crank_fixes": list(library["crank"]),
-        "standard_fixes": list(library.get("reference", ())),
-        "candidate_patches": available("candidate"),
-        "performance_patches": available(),
-        "precision_patches": available("precision"),
+        "fix_sets": {"xla": _group_fixes(fixes), "crank": _group_fixes(backend)},
+        "patch_dependencies": DEPENDENCIES,
+        "crank_fixes": list(backend),
+        "standard_fixes": list(fixes),
+        "candidate_patches": optional["candidate"],
+        "performance_patches": optional["performance"],
+        "precision_patches": optional["precision"],
+        "patch_compatibility": compatibility,
     }
+
+
+@lru_cache(maxsize=128)
+def _mlir_paths(data):
+    """Use Git's parser, including both ends of renames and deleted files."""
+    paths = set()
+    for options in ([], ["--reverse"]):
+        result = subprocess.run(
+            ["git", "apply", "--numstat", "-z", *options, "-"],
+            input=data,
+            capture_output=True,
+            cwd=WORKSPACE,
+            check=False,
+        )
+        if result.returncode or not result.stdout:
+            raise ValueError("Cannot determine TT-MLIR targets from this diff")
+        for row in result.stdout.rstrip(b"\0").split(b"\0"):
+            path = os.fsdecode(row.split(b"\t", 2)[-1])
+            if not Path(path).parts or Path(path).is_absolute() or ".." in Path(path).parts:
+                raise ValueError(f"Invalid TT-MLIR target: {path}")
+            paths.add(path)
+    return sorted(paths)
+
+
+def patch_targets(files):
+    """Return the reason each excluded frontend cannot consume this series."""
+    excluded = {}
+    for key, data in files.items():
+        _, repo, _ = key.split("/", 2)
+        if reason := INCOMPATIBLE_DIFFS.get(hashlib.sha256(data).hexdigest()):
+            return dict.fromkeys(("xla", "crank"), f"{key} {reason}")
+        if repo == "ttsim":
+            reason = f"{key}: both frontends require the pinned TT-Sim binary"
+            return dict.fromkeys(("xla", "crank"), reason)
+        if repo == "tt-xla":
+            excluded["crank"] = f"{key} targets TT-XLA"
+        elif repo == "tt-mlir":
+            for path in _mlir_paths(data):
+                if Path(path).parts[0] == "tt-crank":
+                    excluded["xla"] = f"{key} modifies {path} (requires --frontend crank)"
+                    break
+        elif repo != "tt-metal":
+            raise ValueError(f"Unsupported patch target: {key}")
+    return excluded
+
+
+def validate_compatibility(suite, output, frontend):
+    names = suite["performance_patches"]
+    for index, name in enumerate(names):
+        required = DEPENDENCIES.get(name)
+        if required and required not in names[:index]:
+            if name == "aligned-segmented-halo":
+                raise ValueError(f"{name} requires --candidate {required} first")
+            raise ValueError(f"Use {required} before {name}")
+    _, files = read_series(suite, output)
+    if reason := patch_targets(files).get(frontend):
+        raise ValueError(f"Incompatible with {frontend}: {reason}")
 
 
 def local_set(name):
@@ -169,16 +252,17 @@ def local_set(name):
     return matches[0]
 
 
-def import_patch(name, repo, path, *, kind="performance"):
+def import_patch(name, repo, path, *, kind="performance", frontend=None):
     """Copy one explicitly chosen file without replacing an existing set."""
     if not NAME.fullmatch(name) or repo not in STACK or not path.is_file() or path.is_symlink():
         raise ValueError("Choose a regular file, supported repository and simple patch set name")
     check_active([name])
-    if name.startswith(CRANK_PREFIX) and (kind != "candidate" or repo not in CRANK_REPOS):
-        raise ValueError("Crank candidate fixes must target tt-mlir or tt-metal")
     data = path.read_bytes()
     if not data:
         raise ValueError("The patch is empty")
+    targets = patch_targets({f"{name}/{repo}/01-imported.patch": data})
+    if len(targets) == 2 or frontend in targets:
+        raise ValueError(targets.get(frontend) or next(iter(targets.values())))
     roots = libraries()
     if kind not in roots:
         raise ValueError("Choose candidate, performance or precision")
@@ -255,22 +339,19 @@ def referenced_fixes(path):
         raise ValueError(f"Invalid candidate fix manifest: {path}")
     fixes = load(path)
     if not isinstance(fixes, dict) or not fixes:
-        raise ValueError(f"Expected pinned reference fixes in {path}")
+        raise ValueError(f"Expected pinned standard fixes in {path}")
     library = fix_library(PATCHES.with_name("fixes"))
     for relative, expected in fixes.items():
         repo, _, name = relative.partition("/")
         if repo not in STACK or not NAME.fullmatch(name) or not name.endswith(".patch"):
-            raise ValueError(f"Invalid reference fix: {relative}")
-        sources = [series[relative] for series in library.values() if relative in series]
-        if not sources:
-            raise ValueError(f"Missing reference fix: {relative}")
-        for file in dict.fromkeys(sources):
-            data = file.read_bytes()
-            if hashlib.sha256(data).hexdigest() == expected:
-                yield relative, data
-                break
-        else:
-            raise ValueError(f"Reference fix changed: {relative}")
+            raise ValueError(f"Invalid standard fix: {relative}")
+        file = library.get(relative)
+        if not file:
+            raise ValueError(f"Missing standard fix: {relative}")
+        data = file.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Standard fix changed: {relative}")
+        yield relative, data
 
 
 def read_series(suite, output, *, kinds=None):
@@ -424,22 +505,27 @@ def prepare_sources(folder, inputs, info, notify, cancelled):
     """Keep patched build objects at their original paths inside the container."""
     crank = inputs.get("runtime") == "crank"
     paths = {name: [] for name in (CRANK_REPOS if crank else STACK)}
-    aligned = inputs.get("stack") == "aligned"
-    base = CRANK_ROOT if crank else ALIGNED_ROOT if aligned else None
-    source_dir = base / "upstream" if base else UPSTREAM
-    cache = base / "cache/performance" if base else CACHE
+    source_dir = CRANK_ROOT / "upstream" if crank else UPSTREAM
+    cache = CRANK_ROOT / "cache/performance" if crank else CACHE
     kinds = load(folder / "suite.json")["provenance"]["patch_categories"]
+    files = {}
     for entry in info["files"]:
         path = Path(entry["path"])
         if path.parts[1] not in paths:
             raise ValueError(f"Unsupported patch target: {path}")
-        if aligned and path.parts[1] == "ttsim":
+        if path.parts[1] == "ttsim":
             raise ValueError("Aligned stacks require the verified TT-Sim release binary")
         directory = snapshot_directory(folder, path.parts[0], kinds[path.parts[0]])
         archived = directory / path.parts[1] / path.name
-        if archived.resolve() != archived or digest(archived) != entry["sha256"]:
+        if archived.resolve() != archived:
+            raise ValueError(f"Patch changed during setup: {path}")
+        files[entry["path"]] = archived.read_bytes()
+        if hashlib.sha256(files[entry["path"]]).hexdigest() != entry["sha256"]:
             raise ValueError(f"Patch changed during setup: {path}")
         paths[path.parts[1]].append(archived)
+    # Recheck the immutable bytes, including imported and pinned series.
+    if reason := patch_targets(files).get("crank" if crank else "xla"):
+        raise ValueError(reason)
     notify(Progress("Validating optional patches: " + ", ".join(map(patch_name, info["sets"]))))
     trees = {}
     for name, series in paths.items():

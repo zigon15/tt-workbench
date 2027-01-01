@@ -1,6 +1,6 @@
 # Unaligned gradient readback
 
-**Standard · TT-MLIR · both TT-XLA stacks and TT-Crank.** Read narrow gradients back to the host without constructing an invalid shard.
+**Standard · TT-MLIR · TT-XLA and TT-Crank.** Read narrow gradients back to the host without constructing an invalid shard.
 
 ## Problem
 

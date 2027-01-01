@@ -4,27 +4,21 @@ set -eo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 tree_output=$(python3 scripts/workspace.py)
-base="$tree_output"
-aligned=0
-if [[ ${1:-} == --aligned ]]; then
-    aligned=1
-    base="$tree_output/stacks/aligned"
-    shift
-    if [[ ${1:-} == build || ${1:-} == configure ]]; then
-        python3 scripts/bootstrap.py --stack aligned --check
-    fi
+base=$(python3 scripts/workspace.py xla)
+if [[ ${1:-} == build || ${1:-} == configure ]]; then
+    python3 scripts/bootstrap.py --check
 fi
 output="$base"
 private=""
 if [[ ${1:-} == --performance-stack ]]; then
     private="$2"
     shift 2
-    [[ "$private" == "$base/cache/performance/"* && -d "$private/upstream" ]] || exit 1
+    [[ ${private%/*} == "$base/cache/performance" && ${private##*/} =~ ^[0-9a-f]{64}$ &&
+       $(realpath "$private") == "$private" && -d "$private/upstream" ]] || exit 1
     output="$private"
 fi
 if [[ ${1:-} == --inside ]]; then
     output="$STACK_OUTPUT"
-    if [[ $output == */stacks/aligned ]]; then aligned=1; fi
 fi
 mlir="$output/upstream/tt-mlir"
 xla="$output/upstream/tt-xla"
@@ -36,14 +30,12 @@ if [[ ${1:-} != --inside ]]; then
     mlir_tag=$(cd "$mlir" && bash .github/get-docker-tag.sh)
     tag=$(cd "$xla" && bash .github/get-docker-tag.sh "$mlir_tag")
     image="ghcr.io/tenstorrent/tt-xla/tt-xla-ci-ubuntu-24-04:$tag"
-    if (( aligned )); then
-        [[ $tag == dt-906d92a39a949921327eeb98f01a73fb81c6a6c37beab00ab8a5ea8c9033b228 ]] || {
-            echo "Unrecognized aligned TT-XLA toolchain inputs" >&2
-            exit 1
-        }
-        image="${image%:*}@sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4"
-        export JOBS="${JOBS:-4}"
-    fi
+    [[ $tag == dt-906d92a39a949921327eeb98f01a73fb81c6a6c37beab00ab8a5ea8c9033b228 ]] || {
+        echo "Unrecognized TT-XLA toolchain inputs" >&2
+        exit 1
+    }
+    image="${image%:*}@sha256:20b6b63039ae600ab46ede7b754f629d93208438d3338510e2be8a14eb2e13c4"
+    export JOBS="${JOBS:-4}"
     # Resolve mutable CI tags once per build. The coordinator supplies the verified
     # ID again for the build, smoke check and every worker.
     if [[ $1 == image ]]; then
@@ -99,7 +91,7 @@ if [[ ${1:-} != --inside ]]; then
         home="$output/toolchains/container-home"
     fi
     tty=()
-    if [[ $aligned == 1 && ( $1 == build || $1 == refresh ) ]]; then
+    if [[ $1 == build || $1 == refresh ]]; then
         mounts+=(--cpus="$JOBS" --memory="${ALIGNED_BUILD_MEMORY:-16g}")
     fi
     if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
@@ -168,13 +160,8 @@ if [[ ${1:-} == build || ${1:-} == refresh || ${1:-} == configure ]]; then
     if [[ ! -x venv/bin/python ]]; then python3.12 -m venv venv; fi
     source venv/activate
     if [[ $1 == build || $1 == configure || ! -f build/CMakeCache.txt ]]; then
-        overrides=()
-        if (( aligned )); then
-            # The nested MLIR install also selects this ABI. Reconfiguring XLA
-            # must not revert to the frontend's older nanobind when Ninja skips it.
-            overrides+=(--overrides "$mlir/env/pip-constraints.txt")
-        fi
-        uv pip install "${overrides[@]}" -r python_package/requirements.txt \
+        # Preserve the nested MLIR install's nanobind ABI on reconfiguration.
+        uv pip install --overrides "$mlir/env/pip-constraints.txt" -r python_package/requirements.txt \
             'cmake==4.2.1' ninja setuptools wheel 'pip<26'
     fi
     cmake -G Ninja -B build -DTTMLIR_SOURCE_DIR_OVERRIDE="$mlir" \
@@ -189,16 +176,12 @@ if [[ ${1:-} == build || ${1:-} == refresh || ${1:-} == configure ]]; then
     rm -f "$mlir/third_party/tt-metal/src/tt-metal-stamp/tt-metal-build" \
           "$xla/third_party/tt-mlir/src/tt-mlir-stamp/tt-mlir-build"
     cmake --build build
-    if (( aligned )); then
-        uv pip freeze > build/aligned-requirements.lock
-    fi
+    uv pip freeze > build/aligned-requirements.lock
     exit
 fi
 if [[ ! -x venv/bin/python ]]; then echo "Run bash scripts/stack.sh build first" >&2; exit 1; fi
 source venv/activate
-if (( aligned )); then
-    uv pip freeze | cmp - build/aligned-requirements.lock
-fi
+uv pip freeze | cmp - build/aligned-requirements.lock
 cd "$root"
 export PYTHONPATH="$root/projects/profiler/src:$root/models/src:$root/packages/tt-trace/src:$root/packages/tt-memory/src:$root/packages/tt-topology/src:$PYTHONPATH"
 source scripts/blackhole-env.sh

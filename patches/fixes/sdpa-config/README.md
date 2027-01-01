@@ -1,6 +1,6 @@
 # Fused attention precision
 
-**Standard · both TT-XLA builds and TT-Crank.** Preserve requested precision when the compiler fuses scaled dot-product attention (SDPA).
+**Standard · TT-XLA and TT-Crank.** Preserve requested precision when the compiler fuses scaled dot-product attention (SDPA).
 
 ## Problem
 
@@ -8,7 +8,7 @@ The [SDPA runtime](https://github.com/tenstorrent/tt-mlir/pull/5092) could dispa
 
 ## Solution
 
-The [reference](tt-mlir/04-sdpa-config.patch) and [aligned](tt-mlir/04-sdpa-config.aligned.patch) diffs set SDPA options before decomposition validates the kernel. They carry the compute configuration through decomposition, op-model validation, code generation and FlatBuffer serialization. The runtime passes the decoded settings to TT-NN. The aligned diff uses the native matmul guard as context and needs no [FP32 convolution change](../../archive/candidates/aligned-conv-fp32/README.md).
+The [reference](../../archive/fixes/sdpa-config/tt-mlir/04-sdpa-config.patch) and [aligned](tt-mlir/04-sdpa-config.patch) diffs set SDPA options before decomposition validates the kernel. They carry the compute configuration through decomposition, op-model validation, code generation and FlatBuffer serialization. The runtime passes the decoded settings to TT-NN. The aligned diff uses the native matmul guard as context and needs no [FP32 convolution change](../../archive/candidates/aligned-conv-fp32/README.md).
 
 ## Limitations
 

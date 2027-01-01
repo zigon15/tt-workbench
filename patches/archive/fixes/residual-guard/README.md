@@ -1,6 +1,6 @@
 # Dynamic residual additions
 
-**Standard · reference TT-XLA.** Keep input-dependent shortcuts out of convolution bias preparation.
+**Historical · reference TT-XLA.** Keep input-dependent shortcuts out of convolution bias preparation.
 
 ## Problem
 
@@ -12,7 +12,7 @@ For coincident shapes the [guard](tt-mlir/05-residual-guard.patch) checks argume
 
 ## Performance
 
-[ResNet-18 inference](../../../docs/operator-results.md#isolated-residual-guard), median device-step cycles before → after:
+[ResNet-18 inference](../../../../docs/operator-results.md#isolated-residual-guard), median device-step cycles before → after:
 
 | Input | Level 1 | Level 2 |
 |---|---:|---:|
@@ -24,7 +24,11 @@ The recovered case has no valid speed comparison. At 32×32 the guarded graphs r
 
 ## Validation
 
-`dynamic_residual_bias.mlir` covers projected and reversed shortcuts, an existing bias, transpose and 3D convolutions, constants, parameter expressions and inference BatchNorm. Five dynamic cases failed before the guard; all eight passed with it, plus five existing fusion files. The separate [layout failures](../layout-safety.md#validation) occurred with and without the guard.
+`dynamic_residual_bias.mlir` covers projected and reversed shortcuts, an existing bias, transpose and 3D convolutions, constants, parameter expressions and inference BatchNorm. Five dynamic cases failed before the guard; all eight passed with it, plus five existing fusion files. The separate [layout failures](../../../fixes/layout-safety.md#validation) occurred with and without the guard.
+
+## Retirement decision
+
+Preserved for historical captures. Reassess if the current compiler folds a dynamic residual into convolution bias.
 
 ## Upstream status
 

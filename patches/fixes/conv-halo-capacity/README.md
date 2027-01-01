@@ -1,6 +1,6 @@
 # Convolution halo capacity
 
-**Standard · TT-MLIR · both TT-XLA stacks and TT-Crank.** Split a batch when one output tile spans too many input pages. The verified DRAM path requires [TT-Metal 08](../conv-sliced-weight-packing/README.md) for correct weight packing.
+**Standard · TT-MLIR · TT-XLA and TT-Crank.** Split a batch when one output tile spans too many input pages. The verified DRAM path requires [TT-Metal 08](../conv-sliced-weight-packing/README.md) for correct weight packing.
 
 ## Problem
 

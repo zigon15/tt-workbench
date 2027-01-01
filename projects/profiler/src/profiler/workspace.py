@@ -161,7 +161,7 @@ def add_commands(subs):
     p = subs.add_parser("workspace", help="prepare or inspect the snapshot runtime")
     p.add_argument("action", choices=("init", "status", "list", "verify"))
     p.add_argument("--revision", help="trusted commit to prepare with init")
-    p.add_argument("--stack", choices=("reference", "aligned"), help="bootstrap TT-XLA with init")
+    p.add_argument("--bootstrap", action="store_true", help="bootstrap TT-XLA with init")
     p.add_argument("--json", action="store_true")
     p = subs.add_parser("snapshot", help="inspect trusted source archives or prune unused previews")
     p.add_argument("action", choices=("list", "show", "verify", "clean"))
@@ -437,14 +437,12 @@ def pin_campaign(folder):
 
 
 def check_stack(stack):
-    if current() and stack in ("reference", "aligned"):
+    if current() and stack == "aligned":
         try:
-            run_checked(
-                [sys.executable, "scripts/bootstrap.py", "--stack", stack, "--check"], WORKSPACE
-            )
+            run_checked([sys.executable, "scripts/bootstrap.py", "--check"], WORKSPACE)
         except ValueError as exc:
             raise ValueError(
-                f"Check compiler pins. Review local sources before workspace init --stack {stack}"
+                "Check compiler pins. Review local sources before workspace init --bootstrap"
             ) from exc
 
 
@@ -493,7 +491,12 @@ def pinned_file(path):
 
 def suite_snapshot(output, name):
     folder = resolve_suite(output, name)
-    info = load(folder / "suite.json").get("provenance", {}).get("isolation", {})
+    provenance = load(folder / "suite.json").get("provenance", {})
+    if provenance.get("stack") == "reference" or (
+        "tt-xla" in provenance.get("repositories", {}) and not provenance.get("stack")
+    ):
+        raise ValueError("Historical reference suites are available for offline inspection only")
+    info = provenance.get("isolation", {})
     return info.get("snapshot_id")
 
 
@@ -592,21 +595,19 @@ def route(args):
         return _snapshots(args, Workspace())
     if args.command == "workspace":
         ws = Workspace()
-        if args.action != "init" and (args.revision or args.stack):
-            raise ValueError("--revision and --stack apply to workspace init")
+        if args.action != "init" and (args.revision or args.bootstrap):
+            raise ValueError("--revision and --bootstrap apply to workspace init")
         if args.action in ("init", "verify"):
             with ws.store.lease(), ws.acquire():
                 if args.action == "verify":
                     ws.verify()
                 else:
                     ws.prepare(resolve_revision(ws.root, args.revision))
-                    if args.stack:
+                    if args.bootstrap:
                         from .build import build_lock
 
                         with build_lock(True):
-                            run_checked(
-                                [ws.python, "scripts/bootstrap.py", "--stack", args.stack], ws.path
-                            )
+                            run_checked([ws.python, "scripts/bootstrap.py"], ws.path)
         result = ws.status()
         if args.action == "list":
             result = [] if result["status"] == "absent" else [result]

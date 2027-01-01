@@ -8,7 +8,7 @@ from tt_trace.patches import CRANK_REPOS, aligned_fixes, backend_fixes
 
 from .provenance import CRANK_ROOT, digest, git
 
-LOCK = WORKSPACE / "revisions.aligned.lock"
+LOCK = WORKSPACE / "revisions.lock"
 RECORD = CRANK_ROOT / "build/profile-stack.json"
 SIMULATOR = CRANK_ROOT / "upstream/tt-mlir/build/ttsim_home"
 BLACKHOLE_SHA256 = "8432cd36f4d8c8fa26bec130bd66916ffbb02e2278419be4484d2dee81fa730f"
@@ -17,7 +17,7 @@ BLACKHOLE_SHA256 = "8432cd36f4d8c8fa26bec130bd66916ffbb02e2278419be4484d2dee81fa
 def source_identity():
     """Reconstruct the selected trees offline, independently of the build record."""
     result = subprocess.run(
-        [sys.executable, "-B", "scripts/bootstrap.py", "--stack", "crank", "--check"],
+        [sys.executable, "-B", "scripts/bootstrap.py", "--frontend", "crank", "--check"],
         cwd=WORKSPACE,
         text=True,
         capture_output=True,

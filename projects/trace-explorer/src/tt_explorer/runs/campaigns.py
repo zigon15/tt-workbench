@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
-    QInputDialog,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
@@ -290,9 +289,13 @@ class CampaignDialog(QDialog):
                     for key, count in result["stages"].items()
                 )
                 preview += f"\n{label(info)}"
-            patched_full = command == "benchmark" and result["tier"] == "full" and "--patch" in args
+            patched_full = (
+                command == "benchmark"
+                and result["tier"] == "full"
+                and bool({"--patch", "--crank-patch"}.intersection(args))
+            )
             prompt = (
-                "Approve Full with XLA patches after reviewing ResNet-18?"
+                "Approve Full with optional patches after reviewing ResNet-18?"
                 if patched_full
                 else "Run in the background?"
             )
@@ -327,16 +330,11 @@ class CampaignDialog(QDialog):
         self.invoke(validate, confirm)
 
     def preview_cache(self):
-        stack, accepted = QInputDialog.getItem(
-            self, "Compiler cache", "TT-XLA stack", ["reference", "aligned"], 0, False
-        )
-        if not accepted:
-            return
-        args = ["cache", "--stack", stack, "--local"]
+        args = ["cache", "--local"]
 
         def show(rows):
             box = QMessageBox(self)
-            box.setWindowTitle(f"Compiler cache · {stack}")
+            box.setWindowTitle("Compiler cache")
             size = sum(r["bytes"] for r in rows if r["action"] == "eligible")
             box.setText(f"{size / 2**30:.2f} GiB eligible after seven idle days. No files removed.")
             if rows:

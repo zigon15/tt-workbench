@@ -16,6 +16,8 @@ Use one [development checkout](docs/setup.md#checkout-and-output). TT jobs freez
 
 ## Guides
 
+TT-XLA and TT-Crank use [one compiler revision lock](revisions.lock) and separate installations. Choose the frontend with `--frontend xla` or `--frontend crank`. See [frontend compatibility](patches/README.md#frontend-compatibility) for shared backend patches.
+
 - [Simulator setup](docs/setup.md) · [Projects](projects/README.md) · [Models and input sizes](models/README.md)
 - [Benchmark tiers](benchmarks/README.md#benchmark-tiers) · [Campaigns](docs/campaigns.md) · [Measurement limits](docs/campaigns.md#measurement-limits)
 - [Optimisations and results](docs/optimisations.md) · [Compiler patches](patches/README.md)

@@ -40,7 +40,7 @@ The native initializer resets the runtime path. The worker mounts the [mock desc
 
 ### Candidate fixes
 
-`tt-profile suite --purpose experiment --frontend crank --execution compiled --candidate SET` selects a private build keyed by the standard receipt and ordered patch hashes. Crank accepts `crank-` sets for TT-MLIR and TT-Metal. Podman mounts the selected tree read-only at the original paths. [Replay](../patches/README.md#saved-selections) retains the patch bytes. Automatic TT-XLA cache trimming excludes Crank.
+`tt-profile suite --purpose experiment --frontend crank --execution compiled --candidate SET` selects a private build keyed by the standard receipt and ordered patch hashes. Crank accepts [compatible optional sets](../patches/README.md#frontend-compatibility) for TT-MLIR and TT-Metal, including shared backend changes. Podman mounts the selected tree read-only at the original paths. [Replay](../patches/README.md#saved-selections) retains the patch bytes. Automatic TT-XLA cache trimming excludes Crank.
 
 ## Compiled operator checks
 

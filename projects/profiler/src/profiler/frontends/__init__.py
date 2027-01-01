@@ -14,19 +14,17 @@ class Frontend:
     execution: tuple[str, ...]  # First entry is the default.
     precision: tuple[str, ...] = ("float32", "bfloat16")
     experimental: bool = False
-    stacks: tuple[str, ...] = ()
 
 
 FRONTENDS = {
     "pytorch": Frontend("PyTorch", "cpu", ("compiled", "regional")),
-    "xla": Frontend("TT-XLA", "ttsim", ("compiled",), stacks=("reference", "aligned")),
+    "xla": Frontend("TT-XLA", "ttsim", ("compiled",)),
     "crank": Frontend(
         "TT-Crank",
         "ttsim",
         ("eager", "regional", "compiled"),
         ("bfloat16",),
         experimental=True,
-        stacks=("aligned",),
     ),
 }
 

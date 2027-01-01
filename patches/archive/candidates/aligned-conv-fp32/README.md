@@ -8,7 +8,7 @@ FP32 destination registers can still lose precision when convolution stores a pa
 
 ## Solution
 
-The candidate applied [TT-MLIR 02](../../../fixes/conv-fp32/README.md) to request L1 accumulation for eligible BF16 convolutions with FP32 destinations. Explicit settings are preserved. No dependencies.
+The candidate applied [TT-MLIR 02](../../fixes/conv-fp32/README.md) to request L1 accumulation for eligible BF16 convolutions with FP32 destinations. Explicit settings are preserved. No dependencies.
 
 ## Validation
 

@@ -1,13 +1,7 @@
-# Path under output/upstream/  GitHub owner/repository  Commit  [Release tag]
-# The roadmap's TT-XLA revision and its compiler/runtime dependencies.
-tt-xla      tenstorrent/tt-xla        9570c9b72d9f8d06409140cb079c57b53ccf88d9
-tt-mlir     tenstorrent/tt-mlir       c282803f8f628881e805b2bbf6dc5bf53a0d230d
-tt-metal    tenstorrent/tt-metal      d04395ed862b4c65eb6877000c40200f456cb74e
-ttsim       tenstorrent/ttsim         8cad2b0c48340f5de6f6ab9b80be13a85ce16b2d v1.10.3
-sfpi        tenstorrent/sfpi          774610d49526aef624ce929bdf4ee4bd6f769a96 7.72.0
-
-# Sources for the packages in tt-xla/python_package/requirements.txt.
-# Keep pytorch before its independent xla checkout.
-pytorch     pytorch/pytorch           70d99e998b4955e0049d13a98d77ae1b14db1f45 v2.11.0
-pytorch/xla tenstorrent/pytorch-xla   ed8a4459ffbfad683113a362bf20a01069333801
-tt-lang     tenstorrent/tt-lang       70b5f1696e9a9b99872d010e6056d5ec23ef1dbf
+# Shared backend for TT-XLA and TT-Crank. Only XLA checks out tt-xla.
+# Crank uses Metal's SFPI dependency and the pinned TT-Sim release binary.
+tt-xla   tenstorrent/tt-xla   9570c9b72d9f8d06409140cb079c57b53ccf88d9
+tt-mlir  tenstorrent/tt-mlir  7dfb85863cb481b0ff32476ad47ee984f671acff
+tt-metal tenstorrent/tt-metal cffd17520cdfc45dc85c1c47cc2aa49f6bff15c0
+ttsim    tenstorrent/ttsim    90a5b1ab85c4e995de3db663ff660bc1e073a562 v1.10.8
+sfpi     tenstorrent/sfpi     b4d4357e13d5e19e36329ea1489867ed350fe1be 7.79.0

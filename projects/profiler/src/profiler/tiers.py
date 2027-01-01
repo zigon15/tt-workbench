@@ -103,7 +103,7 @@ def plan(
     patches=(),
     settings=None,
     confirm=None,
-    stack=None,
+    crank_patches=(),
     tt_mode=None,
     crank_execution=None,
     crank_optimization_level=None,
@@ -125,12 +125,17 @@ def plan(
         frontend == "xla" or crank_execution not in ("regional", "compiled")
     ):
         raise ValueError("--crank-optimization-level requires compiled or regional TT-Crank")
+    if frontend == "xla" and crank_patches:
+        raise ValueError("--crank-patch requires TT-Crank")
     if frontend == "crank":
+        if patches and crank_patches:
+            raise ValueError("Use one ordered patch list for TT-Crank")
+        crank_patches = crank_patches or patches
         if overlap:
             raise ValueError("Overlap requires TT-XLA")
-        if patches or settings or stack is not None or tt_mode is not None:
+        if settings or tt_mode is not None:
             raise ValueError(
-                "Patches, XLA settings, --stack and --tt-mode require TT-XLA. "
+                "XLA settings and --tt-mode require TT-XLA. "
                 "Use --crank-optimization-level for TT-Crank."
             )
         if workers not in (None, 1):
@@ -154,10 +159,7 @@ def plan(
     groups = []
     controls = {}
     if frontend != "crank":
-        xla = [
-            dict(p, stack=stack or "reference", tt_mode=tt_mode or DEFAULT_TT_MODE, **XLA_DEFAULTS)
-            for p in rows
-        ]
+        xla = [dict(p, tt_mode=tt_mode or DEFAULT_TT_MODE, **XLA_DEFAULTS) for p in rows]
         workers = DEFAULT_WORKERS if workers is None else workers
         candidate = stages_for_build(
             "xla",
@@ -201,10 +203,24 @@ def plan(
             workers=1,
             sweep=None,
             confirm=False,
-            patches=(),
+            patches=crank_patches,
             settings={},
             control=False,
         )
+        if crank_patches:
+            standard = stages_for_build(
+                "crank",
+                crank,
+                full=True,
+                workers=1,
+                sweep=None,
+                confirm=False,
+                patches=(),
+                settings={},
+                control=True,
+            )
+            controls.update({a["id"]: b["id"] for a, b in zip(group, standard, strict=True)})
+            group = standard + group
         groups.append(group)
     name = f"Benchmark · {tier.title()}"
     if full and frontend != "both":
@@ -273,7 +289,11 @@ def preview(output, spec, suites, *, history=None):
         **({"overlap": spec["overlap"]} if pooled else {}),
         "memory_budget_gib": budget,
         "settings": spec["settings"],
-        "xla_only": bool(spec["controls"] and benchmark_frontend(spec) == "both"),
+        "xla_only": bool(
+            spec["controls"]
+            and benchmark_frontend(spec) == "both"
+            and all(k.startswith("xla-") for k in spec["controls"])
+        ),
     }
 
 
@@ -325,7 +345,7 @@ def describe(preview):
         for p in stage["profiles"]:
             execution = XLA_MODES[p["tt_mode"]] if p["frontend"] == "xla" else p["execution"]
             lines.append(
-                f"  {p['experiment']} {p['size']}{' ' + p['variant'] if 'variant' in p else ''} · {p['stack']} "
+                f"  {p['experiment']} {p['size']}{' ' + p['variant'] if 'variant' in p else ''} · "
                 f"{execution} · O{p.get('optimization_level', 0)} · "
                 f"{p['reservation_gib']:.2f} GiB" + (" · runs alone" if p["exclusive"] else "")
             )
@@ -358,7 +378,7 @@ def dispatch(args):
         patches=args.patch or [],
         settings={k: v for k, v in vars(args).items() if k in OPTIONS and v is not None},
         confirm=args.confirm,
-        stack=args.stack,
+        crank_patches=args.crank_patch or [],
         tt_mode=args.tt_mode,
         crank_execution=args.crank_execution,
         crank_optimization_level=args.crank_optimization_level,
@@ -368,7 +388,7 @@ def dispatch(args):
         result = preview(output, spec, suites)
         print(json.dumps(result) if args.json else describe(result))
         return 0
-    if args.tier == "full" and args.patch and not args.approve_full:
+    if args.tier == "full" and (args.patch or args.crank_patch) and not args.approve_full:
         raise ValueError("Review the ResNet-18 results and explicitly approve with --approve-full")
     folder = campaign.freeze(spec, suites, output, allow_dirty=args.allow_dirty)
     if not args.json:

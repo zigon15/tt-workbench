@@ -35,7 +35,7 @@ def versions():
 
 
 def tracy_marker():
-    """Use the loaded runtime's libtracy instance (TracyCMessage, Tracy 0.13.3/0.14.1)."""
+    """Use the loaded runtime's libtracy instance (TracyCMessage, Tracy 0.14.1)."""
     if "TRACY_PORT" not in os.environ:
         return None
     paths = {

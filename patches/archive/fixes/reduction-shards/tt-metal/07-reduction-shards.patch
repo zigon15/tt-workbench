@@ -1,0 +1,155 @@
+diff --git a/ttnn/cpp/ttnn/operations/reduction/generic/device/reduce_op_multi_core_h_program_factory.cpp b/ttnn/cpp/ttnn/operations/reduction/generic/device/reduce_op_multi_core_h_program_factory.cpp
+--- a/ttnn/cpp/ttnn/operations/reduction/generic/device/reduce_op_multi_core_h_program_factory.cpp
++++ b/ttnn/cpp/ttnn/operations/reduction/generic/device/reduce_op_multi_core_h_program_factory.cpp
+@@ -56,8 +56,18 @@
+ 
+     tt_metal::IDevice* device = &a.mutable_device();
+ 
+-    bool use_width_sharding = a.memory_config().memory_layout() == TensorMemoryLayout::WIDTH_SHARDED &&
+-                              output.memory_config().memory_layout() == TensorMemoryLayout::WIDTH_SHARDED;
++    // The sharded writer only drains a local CB on each input core. As
++    // for Reduce W, it requires identical tile ownership in both tensors.
++    // Otherwise use the existing TensorAccessor reader and writer so tiles
++    // reach their destination even if the output spans fewer cores.
++    const uint32_t tiles_per_shard = a.shard_spec().has_value() ? a.shard_spec()->shape[1] / tile_width : 0;
++    const bool use_width_sharding =
++        !rm_path && a.memory_config().memory_layout() == TensorMemoryLayout::WIDTH_SHARDED &&
++        output.memory_config().memory_layout() == TensorMemoryLayout::WIDTH_SHARDED && a.shard_spec().has_value() &&
++        output.shard_spec().has_value() && a.shard_spec()->grid == output.shard_spec()->grid &&
++        a.shard_spec()->shape[1] == output.shard_spec()->shape[1] &&
++        a.shard_spec()->orientation == output.shard_spec()->orientation &&
++        tiles_per_shard * a.shard_spec()->grid.num_cores() == Wt;
+ 
+     // Populate the RM-only locals (chunk sizes, page bytes, padding identity, datum sizes) into
+     // a single struct so the per-site formulas don't drift between this factory and the W one.
+diff --git a/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py b/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
+new file mode 100644
+--- /dev/null
++++ b/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
+@@ -0,0 +1,43 @@
++# SPDX-License-Identifier: Apache-2.0
++import pytest
++import torch
++import ttnn
++
++
++def _width_shards(nx, ny, height, orientation):
++    grid = ttnn.CoreRangeSet({ttnn.CoreRange(ttnn.CoreCoord(0, 0), ttnn.CoreCoord(nx - 1, ny - 1))})
++    return ttnn.MemoryConfig(
++        memory_layout=ttnn.TensorMemoryLayout.WIDTH_SHARDED,
++        buffer_type=ttnn.BufferType.L1,
++        shard_spec=ttnn.ShardSpec(grid, [height, 1024 // (nx * ny)], orientation),
++    )
++
++
++# Separate tile routing from the final rank-one reshape of a partial tile.
++@pytest.mark.parametrize("width,keepdim", [(1000, False), (1024, False), (1000, True)])
++@pytest.mark.parametrize("height", [1, 33])
++@pytest.mark.parametrize(
++    "nx, ny, orientation",
++    [
++        (1, 1, ttnn.ShardOrientation.ROW_MAJOR),
++        (8, 4, ttnn.ShardOrientation.COL_MAJOR),
++        (8, 4, ttnn.ShardOrientation.ROW_MAJOR),
++    ],
++)
++def test_sum_height_width_shard_ownership(device, height, nx, ny, orientation, width, keepdim):
++    # Each tile has a different nonzero value, including the last partial
++    # tile. A batch-one classifier bias gradient must preserve every entry.
++    grid = device.compute_with_storage_grid_size()
++    if grid.x < 8 or grid.y < 4:
++        pytest.skip("Requires 8x4 cores")
++    x = torch.zeros(height, width, dtype=torch.bfloat16)
++    x[0] = torch.arange(width) // 32 + 1
++    if height > 1:
++        x[-1] = 2
++    src = _width_shards(8, 4, 32 if height == 1 else 64, ttnn.ShardOrientation.ROW_MAJOR)
++    dst = _width_shards(nx, ny, 32, orientation)
++    data = ttnn.from_torch(x, layout=ttnn.TILE_LAYOUT, memory_config=src, device=device)
++    reduced = ttnn.sum(data, dim=0, keepdim=keepdim, memory_config=dst)
++    assert reduced.memory_config().shard_spec.grid == dst.shard_spec.grid
++    actual = ttnn.to_torch(ttnn.to_memory_config(reduced, ttnn.DRAM_MEMORY_CONFIG))
++    torch.testing.assert_close(actual, x.sum(dim=0, keepdim=keepdim), rtol=0, atol=0)
+diff --git a/tests/ttnn/unit_tests/base_functionality/test_reshape.py b/tests/ttnn/unit_tests/base_functionality/test_reshape.py
+index 62ac5ca2..f9b2d33a 100644
+--- a/tests/ttnn/unit_tests/base_functionality/test_reshape.py
++++ b/tests/ttnn/unit_tests/base_functionality/test_reshape.py
+@@ -149,6 +149,23 @@ def test_reshape_height_shard(device, layout):
+     assert torch.allclose(expected_output, actual_output)
+ 
+ 
++@pytest.mark.parametrize("width", [119, 128])
++def test_squeeze_tiled_width_shards(device, width):
++    # Squeezing singleton dimensions keeps the same four tiles and their owners.
++    config = ttnn.create_sharded_memory_config(
++        shape=(32, 128), core_grid=ttnn.CoreGrid(y=1, x=4), strategy=ttnn.ShardStrategy.WIDTH
++    )
++    values = torch.arange(width, dtype=torch.bfloat16).reshape(1, 1, 1, width)
++    x = ttnn.from_torch(values, layout=ttnn.TILE_LAYOUT, device=device, memory_config=config)
++    vector = ttnn.reshape(x, [width])
++    assert tuple(vector.shape) == (width,)
++    assert vector.padded_shape[-1] == x.padded_shape[-1] == 128
++    assert vector.memory_config() == x.memory_config()
++    assert vector.buffer_address() == x.buffer_address()
++    actual = ttnn.to_torch(ttnn.to_memory_config(vector, ttnn.DRAM_MEMORY_CONFIG))
++    torch.testing.assert_close(actual, values.flatten(), atol=0, rtol=0)
++
++
+ @pytest.mark.parametrize("layout", [ttnn.TILE_LAYOUT, ttnn.ROW_MAJOR_LAYOUT])
+ def test_reshape_width_shard(device, layout):
+     input_shape = [1, 1, 256, 256]
+diff --git a/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp b/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp
+index 8af5c7b4..9b4eed37 100644
+--- a/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp
++++ b/ttnn/cpp/ttnn/operations/data_movement/reshape_view/reshape.cpp
+@@ -325,6 +325,15 @@ ttnn::Tensor PerformView(
+         return tensor;
+     }
+     if (logical_shape.rank() == 1) {
++        // Removing leading singleton dimensions preserves tile ownership. Passing the
++        // unpadded width to view_device would look like a change to the shard layout.
++        if (tensor.layout() == ttnn::TILE_LAYOUT &&
++            tensor.memory_config().memory_layout() == TensorMemoryLayout::WIDTH_SHARDED &&
++            tensor.logical_shape().rank() > 1 && tensor.logical_shape()[-1] == logical_shape[0] &&
++            tensor.logical_volume() == logical_shape[0] && padded_shape == logical_shape &&
++            tensor.padded_shape()[-1] != logical_shape[0]) {
++            return ttnn::experimental::view(tensor, logical_shape, ttnn::Shape{tensor.padded_shape()[-1]});
++        }
+         return ttnn::experimental::view(tensor, logical_shape);
+     }
+     if (tensor.layout() == ttnn::TILE_LAYOUT &&
+diff --git a/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py b/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
+index 4c6af96b..627f53c6 100644
+--- a/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
++++ b/tests/ttnn/unit_tests/operations/reduce/test_reduce_height_shards.py
+@@ -41,3 +41,30 @@ def test_sum_height_width_shard_ownership(device, height, nx, ny, orientation, w
+     assert reduced.memory_config().shard_spec.grid == dst.shard_spec.grid
+     actual = ttnn.to_torch(ttnn.to_memory_config(reduced, ttnn.DRAM_MEMORY_CONFIG))
+     torch.testing.assert_close(actual, x.sum(dim=0, keepdim=keepdim), rtol=0, atol=0)
++
++
++@pytest.mark.parametrize("height,width", [(2, 97), (35, 119), (64, 128)])
++@pytest.mark.parametrize("nx,ny", [(2, 2), (2, 1), (1, 1)])
++def test_sum_height_small_grids(device, height, width, nx, ny):
++    # Exercise partial and full rows, reorientation and consolidation on a different grid.
++    src = ttnn.create_sharded_memory_config(
++        shape=((height + 31) // 32 * 32, 128),
++        core_grid=ttnn.CoreGrid(x=2, y=2),
++        strategy=ttnn.ShardStrategy.WIDTH,
++        orientation=ttnn.ShardOrientation.COL_MAJOR,
++    )
++    dst = ttnn.create_sharded_memory_config(
++        shape=(32, 128), core_grid=ttnn.CoreGrid(x=nx, y=ny), strategy=ttnn.ShardStrategy.WIDTH
++    )
++    x = torch.zeros(height, width, dtype=torch.bfloat16)
++    x[0] = torch.arange(width) % 31
++    x[-1] = torch.arange(width) // 32 + 1
++    data = ttnn.from_torch(x, layout=ttnn.TILE_LAYOUT, memory_config=src, device=device)
++    reduced = ttnn.sum(data, dim=0, keepdim=False, memory_config=dst)
++    # Tensor construction materializes an ND shard spec in addition to the requested 2D spec.
++    expected = x.sum(dim=0)
++    reference = ttnn.from_torch(expected, layout=ttnn.TILE_LAYOUT, memory_config=dst, device=device)
++    assert reduced.memory_config() == reference.memory_config()
++    assert reduced.memory_config().shard_spec == dst.shard_spec
++    actual = ttnn.to_torch(ttnn.to_memory_config(reduced, ttnn.DRAM_MEMORY_CONFIG))
++    torch.testing.assert_close(actual, expected, rtol=0, atol=0)

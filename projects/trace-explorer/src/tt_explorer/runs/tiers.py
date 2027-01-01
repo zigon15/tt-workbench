@@ -72,9 +72,6 @@ class BenchmarkDialog(QDialog):
             "timings. Heavy training captures and TT-Crank run alone."
         )
         form.addRow("TT-XLA worker cap", self.workers)
-        self.stack = QComboBox()
-        self.stack.addItems(["reference", "aligned"])
-        form.addRow("TT-XLA stack", self.stack)
         self.tt_mode = QComboBox()
         self.tt_mode.setAccessibleName(XLA_MODE_LABEL)
         self.tt_mode.setToolTip(XLA_MODE_HELP)
@@ -145,10 +142,21 @@ class BenchmarkDialog(QDialog):
             catalog["performance_patches"],
             catalog["candidate_patches"],
             fix_sets=catalog["fix_sets"],
+            compatibility=catalog["patch_compatibility"],
             precision=catalog["precision_patches"],
         )
         self.patches.populate({})
         self.patches_tab = self.tabs.addTab(self.patches, "XLA patches")
+        self.crank_patches = PatchPicker(
+            self.output,
+            catalog["performance_patches"],
+            catalog["candidate_patches"],
+            fix_sets=catalog["fix_sets"],
+            compatibility=catalog["patch_compatibility"],
+            precision=catalog["precision_patches"],
+        )
+        self.crank_patches.populate({})
+        self.crank_tab = self.tabs.addTab(self.crank_patches, "Crank patches")
         actions = QHBoxLayout()
         layout.addLayout(actions)
         actions.addStretch()
@@ -159,7 +167,6 @@ class BenchmarkDialog(QDialog):
             self.frontend,
             self.mode,
             self.workers,
-            self.stack,
             self.tt_mode,
             self.execution,
             self.crank_level,
@@ -169,6 +176,7 @@ class BenchmarkDialog(QDialog):
         ):
             box.currentIndexChanged.connect(self.refresh)
         self.patches.changed.connect(self.refresh)
+        self.crank_patches.changed.connect(self.refresh)
         self.refresh()
 
     def refresh(self):
@@ -180,7 +188,7 @@ class BenchmarkDialog(QDialog):
         xla = frontend != "crank"
         self.tabs.setTabEnabled(self.settings_tab, xla)
         self.tabs.setTabEnabled(self.patches_tab, xla)
-        self.stack.setEnabled(xla)
+        self.tabs.setTabEnabled(self.crank_tab, frontend != "xla")
         self.workers.setEnabled(xla)
         self.xla_hint.setVisible(xla)
         self.form.setRowVisible(self.mode, tier != "full")
@@ -205,7 +213,8 @@ class BenchmarkDialog(QDialog):
             if self.mode.currentData() == "both":
                 hint += " The selected mode applies to training."
         self.xla_hint.setText(hint)
-        self.patches.set_stack(self.stack.currentText() == "aligned")
+        self.patches.set_frontend("xla")
+        self.crank_patches.set_frontend("crank")
         try:
             self.request = {
                 "tier": tier,
@@ -214,7 +223,6 @@ class BenchmarkDialog(QDialog):
                 "overlap": self.overlap.isEnabled() and self.overlap.isChecked(),
                 "async_reports": self.async_reports.isEnabled() and self.async_reports.isChecked(),
                 "workers": self.workers.currentData() if xla else None,
-                "stack": self.stack.currentText() if xla else None,
                 "tt_mode": self.tt_mode.currentData() if xla else None,
                 "sweep": sweep,
                 "confirm": self.confirm.currentData() if search else None,
@@ -224,6 +232,9 @@ class BenchmarkDialog(QDialog):
                 else None,
                 "patches": self.patches.configuration().get("performance_patches", [])
                 if xla
+                else [],
+                "crank_patches": self.crank_patches.configuration().get("performance_patches", [])
+                if frontend != "xla"
                 else [],
                 "settings": {
                     k: box.currentData()
@@ -258,7 +269,6 @@ class BenchmarkDialog(QDialog):
         for key in (
             "frontend",
             "workers",
-            "stack",
             "tt_mode",
             "crank_execution",
             "crank_optimization_level",
@@ -271,6 +281,8 @@ class BenchmarkDialog(QDialog):
             args.append("--confirm" if request["confirm"] else "--screen")
         for patch in request["patches"]:
             args.extend(["--patch", patch])
+        for patch in request["crank_patches"]:
+            args.extend(["--crank-patch", patch])
         for name, value in request["settings"].items():
             flag = name.replace("_", "-")
             if isinstance(value, bool):

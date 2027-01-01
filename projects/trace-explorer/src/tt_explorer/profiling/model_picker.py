@@ -498,7 +498,6 @@ class ModelPicker(QWidget):
             for key in ("stack", "noc", "device_timing", "tt_mode", *self.catalog["optimizations"]):
                 p.pop(key, None)
         else:
-            p["stack"] = base.get("stack", "reference")
             if any(base.get(k) != self.initial.get(k) for k in ("noc", "device_timing")):
                 p.update(noc=base["noc"], device_timing=base["device_timing"])
             if base.get("frontend") != "crank" and fidelity.currentData() is not None:

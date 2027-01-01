@@ -36,7 +36,7 @@ def test_model_correctness_coverage(tmp_path, frontend):
     for suite in suites.values():
         assert not suite["fail_fast"] and not suite["performance_patches"]
         for p in suite["profiles"]:
-            assert p["frontend"] == frontend and p["stack"] == "aligned"
+            assert p["frontend"] == frontend and "stack" not in p
             assert p["execution"] == "compiled" and p["precision"] == "bfloat16"
             assert (p["steps"], p["warmup"], p["seed"]) == (1, 0, 7)
             assert not p["device_timing"] and not p["noc"]
@@ -86,14 +86,12 @@ def test_shared_xla_verification(tmp_path):
 
 
 @pytest.mark.parametrize("tier", tiers.TIERS)
-@pytest.mark.parametrize("stack", ["reference", "aligned"])
 @pytest.mark.parametrize("tt_mode", ["default", "metadata"])
-def test_uniform_xla_settings(tmp_path, tier, stack, tt_mode):
+def test_uniform_xla_settings(tmp_path, tier, tt_mode):
     _, suites = tiers.plan(
         tmp_path,
         tier,
         mode="both",
-        stack=stack,
         tt_mode=tt_mode,
         settings={"optimization_level": 0},
     )
@@ -233,7 +231,6 @@ def test_crank_level_report(simulator):
         ["full", "--frontend", "crank", "--crank-optimization-level", "1"],
         ["full", "--frontend", "crank", "--patch", "compiler-controls"],
         ["full", "--frontend", "crank", "--optimization-level", "1"],
-        ["full", "--frontend", "crank", "--stack", "reference"],
         ["full", "--frontend", "crank", "--tt-mode", "default"],
         ["full", "--frontend", "crank", "--workers", "3"],
     ],
@@ -284,10 +281,10 @@ def test_full_scheduling_and_approval(tmp_path, monkeypatch, capsys):
             if exclusive:
                 assert p["reservation_gib"] == 37
             if crank:
-                assert p["frontend"] == "crank" and p["stack"] == "aligned"
+                assert p["frontend"] == "crank" and "stack" not in p
                 assert "optimization_level" not in p and "tt_mode" not in p
             else:
-                assert p["frontend"] == "xla" and p["stack"] == "reference"
+                assert p["frontend"] == "xla" and "stack" not in p
                 assert p["tt_mode"] == "default"
     assert (
         main(
@@ -339,7 +336,7 @@ def test_full_worker_override(tmp_path, capsys, monkeypatch, cap, expected):
 def simulator(tmp_path, monkeypatch):
     # Exercise the real campaign checkpoints, scheduler and reports without a TT stack.
     sources = {
-        stack: {"workbench": {}, "tt-mlir": {"commit": stack}} for stack in ("reference", "crank")
+        stack: {"workbench": {}, "tt-mlir": {"commit": stack}} for stack in ("aligned", "crank")
     }
     for module in (campaign, campaign_runner, jobs):
         monkeypatch.setattr(module, "inspect_sources", lambda stack, *a, **k: (sources[stack], {}))
@@ -386,7 +383,7 @@ def simulator(tmp_path, monkeypatch):
     return run
 
 
-@pytest.mark.parametrize(("frontend", "stack"), [("xla", "reference"), ("crank", "crank")])
+@pytest.mark.parametrize(("frontend", "stack"), [("xla", "aligned"), ("crank", "crank")])
 def test_full_single_frontend_checkpoints_and_reports(simulator, frontend, stack, tmp_path):
     first = simulator(frontend=frontend)
     second = simulator(frontend=frontend, cycles=80)
@@ -429,7 +426,7 @@ def test_full_transfer_and_unavailable_results(simulator, capsys, tmp_path):
     first = simulator()
     second = simulator(cycles=80, failed=True)
     state = status(second)
-    assert state["builds"] == {"reference": "xla", "crank": "crank"}
+    assert state["builds"] == {"aligned": "xla", "crank": "crank"}
     assert state["status"] == "completed"
     assert state["stages"][1]["counts"] == {"mismatch": 8}
     assert (
@@ -503,7 +500,7 @@ def test_shared_full_queue_keeps_builds_and_measurements_separate(tmp_path, monk
         tmp_path, "full", frontend="xla", workers=3, patches=["compiler-controls"], overlap=True
     )
     spec.update(min_free_gib=0, build_free_gib=0)
-    sources = {"workbench": {}, "tt-mlir": {"commit": "reference"}}
+    sources = {"workbench": {}, "tt-mlir": {"commit": "aligned"}}
     for module in (campaign, campaign_runner, jobs):
         monkeypatch.setattr(module, "inspect_sources", lambda *a, **k: (sources, {}))
     monkeypatch.setattr(scheduler, "memory_budget", lambda: 24)
@@ -661,7 +658,7 @@ def test_executor_history_and_comparisons_are_separate(simulator, tmp_path):
 
 @pytest.mark.parametrize(
     ("frontend", "expected"),
-    [("both", ["reference", "crank"]), ("xla", ["reference"]), ("crank", ["crank"])],
+    [("both", ["aligned", "crank"]), ("xla", ["aligned"]), ("crank", ["crank"])],
 )
 def test_full_resume_rechecks_selected_sources(monkeypatch, tmp_path, frontend, expected):
     inspected = []

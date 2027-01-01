@@ -7,7 +7,8 @@ import pytest
 from profiler import api, campaign, patches
 from profiler.cli import parser, request_from_args
 from profiler.optimizations import compiler_options, worker_environment
-from tt_trace.artifacts import WORKSPACE
+from profiler.provenance import digest
+from tt_trace.artifacts import WORKSPACE, save
 from tt_trace.benchmarks import compare_metric
 from tt_trace.effectiveness import evidence, sdpa_issue
 from tt_trace.ranking import capture_meta, failures, workload
@@ -109,9 +110,9 @@ def test_retired_options_require_saved_snapshot(tmp_path):
     assert "attention-permute" in catalog["performance_patches"]
     assert "tt-mlir/04-sdpa-config.patch" in catalog["standard_fixes"]
     assert "sdpa-config" not in catalog["candidate_patches"]
-    with pytest.raises(ValueError, match="standard reference fix"):
+    with pytest.raises(ValueError, match="standard fix"):
         patches.local_set("sdpa-config")
-    with pytest.raises(ValueError, match="standard reference fix"):
+    with pytest.raises(ValueError, match="standard fix"):
         patches.import_patch("sdpa-config", "tt-mlir", WORKSPACE / "README.md")
     for name in ("sdpa-precision", "p5-compact-gradients"):
         with pytest.raises(ValueError, match="Retired patch set"):
@@ -128,14 +129,35 @@ def test_retired_options_require_saved_snapshot(tmp_path):
     trial = {"version": 1, "profiles": [profile], "performance_patches": SETS}
     with pytest.raises(ValueError, match="saved patch snapshot"):
         api.resolve_job(trial, tmp_path)
-    saved = {**trial, "patch_snapshot": {"suite": "original", "sha256": "a" * 64}}
+
+    def pinned_series(names):
+        folder = tmp_path / "suites" / names[-1]
+        manifest = []
+        for name in names:
+            relative = f"{name}/tt-mlir/01-saved.patch"
+            file = folder / "patches/performance" / relative
+            file.parent.mkdir(parents=True)
+            file.write_text("--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n")
+            manifest.append({"path": relative, "sha256": digest(file)})
+        info = {"sets": names, "files": manifest, "sha256": patches.fingerprint(manifest)}
+        save(
+            folder / "suite.json",
+            {"suite_id": folder.name, "provenance": {"performance_patches": info}},
+        )
+        return {
+            **trial,
+            "performance_patches": names,
+            "patch_snapshot": {"suite": folder.name, "sha256": info["sha256"]},
+        }
+
+    saved = pinned_series(SETS)
     original = [*SETS, "sdpa-config", "sdpa-precision"]
     with pytest.raises(ValueError, match="before"):
         api.resolve_job({**saved, "performance_patches": original[::-1]}, tmp_path)
     with pytest.raises(ValueError, match="requires"):
         api.resolve_job(saved, tmp_path)
     config = tmp_path / "pinned.json"
-    config.write_text(json.dumps({**saved, "performance_patches": original}))
+    config.write_text(json.dumps(pinned_series(original)))
     args = ["suite", "--config", str(config)]
     pinned = request_from_args(parser().parse_args(args))
     assert api.resolve_job(pinned, tmp_path).profiles[0].optimizations == {

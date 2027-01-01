@@ -4,23 +4,19 @@
 import argparse
 import ctypes
 import hashlib
-import os
 import shutil
-import subprocess
 import tempfile
 import urllib.request
 from pathlib import Path
 
-from workspace import OUTPUT
+from workspace import XLA_ROOT
 
-TARGET = Path("src/_out/release_bh/libttsim.so")
-ALIGNED = OUTPUT / "stacks/aligned"
 BLACKHOLE_SHA256 = "8432cd36f4d8c8fa26bec130bd66916ffbb02e2278419be4484d2dee81fa730f"
 
 
 def aligned_library():
     """Use the exact release binary staged by the pinned TT-Crank build."""
-    library = ALIGNED / "downloads/libttsim_bh-v1.10.8.so"
+    library = XLA_ROOT / "downloads/libttsim_bh-v1.10.8.so"
     library.parent.mkdir(parents=True, exist_ok=True)
     if not library.exists():
         url = "https://github.com/tenstorrent/ttsim/releases/download/v1.10.8/libttsim_bh.so"
@@ -55,20 +51,15 @@ def check_device(library):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--aligned", action="store_true")
     args = parser.parse_args()
-    output = args.output or (ALIGNED if args.aligned else OUTPUT)
-    if args.aligned != output.resolve().is_relative_to(ALIGNED):
-        parser.error("Aligned simulator and output directory must match")
-    SIM = output / "upstream/ttsim"
+    output = args.output or XLA_ROOT
+    if output.resolve() != output or (
+        output != XLA_ROOT and output.parent != XLA_ROOT / "cache/performance"
+    ):
+        parser.error("Expected the TT-XLA installation or a private build")
     DESCRIPTOR = output / "upstream/tt-metal/tt_metal/soc_descriptors/blackhole_140_arch.yaml"
     DEST = output / "toolchains/ttsim/blackhole"
-    jobs = os.environ.get("JOBS") or "16"
-    if args.aligned:
-        binary = aligned_library()
-    else:
-        subprocess.run(["./make.py", "-j", jobs, TARGET], cwd=SIM, check=True)
-        binary = SIM / TARGET
+    binary = aligned_library()
     check_device(binary)
     # This TT-Metal version looks for the descriptor beside the shared object.
     DEST.mkdir(parents=True, exist_ok=True)

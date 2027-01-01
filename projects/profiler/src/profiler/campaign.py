@@ -254,13 +254,13 @@ def validate_spec(spec, output, directory):
         source = estimates if "confirm" in stage else previews
         estimates[stage["id"]] = materialize(stage, output, source, preview=True, estimate=True)
     frontends = {
-        (p.get("frontend", "xla"), p.get("stack", "reference"))
+        p.get("frontend", "xla")
         for data in estimates.values()
         for p in data["profiles"]
         if p["backend"] == "ttsim"
     }
     if len(frontends) > 1:
-        raise ValueError("Campaign stages must share one TT frontend and stack")
+        raise ValueError("Campaign stages must share one TT frontend")
     if type(spec.get("overlap", False)) is not bool:
         raise ValueError("overlap must be a boolean")
     async_reports = spec.pop("async_reports", False)

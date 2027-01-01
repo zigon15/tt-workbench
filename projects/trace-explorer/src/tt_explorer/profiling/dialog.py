@@ -136,7 +136,6 @@ class ProfileDialog(QDialog):
         self.form.addRow("History category", category)
         self.choice("backend", "Backend")
         self.choice("frontend", "Frontend")
-        self.choice("stack", "Compiler stack")
         self.choice("execution", "Execution")
         self.multi = QCheckBox("Select multiple models")
         self.multi.setEnabled(bool(catalog["benchmarks"]))
@@ -233,6 +232,7 @@ class ProfileDialog(QDialog):
             catalog.get("performance_patches", ()),
             catalog.get("candidate_patches", ()),
             fix_sets=catalog.get("fix_sets", {}),
+            compatibility=catalog.get("patch_compatibility", {}),
             precision=catalog.get("precision_patches", ()),
         )
         self.patch_tab = self.tabs.addTab(self.patches, "Optional patches")
@@ -283,7 +283,6 @@ class ProfileDialog(QDialog):
             self.fields[key].textChanged.connect(self.show_destination)
         self.patches.changed.connect(self.show_destination)
         self.fields["frontend"].currentIndexChanged.connect(self.frontend_changed)
-        self.fields["stack"].currentIndexChanged.connect(self.update_options)
         self.fields["execution"].currentIndexChanged.connect(self.update_options)
         self.fields["reference"].currentIndexChanged.connect(self.reference_changed)
         for key in self.picker.option_keys:
@@ -447,8 +446,6 @@ class ProfileDialog(QDialog):
         names = {
             "cpu": "CPU",
             "ttsim": "TT-Sim · Blackhole",
-            "reference": "Reference · TT-Sim 1.10.3",
-            "aligned": "Aligned · TT-Sim 1.10.8",
             **{k: v["label"] for k, v in self.catalog["frontends"].items()},
             "none": "Inference only",
             **PRECISIONS,
@@ -553,7 +550,6 @@ class ProfileDialog(QDialog):
                 self.fields["frontend"], "xla" if self.value("backend") == "ttsim" else "pytorch"
             )
         select(self.fields["execution"], "compiled")
-        select(self.fields["stack"], "reference")
         select(self.fields["noc"], self.value("backend") == "ttsim" and self.tt_noc)
         select(self.fields["precision"], self.catalog["precision"][self.value("backend")])
         self.shared_changed("precision")
@@ -563,7 +559,6 @@ class ProfileDialog(QDialog):
         crank = self.value("frontend") == "crank"
         # An explicit level on one frontend must not opt the other into it.
         select(self.fields["optimization_level"], None)
-        select(self.fields["stack"], "aligned" if crank else "reference")
         select(
             self.fields["execution"],
             self.catalog["frontends"][self.value("frontend")]["execution"][0],
@@ -582,8 +577,7 @@ class ProfileDialog(QDialog):
         crank = frontend == "crank"
         crank_compiled = crank and self.value("execution") != "eager"
         xla = tt and not crank
-        aligned = self.value("stack") == "aligned"
-        self.patches.set_stack(aligned, xla=xla, crank=crank)
+        self.patches.set_frontend("crank" if crank else "xla" if xla else None)
         if xla:
             self.tt_noc = self.value("noc")
         model_box = self.fields["experiment"]
@@ -628,11 +622,6 @@ class ProfileDialog(QDialog):
             warning = (
                 f"Experimental TT-Crank · {len(fixes)} shared backend fixes · BF16 · {level_text} · "
                 "one worker. CPU fallbacks stop the run. Host timing includes output readback."
-            )
-        elif xla and aligned:
-            warning = (
-                "Experimental TT-XLA · aligned compiler. Uses the aligned standard fixes. "
-                + warning
             )
         self.warning.setText(warning)
         self.warning.setToolTip(fix_summary(fixes) if crank else "")
@@ -689,9 +678,6 @@ class ProfileDialog(QDialog):
             )
         if backend == "cpu":
             disabled["frontend"] = "CPU captures use PyTorch."
-            disabled["stack"] = "CPU runs have no Tenstorrent compiler stack."
-        elif self.value("frontend") == "crank":
-            disabled["stack"] = "TT-Crank uses the aligned compiler revisions."
         if self.value("frontend") == "xla":
             disabled["execution"] = (
                 "Choose the TT-XLA execution mode on the Compiler tab. Select TT-Crank or CPU for regional execution."
@@ -760,7 +746,6 @@ class ProfileDialog(QDialog):
             )
             select(self.fields["backend"], spec.backend)
             select(self.fields["frontend"], spec.frontend)
-            select(self.fields["stack"], spec.stack or "reference")
             select(self.fields["execution"], spec.execution)
             select(self.fields["experiment"], spec.experiment)
             self.model_changed(reference=reference)
@@ -807,8 +792,6 @@ class ProfileDialog(QDialog):
                 result[key] = float(text)
             else:
                 result[key] = int(text)
-        if result.get("frontend") == "crank":
-            result["stack"] = "aligned"
         return result
 
     def configuration(self):

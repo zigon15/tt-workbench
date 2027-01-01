@@ -101,7 +101,7 @@ def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, execution, noc, lev
     (sim / "soc_descriptor.yaml").write_text("soc")
     monkeypatch.setattr(crank_stack, "SIMULATOR", tmp_path / "sim")
     monkeypatch.setattr(runner, "stack_root", lambda _: root)
-    monkeypatch.setattr(firmware, "ALIGNED_BRISC_SHA256", digest(op_model.METAL / firmware.BRISC))
+    monkeypatch.setattr(firmware, "BRISC_SHA256", digest(op_model.METAL / firmware.BRISC))
     cfg = {
         **runtime,
         "frontend": "crank",
@@ -129,7 +129,7 @@ def test_crank_worker_mounts(tmp_path, runtime, monkeypatch, execution, noc, lev
         else:
             assert key not in env and "op_model" not in cfg
     assert (op_model.METAL / op_model.P150).read_text() == "harvest_mask: 192"
-    monkeypatch.setattr(firmware, "ALIGNED_BRISC_SHA256", "different")
+    monkeypatch.setattr(firmware, "BRISC_SHA256", "different")
     cfg.pop("noc_firmware")
     with pytest.raises(ValueError, match="verified Blackhole"):
         runner.prepare(tmp_path, cfg, tools)

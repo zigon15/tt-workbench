@@ -1,6 +1,6 @@
 # Historical layout safety checks
 
-The [combined reproducers](../../benchmarks/campaigns/layout-safety-validation.json) now use standard [TT-MLIR 07](sharded-readback/README.md), [TT-MLIR 08](shard-grid/README.md) and [TT-Metal 06](matmul-tiles/README.md). Historical runs used `layout-safety` and the residual guard. Use [saved snapshots](../README.md#saved-selections) to reproduce those builds.
+The [combined reproducers](../../benchmarks/campaigns/layout-safety-validation.json) now use standard [TT-MLIR 07](sharded-readback/README.md), [TT-MLIR 08](../archive/fixes/shard-grid/README.md) and [TT-Metal 06](matmul-tiles/README.md). Historical runs used `layout-safety` and the residual guard. Use [saved snapshots](../README.md#saved-selections) to reproduce those builds.
 
 **Performance:** No valid isolated gain. [With the residual guard](#validation), three workloads passed, three failed gradient checks and AlexNet backward failed to compile.
 

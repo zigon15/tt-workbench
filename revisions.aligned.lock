@@ -1,7 +1,0 @@
-# Shared backend for aligned TT-XLA and TT-Crank. Only XLA checks out tt-xla.
-# Crank uses Metal's SFPI dependency and the pinned TT-Sim release binary.
-tt-xla   tenstorrent/tt-xla   9570c9b72d9f8d06409140cb079c57b53ccf88d9
-tt-mlir  tenstorrent/tt-mlir  7dfb85863cb481b0ff32476ad47ee984f671acff
-tt-metal tenstorrent/tt-metal cffd17520cdfc45dc85c1c47cc2aa49f6bff15c0
-ttsim    tenstorrent/ttsim    90a5b1ab85c4e995de3db663ff660bc1e073a562 v1.10.8
-sfpi     tenstorrent/sfpi     b4d4357e13d5e19e36329ea1489867ed350fe1be 7.79.0

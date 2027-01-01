@@ -44,17 +44,6 @@ ALIGNED_PROMOTED = frozenset(
         "crank-transpose-compute",
     }
 )
-ALIGNED_CANDIDATES = ALIGNED_PROMOTED | frozenset(
-    {
-        "aligned-cnn",  # Saved pre-split suites.
-        "aligned-conv-fp32",
-        "aligned-conv-partials",
-        "aligned-native-matmul",
-        "aligned-native-halo",
-        "aligned-segmented-halo",
-        "aligned-native-readback",
-    }
-)
 
 
 def _unique_entries(pairs):
@@ -86,7 +75,7 @@ def _fix_files(root):
             if repo == guide:
                 continue
             if (
-                repo.name not in {"tt-metal", "tt-mlir", "tt-xla", "pytorch-xla"}
+                repo.name not in {"tt-metal", "tt-mlir", "tt-xla"}
                 or repo.is_symlink()
                 or not repo.is_dir()
             ):
@@ -113,50 +102,30 @@ def fix_library(root):
     if manifest.resolve() != manifest or not manifest.is_file():
         raise ValueError(f"Missing or linked standard fix manifest: {manifest}")
     series = json.loads(manifest.read_text(), object_pairs_hook=_unique_entries)
-    if not isinstance(series, dict) or series.keys() != {"reference", "aligned"}:
-        raise ValueError(f"Expected reference and aligned fix series in {manifest}")
+    if not isinstance(series, dict) or not series:
+        raise ValueError(f"Expected an ordered fix series in {manifest}")
 
     library = {}
     files = _fix_files(root)
-    used = set()
-    for stack in ("reference", "aligned"):
-        entries = series[stack]
-        if not isinstance(entries, dict) or not entries:
-            raise ValueError(f"Expected an ordered object of {stack} fixes in {manifest}")
-        fixes = library[stack] = {}
-        counts = {}
-        for key, expected in entries.items():
-            match = re.fullmatch(
-                r"(pytorch-xla|tt-xla|tt-metal|tt-mlir)/(\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*)\.patch",
-                key,
-            )
-            if not match or (stack == "aligned" and key.startswith("pytorch-xla/")):
-                raise ValueError(f"Invalid {stack} fix: {key}")
-            repo, stem = match.groups()
-            counts[repo] = counts.get(repo, 0) + 1
-            if stack == "reference" and int(stem[:2]) != counts[repo]:
-                raise ValueError(f"Expected a regular {counts[repo]:02d}-description in {repo}")
-            # A backend port can have the same historical ID but different bytes.
-            original = series["reference"].get(key, expected)
-            suffix = ".aligned.patch" if original != expected else ".patch"
-            patch = files.get(f"{repo}/{stem}{suffix}")
-            if not patch or hashlib.sha256(patch.read_bytes()).hexdigest() != expected:
-                raise ValueError(f"Missing, linked or changed {stack} fix: {key}")
-            if original != expected and patch.parent != library["reference"][key].parent:
-                raise ValueError(f"Keep both variants of {key} in the same fix set")
-            used.add(patch)
-            fixes[key] = patch
-    if unused := set(files.values()) - used:
+    for key, expected in series.items():
+        if not re.fullmatch(
+            r"(tt-xla|tt-metal|tt-mlir)/\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*\.patch", key
+        ):
+            raise ValueError(f"Invalid standard fix: {key}")
+        patch = files.get(key)
+        if not patch or hashlib.sha256(patch.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"Missing, linked or changed standard fix: {key}")
+        library[key] = patch
+    if unused := files.keys() - series.keys():
         raise ValueError(f"Expected only registered patches; unregistered fix: {min(unused)}")
     return library
 
 
 def aligned_fixes(root):
-    return fix_library(root)["aligned"]
+    return fix_library(root)
 
 
 CRANK_REPOS = ("tt-mlir", "tt-metal")
-CRANK_PREFIX = "crank-"
 
 
 def backend_fixes(aligned):

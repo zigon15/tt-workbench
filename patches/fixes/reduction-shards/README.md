@@ -1,6 +1,6 @@
 # Height reductions across different width shards
 
-**Standard · both TT-XLA builds and TT-Crank.** Route reduced tiles to the cores that own the output, even if the input spans a different grid.
+**Standard · TT-XLA and TT-Crank.** Route reduced tiles to the cores that own the output, even if the input spans a different grid.
 
 ## Problem
 
@@ -10,7 +10,7 @@ TT-MLIR emitted a 32-core input and single-core output (`%200` → `%201` in `tt
 
 ## Solution
 
-The [reference TT-NN fix](tt-metal/07-reduction-shards.patch) combines two changes. The numbers below identify the stages in the saved regression evidence.
+The [reference TT-NN fix](../../archive/fixes/reduction-shards/tt-metal/07-reduction-shards.patch) combines two changes. The numbers below identify the stages in the saved regression evidence.
 
 1. **Routing (01).** A 1,000-element vector occupies 32 tiles. When those tiles move from 32 cores to one core, each writer must compute a destination address on that core. When both layouts agree, it can still write locally.
 2. **Shape (02).** Squeezing a singleton dimension must preserve the padding of the last tile. Otherwise the runtime mistakes a view for a redistribution.
@@ -19,7 +19,7 @@ The [reference TT-NN fix](tt-metal/07-reduction-shards.patch) combines two chang
 
 The kernel keeps local transfers for matching, fully covering grids, widths and orientations. Otherwise `TensorAccessor` routes input and output separately, potentially increasing NoC traffic. Tests cover matching, consolidated and reoriented grids at heights 1 and 33 with a partial tile.
 
-The [aligned implementation](tt-metal/07-reduction-shards.aligned.patch) also requires L1 residency on both sides and one height slice for local writes. Row-major and split-height paths retain their existing writers.
+The [aligned implementation](tt-metal/07-reduction-shards.patch) also requires L1 residency on both sides and one height slice for local writes. Row-major and split-height paths retain their existing writers.
 
 ### Shape
 

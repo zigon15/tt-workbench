@@ -1,6 +1,6 @@
 # Optional BF16 training forward precision
 
-**Opt-in · reference TT-XLA.** Match the pinned CPU's forward rounding more closely while preserving native backward.
+**Opt-in · TT-XLA.** Match the pinned CPU's forward rounding more closely while preserving native backward.
 
 ## Problem
 

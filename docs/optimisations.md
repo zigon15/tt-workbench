@@ -1,6 +1,6 @@
 # Optimisation overview
 
-Use level 1 as the shared inference starting point. Check the emitted TTNN IR and dispatch attributes: an enabled pass can leave the graph unchanged. [Aligned](stack-alignment.md#configurations) results below measure cold steps. The [reference](../revisions.lock) experiments use different pins and instrumentation. Compare only within matched groups on Blackhole TT-Sim.
+Use level 1 as the shared inference starting point. Check the emitted TTNN IR and dispatch attributes: an enabled pass can leave the graph unchanged. [Aligned](stack-alignment.md#configurations) results below measure cold steps. The historical reference experiments use different pins and instrumentation. Compare only within matched groups on Blackhole TT-Sim.
 
 | Engineering question | Evidence |
 |---|---|
@@ -109,7 +109,7 @@ Aligned XLA `4cab2ffe` (snapshot `f5da59d3928a`, series `73a52998e153`, build `6
 | Transformer 1×32×64 | Pass | 0.999992 / 1.000406 | Block-sharded L1, 2D multicast on both weight gradients | 53 | 212,992 | 0.78 / 5 GiB |
 | ViT 1×64×64 | Pass | 0.999993 / 1.000299 | Block-sharded L1, 2D multicast on both weight gradients | 53 | 323,584 | 0.79 / 5 GiB |
 
-[Standalone checks](../patches/README.md#standalone-regressions) on the same build passed both halo fallbacks, segmented geometry and readback FileCheck (`ee5cbc2bd917`). All 38 BF16 matmul cases matched CPU exactly (`6bafc7e5dc86`), including reuse readers absent from the MLP traces. The [halo compiler checks](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) exposed separate build and dialect dependencies.
+[Standalone checks](../patches/README.md#standalone-regressions) on the same build passed both halo fallbacks, segmented geometry and readback FileCheck (`ee5cbc2bd917`). All 38 BF16 matmul cases matched CPU exactly (`6bafc7e5dc86`), including reuse readers absent from the MLP traces. The [halo compiler checks](../patches/candidates/aligned-native-halo/README.md#validation) exposed separate build and dialect dependencies.
 
 **Three-model verification.** `03019505` reused `0404204e` (snapshot `ac0695dd84e3`, series `99adc9903b20`, build `26b498b77765`) with the operation model compiled into TTIR decomposition. All 63 tensors matched [standard level 2](model-correctness.md#aligned-baseline--39fc875) `14de9d61` exactly. The untimed suites used the same models, backend pins, image, fixtures, references and numerical settings. Workbench changed from `39fc875` to `ff34229` plus the candidate edit; worker caps were four and three.
 
@@ -129,7 +129,7 @@ The [level 1 input filters](../patches/candidates/aligned-native-halo/README.md#
 |---|---|---|---|
 | [Matmul](../patches/candidates/aligned-native-matmul/README.md#performance) | Both MLPs, four reader suites and both attention models pass | Small span reductions; remote reads and staging unknown | Retain guards pending cache rebinding and repeatability checks. |
 | [Native halo](../patches/candidates/aligned-native-halo/README.md#level-0-grid-validation) | `945ddb16` passes compiler checks; corrected mock grid restores all AlexNet filter gradients at level 0 | AlexNet filter used 12 fewer calls at level 0 and 28 fewer at level 1; unchanged tracked peaks | Consider for aligned TT-XLA with the split fallback retained. |
-| [Segmented halo](../patches/candidates/aligned-segmented-halo/README.md#validation-and-limitations) | Geometry passes; neither filter dispatched segments | Repeated gathers and writes may add work | Keep opt-in until a device reproducer exercises it. |
+| [Segmented halo](../patches/candidates/aligned-segmented-halo/README.md#validation) | Geometry passes; neither filter dispatched segments | Repeated gathers and writes may add work | Keep opt-in until a device reproducer exercises it. |
 | [Readback](../patches/candidates/aligned-native-readback/README.md#performance) | Padded width 8 matches standard gradients exactly | More dispatch cycles, almost unchanged span | Keep the standard copy. Widths 16 and 47 lack device coverage. |
 
 ## Full TT-XLA inference baseline

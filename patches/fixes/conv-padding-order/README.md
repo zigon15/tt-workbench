@@ -1,6 +1,6 @@
 # Conv2d padding order
 
-**Standard · both TT-XLA builds and TT-Crank.** Keep compiler memory estimates and runtime convolution geometry consistent.
+**Standard · TT-XLA and TT-Crank.** Keep compiler memory estimates and runtime convolution geometry consistent.
 
 ## Problem
 
@@ -18,7 +18,7 @@ Both geometries exceed the halo capacity. [TT-MLIR 10](../conv-halo-capacity/REA
 
 ## Solution
 
-The [reference](tt-mlir/09-conv-padding-order.patch) and [aligned](tt-mlir/09-conv-padding-order.aligned.patch) diffs pass TTNN padding directly to constraint, runtime-cost, weight and bias preparation queries. Shared Conv1d preparation supplies `[0,0,left,right]`. Two-value Conv2d padding, pooling, transposed convolution and runtime arithmetic are unchanged.
+The [reference](../../archive/fixes/conv-padding-order/tt-mlir/09-conv-padding-order.patch) and [aligned](tt-mlir/09-conv-padding-order.patch) diffs pass TTNN padding directly to constraint, runtime-cost, weight and bias preparation queries. Shared Conv1d preparation supplies `[0,0,left,right]`. Two-value Conv2d padding, pooling, transposed convolution and runtime arithmetic are unchanged.
 
 ## Validation
 
@@ -38,7 +38,7 @@ With only the regression added to `ed855b9814c7`, the asymmetric query returned 
 
 Experiment snapshot `06425f1523ef`, aligned TT-XLA Diagnostics, Blackhole TT-Sim v1.10.8, `resnet18_transition_conv` 2×128×8×8, seed 7, BF16, HiFi4/FP32, one cold native backward step, one worker, no timing or NoC. The backward TTIR convolution uses `[1,1,0,0]`, lowered to `[1,0,1,0]`.
 
-Level 2 control `0356c756` (build `b3e18466ae22`) passed forward, then stopped on the [nine-row request for an eight-row grid](../shard-grid/README.md#why-the-transition-block-needs-two-grids). Both `weight.grad` and `x.grad` are missing. Host RSS was 0.87/8 GiB at failure. With only the padding fix, `88ccbdd4` (build `2e5b8ba874b7`, series `7e4e7b6c7013`) selected a 9×8 grid for the 1152×256 weight-gradient result. All three tensors passed strict CPU checks. Output, weight-gradient and input-gradient relative L2 were 0.449%, 0.319% and 0.500%. Weight-gradient cosine was 0.999995. `tt-profile compare` found identical forward outputs. Model, fixture, CPU hashes and profiles matched. No fallbacks or source changes.
+Level 2 control `0356c756` (build `b3e18466ae22`) passed forward, then stopped on the [nine-row request for an eight-row grid](../../archive/fixes/shard-grid/README.md#why-the-transition-block-needs-two-grids). Both `weight.grad` and `x.grad` are missing. Host RSS was 0.87/8 GiB at failure. With only the padding fix, `88ccbdd4` (build `2e5b8ba874b7`, series `7e4e7b6c7013`) selected a 9×8 grid for the 1152×256 weight-gradient result. All three tensors passed strict CPU checks. Output, weight-gradient and input-gradient relative L2 were 0.449%, 0.319% and 0.500%. Weight-gradient cosine was 0.999995. `tt-profile compare` found identical forward outputs. Model, fixture, CPU hashes and profiles matched. No fallbacks or source changes.
 
 Both recovered gradients matched the passing level 1 control `a9ffb2ba` exactly on the same fixture. Across levels the forward output differed by at most 0.03125, within tolerance. At level 1, `a9ffb2ba` → `4a20911c` used the same builds with op validation enabled and memory layout analysis off. Both passed strict checks with identical outputs and gradients, no fallbacks and no source changes. All three convolution configurations on each build used HiFi4/FP32.
 

@@ -53,7 +53,7 @@ Estimates require historical durations for every capture and asynchronous report
 
 ## Tier comparisons
 
-[Tiers](../benchmarks/README.md#benchmark-tiers) share campaign status, recovery and exports. Full runs selected frontends sequentially (both by default) with independent builds. Workload failures remain visible; setup or provenance failures pause execution. XLA options and patches apply only to XLA.
+[Tiers](../benchmarks/README.md#benchmark-tiers) share campaign status, recovery and exports. Full runs selected frontends sequentially (both by default) with independent builds. Workload failures remain visible; setup or provenance failures pause execution. XLA compiler settings apply only to XLA. `--patch SET` selects the requested frontend, or XLA when both run. Use `--crank-patch SET` to select Crank changes explicitly in Full. Repeat each flag in application order. Each patched frontend gets its own standard controls, build IDs and resource limits even when patch hashes match.
 
 - **Focus and Tune:** BF16, one warm-up and one measured training step with device timing. Cycle-only results are provisional. [Inference sweeps](#screening-and-confirmation) require explicit inference coverage and add confirmation by default. Training stays outside the sweep when both modes are selected.
 - **Full:** always separate inference and native training captures, each with one timed step without warm-up or NoC. Compare these cold steps separately from earlier warmed or NoC-instrumented captures. TT-Crank defaults to aligned eager execution and runs serially because its native cache writes directly to the final path.

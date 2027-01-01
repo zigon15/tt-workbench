@@ -54,9 +54,10 @@ def test_benchmark_tier_preview(tmp_path):
     assert dialog.projected["captures"] == 48 and dialog.projected["xla_only"]
     dialog.frontend.setCurrentIndex(dialog.frontend.findData("crank"))
     assert dialog.projected["captures"] == 16 and not dialog.projected["settings"]
-    assert not dialog.stack.isEnabled() and not dialog.workers.isEnabled()
+    assert not hasattr(dialog, "stack") and not dialog.workers.isEnabled()
     assert not dialog.tt_mode.isEnabled() and dialog.execution.isEnabled()
     assert not dialog.tabs.isTabEnabled(dialog.patches_tab)
+    assert dialog.tabs.isTabEnabled(dialog.crank_tab)
     assert not dialog.tabs.isTabEnabled(dialog.settings_tab)
     assert not dialog.crank_level.isEnabled()
     dialog.execution.setCurrentText("regional")
@@ -69,7 +70,7 @@ def test_benchmark_tier_preview(tmp_path):
     assert args.crank_optimization_level == 2
     dialog.frontend.setCurrentIndex(dialog.frontend.findData("xla"))
     assert "--crank-optimization-level" not in dialog.arguments()
-    assert not dialog.execution.isEnabled() and dialog.stack.isEnabled()
+    assert not dialog.execution.isEnabled() and not hasattr(dialog, "stack")
     assert dialog.projected["captures"] == 32 and dialog.projected["settings"]
     assert "Crank" not in dialog.preview.toPlainText()
     assert dialog.tabs.isTabEnabled(dialog.patches_tab)

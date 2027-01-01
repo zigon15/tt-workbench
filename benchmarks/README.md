@@ -33,6 +33,8 @@ Launch official tiers from `main` after integrating meaningful changes. Use [the
 | [Tune](presets/tune.json) | XLA | Focus plus Encoder-decoder CNN 32×32, ViT 32×32 and ResNet-18 64×64 | Training | 6 |
 | Full | XLA, Crank or both (default) | All eight [benchmark models](../models/README.md#workloads) at default sizes | Always training and inference | 16 per frontend |
 
+In Full, `--patch` applies to the selected frontend (XLA when both run). Use `--crank-patch` for Crank stages when both run. Each patched frontend receives [matched controls](../docs/campaigns.md#tier-comparisons).
+
 Use **Tune** to verify the best changes from a group of Focus experiments. Reserve **Full** for milestones after several iterations. Check performance patches on ResNet-18 before expanding coverage and follow the [approval rules](../AGENTS.md#correctness-performance-and-precision-patches).
 
 After [workspace setup](../README.md#quick-start), preview the default tier or a search without starting workers:
@@ -63,8 +65,8 @@ Use custom campaigns for investigations requiring other sizes, diagnostics or st
 | [ResNet-18 fusion checks](campaigns/resnet18-fusion.json) and [Focus fusion](campaigns/focus-xla-fusion.json) | Standard build, [matmul and attention patches](../patches/performance/README.md#activation-and-attention-fusion), then binary activation fusion on the same isolated build. Check ResNet-18 first. |
 | [Focus shared settings](campaigns/focus-xla-verification.json) | One worker, full traces. Compare level 0, level 1 and level 1 with device-resident constant inputs across the same three models in inference and training. |
 | [Focus training levels](campaigns/focus-training-levels.json) | Three measured steps per model at TT-XLA levels 0, 1 and 2. Fixed Performance executor, BF16, HiFi4 and FP32 accumulation, with device timing only. |
-| Focus native options · [training](campaigns/focus-xla-training.json) and [inference](campaigns/focus-xla-inference.json) | Reference TT-XLA at fixed precision. Training uses independent suites with a level 1 control. Inference screens compiler options, execution paths and image layouts, then confirms the level 0 reference and native shortlist with NoC. |
-| [Focus training executors](campaigns/focus-training-executors.json) | Reference TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |
+| Focus native options · [training](campaigns/focus-xla-training.json) and [inference](campaigns/focus-xla-inference.json) | TT-XLA at fixed precision. Training uses independent suites with a level 1 control. Inference screens compiler options, execution paths and image layouts, then confirms the level 0 reference and native shortlist with NoC. |
+| [Focus training executors](campaigns/focus-training-executors.json) | TT-XLA metadata vs default execution. Compare backward graph outputs, dispatches, device span and gradients. The default path loses source markers. |
 | [Aligned TT-XLA BatchNorm](campaigns/alignment-xla.json) | One native backward step against [eager CPU statistics and gradients](../docs/stack-alignment.md#matched-validation). |
 | [Aligned singleton mean](campaigns/alignment-mean.json) | Check the final ResNet-18 BatchNorm at 1×1 and an unaffected 2×2. See [pre-existing input-gradient errors](../docs/operator-results.md#aligned-singleton-batchnorm). |
 | [Aligned TT-XLA layers](campaigns/alignment-layers.json) | Four [native layer checks](../models/README.md#layer-diagnostics) on the aligned standard build. |
@@ -92,6 +94,6 @@ For individual experiments, pass a JSON file to `tt-profile suite --purpose expe
 - [Crank level 2 regressions](presets/crank-level2-regressions.json): isolated upsampling, encoder-decoder backward and an unaffected MLP control. See [standard fix verification](../docs/crank.md#level-2-scatter-and-compiler-queries).
 - ResNet-18: [inference](presets/resnet18-inference.json), [native backward](presets/resnet18-native.json), [precision](presets/resnet18-precision.json), [compiler options](presets/resnet18-options.json), [cache peers](presets/resnet18-cache-peers.json).
 - CNN validation: [residual guard](presets/residual-guard-workloads.json), [aligned ResNet-18 and AlexNet input filters](presets/aligned-input-filters.json), [filter gradients](presets/large-filter-workloads.json), [training forward](presets/training-forward-workloads.json).
-- Standard layout checks: [AlexNet inference](presets/matmul-tiles.json) and [Residual CNN backward](presets/sharded-readback.json) use `--no-patches`. The [grid check](../patches/fixes/shard-grid/README.md) covers mock grids and the isolated stride-2 convolution.
+- Standard layout checks: [AlexNet inference](presets/matmul-tiles.json) and [Residual CNN backward](presets/sharded-readback.json) use `--no-patches`. The [grid check](../patches/archive/fixes/shard-grid/README.md) covers mock grids and the isolated stride-2 convolution.
 
 The [archive](archive/README.md) preserves the original scripts and estimates.

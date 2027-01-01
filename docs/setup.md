@@ -1,6 +1,6 @@
 # Blackhole simulator and TT-XLA setup
 
-For CPU profiling, the [workspace quick start](../README.md#quick-start) is sufficient. TT-Sim also requires Git 2.43+, a C++20 compiler, CMake, Ninja, pkg-config, FreeType development headers and rootless Podman. Run setup from the repository root. The workspace uses Python 3.12 and [uv.lock](../uv.lock); [revisions.lock](../revisions.lock) pins the default TT-XLA stack. [Aligned TT-XLA](stack-alignment.md) and [TT-Crank](crank.md) share [backend revisions and fixes](stack-alignment.md#configurations) with separate builds and Python environments.
+For CPU profiling, the [workspace quick start](../README.md#quick-start) is sufficient. TT-Sim also requires Git 2.43+, a C++20 compiler, CMake, Ninja, pkg-config, FreeType development headers and rootless Podman. Run setup from the repository root. The workspace uses Python 3.12 and [uv.lock](../uv.lock); [revisions.lock](../revisions.lock) pins the shared compiler stack. [Aligned TT-XLA](stack-alignment.md) and [TT-Crank](crank.md) share [backend revisions and fixes](stack-alignment.md#configurations) with separate builds and Python environments.
 
 **Keep `output/` intact when cleaning builds.** It contains source checkouts, local changes, toolchains, patched builds and saved runs. Review [run retention](../AGENTS.md#run-retention) before reclaiming space.
 
@@ -10,17 +10,16 @@ For CPU profiling, the [workspace quick start](../README.md#quick-start) is suff
 
 | Under `output/` | Contents |
 |---|---|
-| `upstream/`, `toolchains/` | Reference sources and tools |
-| `stacks/{aligned,crank}/` | Independent aligned installations |
+| `toolchains/` | Shared tools such as TT-NPE |
+| `stacks/{xla,crank}/` | Independent frontend installations. Existing `stacks/aligned/` is reused by TT-XLA when `stacks/xla/` is absent. |
 | `cache/performance/` within each stack | Optional builds |
 | `runs/`, `experiments/` | [Capture stores](campaigns.md#isolated-execution); `--output` changes only the capture store |
-| `builds/<checkout>/` | Legacy installations for recovery |
 
 Keep writable installations separate. Manual bootstrap and builds require an idle workspace.
 
 ## Compiler cache retention
 
-`tt-profile cache` previews optional TT-XLA builds idle for at least seven days. Use `--local` for a preview from the development CLI without syncing the snapshot environment. Select the aligned stack with `--stack aligned`. Both registered stores supply suite and campaign references. Custom stores remain independent.
+`tt-profile cache` previews optional TT-XLA builds idle for at least seven days. Use `--local` for a preview from the development CLI without syncing the snapshot environment. Both registered stores supply suite and campaign references. Custom stores remain independent.
 
 `--days N --yes` applies a one-off cleanup. `--auto-days N --yes` instead stores an opt-in policy for that stack and run store. It runs under the build lock before patched preparation; zero disables it. Automatic decisions are recorded in `cache/retention-last.json`. A different store skips the policy.
 
@@ -37,24 +36,24 @@ Bootstrap (Python 3.9+) fetches pinned repositories and recursive submodules, ap
 
 ## Isolated stack
 
-To prepare the [snapshot runtime](campaigns.md#isolated-execution) and bootstrap the shared reference stack from a clean development checkout:
+To prepare the [snapshot runtime](campaigns.md#isolated-execution) and bootstrap TT-XLA from a clean development checkout:
 
 ```bash
-uv run tt-profile workspace init --stack reference
+uv run tt-profile workspace init --bootstrap
 uv run tt-profile build simulator
 uv run tt-profile build tracy
 uv run tt-profile smoke
 ```
 
-Use `--stack aligned` for the aligned stack. Use `build crank` and `smoke --frontend crank` for TT-Crank. Allow space for independent builds. Existing installations are left in place. On a change of compiler pins or standard fixes, check the required revision and repeat the relevant setup before capturing or resuming.
+Use `build crank` and `smoke --frontend crank` for TT-Crank. Allow space for independent builds. Existing installations are left in place. On a change of compiler pins or standard fixes, check the required revision and repeat the relevant setup before capturing or resuming.
 
 ## Ubuntu 24.04 source build
 
-The first build needs substantial disk space and network access for the CI image, SFPI and Python wheels. [The stack build](../scripts/stack.sh) uses TT-XLA's pinned CI image and its LLVM/MLIR to build TT-Metal, TT-MLIR and TT-XLA with profiling and runtime debug enabled. `JOBS` limits build concurrency (default 16) independently of capture workers. A local LLVM build requires a fresh tree and `LOCAL_LLVM=1` for subsequent builds and runs.
+The first build needs substantial disk space and network access for the CI image, SFPI and Python wheels. [The stack build](../scripts/stack.sh) uses TT-XLA's pinned CI image and its LLVM/MLIR to build TT-Metal, TT-MLIR and TT-XLA with profiling and runtime debug enabled. `JOBS` limits build concurrency (XLA defaults to four) independently of capture workers. A local LLVM build requires a fresh tree and `LOCAL_LLVM=1` for subsequent builds and runs.
 
 The simulator build verifies PCI ID `1e52:b140` and stages `libttsim.so` beside `soc_descriptor.yaml`. Leave `TT_METAL_RUNTIME_ROOT` and `TT_PJRT_PLUGIN_DIR` unset for managed captures. The runner sets simulator paths, slow dispatch and SFPLOADMACRO in the child process.
 
-The smoke test checks a synchronised 32×32 addition element by element. Smoke tests and captures refresh the stack when build inputs change. `output/build/profile-stack.json` records inputs and binary hashes; workers verify loaded libraries. Local regression tests use `uv run pytest -q`. Set `TEST_TTSIM=1` only for intentional simulator tests.
+The smoke test checks a synchronised 32×32 addition element by element. Smoke tests and captures refresh the stack when build inputs change. `build/profile-stack.json` inside each installation records inputs and binary hashes; workers verify loaded libraries. Local regression tests use `uv run pytest -q`. Set `TEST_TTSIM=1` only for intentional simulator tests.
 
 ## Optional TT-NPE
 
@@ -76,5 +75,7 @@ Each job processes one dispatch at a time. The native child has a 4 GiB address-
 The pinned Blackhole simulator exposes 13×10 workers. The stock P150 mock masks two of 14 columns, leaving 12×10. [Workbench](../projects/profiler/src/profiler/op_model.py) prepares a private descriptor with one column masked for TT-XLA and compiled or regional [Crank](crank.md#choose-execution) at every optimisation level, including the default. TTIR passes can query the mock before the optimiser runs. Preparing the descriptor leaves the optimiser settings and grid validation unchanged.
 
 TT-XLA uses a runtime overlay. Crank binds the verified P150 file read-only because the extension resets its runtime root. Eager Crank skips the mock. Timed captures independently override BRISC firmware to flush profiler buffers before completion. Both overrides require recognised source hashes and leave installed files unchanged. The manifest records the descriptor hash in `op_model`; new level 0 captures have a different cache and comparison identity from older captures without that field. [Standalone FileCheck](../patches/README.md#standalone-regressions) uses its own dispatch mode and matching mock grid.
+
+Historical measurements remain readable offline. To check the installed trees without building, use `python3 scripts/bootstrap.py --check` and `python3 scripts/bootstrap.py --frontend crank --check`. Changed launchers invalidate build receipts. Refresh Crank with `uv run tt-profile build crank` before use. TT-XLA rechecks and refreshes its build before the next smoke test or capture.
 
 When updating pins, follow `third_party/CMakeLists.txt` from TT-XLA through TT-MLIR to TT-Metal, then `tt_metal/{ttsim,sfpi}-version`. Match PyTorch/XLA and TT-Lang to their wheel revisions. Keep TT-Lang's TT-Metal submodule pinned independently. TT-XLA's `scripts/build_torch_xla.sh` defaults to a moving branch and can bypass the pins. Recheck [wheel-specific fixes](../patches/fixes/README.md#batchnorm-and-upgrades).
