@@ -12,10 +12,12 @@ The [patch](tt-metal/01-segmented-halo.patch) uses one image per L1 gather and a
 
 ## Performance
 
-Unmeasured, high risk. This avoids a separate graph concat when selected. Each segment still dispatches a gather, convolution and write. The extra dispatches and repeated halo reads may outweigh the savings. Compare against both the standard split and native slicing alone.
+Unmeasured, high risk. The [timed filter checks](../aligned-native-halo/README.md#performance) used ordinary height slicing or the standard split. Each segment would still dispatch a gather, convolution and write. The extra dispatches and repeated halo reads may outweigh the savings. Keep this extension separate from any decision to replace the TTIR guard.
 
 ## Validation and limitations
 
-The [host regression](tt-metal/tests/test_segmented_halo.cpp) passed for geometry selection. The [combined compiler check](../aligned-native-halo/README.md#validation-and-limitations) kept the batch intact on the Blackhole mock. The resulting TTIR does not distinguish ordinary slicing from segmented gathers. Device coverage of image offsets, the final partial slice, packed weights, native gradients and the dispatch sequence remains missing.
+The [host regression](tt-metal/tests/test_segmented_halo.cpp) passed for geometry selection. The [combined compiler check](../aligned-native-halo/README.md#validation-and-limitations) kept the batch intact on the Blackhole mock. The resulting TTIR does not distinguish ordinary slicing from segmented gathers.
+
+**Device path unverified.** Neither 224×224 input filter in `8d0175f3` dispatched per-image segments. The early TTIR query leaves the slice configuration unset. Later TT-NN validation can select an explicit slice axis with a count of zero, which lets TT-NN choose the count but fails the `!dram_slice_config_` condition in both weight preparation and execution. AlexNet used this explicit height path. ResNet-18 reached TT-NN as three independent convolutions. See [the IR and slice boundaries](../aligned-native-halo/README.md#input-filter-selection). Image offsets, the final partial slice, packed weights and native gradients specifically for segmented gathers remain unverified.
 
 Scope: automatic DRAM slicing, BF16, tiled output, unit stride, no groups or bias, 2–32 images and output widths below 32. One padded image including the writer's extra columns must fit. A clamped full-height segment is rejected. This schedules the existing halo kernel separately per segment; it does not fuse multiple segments into one device dispatch.

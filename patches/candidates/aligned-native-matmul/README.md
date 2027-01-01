@@ -12,7 +12,19 @@ The [replacement](tt-metal/01-aligned-native-matmul.patch) keeps the physical sh
 
 ## Performance
 
-The [combined build](../../../docs/optimisations.md#native-kernel-candidates) used one fewer dispatch on Simple Transformer and seven fewer on ViT than the [standard guards](../../../docs/operator-results.md#sharded-matmul-readers). Tracked peak live memory stayed at 653,440 and 1,845,248 bytes respectively. Cycles and NoC traffic were not measured. Remote reads and L1 staging can offset the savings from removing transposes.
+The [combined level 2 comparison](../../../docs/optimisations.md#native-kernel-candidates) used one fewer dispatch on Simple Transformer and seven fewer on ViT than the [standard guards](../../../docs/operator-results.md#sharded-matmul-readers). All 59 tensors matched exactly. The timed runs reproduced the sharded paths below. Tracked peak live memory stayed at 653,440 and 1,845,248 bytes respectively.
+
+| Blackhole TT-Sim cycles, `2782f190` → `292f1fbc` | Simple Transformer | ViT |
+|---|---:|---:|
+| Backward matmul dispatches | 4,993 → 5,381 | 14,805 → 15,328 |
+| Backward transposes | 19,004 → 18,784 | 30,203 → 29,721 |
+| Backward sharded to interleaved | 6,077 → 6,048 | 11,867 → 10,085 |
+| Backward interleaved to sharded | 2,629 → 2,599 | 5,741 → 6,153 |
+| All dispatches, whole step | 361,289 → 361,336 | 766,111 → 764,580 |
+| Gaps between dispatches | 396,528 → 395,496 | 760,614 → 753,294 |
+| Device span | 757,817 → 756,832 | 1,526,725 → 1,517,874 |
+
+Forward spans were identical. Backward matmul cost rose by 388 and 523 cycles across 16 and 35 calls respectively. Simple Transformer's smaller gaps offset a 47-cycle rise in summed work. ViT saved 1,531 dispatch cycles and 7,320 gap cycles. These are grouped costs from one step on the combined build. NoC traffic, per-core staging and repeat variability were not measured. The small span reductions depend heavily on simulator gaps, so retain the guards pending cache rebinding checks and evidence of a repeatable benefit.
 
 ## Validation
 

@@ -111,20 +111,26 @@ Aligned XLA `4cab2ffe` (snapshot `f5da59d3928a`, series `73a52998e153`, build `6
 
 [Standalone checks](../patches/README.md#standalone-regressions) on the same build passed both halo fallbacks, segmented geometry and readback FileCheck (`ee5cbc2bd917`). All 38 BF16 matmul cases matched CPU exactly (`6bafc7e5dc86`), including reuse readers absent from the MLP traces. The [halo compiler checks](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) exposed separate build and dialect dependencies.
 
-**Three-model verification.** `03019505` reused `0404204e` (snapshot `ac0695dd84e3`, series `99adc9903b20`, build `26b498b77765`) with the operation model compiled into TTIR decomposition. All 63 tensors matched [standard level 2](model-correctness.md#aligned-baseline--39fc875) `14de9d61` exactly. Same model code, backend pins, image, fixtures, CPU references and numerical settings as the controls. Workbench changed from `39fc875` to `ff34229` plus the candidate edit. Both requested four workers; the three-model suite capped at three and ran up to two concurrently. One cold native BF16 training step, Performance, seed 7, HiFi4/FP32 on all 83 applicable calls. No fallbacks, timing or NoC. Tracked peak live memory was unchanged on all three models. None exercised oversized halos.
+**Three-model verification.** `03019505` reused `0404204e` (snapshot `ac0695dd84e3`, series `99adc9903b20`, build `26b498b77765`) with the operation model compiled into TTIR decomposition. All 63 tensors matched [standard level 2](model-correctness.md#aligned-baseline--39fc875) `14de9d61` exactly. The untimed suites used the same models, backend pins, image, fixtures, references and numerical settings. Workbench changed from `39fc875` to `ff34229` plus the candidate edit; worker caps were four and three.
 
-| Model | Strict CPU | Parameter cosine / norm ratio | Calls: standard → combined | Peak host RSS / reserved GiB |
-|---|---|---|---:|---:|
-| Tiny CNN 8×8 | 2/4 · pre-existing mismatch | 0.999480 / 0.998818 | 59 → 58 | 0.80 / 5 |
-| Simple Transformer 32×64 | 20/20 · pass | 0.999965 / 0.998683 | 365 → 364 | 0.86 / 4 |
-| ViT 32×32 | 39/39 · pass | 0.999982 / 0.996650 | 698 → 691 | 1.05 / 4 |
+**Matched timing.** Workbench `fe95cad`, snapshot `4ae4d843f156`, standard fixes `3c9c11aa5bc3` → all four candidates `a850623e495a` (series `59e45cead998`). One cold native BF16 training step on Blackhole TT-Sim, Performance executor, seed 7, HiFi4/FP32, no NoC. Build-specific kernel caches had different hit rates; host time includes compilation. Device span includes gaps. These are combined effects with no repeat estimate.
+
+Level 2 `2782f190` → `292f1fbc`, three workers each. Standard spans reproduced `05987dae`. All 63 tensors matched exactly, with complete timing, no CPU fallbacks, unchanged tracked peak live memory and requested precision on all 83 applicable calls. The two attention models spent more cycles in matmul and fewer in dispatch gaps. Tiny CNN remains unranked.
+
+| Model | Strict CPU | Parameter cosine / norm ratio | Calls | Device span (cycles) | Peak host RSS / reserved GiB, timed pair |
+|---|---|---|---:|---:|---:|
+| Tiny CNN 8×8 | 2/4 · pre-existing mismatch | 0.999480 / 0.998818 | 59 → 58 | 199,169 → 199,146 | 0.91 / 5 |
+| Simple Transformer 32×64 | 20/20 · pass | 0.999965 / 0.998683 | 365 → 364 | 757,817 → 756,832 (−0.13%) | 1.51 / 4 |
+| ViT 32×32 | 39/39 · pass | 0.999982 / 0.996650 | 698 → 691 | 1,526,725 → 1,517,874 (−0.58%) | 1.77 / 4 |
+
+The [level 1 input filters](../patches/candidates/aligned-native-halo/README.md#performance) matched all seven standard tensors, retaining two strict weight-gradient mismatches. AlexNet's isolated filter used ordinary batched height slicing (7,123,251 → 2,543,574 cycles). ResNet-18 retained the split (21,910,512 cycles on both builds). Both are unranked diagnostics.
 
 | Candidate | Correctness and coverage | Performance and memory | Decision |
 |---|---|---|---|
-| [Matmul](../patches/candidates/aligned-native-matmul/README.md#validation) | Both MLPs, four reader suites and both attention models pass | Remote reads and L1 staging costs unknown | Check cache rebinding across readers. |
-| [Native halo](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) | `945ddb16` passes native selection, both fallback modes and page boundaries; only Tiny CNN repeated | No measured saving | Check actual slicing and filter gradients before wider use. |
-| [Segmented halo](../patches/candidates/aligned-segmented-halo/README.md#validation-and-limitations) | Geometry passes; native execution unverified | Repeated gathers and writes may add work | Distinguish segmented gathers from ordinary slicing in dispatches. |
-| [Readback](../patches/candidates/aligned-native-readback/README.md#validation-and-limitations) | Padded width 8 matches standard gradients exactly | One tiled copy removed; traffic unknown | Retain opt-in pending wider device coverage. |
+| [Matmul](../patches/candidates/aligned-native-matmul/README.md#performance) | Both MLPs, four reader suites and both attention models pass | Small span reductions; remote reads and staging unknown | Retain guards pending cache rebinding and repeatability checks. |
+| [Native halo](../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) | `945ddb16` passes compiler checks; both filter gradients match standard | AlexNet filter used 28 fewer calls; unchanged tracked peaks | Prioritise confirmation without the segmented extension. |
+| [Segmented halo](../patches/candidates/aligned-segmented-halo/README.md#validation-and-limitations) | Geometry passes; neither filter dispatched segments | Repeated gathers and writes may add work | Keep opt-in until a device reproducer exercises it. |
+| [Readback](../patches/candidates/aligned-native-readback/README.md#performance) | Padded width 8 matches standard gradients exactly | More dispatch cycles, almost unchanged span | Keep the standard copy. Widths 16 and 47 lack device coverage. |
 
 ## Full TT-XLA inference baseline
 

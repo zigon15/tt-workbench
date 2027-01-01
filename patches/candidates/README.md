@@ -14,7 +14,7 @@ Untested, independent `--candidate` sets for the standard aligned TT-Crank build
 
 Each replacement starts with `00-restore-base.patch` because isolated builds copy the standard stack. This removes the matching workaround and its embedded tests in the private copy. `01-*.patch` supplies the independent replacement. Select the whole set. Both diffs travel with saved suites. The standard manifest and installed stack are unchanged.
 
-[Workbench tests](../../tests/test_native_replacements.py) confirmed selection and exact source-tree equivalence to omitting the seven replaced fixes at the aligned pins. Clang syntax checks passed for eight TT-Metal host sources and three TT-MLIR sources with regenerated operation declarations. The four XLA candidates built together and passed the Blackhole smoke test. See [combined verification](../../docs/optimisations.md#native-kernel-candidates). Crank scatter has offline checks only. Performance is unmeasured.
+[Workbench tests](../../tests/test_native_replacements.py) confirmed selection and exact source-tree equivalence to omitting the seven replaced fixes at the aligned pins. Clang syntax checks passed for eight TT-Metal host sources and three TT-MLIR sources with regenerated operation declarations. The four XLA candidates built together and passed the Blackhole smoke test. See [combined verification and timing](../../docs/optimisations.md#native-kernel-candidates) for three small models and two isolated input filters. Crank scatter has offline checks only.
 
 | Candidate | Frontend | Replaces |
 |---|---|---|

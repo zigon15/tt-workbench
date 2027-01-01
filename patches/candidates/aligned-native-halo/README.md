@@ -16,7 +16,18 @@ The pass links `MLIRTTNNDialect` and extends the generated `getDependentDialects
 
 ## Performance
 
-Unmeasured. The query adds compilation work. The [49 versus 77 calls](../../../docs/operator-results.md#aligned-input-filters) come from earlier AlexNet filter controls.
+**Unranked filter diagnostics.** [Combined build and settings](../../../docs/optimisations.md#native-kernel-candidates), one exclusive worker, level 1, standard `c75f2a82` → four candidates `15fdaa3c`. Both timed runs reproduced every corresponding untimed tensor exactly. Timing covered every call, with no CPU fallbacks. Both filters retain [strict CPU discrepancies](#input-filter-selection). These measurements cover isolated layers; they cannot establish a whole-model speedup or the independent contribution of either halo patch.
+
+| Blackhole TT-Sim | AlexNet input filter | ResNet-18 input filter |
+|---|---:|---:|
+| Device span, cycles | 7,123,251 → 2,543,574 | 21,910,512 → 21,910,512 |
+| Summed dispatch cycles | 7,031,038 → 2,482,810 | 21,826,065 → 21,826,065 |
+| Dispatch gap cycles | 92,213 → 60,764 | 84,447 → 84,447 |
+| Calls | 77 → 49 | 59 → 59 |
+| Tracked peak live bytes | 47,190,400 → 47,190,400 | 80,396,248 → 80,396,248 |
+| Peak host RSS / reservation, GiB | 1.05 / 32.16 → 1.06 / 32.30 | 1.11 / 32.16 → 1.11 / 32.30 |
+
+AlexNet's forward span stayed at 60,023 cycles. Across backward, convolution dispatches fell from eight to four (5,821,452 → 1,948,397 summed cycles), padded slices from eight to four (752,279 → 251,501) and halo calls from eight to four (262,775 → 108,226). The removed concat itself cost only 230 cycles. The dominant change was processing all three images together in each height slice. ResNet-18 retained the split and identical device costs. The early query adds compiler work; its isolated host cost was not measured.
 
 ## Validation and limitations
 
@@ -28,6 +39,20 @@ Unmeasured. The query adds compilation work. The [49 versus 77 calls](../../../d
 
 **Pass with both dependencies `945ddb16`** (snapshot `cb1000b9a766`, series `59e45cead998`, build `a850623e495a`). `halo_native.mlir` kept the batched convolution with output `3×11×11×64` and no per-image slices or concat. `halo_batch.mlir` passed TT-NN and CPU fallback checks. Without a device descriptor the TT-NN pass kept 65,535 pages intact and split 65,536. Tile-aligned outputs and oversized single images retained the original validation path. Readback FileCheck and the segmented geometry test also passed.
 
-Tiny CNN 8×8 was the only model repeated after declaring the dialect dependency. One cold level 2 native training step with one worker matched all four tensors from `14de9d61` exactly, including the [two pre-existing gradient mismatches](../aligned-native-readback/README.md#validation-and-limitations). The direct readback remained at `1000448`, with 58 calls, no fallbacks, 10,617,372 tracked peak live bytes and 0.80 GiB peak host RSS of 5 GiB reserved. This model does not trigger oversized halos.
+The initial build check used Tiny CNN 8×8. One cold level 2 native training step with one worker matched all four tensors from `14de9d61` exactly, including the [two pre-existing gradient mismatches](../aligned-native-readback/README.md#validation-and-limitations). The direct readback remained at `1000448`, with 58 calls, no fallbacks, 10,617,372 tracked peak live bytes and 0.80 GiB peak host RSS of 5 GiB reserved. This model does not trigger oversized halos.
 
-The query models tiled DRAM before final layout selection; later optimizer choices and live L1 allocations can differ. Actual dispatches and filter gradients on AlexNet and ResNet-18 remain unverified. The separate [segmented halo candidate](../aligned-segmented-halo/README.md) models and executes per-image gathers in TT-NN.
+### Input filter selection
+
+The [aligned input filters](../../../benchmarks/presets/aligned-input-filters.json) ran one cold level 1 native training step at BF16, HiFi4/FP32, seed 7, with one exclusive worker. Standard `4dba09a5` and combined `8d0175f3` returned all seven tensors without CPU fallback. Every output and gradient matched its counterpart exactly. Both weight gradients retained their [pre-existing strict failures](../../../docs/model-correctness.md#input-convolution-checks); no error was new or worse. Peak host RSS was at most 1.03 GiB against at least 32.11 GiB reserved.
+
+| Input filter | Strict CPU BF16 | Unchanged weight errors | Weight cosine / norm ratio | Relative L2 |
+|---|---:|---:|---:|---:|
+| AlexNet 1×3×224×224 | 3/4 | 723 | 0.999961 / 1.000063 | 0.885% |
+| ResNet-18 2×3×224×224 | 2/3 | 700 | 0.999923 / 0.999739 | 1.244% |
+
+The early query models tiled DRAM before final layout selection. In `4dba09a5` the standard guard split both filter gradients. In `8d0175f3` the final paths differed:
+
+- **AlexNet, 1×3×224×224.** The weight gradient kept one batch of three. Runtime IR `%13` and `%14` prepared the weights and convolved with `dram_height, 0` and block height 1024. Padded slices `166912` and `172032` read all three images over rows `[0,220)` and `[4,224)`. Writes `171008` and `176128` covered output rows `[0,6)` and `[6,11)` for the full batch. Ordinary height slicing handled the gradient without a graph concat.
+- **ResNet-18, 2×3×224×224.** The operation model exhausted seven height slices with 1,395,712 bytes of available L1. The compiler retained three single-image convolutions (`%17`, `%24`, `%31`) and concat (`%33`). Dispatches `242688`, `251904`, `261120` and `264192` confirm the split. This remains a necessary fallback for the tested configuration.
+
+The timed pair reproduced both paths. Neither trace verifies [per-image TT-NN gathers](../aligned-segmented-halo/README.md#validation-and-limitations). Confirm native selection without that extension before considering a replacement: the early operation model can use different slicing code from the final dispatches.

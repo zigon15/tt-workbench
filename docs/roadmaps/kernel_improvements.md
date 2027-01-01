@@ -19,19 +19,19 @@ Verify `noc_async_write_sharded` in both writers with partial-page offsets, full
 | [Reuse B](../../patches/fixes/matmul-reuse-transpose-b/README.md) | Operator only | Reorder tiles within each matrix on the owning core, preserving batch offsets. |
 | [Multicast B](../../patches/fixes/matmul-mcast-transpose-b/README.md) | Operator only | Map output columns to source rows in L1 and across DRAM banks. Retain the stride-aware height-sharded path. |
 
-The [combined training checks](../../patches/candidates/aligned-native-matmul/README.md#validation) covered both A readers, including a ViT attention cache hit. Confirm cache rebinding with deliberately changed addresses. Retain one-tile, untransposed, interleaved and explicit-transpose controls.
+The [combined training checks](../../patches/candidates/aligned-native-matmul/README.md#performance) covered both A readers, including a ViT attention cache hit. Backward matmul cycles increased on both models despite small reductions in whole-step span. Before replacing the guards, confirm cache rebinding with deliberately changed addresses and check whether the gap reductions repeat. Retain one-tile, untransposed, interleaved and explicit-transpose controls.
 
 ## 3. Convolution halo capacity
 
 **All stacks · standard.** The [halo rewrite](../../patches/fixes/conv-halo-capacity/README.md#performance) splits images and concatenates results when a tile spans more than 65,535 input pages. Six padded slices consumed 751,173 cycles in `dc6cf370`; the fraction attributable to splitting is unknown. Aligned ResNet-18 training at 224×224 (`763f9c74`) exceeded the page limit before dispatch. The [aligned filter checks](../operator-results.md#aligned-input-filters) used three convolutions plus concat on ResNet-18 (80,396,248 tracked peak bytes). AlexNet rose from 49 to 77 calls with peak live bytes falling from 47,408,176 to 47,190,400. These are combined checks; cycle and NoC costs are unknown.
 
-The [Blackhole mock](../../patches/candidates/aligned-native-halo/README.md#validation-and-limitations) now keeps the batch intact. Check whether native DRAM slicing already fits: packing alone (`4237fe1d`) matched all AlexNet filter tensors in 49 calls. Compare per-image TT-NN gathers where spatial slicing cannot fit. Check boundary-crossing tiles, shared output offsets, single images and oversized inputs.
+The [matched filter checks](../../patches/candidates/aligned-native-halo/README.md#performance) kept AlexNet's batch intact with ordinary height slicing, consistent with packing alone (`4237fe1d`). ResNet-18 retained the split. Confirm whether the compiler selects the same paths without the segmented extension before replacing the guard. Require a separate device reproducer for [per-image gathers](../../patches/candidates/aligned-segmented-halo/README.md#validation-and-limitations), including boundary-crossing tiles, shared output offsets, single images and oversized inputs.
 
 ## 4. Unaligned sharded readback
 
 **All stacks · standard.** The [readback fix](../../patches/fixes/sharded-readback/README.md) copies tiled L1 shards to interleaved DRAM before row-major conversion. The [Residual CNN copy](../operator-results.md#shard-fix-device-costs) took 274 median cycles. The [aligned controls](../model-correctness.md#aligned-tt-xla-execution-failures) failed before returning gradients. The [combined build](../operator-results.md#aligned-layout-recovery) inserted one DRAM copy in Tiny CNN and Residual CNN and two in encoder-decoder. Aligned cycle and traffic costs are unknown.
 
-The [direct writer](../../patches/candidates/aligned-native-readback/README.md#validation-and-limitations) removed one Tiny CNN dispatch with identical gradients and unchanged tracked peak memory. Check widths 16 and 47 and aligned controls on device.
+The [direct writer](../../patches/candidates/aligned-native-readback/README.md#performance) removed one Tiny CNN dispatch with identical gradients and unchanged tracked peak memory, but increased summed dispatch cycles. Keep the standard copy. Revisit the writer if other widths justify it, checking widths 16 and 47 and aligned controls on device.
 
 ## 5. Remaining copies and conversions
 

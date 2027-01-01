@@ -12,7 +12,17 @@ The [replacement](tt-mlir/01-aligned-native-readback.patch) lets `to_layout` req
 
 ## Performance
 
-The [combined check](../../../docs/optimisations.md#native-kernel-candidates) reduced Tiny CNN training from 59 calls to 58. Tracked peak live memory stayed at 10,617,372 bytes. Device cycles, DRAM traffic and per-core L1 pressure remain unmeasured.
+The [combined level 2 check](../../../docs/optimisations.md#native-kernel-candidates) reduced Tiny CNN training from 59 calls to 58. Tracked peak live memory stayed at 10,617,372 bytes. All four tensors matched the standard build exactly. The strict CPU mismatch below keeps these costs unranked.
+
+| Blackhole TT-Sim cycles | Standard `2782f190` | Combined `292f1fbc` |
+|---|---:|---:|
+| Backward sharded-to-interleaved copy | 353 | Removed |
+| Six backward unpadding calls | 4,674 | 6,115 |
+| All dispatches, whole step | 131,750 | 132,845 |
+| Gaps between dispatches | 67,419 | 66,301 |
+| Device span | 199,169 | 199,146 |
+
+The direct writer ran at `1000448`. The unpadding group cost 1,441 more cycles, exceeding the removed copy's cost. The 1,095-cycle increase across all dispatches nearly cancelled the 1,118-cycle reduction in gaps. This single measurement provides little reason to replace the standard copy. DRAM traffic and per-core L1 pressure remain unmeasured.
 
 ## Validation and limitations
 
